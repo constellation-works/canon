@@ -1,0 +1,16 @@
+[canon]
+format = 1
+name = "example"
+path = "standards"
+retired = [{ id = "STD-03", into = "STD-01" }]
+
+[canon.budget]
+"STD-01" = { rules = 4 }
+
+[canon.upkeep]
+every = 10
+
+[[canon.adopter]]
+name = "example-app"
+url = "https://example.invalid/example-app"
+branch = "main"

@@ -1,0 +1,285 @@
+---
+type: reference
+summary: "The canon format, version 1: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract and the codes lint reports."
+created_date: 2026-11-29
+updated_date: 2026-11-29
+---
+
+# The canon format, version 1
+
+This is the contract between a canon, the repositories that adopt it and the `canon` tool. The
+[design](design/canon/2_design.md#3-the-canon-format) gives the reasons; this page gives the
+shapes. [`examples/canon/`](../examples/canon/) is a canon that follows it.
+
+The keywords MUST, MUST NOT, SHOULD and MAY are normative. Paths are relative to the root of the
+repository that holds the file, and every text file is UTF-8.
+
+## Contents
+
+- [1. Versions of the format](#1-versions-of-the-format)
+- [2. `canon.toml`](#2-canontoml)
+- [3. A standard](#3-a-standard)
+- [4. `rules.toml`](#4-rulestoml)
+- [5. `checks/`](#5-checks)
+- [6. Other files at the canon root](#6-other-files-at-the-canon-root)
+- [7. An adopter's vendored copy](#7-an-adopters-vendored-copy)
+- [8. Lint codes](#8-lint-codes)
+
+## 1. Versions of the format
+
+`format` in `canon.toml` names the version a canon follows. The tool refuses a format it does
+not know with `format_unsupported`, naming the version it needs. A later format adds files and
+keys; a key or file this page defines keeps its name and meaning in every later format.
+
+## 2. `canon.toml`
+
+One file at the repository root, in TOML. A repository that hosts a canon has `[canon]`; one
+that adopts has `[adopt]`; one that does both has both. A key this page does not define is an
+error (`config_invalid`), so a misspelt key never passes silently.
+
+### 2.1 `[canon]`
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `format` | integer | yes | The format version, `1` |
+| `name` | string | yes | The canon's name: lowercase letters, digits and single hyphens, 1 to 64 characters |
+| `path` | string | no, default `"docs/standards"` | The directory holding the standards |
+| `retired` | array of tables | no | Standard ids that are never reused: `{ id = "STD-10", into = "STD-11" }`; `into` is optional |
+
+`[canon.budget]` maps a standard id to `{ rules = <n> }`, the number of live rules past which
+`amend` and `lint` warn (`over_budget`). It never refuses.
+
+`[canon.upkeep]` holds `every = <n>`, the number of normative changes between upkeep passes.
+
+`[[canon.adopter]]` lists the repositories that adopt the canon, each with `name` (required),
+`url` (required) and `branch` (optional). `status` reads them; nothing else depends on the list.
+
+### 2.2 `[adopt]`
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `canon` | string | yes | The canon's repository URL |
+| `standards` | array of strings | yes | The adopted standard ids, `STD-nn` |
+| `path` | string | no, default `"docs/standards"` | Where the vendored copy lives |
+| `instruction_file` | string | no, default `"AGENTS.md"` | The file that carries the managed block; a symlink is followed |
+
+`[adopt.binds]` maps a standard id to a list of path globs that bind the standard in this
+repository in addition to its own. `[adopt.gates]` maps a citation `STD-nn §Rn` to the command
+or CI job that enforces that `local` rule here. Each `[[adopt.deviation]]` has `rule`
+(`STD-nn@<version> §Rn`) and `decision` (a path, optionally with an `#anchor`, to the decision
+in this repository's design docs).
+
+## 3. A standard
+
+A standard is a directory `<path>/STD-nn-<slug>/`. `nn` is two or more digits and the id is
+`STD-nn`; `<slug>` is lowercase letters, digits and hyphens. Two directories never share an id,
+and an id listed in `retired` has no directory. The directory holds exactly these entries:
+
+| Entry | Required | Holds |
+|---|---|---|
+| `STD-nn.md` | yes | The frontmatter and the rules (3.1, 3.2) |
+| `why.md` | yes | The reason for each rule (3.3) |
+| `checks.md` | yes | What enforces each rule, in words (3.3) |
+| `exemplars.md` | yes | Worked examples; free prose |
+| `CHANGELOG.md` | yes | One entry per version (3.4) |
+| `rules.toml` | yes | The facts index, written by the tool (4) |
+| `checks/` | no | Check scripts the canon ships (5) |
+
+Every Markdown file in a canon keeps each paragraph, list item and table row on one source
+line, outside frontmatter, fences and HTML comments; a deliberate hard break is allowed
+(`line_wrapped`).
+
+### 3.1 Frontmatter of `STD-nn.md`
+
+YAML between `---` lines at the top of the file. Only `STD-nn.md` carries frontmatter.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | string | yes | The directory name, `STD-nn-<slug>` |
+| `title` | string | yes | `<name> — <scope>` |
+| `summary` | string | yes | One line on what the standard governs |
+| `tags` | list | yes | Its first entry is `standard` |
+| `version` | integer | yes | A positive integer, bumped once per normative change |
+| `created_date`, `updated_date`, `last_validated` | date | yes | `YYYY-MM-DD` |
+| `related` | list | no | Directory names of related standards |
+| `binds` | mapping | no | `tags` (task tags) and `globs` (path globs anchored at the adopter's root) |
+
+### 3.2 Rules and clusters
+
+The rules are the `## Rules` section of `STD-nn.md`, up to the next `## ` heading. Inside it:
+
+- a `### <cluster>` heading opens a cluster, and a rule belongs to the cluster above it; a rule
+  above the first `###` heading belongs to none, and a standard MAY have no clusters;
+- a rule is a top-level bullet that starts `- **Rn.**`, where `n` is a positive integer without
+  a leading zero; the text after the marker is the rule;
+- a retired rule keeps its bullet, and its text starts `*Retired in vN.*` (`vN` being the version
+  that retired it); text after that sentence MAY say where its content went.
+
+Numbers run from `R1` with no gap and none reused, so a new rule's number is one more than the
+highest in the standard, and its bullet goes under its own cluster. The citation of a rule is `STD-nn §Rn`, and of a
+rule at a version `STD-nn@<version> §Rn`.
+
+The file also holds `## Applies to` and `## Deviations`, and MAY hold other `##` sections; the
+tool parses none of them.
+
+### 3.3 `why.md` and `checks.md`
+
+Every rule, live or retired, has an entry in both:
+
+- in `why.md`, a line whose bold lead starts with its number: `- **R7.** …`,
+  `- **R7 (topic).** …`, `**R3–R5.** …` or `- **R1–R2 (topic).** …` (a range covers each
+  number in it);
+- in `checks.md`, a table row whose first cell names it: `| R7 | … |`, ranges allowed.
+
+The tool reads only which numbers these lines name. Everything else in both files is prose.
+
+### 3.4 `CHANGELOG.md`
+
+The current version MUST have an entry, and earlier versions SHOULD. A version's entry is a
+top-level bullet that starts `- v<n>`, `- <n>`, `- **v<n>` or
+`- **<n>`, followed by a word boundary. Editorial entries are other bullets and are not read.
+
+## 4. `rules.toml`
+
+The facts a machine needs about each rule, written by `amend` and `migrate` in the same call
+that writes the prose. Nobody edits it by hand. It has one table per rule, named by its number:
+
+```toml
+[R7]
+state = "live"
+cluster = "Layout"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 5, date = "2026-11-29" }
+origin = "direction"
+refs = ["note-a"]
+check = "review"
+
+[R3]
+state = "retired"
+cluster = "Layout"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+retired = { version = 9, date = "2026-12-04" }
+merged_into = "R12"
+```
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `state` | `"live"` or `"retired"` | yes | Matches the bullet: a retired bullet is `"retired"` |
+| `cluster` | string | when the bullet has one | The `###` heading the bullet sits under; absent for a rule under none |
+| `added` | `{ version, date }` or `"unknown"` | yes | When the rule entered |
+| `changed` | `{ version, date }` | no | The last normative change, when after `added` |
+| `retired` | `{ version, date }` | when retired | When it was retired |
+| `merged_into` | string `"Rn"` | no | The rule of the same standard that absorbed it; only on a retired rule. When that rule is itself retired and merged, the chain is followed, and it ends at a live rule |
+| `origin` | see below | yes | Why the rule exists |
+| `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry |
+| `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it |
+| `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
+| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` |
+| `kept` | `{ date, reason }` | no | The last upkeep pass kept it |
+
+| `origin` | Meaning | `refs` names |
+|---|---|---|
+| `incident` | Something went wrong, or had to be done twice | The task, friction, PR or commit |
+| `direction` | The owner stated it | Where the owner said it |
+| `foresight` | It answers a foresight question | The question id |
+| `seeded` | Copied from another canon | The source canon and commit |
+| `unrecorded` | It predates this field | Nothing |
+
+Dates are `YYYY-MM-DD`. A version in `added`, `changed` or `retired` is at most the standard's
+`version`.
+
+## 5. `checks/`
+
+A standard MAY hold `checks/`, holding only POSIX `sh` scripts named `<name>.sh`. Each script
+is named by the `script` of at least one rule. A script:
+
+- runs with the adopter's repository root as its working directory, with no arguments;
+- reads only the working tree, and writes nothing;
+- prints one line per finding on stdout, as `STD-nn §Rn <path>: <what>`;
+- exits `0` when clean, `1` with findings and `2` when it cannot run.
+
+## 6. Other files at the canon root
+
+The canon's root is the directory `path` names. Beside the standards it holds:
+
+| Entry | Holds |
+|---|---|
+| `_template/` | The files a new standard starts from: the five prose files, with `STD-nn.md` as the name of the rules file |
+| `instructions/` | `*.md` files vendored verbatim beside the standards, for a harness that injects files by task |
+| `README.md` | The canon's own front page; free prose |
+| `foresight.toml` | The answers to the foresight questions |
+| `UPKEEP.md` | One line per upkeep pass |
+
+Any other file at the root (a program document, notes) is the owner's and is not read. The
+shapes of `foresight.toml` and `UPKEEP.md` are given with the commands that write them.
+
+## 7. An adopter's vendored copy
+
+`canon sync` writes the directory `[adopt] path` names. Nothing else writes there, and an edit
+there fails `check.sh`.
+
+| Entry | Content |
+|---|---|
+| `STD-nn-<slug>/` | A byte copy of each adopted standard at the pinned commit, `rules.toml` and `checks/` included |
+| `instructions/` | A byte copy, when the canon has it |
+| `README.md` | Generated: the adopted standards and versions, the canon's name and commit, how to deviate and how to re-sync |
+| `canon.lock` | The pin (below) |
+| `check.sh` | Generated, POSIX `sh`: integrity, then the portable checks |
+| `SHA256SUMS` | A `sha256sum` line for every other file in the directory |
+
+`canon.lock` is TOML:
+
+```toml
+format = 1
+tool = "<the version of canon that wrote it>"
+
+[canon]
+name = "example"
+url = "https://example.invalid/canon"
+commit = "<40 hex digits>"
+
+[[standard]]
+id = "STD-01"
+version = 3
+tree = "<the git tree hash of STD-01-<slug>/ at that commit>"
+```
+
+The instruction file carries a managed block between `<!-- canon:begin -->` and
+`<!-- canon:end -->`: a heading with the canon's name, one line per adopted standard with its
+pin and a link to its `STD-nn.md`, and the sentences on deviations and review. A sync replaces
+the block and nothing outside it.
+
+## 8. Lint codes
+
+`canon lint` reports each problem as one line with a stable code. A warning does not fail the
+lint.
+
+| Code | Kind | Reported when |
+|---|---|---|
+| `format_unsupported` | error | `format` is missing or names a version the tool does not read |
+| `config_invalid` | error | `canon.toml` is not TOML, or a key is missing, unknown or of the wrong type |
+| `layout_missing` | error | A standard lacks a required entry |
+| `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file |
+| `id_mismatch` | error | The frontmatter `id` is not the directory name, or two directories share an id |
+| `id_retired` | error | A directory has an id that `retired` lists |
+| `frontmatter_invalid` | error | A required field is missing or malformed |
+| `version_invalid` | error | `version` is not a positive integer |
+| `binds_invalid` | error | `binds` is not a mapping of `tags` and `globs` lists |
+| `rules_missing` | error | `## Rules` defines no rule |
+| `rule_reused` | error | A number is defined twice |
+| `rule_gap` | error | A number below the highest is not defined |
+| `why_missing` | error | A rule has no `why.md` entry |
+| `check_missing` | error | A rule has no `checks.md` row |
+| `changelog_missing` | error | The current version has no `CHANGELOG.md` entry |
+| `line_wrapped` | error | A paragraph, list item or table row spans more than one source line |
+| `index_missing` | error | A rule bullet has no table in `rules.toml` |
+| `index_extra` | error | A table in `rules.toml` names no rule bullet |
+| `index_invalid` | error | `rules.toml` is not TOML, or a table breaks section 4 |
+| `index_mismatch` | error | `state` or `cluster` disagrees with the bullet |
+| `merge_invalid` | error | `merged_into` names no rule of the same standard, sits on a live rule, or its chain loops or ends at no live rule |
+| `script_missing` | error | A `portable` rule's `script` does not exist under `checks/` |
+| `script_unused` | error | A script under `checks/` is named by no rule |
+| `ref_unstated` | error | A `refs` value does not appear in the rule's `why.md` entry |
+| `over_budget` | warning | A standard has more live rules than its `[canon.budget]` line |
