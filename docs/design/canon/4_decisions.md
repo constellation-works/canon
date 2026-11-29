@@ -1,0 +1,62 @@
+---
+title: "Decisions: canon"
+owner: claude
+created_date: 2026-11-29
+updated_date: 2026-11-29
+status: Accepted
+feature: canon
+type: design
+doc_role: decisions
+summary: "Decisions for canon: the tool ships a mechanism and questions, never a rulebook."
+---
+
+# Decisions: canon
+
+A decision is recorded here by title, with what forced it, what was chosen and what it costs.
+The five choices made at approval are in
+[1_overview.md](1_overview.md#5-decided-at-approval); the rest of the design is prose in
+[2_design.md](2_design.md).
+
+## The tool ships a mechanism and questions, never a rulebook
+
+**Recorded:** 2026-11-29 · no task yet · the owner asked for the tool on this condition and
+approved the design the same day
+
+### Context
+
+The constellation rules came to be mostly from the bottom up, by learning and fixing as the
+work went, and the owner holds that this beats blindly adopting rules written by someone else
+under different circumstances. The owner then proposed making the standards system a public
+tool. It was agreed on one condition: publish the mechanism, and ship the owner's rules as a
+worked example beside an empty template.
+
+The canon holds 334 rules, and 69% of their reason entries cite an incident or a direction of
+the owner. A public tool could carry them as its defaults.
+
+### Decision
+
+The tool carries no rule and proposes none. A new canon starts empty. The constellation canon
+is one owner's canon, published as an example of the format in use. What the tool does carry
+between owners is the foresight question lists
+([2_design.md §9](2_design.md#9-foresight-questions)): each asks what the owner has decided
+about a failure nobody can afford, and never states the answer. A rule copied from another
+canon is allowed, and is marked `seeded` until local use replaces that origin.
+
+This governs later choices the design has not met: a request for default rules, starter
+standards, rule packs or a shared registry is answered by a question list or by `seeded`
+copying, never by rules inside the tool.
+
+### Consequences
+
+- A rule in any canon the tool keeps has a local reason, or is visibly borrowed.
+- The tool's releases never change what any repository must do.
+- Rejected: ship the constellation standards as defaults. It gives a new user 334 rules on
+  the first day, each from someone else's incident, which is the practice the system was built
+  to avoid, and nothing would say when one stops applying.
+- Cost: a new user starts with an empty canon and gets value only after writing rules.
+- Cost: the question lists need writing and upkeep, and a poor question is skipped as easily
+  as a poor rule.
+
+## Task References
+
+No task is filed yet.

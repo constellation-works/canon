@@ -1,0 +1,42 @@
+[package]
+name = "canon"
+description = "Keep versioned engineering rules, vendor pinned copies into adopting repositories, and report whether each rule is checked, used and worth keeping."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "canon"
+path = "src/lib.rs"
+
+[[bin]]
+name = "canon"
+path = "src/main.rs"
+
+[dependencies]
+canon-core = { workspace = true }
+cw-cli = { workspace = true }
+cw-mcp = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+cw-testkit = { workspace = true }
+# The in-process MCP harness, for the tool tests.
+cw-mcp = { workspace = true, features = ["test-support"] }
+# Hand-made store state (a bad record, the last id, a newer schema) for
+# the tests, through the store's raw-SQL test support.
+canon-store = { workspace = true, features = ["test-support"] }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+time = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

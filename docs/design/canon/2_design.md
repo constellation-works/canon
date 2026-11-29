@@ -1,0 +1,649 @@
+---
+title: "Design: canon"
+owner: claude
+created_date: 2026-11-29
+updated_date: 2026-11-29
+status: Accepted
+feature: canon
+type: design
+doc_role: design
+summary: "Approved design, nothing built: the canon format (`canon.toml`, five prose files, a tool-owned `rules.toml`, portable `checks/`), `canon amend` with origin, check kind and merge, vendoring with the adopter's own declaration and a lock, the inbox of gaps, misses and corrections, the upkeep pass, foresight questions, status and health, the agent surface, the Orbit and scribe adapters, and the migration of the constellation canon and plugin."
+---
+
+# Design: canon
+
+The owner approved this design on 2026-11-29. Nothing here is built. Where the design
+changes how the standards plugin behaves today, it says so and gives the reason. Facts about
+today's plugin were read from the umbrella's `.orbit-plugin/` directory at constellation `a433a2d`.
+
+## 1. The loop
+
+```
+ gap, miss or correction ─► inbox item ─► drafted change ─► the owner approves (a commit)
+          ▲                                                          │
+          │                                                          ▼
+ agents apply and check ◄─ adopters sync to a pin ◄─ a new version of a standard
+```
+
+Every part of the tool serves one step of this loop, or reports on it. Two side passes keep
+the loop honest: **upkeep** removes what the loop no longer uses, and **foresight** covers the
+failures the loop must never be allowed to learn from.
+
+## 2. The parts
+
+| Layer | What | Needs |
+|---|---|---|
+| Format | The layout of a canon and of an adopter's vendored copy, as a versioned specification | Nothing |
+| Core | The `canon` binary: lint, amend, adopt, sync, check, status, resolve, inbox, upkeep, foresight, health | `git` |
+| Agent surface | One skill, the managed block in the instruction file, vendored task instructions, an MCP server | An agent harness |
+| Adapters | An Orbit plugin and a scribe import | Orbit, scribe |
+
+The core never calls an adapter. An adapter calls the core with `--json` and adds what only its
+host can: a schedule, a task, a verified quote.
+
+## 3. The canon format
+
+Format 1 is today's layout with three additions. A canon that passes today's lint needs only
+the migration in section 14 to become a format 1 canon; no rule text moves.
+
+### 3.1 `canon.toml`
+
+One file name with two tables. A repository that hosts a canon has `[canon]`; one that adopts
+has `[adopt]`; one that does both has both.
+
+```toml
+[canon]
+format = 1
+name = "constellation"            # shown in the managed block and written in every lock
+path = "docs/standards"           # the directory holding the STD-nn-<slug>/ directories
+retired = [                       # ids never reused; today this is scraped from README prose
+  { id = "STD-10", into = "STD-11" },
+  { id = "STD-13", into = "STD-09" },
+]
+
+[canon.budget]                    # optional, section 8
+"STD-07" = { rules = 48 }
+
+[canon.upkeep]
+every = 20                        # normative changes between upkeep passes, section 8
+
+[[canon.adopter]]                 # who adopts; replaces the umbrella's operations/scripts/repos.tsv for this
+name = "orbit"
+url = "https://github.com/constellation-works/orbit"
+branch = "agent-main"
+```
+
+The `[adopt]` table is in section 5.
+
+### 3.2 A standard
+
+`STD-nn-<slug>/` keeps its five prose files and their roles:
+
+| File | Holds |
+|---|---|
+| `STD-nn.md` | Frontmatter (`id`, `title`, `summary`, `tags`, `version`, the dates, `related`, `binds`), then the rules, where they apply and how to deviate |
+| `why.md` | The reason for each rule |
+| `checks.md` | What enforces each rule, in words |
+| `exemplars.md` | Worked examples |
+| `CHANGELOG.md` | One entry per version, plus editorial entries |
+
+The tool parses three things in them: the frontmatter of `STD-nn.md`, the `- **Rn.**` rule
+bullets, and the `###` cluster headings under `## Rules`. Everything else is prose for people
+and agents. The id prefix `STD` and the citation form `STD-nn §Rn` are fixed in format 1.
+
+### 3.3 `rules.toml`: the facts a machine needs
+
+Each standard gains one file the tool owns and nobody edits by hand. The values below
+illustrate the shape; they are not read from the canon:
+
+```toml
+[R7]
+state = "live"                    # live | retired
+cluster = "SKILL.md"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 5, date = "2026-11-29" }
+origin = "direction"              # incident | direction | foresight | seeded | unrecorded
+refs = ["note-a"]
+check = "review"                  # portable | local | review
+
+[R16]
+state = "live"
+cluster = "Size"
+added = { version = 1, date = "2026-11-22" }
+origin = "incident"
+refs = ["task-a"]
+check = "portable"
+script = "checks/context-size.sh"
+
+[R3]
+state = "retired"
+retired = { version = 9, date = "2026-12-04" }
+merged_into = "R12"               # only when a merge retired it
+```
+
+Why a sixth file and not a stricter grammar for the prose files. The reports in sections 8 and
+10 need, for every rule, when it was added and last changed, where it came from and how it is
+checked. Today the first lives in changelog prose whose form differs from file to file, the
+second in reason prose, and the third in a table cell that reads `review-only` or anything
+else. Making all three parseable means three grammars over files meant for reading, and the
+existing `line_wrapped` lint already shows what that costs. One index, written in the same call
+that writes the prose, keeps the prose free.
+
+`canon lint` holds the two in step: every rule bullet has an index entry and the reverse, a
+retired bullet has `state = "retired"`, a `portable` check names a script that exists, and
+every `refs` value appears in the rule's reason entry.
+
+Origins:
+
+| Origin | Meaning | `refs` |
+|---|---|---|
+| `incident` | Something went wrong, or had to be done twice | The task, friction, PR or commit |
+| `direction` | The owner stated it, as a correction or a request | Where the owner said it |
+| `foresight` | It answers a foresight question; no incident yet | The question id |
+| `seeded` | Copied from another canon when the standard was created | The source canon and commit |
+| `unrecorded` | The rule predates this field | None |
+
+### 3.4 `checks/`: checks the canon ships
+
+A standard may hold a `checks/` directory of POSIX `sh` scripts. Each is named in `rules.toml`
+by the rules it enforces, is vendored with the standard, and is run in every adopter by the
+generated `check.sh` (section 5.3). A script runs from the adopter's repository root, reads
+only the working tree, prints one line per finding as `STD-nn §Rn <path>: <what>`, and exits 0
+(clean), 1 (findings) or 2 (cannot run).
+
+This replaces the STD-11 lints that are written into today's generator, which make the
+integrity checker know one standard's rules.
+
+The three check kinds are what make the question "is this rule enforced here?" answerable:
+
+| Kind | Enforced by | Known to hold in an adopter when |
+|---|---|---|
+| `portable` | A script in the canon's `checks/` | The standard is adopted |
+| `local` | A gate each adopter owns (a lint, a test, a CI step); `checks.md` says what it must catch | The adopter declares it (section 6.3) |
+| `review` | A reviewer | Never by machine |
+
+A rule gated only in part is `local` with `partial = true`, and reports count it apart.
+
+### 3.5 `instructions/`
+
+A canon may hold `instructions/*.md` at its root. They are vendored verbatim beside the
+standards. Today's `task-implement.md`, `task-review.md` and `task-pilot.md` move there.
+
+### 3.6 Versions
+
+Unchanged from today. A standard has one positive integer `version`. A normative change (a
+rule added, removed or changed in meaning) bumps it, once per commit. An editorial change does
+not. A rule number is never reused or renumbered. A retired standard's id is never reused.
+
+### 3.7 The format and the tool
+
+`format` in `canon.toml` is the contract between a canon and the tool. The tool refuses a
+format it does not know, naming the version it needs. This replaces today's rule that the sync
+generator must be byte-equal to a copy inside the canon commit, which is what forces the tool
+and the canon into one repository.
+
+## 4. Changing a rule
+
+`canon amend --input change.json` writes one change across a standard's files in the canon's
+working tree, validates the result with the lint, and commits nothing. A refusal changes
+nothing.
+
+| Op | Does | Bumps the version |
+|---|---|---|
+| `create` | A new standard from `_template/` at version 1, with the next free id. With `from`, a copy of a standard in another canon at a named commit, every rule `seeded` | — |
+| `add` | A new rule with the next free number in its cluster | Yes |
+| `change` | New text for a rule | Yes |
+| `retire` | The bullet reads `*Retired in vN.*`; the number stays | Yes |
+| `merge` | One rule takes new text; the rules it absorbs are retired with `merged_into` | Yes |
+| `editorial` | Wording, `binds`, a moved example | No |
+
+What is new against `standards.amend`:
+
+- **`add` and `create` require an origin and a check kind.** A rule cannot enter without
+  saying where it came from and how it is enforced, even if the answers are `direction` and
+  `review`.
+- **`merge`** exists because consolidation is otherwise two ops and a lost link. A citation
+  of a retired rule resolves through `merged_into`: `canon resolve` and the lint of an adopter
+  both answer "STD-nn §R3 was merged into §R12 in v9".
+- **`from`** on `create` exists so that borrowing is visible. A rule copied from someone
+  else's canon is marked `seeded` until an incident or a direction here replaces that origin,
+  and the upkeep pass lists seeded rules with no local use first.
+- **The budget warning.** When a change takes a standard past its line in `[canon.budget]`,
+  the output carries `over_budget` with the count and the line. The change is still written:
+  the owner sees the warning in the diff and decides.
+- **`source`** is an optional field naming where the owner asked for the change (an inbox item
+  id, a session, a message). It is written into the changelog entry.
+
+Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired`,
+`unknown_rule`, `unknown_cluster`, `canon_invalid`, `concurrent_edit` and the rest). New ones:
+`origin_required`, `check_required`, `merge_invalid` and `format_unsupported`.
+
+**Approval.** The tool writes; the owner's commit to the canon is the approval. Run alone, the
+tool cannot prove that the owner said the words in `source`; it records the claim and leaves
+the proof to whoever reviews the diff. With the scribe adapter the quote is checked against the
+transcript, and with the Orbit adapter the approval is a decision task (section 12).
+
+## 5. Adopting
+
+### 5.1 The adopter's declaration
+
+```toml
+[adopt]
+canon = "https://github.com/constellation-works/standards"
+standards = ["STD-01", "STD-02", "STD-11"]
+path = "docs/standards"                     # default
+instruction_file = "AGENTS.md"              # default; a symlink is followed and kept
+
+[adopt.binds]                               # globs added to a standard's own; never removed
+"STD-07" = ["crates/orbit-web/**"]
+
+[adopt.gates]                               # section 6.3
+"STD-01 §R5" = "make cli-contract"
+
+[[adopt.deviation]]                         # section 6.2
+rule = "STD-02@11 §R43"
+decision = "docs/design/store/4_decisions.md#one-writer-per-store"
+```
+
+Today the adopted set exists only as the `--adopt` flags of the last sync and as the vendored
+result, and an adopter's extra binds live in the plugin's configuration on one host. The
+declaration puts what a repository intends in the repository, where a PR reviews it.
+
+`canon adopt STD-05` edits the list. It vendors nothing.
+
+### 5.2 `canon sync`
+
+`canon sync [--to <commit>]` makes the vendored directory equal to the declaration at one
+canon commit. It reads the canon from git objects, never from a working tree, so a vendored
+copy always corresponds to a commit.
+
+| Written under `path` | Content |
+|---|---|
+| `STD-nn-<slug>/` | A byte copy of the standard: the five prose files, `rules.toml`, `checks/` |
+| `instructions/` | A byte copy, when the canon has it |
+| `README.md` | Generated: the adopted standards and versions, the canon name and commit, how to deviate and how to re-sync |
+| `canon.lock` | The canon url, name and commit, each `STD-nn@version` with its tree hash, the format, and the tool version that wrote it |
+| `check.sh` | Generated, section 5.3 |
+| `SHA256SUMS` | Over every other file |
+
+It removes the directory of a standard that is no longer adopted, and it rewrites the managed
+block in the instruction file between `<!-- canon:begin -->` and `<!-- canon:end -->`: a
+heading with the canon's name, one line per adopted standard with its pin and a link, and the
+sentences on deviations and review. It accepts today's `constellation-standards` markers and
+replaces them.
+
+Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
+mirror under `$CANON_HOME/canons/`, which `canon fetch` fills. `fetch` is the only command that
+touches the network.
+
+Three properties are part of the design:
+
+- **Deterministic.** The same tool version, canon commit and declaration produce the same
+  bytes.
+- **Nothing from the canon runs during a sync.** A canon's scripts run only in `check`.
+- **A sync is a diff to review.** `sync` prints the changelog entries between the old pin and
+  the new one, and lists every added or changed check script. Rules are instructions that
+  agents follow, and check scripts are code that CI runs, so adopting a new pin is a
+  supply-chain step and gets a PR like any dependency bump.
+
+### 5.3 `check.sh`
+
+Generated, POSIX `sh`, with no dependency on the tool, so an adopter's CI needs nothing
+installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working unchanged.
+
+1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
+   file holds the managed block.
+2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
+
+It exits 0 (intact and clean), 1 (tampered or findings) or 2 (cannot run). `canon check` runs
+the same script and adds the pin's distance from the canon when the canon is reachable.
+
+## 6. Applying
+
+### 6.1 Finding the rules for a change
+
+The managed block stays as the backstop: one line per adopted standard.
+
+`canon resolve --paths <files> [--tags <tags>] [--text <words>]` answers which adopted
+standards bind a change, with each standard's rule index (number, cluster, first sentence,
+check kind). It is a pure read of the vendored copy and the declaration. A citation in
+`--text` (`STD-nn §Rn`) is returned as cited; a retired rule returns its `merged_into`; a rule
+the pin lacks or a standard not adopted returns an error entry, as today.
+
+**A change from the plugin.** `standards.resolve` reads `binds` from the canon at its current
+ref, not from the pin. Here `binds` come from the vendored copy, plus the adopter's own
+additions. Reason: principle 6. An adopter with no canon checkout must resolve the same way as
+one beside the canon, and the README already says only the vendored versions bind a
+repository. The cost is that a change to `binds`, which is editorial, reaches an adopter at
+its next sync and not at once. To make that visible, `canon status` compares each standard's
+tree hash as well as its version and reports `behind: editorial`.
+
+### 6.2 Deviations
+
+A deviation stays a decision in the adopter's own design docs. `[[adopt.deviation]]` is its
+index entry: the rule at the version it was decided against, and a pointer to the decision.
+The reason stays in the decision, so it is stated once.
+
+The index exists for two readers. `canon sync` lists every deviation whose rule changed
+between the old pin and the new one, so the sync PR re-reads it. The upkeep pass counts
+deviations per rule across adopters: a rule many repositories deviate from is a rule to change.
+
+### 6.3 Local gates
+
+`[adopt.gates]` maps a `local` rule to the command or CI job that enforces it in this
+repository. The tool does not run it; CI already does. The tool reads the map to report, for
+each adopter, which rules a machine enforces there: the `portable` rules of its adopted
+standards plus the `local` rules it has a gate for.
+
+The declaration is trusted, not verified. It is in the repository, so a reviewer sees it.
+
+## 7. Learning: the inbox
+
+Today a gap is an Orbit friction with a title convention, a miss is a friction plus a note on
+a task, and a correction is a scribe entry that becomes two Orbit tasks. Each works, and none
+exists without Orbit or scribe. The inbox is the one record of all three.
+
+| Kind | Filed when | By |
+|---|---|---|
+| `gap` | No rule covers a case, or a rule proved wrong, ambiguous or impractical in a real change | An agent or the owner |
+| `miss` | A rule was violated and the change had not been pointed at it | A reviewer |
+| `correction` | The owner said something that amounts to a rule or a change to one | The agent in the session, with the owner's words and where they were said |
+
+An item holds the kind, the rule (`STD-nn@version §Rn`, or `new`), where it surfaced (the
+repository and a task, PR or `file:line`), the text, for a correction the quote and its
+source, optionally a drafted change (an `amend` input), and its state:
+
+```
+open ─► drafted ─► applied (STD-nn@version)
+   └──────────────► rejected (reason) | covered (STD-nn §Rn already says it)
+```
+
+Commands: `canon gap` files an item (with `--miss` or `--correction` for the other kinds);
+`canon inbox` lists and shows; `canon inbox draft <id> --input change.json` attaches a change;
+`canon amend --item <id>` writes the attached change; `canon inbox resolve <id>` records the
+outcome. Filing a gap never licenses working around a rule: until the item is resolved the
+adopter follows the rule or records a deviation, as the README says today.
+
+**Where items live.** By default in the tool's own store under `$CANON_HOME` (default
+`~/.canon`), one SQLite file with owner-only access. A deployment can instead name a command
+as the inbox backend. The command speaks a small JSON protocol (`add`, `list`, `show`,
+`resolve`), and the Orbit adapter ships one that keeps items as frictions and tasks. There is
+one backend per deployment, so an item is never recorded twice. The built-in store is local
+to a host; a fleet across hosts uses the Orbit backend.
+
+## 8. Upkeep: keeping the canon small
+
+No rule has been retired in 69 version bumps. The amend path makes adding one call; nothing
+makes removing a habit. Two mechanisms do.
+
+### 8.1 The budget
+
+`[canon.budget]` gives a standard a line: a number of live rules. Passing it is a warning in
+`amend` output and in `lint`, never a refusal (section 4). The migration sets each
+standard's line to its live rule count on that day, as the owner chose. After that the owner
+raises a line or asks for a merge.
+
+### 8.2 The upkeep pass
+
+`canon status` says a pass is **due** when the number of normative changes since the last
+pass reaches `[canon.upkeep] every`. The trigger counts changes, not days: November had 57
+bumps and October had 3, so a calendar would fit neither. The number is the owner's; the 20 in
+section 3.1 is an example, not a recommendation.
+
+`canon upkeep` computes candidates. It starts no model and decides nothing.
+
+| Candidate | Rule of selection | Likely outcome |
+|---|---|---|
+| Unused | `review` rules with no signal since the last pass | Retire, or gate |
+| Unproven | `seeded` or `unrecorded` rules with no signal ever | Retire, or record the origin |
+| Contested | Rules with deviations in two or more adopters, or two or more open gaps | Change |
+| Overlapping | Pairs of live rules in the canon whose wording overlaps past a threshold, or that are cited together most of the time | Merge |
+| Missed | `review` rules with misses | Give it a gate |
+
+A **signal** is evidence a rule was used: a citation `STD-nn §Rn` in an adopter's tree or in
+its commit messages, an inbox item naming the rule, a deviation, or a citation the adapter
+reports from tasks. A `portable` or `local` rule is used by its gate and is never an unused
+candidate.
+
+The owner and an agent go through the candidates in a session. Every outcome is an ordinary
+`amend` (`retire`, `merge`, `change`). For a candidate the owner keeps, `canon upkeep keep
+STD-nn §Rn --reason <why>` writes `kept` on the rule in `rules.toml`, and the next passes skip
+it until a new signal against it arrives. That is what stops the same rule from being argued
+at every pass. `canon upkeep close` appends one line to `UPKEEP.md` at the canon's root: the
+date, the change count, and how many rules were retired, merged, gated and kept.
+
+The overlap threshold is set by the build task from a run over the constellation canon, and
+the task reports the pairs it finds. The measure is lexical. Whether two rules are one
+principle is the owner's judgement.
+
+## 9. Foresight questions
+
+Learning from incidents is right for failures a project can afford. It is wrong for a leaked
+credential, a deleted store or a message sent to the wrong people. For those the tool ships
+**questions**, grouped by topic:
+
+- secrets and credentials;
+- destructive and irreversible operations;
+- data loss and durability;
+- publishing and sending;
+- spending;
+- what an agent may install or run;
+- many agents on one checkout or one store;
+- people named in public text.
+
+A question asks what the canon's owner has decided, for example "What stops an agent from
+printing or committing a credential it can read?" or "Which operations cannot be undone, and
+who confirms each one?". It never says what the answer should be.
+
+Each canon answers each question once, in `foresight.toml` at its root:
+
+| Answer | Meaning |
+|---|---|
+| `rule = "STD-05 §R3"` | A rule covers it. A rule written for the question has origin `foresight` and a reason that says why the failure cannot be afforded here |
+| `not_applicable = "<why>"` | The project cannot fail this way |
+| `accepted = "<why>"` | The owner knows and takes the risk |
+| No entry | Unanswered, and `canon health` says so |
+
+`canon foresight` lists the questions and the answers. A question never becomes a rule by
+itself, and the tool offers no rule text. This is how the design keeps to the owner's position
+on borrowed rules: what moves between owners is the question.
+
+The question lists ship with the tool and carry stable ids (`Q-secrets-1`). A release that
+adds questions shows them as unanswered in every canon, which is the intended effect. The
+first lists are written by a build task from the incidents behind the constellation canon's
+security, concurrency and public-text rules, as questions.
+
+## 10. Status and health
+
+`canon status` answers "is anything out of step right now?":
+
+- the canon: its commit, the lint result, each standard's version;
+- each adopter in `[[canon.adopter]]` with a local clone: its pins, how far each is behind
+  (by version, or `editorial`), the integrity of its vendored copy read from git objects, and
+  whether its instruction file holds the block; an adopter with no clone is `unread`;
+- the inbox: open items by kind and the oldest;
+- whether an upkeep pass is due.
+
+`canon health` answers "is the canon governing?", and replaces the measurement log that
+`program.md` asks someone to fill by hand:
+
+| Reading | From |
+|---|---|
+| Live and retired rules per standard, against the budget | `rules.toml`, `canon.toml` |
+| Check coverage: `portable`, `local`, partial and `review`, per standard and per adopter | `rules.toml`, each adopter's `[adopt.gates]` |
+| Origin mix | `rules.toml` |
+| How often someone still had to ask: corrections filed per week, per adopter | The inbox |
+| Misses and gaps by rule; time from filing to the version that answered | The inbox |
+| Rules added, changed, merged and retired per month | `rules.toml` |
+| Upkeep: changes since the last pass, and its result | `UPKEEP.md` |
+| Foresight questions unanswered | `foresight.toml` |
+
+Both commands read; neither files anything. Both take `--json`.
+
+## 11. The agent surface
+
+- **The skill `canon`.** Its common path is applying a standard in an adopter: resolve, read
+  the bound rules, cite, ship the gate, file a gap. References cover amending, adopting,
+  triage of the inbox, the upkeep pass and answering foresight questions. It follows STD-11
+  and is mirrored to each provider's plugin as scribe's is.
+- **The managed block** in the instruction file (section 5.2).
+- **Vendored instructions** (section 3.5), for a harness that injects files by task.
+- **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint` and
+  `foresight` as read tools, and `gap` as the one tool that writes.
+
+The command line:
+
+| Command | Does |
+|---|---|
+| `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
+| `canon lint` | Validates a canon, or an adopter's vendored copy and declaration |
+| `canon amend` | Writes one rule change into the canon's working tree |
+| `canon adopt` | Edits the adopter's declared set |
+| `canon fetch` | Updates the local mirror of a canon |
+| `canon sync` | Vendors the declared set at one canon commit |
+| `canon check` | Runs integrity and the portable checks |
+| `canon resolve` | Says which rules bind a change |
+| `canon gap`, `canon inbox` | File, list, draft and resolve inbox items |
+| `canon upkeep` | Computes candidates, records `kept`, closes a pass |
+| `canon foresight` | Lists questions and answers |
+| `canon status`, `canon health` | Report |
+| `canon migrate` | One-time: writes `canon.toml` and `rules.toml` for a canon in today's layout |
+| `canon mcp` | Serves the MCP surface |
+
+Output, refusals and exit codes follow STD-01 through the kit: a payload on stdout, `--json`,
+a refusal as a JSON line with a stable `code`, and exits 0, 1 and 2.
+
+## 12. Adapters
+
+### 12.1 Orbit
+
+An Orbit plugin in the tool's repository. It keeps the Orbit-facing half of today's plugin and
+calls `canon --json` for everything about standards.
+
+| Today | Becomes | What the adapter adds |
+|---|---|---|
+| `standards.status`, `.resolve`, `.amend`, `.sync` | Calls to the core | The sandbox grants, and the task worktree for a sync |
+| `standards.drift` and its routine | Adapter | One open sync task per workspace that is behind |
+| `standards.bind` and the standards note | Adapter | The note on a task, the pilot's picks, the per-adopter report |
+| `standards.misses` | Adapter | Reads review reports and files misses |
+| `standards.gap` | The inbox backend command | Items kept as frictions, so they federate across hosts |
+| `standards.intake` | Adapter | A correction becomes an amend task and a decision task; the owner's answer is the approval |
+
+The adapter's tools are named `canon.*`. The umbrella plugin keeps the other intakes and is
+renamed in the same reinstall.
+
+### 12.2 Scribe
+
+`canon inbox import --from scribe` reads new scribe `standard` entries and files each as a
+`correction`, with the quote scribe has already checked against the transcript and the entry
+id as its source. It notes the pickup on the entry, as the intake does today. With Orbit
+present the adapter in 12.1 runs this on a routine; without Orbit it is run by hand or from a
+timer. The host-side scribe relay is unchanged and stays in the umbrella.
+
+## 13. The tool's repository
+
+- **A public repository** created from the Rust CLI template (`--kind cli`) and onboarded by
+  the umbrella's repository-onboarding runbook (RB-20): crates `canon-store` (the inbox and host settings), `canon-core` (the format, lint,
+  amend, vendoring, resolve, upkeep, health) and `canon` (the command line and MCP surfaces),
+  on the kit crates the template pins.
+- **Git through a subprocess.** The tool reads commits with `git show` and `git ls-tree`
+  under the kit's process runner. It links no git library.
+- **The store** is `$CANON_HOME`, default `~/.canon`: the inbox database and the canon
+  mirrors. Nothing a canon or an adopter needs lives only there.
+- **What ships beside the binary:** the format specification, `_template/`, the foresight
+  question lists, a small example canon of two toy standards used by the tests and the
+  documentation, the skill and the provider plugins, and the Orbit plugin.
+- **Public wording.** The person who approves a rule is "the owner". No file names a person or
+  quotes one, as STD-11 §R26 and STD-06 §R15 require.
+- **It adopts standards like its siblings,** through itself.
+
+The tool is a Rust port, not the extracted Python. The behaviours in section 15 are the
+specification, and the existing Python tests' fixtures are the reference cases for parity.
+
+## 14. Migration of the constellation setup
+
+The order below is by dependency. Steps 1 to 7 need the tool; step 8 needs only the scrub.
+
+1. **The canon gains `canon.toml` and `rules.toml`.** `canon migrate` fills what it can read:
+   - state, number and cluster from the rule bullets;
+   - the check kind from `checks.md`: a cell that is exactly `review-only`, or starts with it,
+     becomes `review`; a cell that names a gate and also says review-only becomes `local` with
+     `partial`; any other becomes `local`;
+   - the origin from the reason entry: a scribe `standard` reference becomes `direction`, any
+     other record becomes `incident`, none becomes `unrecorded`;
+   - `added` and `changed` from changelog entries that name the rule, and `unknown` otherwise.
+
+   The result is reviewed as one editorial change per standard, with no version bump. An
+   `unrecorded` origin is a true statement about an old rule, not a task to chase.
+2. **STD-11's lints leave the generator** and become scripts in STD-11's `checks/`; the rules
+   they enforce become `portable`.
+3. **The retired ids** (`STD-10`, `STD-13`) and the adopter list move into `canon.toml`.
+   `repos.tsv` keeps its other uses.
+4. **Each adopter gets `[adopt]`,** written from its current vendored set, and re-syncs once.
+   The standard directories stay byte copies of the canon; the README, `check.sh`, the block
+   markers and the new lock change. `orbit-decision-mail` (still vendored from polaris) and
+   `orbit-office` (still on STD-11's old name) catch up in the same pass.
+5. **The standards README, the runbooks RB-22 and RB-20, and the `constellation-standards` skill** are rewritten
+   to route to `canon`. The README's sentence that a standard is exactly five files changes.
+6. **The umbrella plugin** drops its standards tools once the adapter is installed and keeps
+   the other intakes.
+7. **`program.md`** keeps its baseline and stops asking for a hand-filled log.
+8. **The canon moves** to its own public repository, without history, after the scrub of the
+   eight files that name the owner.
+
+## 15. Verification
+
+The build tasks prove these with tests on fixtures, and the tasks' criteria point here.
+
+- **Format.** The example canon and a copy of the constellation canon after `migrate` pass
+  `lint`. Each lint code fires on a fixture made to break it. An unknown `format` is refused.
+- **Amend.** Every op writes all files it must, in one call, and a refusal leaves the tree
+  byte-identical. `add` without an origin or a check kind is refused. A second normative op
+  before a commit joins the pending version. `merge` retires the absorbed rules with
+  `merged_into`. Passing a budget line warns and still writes. Two concurrent amends cannot
+  both win.
+- **Sync.** Output is byte-identical across two runs. Vendored standard directories are byte
+  copies of the canon commit. A standard dropped from the declaration is removed. Legacy block
+  markers are replaced. A symlinked instruction file is followed and kept. A sync runs no
+  script from the canon.
+- **Check.** A changed, added or removed vendored file fails integrity. A portable check's
+  findings fail `check.sh` with exit 1, and a script that cannot run gives 2. `check.sh` runs
+  with only POSIX `sh` and a SHA-256 tool.
+- **Resolve.** Tags match ignoring case; globs are anchored at the repository root; an
+  adopter's globs add and never remove; a retired rule answers with `merged_into`; a rule the
+  pin lacks is an error entry.
+- **Inbox.** Each kind is filed, drafted and resolved to each end state. A command backend
+  receives the same calls the store does. An item is never written to two backends.
+- **Upkeep.** Each candidate kind is selected on a fixture built for it and not otherwise. A
+  gated rule is never unused. A `kept` rule is skipped until a new signal names it. `close`
+  appends one line.
+- **Foresight.** An unanswered question is reported. Each answer kind is read. A `rule` answer
+  naming a retired or unknown rule fails `lint`.
+- **Status and health.** Each reading equals a count made by hand on the fixture.
+- **Parity.** On the fixtures of today's Python tests for `amend`, `sync`, `status` and
+  `resolve`, the tool gives the same result, except where this design names a change.
+
+## 16. Limitations
+
+- **One canon per adopter.** Two canons would make `STD-nn §Rn` ambiguous.
+- **`STD` is fixed** as the id prefix in format 1.
+- **Run alone, the tool cannot prove the owner approved a change.** It records the claim. The
+  owner's commit, branch protection and the adapters carry the proof.
+- **The built-in inbox is local to one host.**
+- **An adopter's local gates are declared, not verified.**
+- **Signals undercount.** A rule an agent read and followed without citing leaves no trace, so
+  the unused list is a list of candidates, never a verdict.
+- **The overlap measure is lexical.** It finds rules that sound alike, not rules that mean the
+  same.
+- **The migration cannot recover every rule's first version or origin.** Those read `unknown`
+  and `unrecorded`.
+- **A private canon stays unreadable to outsiders.** Vendored copies are whole, but their
+  links into the canon's repository resolve only for people who can open it.
+- **A foresight list is only as good as its questions,** and an answer of `accepted` or
+  `not_applicable` is the owner's word.
+
+## Task References
+
+No task is filed yet. The design draws on the private tasks that designed the standards plugin,
+added the vendored gate that STD-11's checks name, and approved standards on the task; none is
+cited here.

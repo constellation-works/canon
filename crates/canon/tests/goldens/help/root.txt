@@ -1,0 +1,33 @@
+A command-line tool with a private local store
+
+Usage: canon [OPTIONS] <COMMAND>
+
+Notes:
+  note    Add, list and show notes
+
+Store:
+  status  Show the data directory and the store format
+
+Agents:
+  mcp     Serve every command as an MCP tool on stdin and stdout
+
+Help:
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon status
+  canon note add "Call the plumber" --tag home --priority high
+  canon note list --tag home
+  canon note show <id> --json
+  canon note list | cut -f1,3
+
+Exit status: 0 on success, 1 when a command fails, 2 on a usage error.
