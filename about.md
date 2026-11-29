@@ -8,7 +8,7 @@ summary: Git-only CLI that keeps a canon of versioned engineering rules, vendors
 status: active
 stack: Rust
 gate: pr
-standards: STD-01,STD-02,STD-03,STD-04,STD-05,STD-06,STD-08,STD-09,STD-12
+standards: STD-01,STD-02,STD-03,STD-04,STD-05,STD-06,STD-08,STD-09,STD-11,STD-12
 agents: "—"
 ---
 
