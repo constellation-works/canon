@@ -44,6 +44,32 @@ pub fn fields(text: &str) -> Fields {
     found
 }
 
+/// The first item of a top-level list field, written as a flow list
+/// (`key: [a, b]`) or a block list (`key:` then `- a`), quotes stripped.
+#[must_use]
+pub fn first_item(text: &str, key: &str) -> Option<String> {
+    let lines = block_lines(text)?;
+    let position = lines
+        .iter()
+        .position(|line| line.split_once(':').is_some_and(|(name, _)| name == key))?;
+    let value = strip_comment(lines[position].split_once(':')?.1).trim();
+    let first = if let Some(inner) = value.strip_prefix('[') {
+        split_flow(inner.strip_suffix(']')?)
+            .ok()?
+            .into_iter()
+            .next()?
+    } else if value.is_empty() {
+        let next = lines.get(position + 1)?.trim();
+        next.strip_prefix('-')
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))?
+            .trim()
+            .to_owned()
+    } else {
+        return None;
+    };
+    Some(unquote(first.trim()).to_owned())
+}
+
 /// The `binds` mapping of `text`'s frontmatter, empty when absent.
 ///
 /// # Errors

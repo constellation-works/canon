@@ -97,8 +97,8 @@ pub fn changelog_versions(text: &str) -> BTreeSet<u32> {
 /// bare `**Rn`, with a word boundary after the number.
 fn rule_marker(line: &str) -> Option<(u32, &str)> {
     let rest = line
-        .strip_prefix("- ")
-        .or_else(|| line.strip_prefix("* "))
+        .strip_prefix(['-', '*'])
+        .filter(|after| after.starts_with(char::is_whitespace))
         .map_or(line, str::trim_start);
     let digits_and_rest = rest.strip_prefix("**R")?;
     let (number, after) = leading_number(digits_and_rest)?;
@@ -115,8 +115,8 @@ fn rule_marker(line: &str) -> Option<(u32, &str)> {
 /// The text between a line's leading `**` pair, after an optional bullet.
 fn bold_lead(line: &str) -> Option<&str> {
     let rest = line
-        .strip_prefix("- ")
-        .or_else(|| line.strip_prefix("* "))
+        .strip_prefix(['-', '*'])
+        .filter(|after| after.starts_with(char::is_whitespace))
         .map_or(line, str::trim_start);
     let inner = rest.strip_prefix("**")?;
     let end = inner.find('*')?;

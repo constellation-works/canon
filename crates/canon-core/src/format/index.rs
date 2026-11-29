@@ -132,7 +132,9 @@ pub fn parse(text: &str) -> Result<Index, String> {
     for (key, entry) in raw {
         let number = key
             .strip_prefix('R')
-            .filter(|digits| !digits.starts_with('0'))
+            .filter(|digits| {
+                !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
             .and_then(|digits| digits.parse::<u32>().ok())
             .filter(|number| *number > 0)
             .ok_or_else(|| format!("table [{key}] is not a rule number such as [R1]"))?;

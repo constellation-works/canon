@@ -419,3 +419,89 @@ fn a_merge_chain_through_a_retired_rule_to_a_live_one_passes() {
     let report = lint::canon(&config, &tree);
     assert_eq!(report.problems, Vec::new());
 }
+
+#[test]
+fn a_misnamed_standard_directory_is_reported_not_skipped() {
+    let (config, clean) = example();
+    for name in ["STD-01-Commit", "STD-1-commit"] {
+        let tree = Tree {
+            files: clean
+                .files
+                .iter()
+                .map(|(path, file)| (path.replacen(STD01, name, 1), file.clone()))
+                .collect(),
+        };
+        let report = lint::canon(&config, &tree);
+        let found: Vec<(&str, &str)> = report
+            .problems
+            .iter()
+            .map(|problem| (problem.standard.as_str(), problem.code))
+            .collect();
+        assert_eq!(found, vec![("canon", "layout_extra")], "{name}");
+    }
+}
+
+#[test]
+fn merged_into_on_a_live_rule_is_merge_invalid() {
+    let (config, mut tree) = example();
+    let index01 = format!("{STD01}/rules.toml");
+    edit(
+        &mut tree,
+        &index01,
+        "refs = [\"note-b\"]",
+        "refs = [\"note-b\"]\nmerged_into = \"R1\"",
+    );
+    assert_eq!(error_codes(&config, &tree), vec!["merge_invalid"]);
+}
+
+#[test]
+fn a_quoted_or_block_list_first_tag_is_read() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "tags: [standard, git]",
+        "tags: [\"standard\", git]",
+    );
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+    edit(
+        &mut tree,
+        &rules01,
+        "tags: [\"standard\", git]",
+        "tags:\n  - standard\n  - git",
+    );
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+}
+
+#[test]
+fn a_signed_rule_number_is_not_a_rule_number() {
+    let (config, mut tree) = example();
+    let index01 = format!("{STD01}/rules.toml");
+    edit(&mut tree, &index01, "[R1]", "[\"R+1\"]");
+    assert_eq!(error_codes(&config, &tree), vec!["index_invalid"]);
+    let (_, mut tree) = example();
+    edit(
+        &mut tree,
+        &index01,
+        "merged_into = \"R4\"",
+        "merged_into = \"R+4\"",
+    );
+    assert_eq!(error_codes(&config, &tree), vec!["merge_invalid"]);
+}
+
+#[test]
+fn a_missing_version_is_version_invalid_and_a_tab_bullet_is_a_rule() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "- **R3.** A commit",
+        "-\t**R3.** A commit",
+    );
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+    edit(&mut tree, &rules01, "version: 3\n", "");
+    let codes = error_codes(&config, &tree);
+    assert!(codes.contains(&"version_invalid"), "{codes:?}");
+}

@@ -137,15 +137,25 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
         .map(|entry| entry.id.as_str())
         .collect();
     let mut by_id: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
+    let mut misnamed = BTreeSet::new();
     for path in tree.files.keys() {
-        if let Some((directory, _)) = path.split_once('/')
-            && let Some((id, number)) = standard_id(directory)
-        {
+        let Some((directory, _)) = path.split_once('/') else {
+            continue;
+        };
+        if let Some((id, number)) = standard_id(directory) {
             let dirs = by_id.entry((number, id)).or_default();
             if !dirs.iter().any(|known| known == directory) {
                 dirs.push(directory.to_owned());
             }
+        } else if directory.starts_with("STD-") {
+            misnamed.insert(directory.to_owned());
         }
+    }
+    for directory in misnamed {
+        report.findings("canon").error(
+            "layout_extra",
+            format!("{directory} is not named STD-nn-<slug>, so it is not read as a standard"),
+        );
     }
     for ((_, id), directories) in &by_id {
         let mut findings = report.findings(id);
@@ -252,7 +262,9 @@ fn lint_standard(
     let main = text(&rules_file);
     let fields = frontmatter::fields(&main);
     for field in REQUIRED_FIELDS {
-        if fields.get(field).is_none_or(String::is_empty) {
+        let missing = fields.get(field).is_none_or(String::is_empty)
+            && !(field == "tags" && frontmatter::first_item(&main, "tags").is_some());
+        if missing {
             findings.error(
                 "frontmatter_invalid",
                 format!("{id}: frontmatter has no {field}"),
@@ -270,33 +282,27 @@ fn lint_standard(
             );
         }
     }
-    if let Some(tags) = fields.get("tags").filter(|tags| !tags.is_empty()) {
-        let first = tags
-            .trim_start_matches('[')
-            .split([',', ']'])
-            .next()
-            .unwrap_or_default()
-            .trim();
-        if first != "standard" {
-            findings.error(
-                "frontmatter_invalid",
-                format!("{id}: the first tag is {first:?}, not standard"),
-            );
-        }
+    if let Some(first) = frontmatter::first_item(&main, "tags")
+        && first != "standard"
+    {
+        findings.error(
+            "frontmatter_invalid",
+            format!("{id}: the first tag is {first:?}, not standard"),
+        );
     }
     let version = fields.get("version").and_then(|raw| positive(raw));
-    if version.is_none() && fields.contains_key("version") {
+    if version.is_none() {
         findings.error(
             "version_invalid",
             format!(
                 "{id}: frontmatter version {:?} is not a positive integer",
-                fields["version"]
+                fields.get("version").map_or("", String::as_str)
             ),
         );
     }
     if let Some(declared) = fields
         .get("id")
-        .filter(|declared| declared.as_str() != directory)
+        .filter(|declared| !declared.is_empty() && declared.as_str() != directory)
     {
         findings.error(
             "id_mismatch",
@@ -441,7 +447,12 @@ fn lint_index(
                 ),
             );
         }
-        if let Some(target) = &entry.merged_into
+        if entry.state == State::Live && entry.merged_into.is_some() {
+            findings.error(
+                "merge_invalid",
+                format!("{id}: R{number} is live, so it cannot be merged into another rule"),
+            );
+        } else if let Some(target) = &entry.merged_into
             && let Err(reason) = merge_chain(parsed, *number, target)
         {
             findings.error(
@@ -499,8 +510,8 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
         }
     }
     match entry.state {
-        State::Live if entry.retired.is_some() || entry.merged_into.is_some() => {
-            problems.push("a live rule has no retired or merged_into".to_owned());
+        State::Live if entry.retired.is_some() => {
+            problems.push("a live rule has no retired date".to_owned());
         }
         State::Retired if entry.retired.is_none() => {
             problems.push("a retired rule needs retired".to_owned())
@@ -543,6 +554,7 @@ fn merge_chain(parsed: &Index, start: u32, first: &str) -> Result<(), String> {
     loop {
         let number = target
             .strip_prefix('R')
+            .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|digits| digits.parse::<u32>().ok())
             .ok_or_else(|| format!("{target:?} is not a rule such as R12"))?;
         if !visited.insert(number) {
