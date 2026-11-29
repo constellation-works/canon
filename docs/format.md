@@ -9,7 +9,7 @@ updated_date: 2026-11-29
 
 This is the contract between a canon, the repositories that adopt it and the `canon` tool. The
 [design](design/canon/2_design.md#3-the-canon-format) gives the reasons; this page gives the
-shapes. [`examples/canon/`](../examples/canon/) is a canon that follows it.
+shapes. [`crates/canon-core/tests/fixture/canon/`](../crates/canon-core/tests/fixture/canon/), the canon the tests lint, follows it.
 
 The keywords MUST, MUST NOT, SHOULD and MAY are normative. Paths are relative to the root of the
 repository that holds the file, and every text file is UTF-8.
