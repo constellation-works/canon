@@ -569,9 +569,9 @@ bad record is present (`store_bad_record`), leaving the store untouched.
 
 ### Context
 
-Daniel, 2026-11-24: "can you also update [the Rust CLI template] similarly?
-separate create for store. runtime, composition, apps in core." "Similarly"
-means the layout he approved for scribe the same day: every command is
+On 2026-11-24 the owner asked for the Rust CLI template to take the layout
+approved for scribe the same day: a separate crate for the store, and the
+runtime, composition and apps in the core. That layout means every command is
 parsed by the binary, run by one `exec` in the core, and rendered by the
 binary; everything about one subject is in one app folder; persistence is
 its own crate with one repository per record and the record shapes as its
@@ -615,9 +615,9 @@ order). Runtime start, the audit guard and the `finish` order are written once, 
 the runtime's generic `exec`; an app's `exec` is a one-line forward and the
 app supplies only what differs through the `App` trait (whether a command is
 audited, its dispatch, the record id and error code for the audit line).
-Daniel, 2026-11-24, on the first draft, where each app's `exec` held the
-wrapper: "this is being called for each app group. perhaps keeping the
-composition at the choke point was a better idea?" A project grown from the
+On the first draft each app's `exec` held the wrapper, and the owner's review
+(2026-11-24) pointed out that it ran once per app and proposed keeping the
+composition at the chokepoint instead. A project grown from the
 template would have pasted the wrapper into every app, and one could have
 left the guard out. STD-02@4 §R7 asks a new crate for a dependency edge that
 must be enforceable; the store crate is one: the core cannot reach a file primitive
@@ -669,15 +669,13 @@ With three crates the errors nested: the store's `Error` inside a runtime
 `Error` inside each app's `Error` inside the binary's `CliError`. `?`
 converts one step, so every app wrote a `From<store::Error>` by hand to
 cross two, the binary matched an app's variant to choose a remedy, and each
-app's `exec` returned a different error type. Daniel, 2026-11-24, on that
-hand-written conversion: "what is this"; then: "we are going to make the
-best version possible now. This repo will serve as the basis for all future
-projects, so we need to get the first footing right. what do you think about
-creating a leaf node, [the common crate], and we can port the global errors
-there". While it was built: "no flat layers in the common crate. any common
-types/contracts can go there too"; "fs utils can go there in common"; and,
-after the record shapes had been moved there: "actually, contracts can stay
-in store - core is importing store anyways".
+app's `exec` returned a different error type. On 2026-11-24 the owner
+questioned that hand-written conversion and, because the template is the
+basis of every later project, proposed a leaf crate, the common crate, to
+hold the global errors. While it was built the owner added that the common
+crate has no flat layers, that shared types and the file utilities may live
+there, and, after the record shapes had been moved there, that the shapes stay in
+the store, since the core already imports it.
 
 The typed enums cannot simply move down: the runtime's error wrapped the
 store's, so a crate holding it would depend on the store and not be a leaf,
