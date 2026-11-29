@@ -1,0 +1,569 @@
+//! The lint of a canon (docs/format.md §8): every problem in `canon.toml`
+//! and in each standard, as one line with a stable code.
+
+use super::config::{self, Canon};
+use super::index::{self, Check, Entry, Index, Stamp, State};
+use super::rule::{self, Bullet};
+use super::{FileKind, Tree, frontmatter, wrap};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The prose files every standard holds, the rules file aside.
+const PROSE: [&str; 4] = ["why.md", "checks.md", "exemplars.md", "CHANGELOG.md"];
+
+/// The frontmatter fields every rules file carries.
+const REQUIRED_FIELDS: [&str; 8] = [
+    "id",
+    "title",
+    "summary",
+    "tags",
+    "version",
+    "created_date",
+    "updated_date",
+    "last_validated",
+];
+
+/// Whether a problem fails the lint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    /// Fails the lint.
+    Error,
+    /// Reported; does not fail the lint.
+    Warning,
+}
+
+/// One problem the lint found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// The standard it is in, `STD-nn`, or `canon` for the canon as a whole.
+    pub standard: String,
+    /// The stable code.
+    pub code: &'static str,
+    /// Whether it fails the lint.
+    pub severity: Severity,
+    /// One line saying what is wrong.
+    pub message: String,
+}
+
+/// What the lint read: the standards it found, and every problem.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Each standard found, in id order.
+    pub standards: Vec<Standard>,
+    /// Every problem, in the order found.
+    pub problems: Vec<Problem>,
+}
+
+impl Report {
+    /// Whether any problem fails the lint.
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        self.problems
+            .iter()
+            .any(|problem| problem.severity == Severity::Error)
+    }
+
+    /// A findings collector for `standard`.
+    fn findings(&mut self, standard: &str) -> Findings<'_> {
+        Findings {
+            standard: standard.to_owned(),
+            problems: &mut self.problems,
+        }
+    }
+}
+
+/// A standard as the lint read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standard {
+    /// `STD-nn`.
+    pub id: String,
+    /// The directory name, `STD-nn-<slug>`.
+    pub directory: String,
+    /// The frontmatter version, when valid.
+    pub version: Option<u32>,
+    /// The frontmatter title.
+    pub title: Option<String>,
+    /// The number of live rules.
+    pub live: usize,
+}
+
+/// The problems of one standard, collected under its id.
+struct Findings<'report> {
+    standard: String,
+    problems: &'report mut Vec<Problem>,
+}
+
+impl Findings<'_> {
+    /// Record an error.
+    fn error(&mut self, code: &'static str, message: String) {
+        self.push(code, Severity::Error, message);
+    }
+
+    /// Record a problem.
+    fn push(&mut self, code: &'static str, severity: Severity, message: String) {
+        self.problems.push(Problem {
+            standard: self.standard.clone(),
+            code,
+            severity,
+            message,
+        });
+    }
+}
+
+/// Lint a canon: `config` is the text of `canon.toml`, `tree` the files of
+/// the directory its `[canon] path` names.
+#[must_use]
+pub fn canon(config: &str, tree: &Tree) -> Report {
+    let mut report = Report::default();
+    let canon = match config::parse(config) {
+        Ok(parsed) => match parsed.canon {
+            Some(canon) => canon,
+            None => {
+                report.findings("canon").error(
+                    "config_invalid",
+                    "canon.toml: there is no [canon] table".to_owned(),
+                );
+                return report;
+            }
+        },
+        Err(refusal) => {
+            let message = refusal.message();
+            report.findings("canon").error(refusal.code(), message);
+            return report;
+        }
+    };
+    let retired: BTreeSet<&str> = canon
+        .retired
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    let mut by_id: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
+    for path in tree.files.keys() {
+        if let Some((directory, _)) = path.split_once('/')
+            && let Some((id, number)) = standard_id(directory)
+        {
+            let dirs = by_id.entry((number, id)).or_default();
+            if !dirs.iter().any(|known| known == directory) {
+                dirs.push(directory.to_owned());
+            }
+        }
+    }
+    for ((_, id), directories) in &by_id {
+        let mut findings = report.findings(id);
+        if directories.len() > 1 {
+            findings.error(
+                "id_mismatch",
+                format!("{id}: {} directories share the id", directories.join(", ")),
+            );
+        }
+        if retired.contains(id.as_str()) {
+            findings.error(
+                "id_retired",
+                format!("{id}: the id is retired in canon.toml and is never reused"),
+            );
+        }
+        for directory in directories {
+            let standard = lint_standard(&canon, tree, id, directory, &mut report);
+            report.standards.push(standard);
+        }
+    }
+    for (path, file) in &tree.files {
+        if file.kind == FileKind::Other || !path.ends_with(".md") {
+            continue;
+        }
+        let owner = path
+            .split_once('/')
+            .and_then(|(directory, _)| standard_id(directory))
+            .map_or_else(|| "canon".to_owned(), |(id, _)| id);
+        for (line, block) in wrap::wrapped(&String::from_utf8_lossy(&file.bytes)) {
+            report.findings(&owner).error(
+                "line_wrapped",
+                format!(
+                    "{path}:{line}: {} spans more than one source line",
+                    block.label()
+                ),
+            );
+        }
+    }
+    report
+}
+
+/// `(STD-nn, nn)` for a directory named `STD-nn-<slug>`.
+fn standard_id(directory: &str) -> Option<(String, u32)> {
+    let rest = directory.strip_prefix("STD-")?;
+    let (digits, slug) = rest.split_once('-')?;
+    let valid = digits.len() >= 2
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if !valid {
+        return None;
+    }
+    Some((format!("STD-{digits}"), digits.parse().ok()?))
+}
+
+/// Lint one standard directory.
+fn lint_standard(
+    canon: &Canon,
+    tree: &Tree,
+    id: &str,
+    directory: &str,
+    report: &mut Report,
+) -> Standard {
+    let rules_file = format!("STD-{}.md", &id[4..]);
+    let mut findings = report.findings(id);
+    let prefix = format!("{directory}/");
+    let entries: BTreeMap<&str, FileKind> = tree
+        .files
+        .iter()
+        .filter_map(|(path, file)| path.strip_prefix(&prefix).map(|rel| (rel, file.kind)))
+        .collect();
+    let required: Vec<&str> = std::iter::once(rules_file.as_str())
+        .chain(PROSE)
+        .chain(["rules.toml"])
+        .collect();
+    for missing in required.iter().filter(|name| !entries.contains_key(**name)) {
+        findings.error("layout_missing", format!("{directory} has no {missing}"));
+    }
+    let mut scripts = BTreeSet::new();
+    for (rel, kind) in &entries {
+        let is_script = rel
+            .strip_prefix("checks/")
+            .is_some_and(|name| !name.contains('/') && name.ends_with(".sh"));
+        if *kind == FileKind::Other {
+            findings.error(
+                "layout_extra",
+                format!("{directory}/{rel} is not a regular file"),
+            );
+        } else if is_script {
+            scripts.insert((*rel).to_owned());
+        } else if !required.contains(rel) {
+            findings.error(
+                "layout_extra",
+                format!("{directory} holds {rel}, which format 1 does not list"),
+            );
+        }
+    }
+    let text = |name: &str| {
+        tree.text(&format!("{directory}/{name}"))
+            .unwrap_or_default()
+    };
+    let main = text(&rules_file);
+    let fields = frontmatter::fields(&main);
+    for field in REQUIRED_FIELDS {
+        if fields.get(field).is_none_or(String::is_empty) {
+            findings.error(
+                "frontmatter_invalid",
+                format!("{id}: frontmatter has no {field}"),
+            );
+        }
+    }
+    for field in ["created_date", "updated_date", "last_validated"] {
+        if let Some(value) = fields
+            .get(field)
+            .filter(|value| !value.is_empty() && !index::is_date(value))
+        {
+            findings.error(
+                "frontmatter_invalid",
+                format!("{id}: frontmatter {field} {value:?} is not YYYY-MM-DD"),
+            );
+        }
+    }
+    if let Some(tags) = fields.get("tags").filter(|tags| !tags.is_empty()) {
+        let first = tags
+            .trim_start_matches('[')
+            .split([',', ']'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if first != "standard" {
+            findings.error(
+                "frontmatter_invalid",
+                format!("{id}: the first tag is {first:?}, not standard"),
+            );
+        }
+    }
+    let version = fields.get("version").and_then(|raw| positive(raw));
+    if version.is_none() && fields.contains_key("version") {
+        findings.error(
+            "version_invalid",
+            format!(
+                "{id}: frontmatter version {:?} is not a positive integer",
+                fields["version"]
+            ),
+        );
+    }
+    if let Some(declared) = fields
+        .get("id")
+        .filter(|declared| declared.as_str() != directory)
+    {
+        findings.error(
+            "id_mismatch",
+            format!("{id}: frontmatter id {declared:?} is not the directory name {directory}"),
+        );
+    }
+    if let Err(reason) = frontmatter::binds(&main) {
+        findings.error("binds_invalid", format!("{id}: frontmatter {reason}"));
+    }
+    let bullets = rule::bullets(&main);
+    let mut seen = BTreeSet::new();
+    for bullet in &bullets {
+        if !seen.insert(bullet.number) {
+            findings.error(
+                "rule_reused",
+                format!("{id}: R{} is defined more than once", bullet.number),
+            );
+        }
+    }
+    if let Some(highest) = seen.last().copied() {
+        for gap in (1..highest).filter(|number| !seen.contains(number)) {
+            findings.error(
+                "rule_gap",
+                format!("{id}: R{gap} is not defined; a number is retired in place, never removed"),
+            );
+        }
+    } else if !main.is_empty() {
+        findings.error(
+            "rules_missing",
+            format!("{id}: its ## Rules section defines no rule"),
+        );
+    }
+    let why = rule::why_entries(&text("why.md"));
+    let checks = rule::in_checks(&text("checks.md"));
+    for number in &seen {
+        if !why.contains_key(number) {
+            findings.error(
+                "why_missing",
+                format!("{id}: R{number} has no entry in why.md"),
+            );
+        }
+        if !checks.contains(number) {
+            findings.error(
+                "check_missing",
+                format!("{id}: R{number} has no row in checks.md"),
+            );
+        }
+    }
+    if let Some(current) =
+        version.filter(|current| !rule::changelog_versions(&text("CHANGELOG.md")).contains(current))
+    {
+        findings.error(
+            "changelog_missing",
+            format!("{id}: version {current} has no entry in CHANGELOG.md"),
+        );
+    }
+    if entries.contains_key("rules.toml") {
+        match index::parse(&text("rules.toml")) {
+            Ok(parsed) => lint_index(
+                &mut findings,
+                id,
+                &parsed,
+                &bullets,
+                version,
+                &why,
+                &scripts,
+            ),
+            Err(reason) => findings.error("index_invalid", format!("{id}: rules.toml: {reason}")),
+        }
+    }
+    let live = bullets.iter().filter(|bullet| !bullet.retired).count();
+    if let Some(budget) = canon
+        .budget
+        .get(id)
+        .filter(|budget| live > usize::try_from(budget.rules).unwrap_or(usize::MAX))
+    {
+        findings.push(
+            "over_budget",
+            Severity::Warning,
+            format!(
+                "{id}: {live} live rules, past its budget of {}",
+                budget.rules
+            ),
+        );
+    }
+    Standard {
+        id: id.to_owned(),
+        directory: directory.to_owned(),
+        version,
+        title: fields
+            .get("title")
+            .cloned()
+            .filter(|title| !title.is_empty()),
+        live,
+    }
+}
+
+/// Hold `rules.toml` and the prose in step.
+fn lint_index(
+    findings: &mut Findings<'_>,
+    id: &str,
+    parsed: &Index,
+    bullets: &[Bullet],
+    version: Option<u32>,
+    why: &BTreeMap<u32, String>,
+    scripts: &BTreeSet<String>,
+) {
+    let by_number: BTreeMap<u32, &Bullet> = bullets
+        .iter()
+        .map(|bullet| (bullet.number, bullet))
+        .collect();
+    for number in by_number
+        .keys()
+        .filter(|number| !parsed.contains_key(number))
+    {
+        findings.error(
+            "index_missing",
+            format!("{id}: R{number} has no table in rules.toml"),
+        );
+    }
+    let mut named_scripts = BTreeSet::new();
+    for (number, entry) in parsed {
+        let Some(bullet) = by_number.get(number) else {
+            findings.error(
+                "index_extra",
+                format!("{id}: rules.toml has [R{number}], which no rule bullet defines"),
+            );
+            continue;
+        };
+        for reason in entry_problems(entry, version) {
+            findings.error(
+                "index_invalid",
+                format!("{id}: rules.toml [R{number}]: {reason}"),
+            );
+        }
+        let state_matches = (entry.state == State::Retired) == bullet.retired;
+        if !state_matches || entry.cluster != bullet.cluster {
+            findings.error(
+                "index_mismatch",
+                format!(
+                    "{id}: rules.toml [R{number}] disagrees with its bullet on state or cluster"
+                ),
+            );
+        }
+        if let Some(target) = &entry.merged_into
+            && let Err(reason) = merge_chain(parsed, *number, target)
+        {
+            findings.error(
+                "merge_invalid",
+                format!("{id}: R{number} merged_into {target}: {reason}"),
+            );
+        }
+        if let Some(script) = &entry.script {
+            named_scripts.insert(script.clone());
+            if !scripts.contains(script) {
+                findings.error(
+                    "script_missing",
+                    format!("{id}: R{number} names {script}, which does not exist"),
+                );
+            }
+        }
+        let entry_text = why.get(number).map_or("", String::as_str);
+        for reference in entry
+            .refs
+            .iter()
+            .filter(|reference| !entry_text.contains(reference.as_str()))
+        {
+            findings.error(
+                "ref_unstated",
+                format!("{id}: R{number} ref {reference:?} is not in its why.md entry"),
+            );
+        }
+    }
+    for script in scripts.difference(&named_scripts) {
+        findings.error(
+            "script_unused",
+            format!("{id}: {script} is named by no rule"),
+        );
+    }
+}
+
+/// What is wrong with one index entry on its own.
+fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut dated = Vec::new();
+    if let Stamp::Known(added) = &entry.added {
+        dated.push(("added", added));
+    }
+    dated.extend(entry.changed.iter().map(|changed| ("changed", changed)));
+    dated.extend(entry.retired.iter().map(|retired| ("retired", retired)));
+    for (name, stamp) in dated {
+        if !index::is_date(&stamp.date) {
+            problems.push(format!("{name}.date {:?} is not YYYY-MM-DD", stamp.date));
+        }
+        if version.is_some_and(|current| stamp.version > current || stamp.version == 0) {
+            problems.push(format!(
+                "{name}.version {} is not between 1 and the standard's version",
+                stamp.version
+            ));
+        }
+    }
+    match entry.state {
+        State::Live if entry.retired.is_some() || entry.merged_into.is_some() => {
+            problems.push("a live rule has no retired or merged_into".to_owned());
+        }
+        State::Retired if entry.retired.is_none() => {
+            problems.push("a retired rule needs retired".to_owned())
+        }
+        State::Live | State::Retired => {}
+    }
+    match entry.check {
+        Check::Portable if entry.script.is_none() => {
+            problems.push("a portable rule needs script".to_owned())
+        }
+        Check::Local | Check::Review if entry.script.is_some() => {
+            problems.push("only a portable rule names a script".to_owned())
+        }
+        Check::Portable | Check::Local | Check::Review => {}
+    }
+    if entry.partial && entry.check != Check::Local {
+        problems.push("partial is only for a local check".to_owned());
+    }
+    if let Some(script) = entry
+        .script
+        .as_ref()
+        .filter(|script| !script.starts_with("checks/") || !script.ends_with(".sh"))
+    {
+        problems.push(format!("script {script:?} is not checks/<name>.sh"));
+    }
+    if let Some(kept) = entry
+        .kept
+        .as_ref()
+        .filter(|kept| !index::is_date(&kept.date))
+    {
+        problems.push(format!("kept.date {:?} is not YYYY-MM-DD", kept.date));
+    }
+    problems
+}
+
+/// Follow `merged_into` from `start` to a live rule.
+fn merge_chain(parsed: &Index, start: u32, first: &str) -> Result<(), String> {
+    let mut visited = BTreeSet::from([start]);
+    let mut target = first.to_owned();
+    loop {
+        let number = target
+            .strip_prefix('R')
+            .and_then(|digits| digits.parse::<u32>().ok())
+            .ok_or_else(|| format!("{target:?} is not a rule such as R12"))?;
+        if !visited.insert(number) {
+            return Err("the chain loops".to_owned());
+        }
+        let entry = parsed
+            .get(&number)
+            .ok_or_else(|| format!("R{number} is not a rule of this standard"))?;
+        match (&entry.state, &entry.merged_into) {
+            (State::Live, _) => return Ok(()),
+            (State::Retired, Some(next)) => target.clone_from(next),
+            (State::Retired, None) => {
+                return Err(format!("R{number} is retired and merged into nothing"));
+            }
+        }
+    }
+}
+
+/// The positive integer `raw` spells, with no sign or leading zero.
+fn positive(raw: &str) -> Option<u32> {
+    let valid =
+        !raw.is_empty() && !raw.starts_with('0') && raw.bytes().all(|byte| byte.is_ascii_digit());
+    valid.then(|| raw.parse().ok()).flatten()
+}

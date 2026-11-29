@@ -1,0 +1,201 @@
+//! `canon.toml` (docs/format.md §2): the `[canon]` table of a repository
+//! that hosts a canon and the `[adopt]` table of one that adopts.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// The format version this tool reads.
+pub const FORMAT: u32 = 1;
+
+/// The whole of `canon.toml`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The canon this repository hosts.
+    pub canon: Option<Canon>,
+    /// What this repository adopts.
+    pub adopt: Option<Adopt>,
+}
+
+/// `[canon]`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Canon {
+    /// The format version the canon follows.
+    pub format: u32,
+    /// The canon's name.
+    pub name: String,
+    /// The directory holding the standards.
+    #[serde(default = "default_path")]
+    pub path: String,
+    /// Standard ids that are never reused.
+    #[serde(default)]
+    pub retired: Vec<Retired>,
+    /// Live-rule lines per standard id.
+    #[serde(default)]
+    pub budget: BTreeMap<String, Budget>,
+    /// When an upkeep pass is due.
+    pub upkeep: Option<Upkeep>,
+    /// The repositories that adopt the canon.
+    #[serde(default)]
+    pub adopter: Vec<Adopter>,
+}
+
+/// One retired standard id.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Retired {
+    /// The retired id, `STD-nn`.
+    pub id: String,
+    /// The standard that took its rules, if one did.
+    pub into: Option<String>,
+}
+
+/// A standard's budget line.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Budget {
+    /// The number of live rules past which the tool warns.
+    pub rules: u32,
+}
+
+/// `[canon.upkeep]`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Upkeep {
+    /// Normative changes between upkeep passes.
+    pub every: u32,
+}
+
+/// One `[[canon.adopter]]`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Adopter {
+    /// The adopter's name.
+    pub name: String,
+    /// Its repository URL.
+    pub url: String,
+    /// The branch it integrates on.
+    pub branch: Option<String>,
+}
+
+/// `[adopt]`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Adopt {
+    /// The canon's repository URL.
+    pub canon: String,
+    /// The adopted standard ids.
+    pub standards: Vec<String>,
+    /// Where the vendored copy lives.
+    #[serde(default = "default_path")]
+    pub path: String,
+    /// The file that carries the managed block.
+    #[serde(default = "default_instruction_file")]
+    pub instruction_file: String,
+    /// Globs added to a standard's own binds.
+    #[serde(default)]
+    pub binds: BTreeMap<String, Vec<String>>,
+    /// The gate of each `local` rule here, by citation.
+    #[serde(default)]
+    pub gates: BTreeMap<String, String>,
+    /// Recorded deviations.
+    #[serde(default)]
+    pub deviation: Vec<Deviation>,
+}
+
+/// One `[[adopt.deviation]]`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Deviation {
+    /// The rule at the version decided against, `STD-nn@v §Rn`.
+    pub rule: String,
+    /// The decision's path, with an optional anchor.
+    pub decision: String,
+}
+
+/// Why `canon.toml` could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// `[canon] format` names a version this tool does not read.
+    FormatUnsupported(Option<i64>),
+    /// The file is not TOML, or breaks the shape above.
+    Invalid(String),
+}
+
+impl Refusal {
+    /// The lint code of the refusal.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::FormatUnsupported(_) => "format_unsupported",
+            Self::Invalid(_) => "config_invalid",
+        }
+    }
+
+    /// A one-line message.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::FormatUnsupported(Some(found)) => {
+                format!(
+                    "canon.toml: format {found} is not supported; this tool needs format {FORMAT}"
+                )
+            }
+            Self::FormatUnsupported(None) => {
+                format!("canon.toml: [canon] has no format; this tool needs format {FORMAT}")
+            }
+            Self::Invalid(reason) => format!("canon.toml: {reason}"),
+        }
+    }
+}
+
+/// Parse `canon.toml`. The format is checked first, so a later format's new
+/// keys are reported as the format, not as unknown keys.
+///
+/// # Errors
+///
+/// A [`Refusal`] naming what is wrong.
+pub fn parse(text: &str) -> Result<Config, Refusal> {
+    let table: toml::Table =
+        toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+    if let Some(canon) = table.get("canon").and_then(toml::Value::as_table) {
+        let format = canon.get("format").and_then(toml::Value::as_integer);
+        if format != Some(i64::from(FORMAT)) {
+            return Err(Refusal::FormatUnsupported(format));
+        }
+    }
+    let config: Config =
+        toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+    if let Some(canon) = &config.canon {
+        let valid = (1..=64).contains(&canon.name.len())
+            && canon.name.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            });
+        if !valid {
+            return Err(Refusal::Invalid(format!(
+                "canon name {:?} must be 1 to 64 lowercase letters, digits and single hyphens",
+                canon.name
+            )));
+        }
+    }
+    Ok(config)
+}
+
+/// The default directory of a canon's or an adopter's standards.
+fn default_path() -> String {
+    "docs/standards".to_owned()
+}
+
+/// The default instruction file.
+fn default_instruction_file() -> String {
+    "AGENTS.md".to_owned()
+}
+
+/// A multi-line parser message as one line.
+fn one_line(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
+}

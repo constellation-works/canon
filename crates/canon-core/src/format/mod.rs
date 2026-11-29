@@ -1,0 +1,76 @@
+//! Defines the canon format 1 and its lint; imports nothing from the apps.
+//!
+//! The canon format, version 1 (docs/format.md), as pure functions over
+//! bytes: `canon.toml` ([`config`]), a standard's frontmatter
+//! ([`frontmatter`]), its rule bullets and the numbers its prose names
+//! ([`rule`]), its facts index ([`index`]), the one-line-per-block rule
+//! ([`wrap`]) and the lint that holds them together ([`lint`]). Nothing here
+//! reads a file: a caller hands in a [`Tree`], so a working tree and a git
+//! commit are linted the same way.
+
+pub mod config;
+
+pub mod frontmatter;
+
+pub mod index;
+
+pub mod lint;
+
+pub mod rule;
+
+pub mod wrap;
+
+use std::collections::BTreeMap;
+
+/// The files of a canon's root directory (the `path` of `[canon]`), by
+/// their path relative to it with `/` separators.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tree {
+    /// Every file under the root, directories implied by the paths.
+    pub files: BTreeMap<String, File>,
+}
+
+impl Tree {
+    /// The text of a regular file, lossily decoded, or `None` when absent
+    /// or not regular.
+    #[must_use]
+    pub fn text(&self, path: &str) -> Option<String> {
+        self.files
+            .get(path)
+            .filter(|file| file.kind != FileKind::Other)
+            .map(|file| String::from_utf8_lossy(&file.bytes).into_owned())
+    }
+
+    /// Add a regular file; a builder for callers and tests.
+    #[must_use]
+    pub fn with(mut self, path: &str, bytes: &[u8]) -> Self {
+        self.files.insert(
+            path.to_owned(),
+            File {
+                kind: FileKind::Regular,
+                bytes: bytes.to_vec(),
+            },
+        );
+        self
+    }
+}
+
+/// One file of a [`Tree`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// What kind of entry it is.
+    pub kind: FileKind,
+    /// Its bytes; empty for an entry that is not a regular file.
+    pub bytes: Vec<u8>,
+}
+
+/// The kind of a [`Tree`] entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// A regular file.
+    Regular,
+    /// A regular file with the executable bit.
+    Executable,
+    /// A symbolic link, a submodule or anything else.
+    Other,
+}
