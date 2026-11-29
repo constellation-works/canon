@@ -27,8 +27,8 @@ approved the design the same day
 The constellation rules came to be mostly from the bottom up, by learning and fixing as the
 work went, and the owner holds that this beats blindly adopting rules written by someone else
 under different circumstances. The owner then proposed making the standards system a public
-tool. It was agreed on one condition: publish the mechanism, and ship the owner's rules as a
-worked example beside an empty template.
+tool. It was agreed on one condition: the tool publishes the mechanism, and the owner's rules
+are published apart from it, as a worked example of the format in use.
 
 The canon holds 334 rules, and 69% of their reason entries cite an incident or a direction of
 the owner. A public tool could carry them as its defaults.

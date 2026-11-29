@@ -127,7 +127,8 @@ What each choice costs:
   966-line bash generator are re-proved, and two implementations exist until the adapter is
   switched.
 - **The budget.** A standard can still grow: the owner raises its line or asks for a merge.
-- **The tool names.** One reinstall, which an earlier recorded decision says a rename needs.
+- **The tool names.** One reinstall of the Orbit plugin by the owner, which an earlier recorded decision says a
+  rename needs.
   Tasks, skills and runbooks that name `standards.sync` and its siblings change once.
 
 The owner also asked for the repository to be created the same day with the basic scaffolding,
