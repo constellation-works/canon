@@ -53,7 +53,7 @@ pub(crate) fn finish_parse_error(
         if sink.terminal().mode() == Mode::Json {
             return report(&mut sink, &error::usage_error(first));
         }
-        sink.notice(rendered.trim_end_matches('\n'));
+        sink.notice_lines(rendered.lines());
         return Exit::of(Kind::Usage).into();
     };
 
@@ -69,9 +69,8 @@ pub(crate) fn finish_parse_error(
     let exit = report(&mut sink, &error::usage_error(message));
 
     // As text, clap's usage and tip follow the error line unchanged.
-    let tail = tail.trim_end_matches('\n');
     if !tail.is_empty() {
-        sink.notice(tail);
+        sink.notice_lines(tail.lines());
     }
 
     exit

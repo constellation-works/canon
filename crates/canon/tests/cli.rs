@@ -132,6 +132,42 @@ fn usage_errors_exit_two() {
 }
 
 #[test]
+fn a_text_usage_error_keeps_clap_lines_separate() {
+    let fx = Fixture::new();
+    let out = fx.run(&["bogus"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+
+    let stderr = support::text(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines[0], "error: unrecognized subcommand 'bogus'");
+    let usage = lines
+        .iter()
+        .position(|line| line.starts_with("Usage: canon"))
+        .expect("clap usage line");
+    let tip = lines
+        .iter()
+        .position(|line| *line == "For more information, try '--help'.")
+        .expect("clap help tip");
+    assert!(usage < tip, "usage should precede the help tip: {stderr:?}");
+    assert!(!stderr.contains("\\n"), "escaped line break: {stderr:?}");
+}
+
+#[test]
+fn missing_subcommands_print_multiline_help_to_stderr() {
+    let fx = Fixture::new();
+    for args in [&[][..], &["note"][..]] {
+        let out = fx.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
+
+        let stderr = support::text(&out.stderr);
+        assert!(stderr.lines().count() > 1, "{args:?}: {stderr:?}");
+        assert!(!stderr.contains("\\n"), "{args:?}: {stderr:?}");
+    }
+}
+
+#[test]
 fn a_usage_error_in_json_mode_is_a_json_object() {
     let fx = Fixture::new();
     let out = fx.run(&["--json", "status", "--bogus"]);
