@@ -283,6 +283,7 @@ fn output(outcome: Outcome, include_body: bool) -> Output {
                 notice: list_notice(&filter, &list),
                 warnings: bad_records.iter().map(ToString::to_string).collect(),
                 skipped: Vec::new(),
+                failure: None,
             }
         }
         Outcome::Shown { note, bad_records } => Output {

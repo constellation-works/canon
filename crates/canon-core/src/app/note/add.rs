@@ -12,7 +12,7 @@ pub(super) fn add(ctx: &Ctx<'_>, new: NewNote) -> Result<Outcome, Error> {
     let now = ctx.now();
     let now = now.replace_nanosecond(0).unwrap_or(now);
 
-    let store = ctx.state();
+    let store = ctx.state().store();
 
     // Every check that can refuse runs before the first write (STD-02 R34):
     // an unsafe, corrupt, newer, bad-record or id-exhausted store is refused

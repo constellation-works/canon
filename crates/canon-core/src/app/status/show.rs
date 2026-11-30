@@ -6,7 +6,7 @@ use crate::composition::Ctx;
 /// The data directory and the format of the database in it. A data
 /// directory or database that does not exist yet is reported, not created.
 pub(super) fn show(ctx: &Ctx<'_>) -> Result<Outcome, Error> {
-    let store = ctx.state();
+    let store = ctx.state().store();
     let snapshot = store.read()?;
     Ok(Outcome::Shown {
         root: store.root().to_path_buf(),

@@ -13,14 +13,17 @@
 
 mod common;
 
+mod lint;
+
 mod note;
 
 mod status;
 
 pub(crate) use common::error::{fail, finish_parse_error};
-pub(crate) use common::payload::{Output, Payload};
+pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
+pub(crate) use lint::LintPayload;
 pub(crate) use note::{ListedNotePayload, NotePayload, NoteSummaryPayload, SkippedRecord};
 pub(crate) use status::StatusPayload;
 

@@ -12,12 +12,15 @@ mod common;
 
 mod status;
 
+mod lint;
+
 mod note;
 
 use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
 
+pub(crate) use lint::LintArgs;
 pub(crate) use note::{AddArgs, ListArgs, NoteCommand, ShowArgs};
 pub(crate) use status::StatusArgs;
 
@@ -27,6 +30,9 @@ pub(crate) enum Command {
     /// Show the data directory and the store format
     #[command(after_help = status::STATUS_EXAMPLES)]
     Status(StatusArgs),
+    /// Check that a canon follows the format
+    #[command(after_help = lint::LINT_EXAMPLES)]
+    Lint(LintArgs),
     /// Add, list and show notes
     #[command(subcommand, after_help = note::NOTE_EXAMPLES)]
     Note(NoteCommand),
@@ -43,6 +49,7 @@ pub(crate) fn run<R>(
 ) -> (R, Option<AuditWarning>) {
     match command {
         Command::Status(args) => status::run(args, runtime, origin, finish),
+        Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Note(command) => note::run(command, runtime, origin, finish),
     }
 }

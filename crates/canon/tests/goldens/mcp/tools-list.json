@@ -13,6 +13,33 @@
   },
   {
     "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Check that a canon follows the format",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The directory holding the canon's canon.toml; with --rev, the\nrepository's root",
+          "type": "string"
+        },
+        "rev": {
+          "default": null,
+          "description": "Read the canon at this commit instead of the working tree: a branch,\na tag or a commit id [default: the working tree]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "lint"
+  },
+  {
+    "annotations": {
       "readOnlyHint": false
     },
     "description": "Add a note and print it",

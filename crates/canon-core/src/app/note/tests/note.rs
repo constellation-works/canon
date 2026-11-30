@@ -35,7 +35,7 @@ fn new_note(title: &str) -> NewNote {
 #[test]
 fn lock_timeout_audited_command_waits_for_its_deadline_and_records_one_failure_line() {
     use crate::app::note::exec;
-    use crate::composition::Runtime;
+    use crate::composition::{Runtime, State};
     use canon_store::Store;
     use cw_app::{Origin, Surface};
     use std::sync::mpsc;
@@ -61,8 +61,11 @@ fn lock_timeout_audited_command_waits_for_its_deadline_and_records_one_failure_l
     taken_rx.recv_timeout(Duration::from_secs(30)).unwrap();
 
     let deadline = Duration::from_millis(80);
-    let runtime = Runtime::new(dir.path(), Store::open(dir.path()).with_lock_wait(deadline))
-        .with_clock(cw_base::Clock::fixed(OffsetDateTime::UNIX_EPOCH));
+    let runtime = Runtime::new(
+        dir.path(),
+        State::new(Store::open(dir.path()).with_lock_wait(deadline)),
+    )
+    .with_clock(cw_base::Clock::fixed(OffsetDateTime::UNIX_EPOCH));
     let origin = Origin::new(Surface::CLI, Some("alice".to_owned()));
     let audit_path = runtime.audit_log().path();
 

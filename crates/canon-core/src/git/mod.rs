@@ -167,6 +167,43 @@ impl Repository {
         Ok(tree)
     }
 
+    /// The bytes of the file `path` at `commit`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` is not plain segments, names nothing or no
+    /// regular file at the commit, passes [`FILE_CAP`], the commit is
+    /// unknown, or `git` fails.
+    pub fn read(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
+        let commit = self.commit(commit)?;
+        let path = plain(path)?;
+        if path.is_empty() {
+            return Err(Error::NotRegular { path });
+        }
+        let args = [
+            "ls-tree",
+            "-z",
+            "--long",
+            "--full-tree",
+            commit.as_str(),
+            "--",
+            path.as_str(),
+        ];
+        let listing = self.git("ls-tree", &args, None)?;
+        let mut entries = listing_entries(&listing, "")?.into_iter();
+        let Some(entry) = entries.next() else {
+            return Err(Error::NotFound { path });
+        };
+        if entry.name != path || entry.kind == FileKind::Other || entries.next().is_some() {
+            return Err(Error::NotRegular { path });
+        }
+        if entry.size > FILE_CAP {
+            return Err(Error::TooLarge { path });
+        }
+        let mut blobs = self.blobs(&[entry.object.as_str()])?.into_iter();
+        blobs.next().ok_or(Error::Unreadable { call: "cat-file" })
+    }
+
     /// The bytes of each blob, in order, from one `git cat-file --batch`.
     fn blobs(&self, objects: &[&str]) -> Result<Vec<Vec<u8>>, Error> {
         if objects.is_empty() {
@@ -220,16 +257,21 @@ impl Repository {
         stdin: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, Error> {
         let mut command = Command::new("git");
-        command.arg("-C").arg(&self.root).args(args);
+        // `--git-dir` names the root's own `.git` (a directory, or a linked
+        // worktree's file), so git never searches for a repository: a root
+        // that is a plain directory inside another one fails, even when the
+        // root is relative and a ceiling could not name its parent.
+        command
+            .arg("-C")
+            .arg(&self.root)
+            .arg("--git-dir=.git")
+            .args(args);
         let path = self
             .search_path
             .iter()
             .map(|value| (OsString::from("PATH"), value.clone()));
         Allow::names(["PATH"]).apply_from(&mut command, path);
         command.envs(CHILD_VARS);
-        if let Some(parent) = self.root.parent() {
-            command.env("GIT_CEILING_DIRECTORIES", parent);
-        }
         let mut run = Run::new(command, DEADLINE)
             .stdout(Cap::kill(OUTPUT_CAP))
             .stderr(Cap::truncate(ERROR_CAP));
@@ -289,8 +331,8 @@ pub enum Error {
         /// The path as given.
         path: String,
     },
-    /// The directory does not exist at the commit.
-    #[error("{path}: no such directory at the commit")]
+    /// The file or directory does not exist at the commit.
+    #[error("{path}: not in the commit")]
     NotFound {
         /// The path as given.
         path: String,
@@ -298,6 +340,13 @@ pub enum Error {
     /// The path names a file, not a directory, at the commit.
     #[error("{path}: not a directory at the commit")]
     NotDirectory {
+        /// The path as given.
+        path: String,
+    },
+    /// The path names a directory, a link or a submodule, not a regular file,
+    /// at the commit.
+    #[error("{path}: not a regular file at the commit")]
+    NotRegular {
         /// The path as given.
         path: String,
     },
@@ -351,6 +400,7 @@ impl Error {
             Self::OutsideRoot { .. } => "path_outside_root",
             Self::NotFound { .. } => "file_not_found",
             Self::NotDirectory { .. } => "path_not_directory",
+            Self::NotRegular { .. } => "path_not_regular",
             Self::TooLarge { .. } => "file_too_large",
             Self::NameInvalid { .. } => "path_name_invalid",
             Self::ObjectMissing { .. } => "object_missing",
@@ -367,6 +417,7 @@ impl Error {
             Self::RevInvalid { .. }
             | Self::OutsideRoot { .. }
             | Self::NotDirectory { .. }
+            | Self::NotRegular { .. }
             | Self::TooLarge { .. }
             | Self::NameInvalid { .. } => Kind::Refused,
             Self::RevUnknown { .. } | Self::NotFound { .. } | Self::ObjectMissing { .. } => {

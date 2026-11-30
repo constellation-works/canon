@@ -373,6 +373,13 @@ fn shell_words(line: &str) -> Vec<String> {
 fn documented_examples_run_through_the_binary() {
     let fx = Fixture::new();
     fx.seed();
+    // The lint examples read a canon: the fixture's, committed, as the
+    // working directory, and a copy beside it at `../my-canon`.
+    let work = fx.canon("work");
+    fx.canon("my-canon");
+    fx.git(&work, &["init", "-q"]);
+    fx.git(&work, &["add", "-A"]);
+    fx.git(&work, &["commit", "-q", "-m", "canon"]);
     let mut sources = Vec::new();
     for (path, _) in canon::every_command() {
         let mut args: Vec<_> = path.split_whitespace().skip(1).collect();
@@ -399,7 +406,11 @@ fn documented_examples_run_through_the_binary() {
             let command = command.split("  #").next().unwrap_or(command);
             let words = shell_words(&command.replace("<id>", "1"));
             let args: Vec<_> = words.iter().map(String::as_str).collect();
-            let output = fx.run(&args);
+            let output = fx
+                .cmd(&args)
+                .current_dir(&work)
+                .output_with_deadline()
+                .unwrap();
             assert!(
                 output.status.success(),
                 "{source}: `{}` failed: {}",

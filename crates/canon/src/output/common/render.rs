@@ -1,8 +1,10 @@
 //! Writing a command's output and warnings through the kit's sink.
 
 use super::error::report;
+use super::payload::Failure;
 use super::payload::{Output, Payload};
 use crate::error;
+use crate::output::lint;
 use crate::output::note::{self, ListedNotePayload, NoteSummaryPayload};
 use crate::output::status;
 use canon_core::Error;
@@ -18,9 +20,16 @@ pub(crate) fn finish<O: Write, E: Write>(
     sink: &mut Sink<O, E>,
     outcome: Result<Output, Error>,
 ) -> ExitCode {
-    match outcome.and_then(|output| emit(sink, &output)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => report(sink, &err),
+    let output = match outcome {
+        Ok(output) => output,
+        Err(err) => return report(sink, &err),
+    };
+    if let Err(err) = emit(sink, &output) {
+        return report(sink, &err);
+    }
+    match &output.failure {
+        None => ExitCode::SUCCESS,
+        Some(Failure::Lint { dir, errors }) => report(sink, &error::lint_failed(dir, *errors)),
     }
 }
 
@@ -32,6 +41,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         notice,
         warnings,
         skipped: _,
+        failure: _,
     } = output;
 
     for warning in warnings {
@@ -59,6 +69,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
             )
         }),
         Payload::Note(note) => sink.emit_text(&json, |_| note::detail_text(note)),
+        Payload::Lint(report) => sink.emit(&json, |_| lint::to_table(report)),
     };
 
     emitted

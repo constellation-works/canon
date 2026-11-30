@@ -17,9 +17,9 @@ mod show;
 
 pub use rule::{DEFAULT_LIMIT, Limit, ListFilter, NewNote, NoteList};
 
-use crate::composition::{Ctx, Runtime};
+use crate::composition::{Ctx, Runtime, State};
+use canon_store::BadRecord;
 use canon_store::contract::{Note, NoteId};
-use canon_store::{BadRecord, Store};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
@@ -167,7 +167,7 @@ impl From<Error> for cw_base::Error {
 pub(crate) struct NoteApp;
 
 impl App for NoteApp {
-    type State = Store;
+    type State = State;
     type Command = Command;
     type Outcome = Outcome;
     type Error = Error;

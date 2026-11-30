@@ -7,8 +7,8 @@
 
 mod show;
 
-use crate::composition::{Ctx, Runtime};
-use canon_store::Store;
+use crate::composition::{Ctx, Runtime, State};
+
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
@@ -94,7 +94,7 @@ impl From<Error> for cw_base::Error {
 pub(crate) struct StatusApp;
 
 impl App for StatusApp {
-    type State = Store;
+    type State = State;
     type Command = Command;
     type Outcome = Outcome;
     type Error = Error;

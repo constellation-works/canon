@@ -33,6 +33,9 @@ const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 /// The binary under test, exactly as cargo built it (STD-01 R24).
 pub const BIN: &str = env!("CARGO_BIN_EXE_canon");
 
+/// The fixture canon the lint tests and the documented examples read.
+pub const CANON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/canon");
+
 /// The binary's environment prefix: the kit points `CANON_ROOT` at the
 /// fixture's data root.
 pub const PREFIX: &str = "CANON";
@@ -83,6 +86,32 @@ impl Fixture {
     /// Run to completion and capture everything.
     pub fn run(&self, args: &[&str]) -> Output {
         self.cmd(args).output_with_deadline().expect("run binary")
+    }
+
+    /// A copy of `tests/fixture/canon/` at `name` outside the home and the
+    /// data root: one standard that lints clean.
+    pub fn canon(&self, name: &str) -> PathBuf {
+        let dir = self.temp.elsewhere(name);
+        copy_dir(Path::new(CANON), &dir);
+        dir
+    }
+
+    /// Run git in `dir` through the isolated environment, with a fixed
+    /// author, and require exit 0.
+    pub fn git(&self, dir: &Path, args: &[&str]) {
+        let out = self
+            .command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output_with_deadline()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
     }
 
     /// Run and require exit 0.
@@ -337,6 +366,20 @@ pub fn drop_sidecars(root: &Path) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => panic!("remove {sidecar}: {err}"),
+        }
+    }
+}
+
+/// Copy `from` into `to`, recursively, keeping each file's mode.
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create the copy's folder");
+    for entry in std::fs::read_dir(from).expect("read the fixture folder") {
+        let entry = entry.expect("read a fixture entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("read an entry's type").is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("copy a fixture file");
         }
     }
 }

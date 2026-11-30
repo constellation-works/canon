@@ -8,7 +8,7 @@ use canon_store::contract::NoteId;
 /// in the store. If `id` belongs to a bad record, fails with that
 /// record's typed error.
 pub(super) fn show(ctx: &Ctx<'_>, id: NoteId) -> Result<Outcome, Error> {
-    let store = ctx.state();
+    let store = ctx.state().store();
     let snapshot = store.read()?;
     let notes = snapshot.notes();
     if let Some(bad) = notes.bad_record(id)? {

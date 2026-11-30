@@ -1,0 +1,5 @@
+STD-01	error	layout_missing	STD-01-todo-comments has no why.md
+STD-01	error	why_missing	STD-01: R1 has no entry in why.md
+STD-01	error	why_missing	STD-01: R2 has no entry in why.md
+STD-01	error	ref_unstated	STD-01: R1 ref "Q-example-1" is not in its why.md entry
+STD-01	error	ref_unstated	STD-01: R2 ref "other-canon@4f2a9c1" is not in its why.md entry

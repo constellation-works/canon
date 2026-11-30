@@ -21,7 +21,7 @@ use canon_core::app::note::{
     self, Command, DEFAULT_LIMIT, Limit, ListFilter, NewNote, NoteList, Outcome,
 };
 use canon_core::contract::{Note, NoteId, Priority, Tag};
-use canon_core::{Error, Origin, Runtime, Surface};
+use canon_core::{Error, Origin, Runtime, State, Surface};
 use canon_store::contract::NoteError;
 use canon_store::{
     BadRecord, BadRecordReason, Error as StoreError, RecordLocator, STORE_FILE, Store,
@@ -92,7 +92,7 @@ fn store_error(err: &Error) -> Option<&StoreError> {
 /// after the result is taken, as a surface does.
 fn run(store: &Store, now: OffsetDateTime, command: Command) -> Result<Outcome, Error> {
     let root = store.path().parent().unwrap().to_path_buf();
-    let runtime = Runtime::new(root, store.clone()).with_clock(Clock::fixed(now));
+    let runtime = Runtime::new(root, State::new(store.clone())).with_clock(Clock::fixed(now));
     let origin = Origin::new(Surface::CLI, None);
     let (result, _warning) = note::exec(&runtime, &origin, command).settle();
     result

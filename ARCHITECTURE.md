@@ -128,7 +128,10 @@ tool or a tool's parameters differ from its command's arguments.
 
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
-app/                 Defines one app per subject; imports composition.
+app/                 Defines one app per subject; imports composition, format, git and worktree.
+  lint/
+    mod.rs           Command, Outcome, Error, exec, as for status; LintApp: cw_app::App (nothing audited)
+    canon.rs         one flow: a canon's canon.toml and standards, from its working tree or a commit, linted
   status/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); StatusApp: cw_app::App (nothing audited)
     show.rs          one flow per command: the data directory and the store format, read-only

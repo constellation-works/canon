@@ -20,8 +20,8 @@ For the template's own example, start with
   `cw_app::App` with its `Command`, `Outcome`, typed `Error`, flows and
   pure rules.
 - Composition: the runtime every command runs against (the data
-  directory, the store, the clock and the audit log), built from the
-  captured environment.
+  directory, the `State` of the store and the search path `git` is found
+  on, the clock and the audit log), built from the captured environment.
 - The canon format 1 and its lint, as pure functions over a file tree.
 - A repository's files: its working tree, read and written beneath a root,
   and its commits, read from git objects through a `git` child.
@@ -32,6 +32,7 @@ For the template's own example, start with
 ## Main modules
 
 - [app/](../../crates/canon-core/src/app/): one directory per app;
+  `lint` reads a canon from its working tree or a commit and lints it;
   `status` reports the data directory and the store format.
   `note` is the example domain: one file per command and its rules in
   `rule.rs`.
