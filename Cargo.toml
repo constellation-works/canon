@@ -37,6 +37,7 @@ cw-mcp = { git = "https://github.com/constellation-works/satellites", rev = "493
 cw-base = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
 cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
 cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
+cw-supervise = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
 # Test isolation (a private temp root, an isolated child, goldens): a
 # dev-dependency only (scripts/check-dependency-direction.sh).
 cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }

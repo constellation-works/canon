@@ -47,6 +47,8 @@ pub mod app;
 
 pub mod format;
 
+pub mod git;
+
 pub mod worktree;
 
 mod composition;
