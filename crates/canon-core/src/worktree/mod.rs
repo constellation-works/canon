@@ -50,6 +50,26 @@ impl Worktree {
         &self.root
     }
 
+    /// The root as an absolute path with every link resolved, for a tool
+    /// that needs a physical root (git's discovery ceiling).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the root does not exist or cannot be resolved.
+    pub fn resolved(&self) -> Result<PathBuf, Error> {
+        std::fs::canonicalize(&self.root).map_err(|source| Error::Io {
+            path: self.root.display().to_string(),
+            source,
+        })
+    }
+
+    /// Whether the root holds a `.git` entry of its own (a directory, or a
+    /// linked worktree's file), so git need not search for a repository.
+    #[must_use]
+    pub fn holds_git(&self) -> bool {
+        std::fs::symlink_metadata(self.root.join(".git")).is_ok()
+    }
+
     /// The bytes of the regular file at `path`.
     ///
     /// # Errors

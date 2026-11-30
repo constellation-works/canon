@@ -282,10 +282,11 @@ fn git_not_on_the_search_path_is_named_unavailable() {
     let empty = fixture.temp.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     let repository = Repository::new(fixture.root.clone(), Some(empty.into_os_string()));
-    assert_eq!(
-        repository.commit("HEAD").unwrap_err().code(),
-        "git_unavailable"
-    );
+    let err = repository.commit("HEAD").unwrap_err();
+    assert_eq!(err.code(), "git_unavailable");
+    // The supervisor's cause is kept, so git missing reads as missing.
+    let message = err.to_string();
+    assert!(message.contains("os error"), "{message}");
 }
 
 #[test]
@@ -372,4 +373,38 @@ fn a_missing_object_is_named_not_internal() {
         .unwrap_err()
         .code();
     assert_eq!(code, "object_missing");
+}
+
+#[test]
+fn a_tree_whose_listing_passes_a_mebibyte_is_read() {
+    // The kit caps a listing at 1 MiB unless the caller sets its own; canon
+    // reads a tree up to its own caps, so a listing of this size must pass.
+    let fixture = Fixture::new();
+    let count = 12_000;
+    for index in 0..count {
+        let name = format!("docs/many/a-long-enough-name-for-the-listing-{index:05}.md");
+        std::fs::create_dir_all(fixture.path("docs/many")).unwrap();
+        std::fs::write(fixture.path(&name), "x\n").unwrap();
+    }
+    fixture.commit_all("many");
+    let tree = fixture.repository().tree("HEAD", "docs/many").unwrap();
+    assert_eq!(tree.files.len(), count);
+}
+
+#[test]
+fn a_root_without_its_own_git_entry_is_not_read() {
+    // The kit's ceiling would resolve a `.git` directory or a bare
+    // repository given as the root; canon reads only a root holding `.git`.
+    let fixture = Fixture::new();
+    let bare = fixture.temp.path().join("bare");
+    fixture.git(&["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+    for root in [fixture.path(".git"), bare] {
+        let repository = Repository::new(root.clone(), Some(OsString::from(SEARCH_PATH)));
+        assert_eq!(
+            repository.commit("HEAD").unwrap_err().code(),
+            "git_failed",
+            "{}",
+            root.display()
+        );
+    }
 }

@@ -88,9 +88,9 @@ policy() {
       ALLOWED="canon-store"
       # The one error type (cw-base) and the command path (cw-app: the
       # chokepoint, the captured environment and the audit log). The apps
-      # reach the records through the store. cw-supervise runs `git` for the
+      # reach the records through the store. cw-git runs `git` for the
       # core's git module.
-      KIT="cw-base cw-app cw-supervise"
+      KIT="cw-base cw-app cw-git"
       # Test isolation, for its tests' private temp roots, and cw-fs for the
       # capacity the kit's audit reader takes (cw-app does not re-export it).
       KIT_DEV="cw-testkit cw-fs"

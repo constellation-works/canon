@@ -133,7 +133,12 @@ impl Error {
             Self::Sqlite(cw_sqlite::Error::Locked { .. }) => "store_locked",
             Self::Sqlite(cw_sqlite::Error::Corrupt { .. }) => "store_corrupt",
             Self::Sqlite(cw_sqlite::Error::CheckFailed { .. }) => "store_check_failed",
-            Self::Sqlite(cw_sqlite::Error::Incompatible { .. }) => "store_too_new",
+            // A newer version only in the log shares `Incompatible`'s code
+            // and kind; only the kit's preflight, which the store does not
+            // call, reports it.
+            Self::Sqlite(
+                cw_sqlite::Error::Incompatible { .. } | cw_sqlite::Error::Unsettled { .. },
+            ) => "store_too_new",
             Self::Sqlite(cw_sqlite::Error::NotWal { .. }) => "store_not_wal",
             Self::Sqlite(cw_sqlite::Error::Migration { .. }) => "store_migration_failed",
             Self::Sqlite(cw_sqlite::Error::Sqlite { .. }) => "store_sqlite_error",

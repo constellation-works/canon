@@ -77,7 +77,7 @@ are carried in an additive `warnings` array on the tool result:
   `{"record": "note <id>" | "row <id>", "reason": <string>}` entries when
   other rows in the store were skipped, and omits `warnings` when none was
   skipped.
-- A mutating tool whose audit line could not be written (`note_add`) adds
+- A mutating tool whose outcome line could not be written (`note_add`) adds
   `"warnings": ["the audit line for `<command>` was not written: <reason>"]`
   and omits `warnings` when the audit line was written.
 
