@@ -85,6 +85,7 @@ dependencies = [
  "cw-app",
  "cw-base",
  "cw-fs",
+ "cw-supervise",
  "cw-testkit",
  "serde",
  "serde_json",
@@ -279,6 +280,15 @@ dependencies = [
  "cw-base",
  "cw-fs",
  "rusqlite",
+ "rustix",
+ "thiserror",
+]
+
+[[package]]
+name = "cw-supervise"
+version = "0.1.0"
+source = "git+https://github.com/constellation-works/satellites?rev=493a18f618e6bb11e2b01e430a648c246245562a#493a18f618e6bb11e2b01e430a648c246245562a"
+dependencies = [
  "rustix",
  "thiserror",
 ]

@@ -21,11 +21,12 @@ canon  ->  canon-core  ->  canon-store
    |            |   +--> cw-base <-+   |    +--> cw-fs -> cw-base
    |            |                      +--> cw-sqlite -> cw-fs, cw-base
    |            +--> cw-app -> cw-fs, cw-base
+   |            +--> cw-supervise
    +--> cw-cli -> cw-app, cw-base
    +--> cw-mcp -> cw-app, cw-base
 ```
 
-`cw-base`, `cw-fs`, `cw-sqlite`, `cw-app`, `cw-cli` and `cw-mcp` are the cw-kit, with `cw-testkit` (test isolation, a
+`cw-base`, `cw-fs`, `cw-sqlite`, `cw-app`, `cw-supervise`, `cw-cli` and `cw-mcp` are the cw-kit, with `cw-testkit` (test isolation, a
 dev-dependency only), all from
 [constellation-works/satellites](https://github.com/constellation-works/satellites),
 a git dependency pinned in the root `Cargo.toml` to commit
@@ -35,7 +36,7 @@ pin is a change of its own). Every kit crate is pinned to that one rev.
 | Crate | Kind | Owns | Internal and kit dependencies | Banned |
 |-------|------|------|-------------------------------|--------|
 | `canon` | binary `canon` | `main` (the one read of the arguments; it calls the core's `capture_env()` for the environment, STD-02 R7), argument declarations, the mapping from arguments to an app's `Command`, each command's human view, settling the audit record and printing its warning, the remedy for each error. CLI stdout, stderr and terminal access go through `cw-cli`: the terminal decision, sink, error rendering with the exit code, logging setup and grouped root help are the kit's. The second surface, an MCP server (`canon mcp`) with one tool per command and protocol output, is `cw-mcp`'s. | `canon-core`, `cw-cli`, `cw-mcp`; `cw-testkit`, `cw-mcp` (its `test-support`) and `canon-store` (its `test-support`) as dev-dependencies only | `canon-store` as a normal dependency, every other kit crate, `rusqlite`, `tracing-subscriber`, any terminal crate, `rustix` |
-| `canon-core` | library | The apps, each a `cw_app::App`, and composition (the runtime every command runs against). | `canon-store`, `cw-base`, `cw-app`; `cw-testkit`, `cw-fs` (the capacity the kit's audit reader takes) and the store's `test-support` as dev-dependencies only | `cw-fs` as a normal dependency, `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix` |
+| `canon-core` | library | The apps, each a `cw_app::App`, and composition (the runtime every command runs against). | `canon-store`, `cw-base`, `cw-app`, `cw-supervise` (the `git` child); `cw-testkit`, `cw-fs` (the capacity the kit's audit reader takes) and the store's `test-support` as dev-dependencies only | `cw-fs` as a normal dependency, `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix` |
 | `canon-store` | library | The data directory: the database's driver, one repository per record, the record shapes (`contract`), and the store's stable code for each of the kit's errors. No audit code or file: the audit log is `cw-app`'s. It names no file primitive and no SQLite crate of its own: it reaches the directory through `cw-fs` and the database through `cw-sqlite`, and names `rusqlite` only through its re-export. | `cw-base`, `cw-fs`, `cw-sqlite`; `cw-testkit` as a dev-dependency only | `cw-cli`, `cw-mcp`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, `rusqlite` as a dependency of its own |
 
 `scripts/check-dependency-direction.sh` reads these edges from Cargo's own
@@ -142,6 +143,7 @@ format/              Defines the canon format 1 and its lint; imports nothing fr
   index.rs           rules.toml, the facts of each rule
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint.rs            the lint of a canon: every problem as a stable code and one line
+git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.
 composition.rs       Builds the runtime from the captured environment; imports no sibling modules.
@@ -188,6 +190,11 @@ composition.rs       Builds the runtime from the captured environment; imports n
   caller, reads no environment, never imports `app/`, and refuses a path that
   leaves the root or crosses a link (STD-05). The data directory stays the
   store's, through `cw_fs`.
+- `git/` reads a commit's files from git objects, through a `git` child under
+  the kit's `cw_supervise` (its own process group, a deadline, capped
+  output), with a cleared environment: the captured `PATH`, and no system or
+  global git config. It takes the root and the search path from its caller
+  and applies the working tree's path and size rules.
 
 ## `canon-store`
 
@@ -252,7 +259,7 @@ test_support.rs      Provides raw SQL for tests behind a feature; imports driver
   directory or the database exists run on its own read first.
 - `Store` is one concrete type.
 
-## The cw-kit (`cw-base`, `cw-fs`, `cw-sqlite`, `cw-app`)
+## The cw-kit (`cw-base`, `cw-fs`, `cw-sqlite`, `cw-app`, `cw-supervise`)
 
 Not part of this workspace: crates from
 [constellation-works/satellites](https://github.com/constellation-works/satellites)
@@ -269,6 +276,9 @@ at the pinned commit. Each crate's README there is its contract.
   mechanism only, knowing no record and no file name. Its `Error` has a
   `Kind` and no code: the store wraps it as `Error::Fs` and names a code for
   every variant.
+- `cw-supervise`: runs a child in its own process group with a required
+  deadline, a polite-then-forced stop and capped output, and clears its
+  environment to what the caller names. The core's `git/` is its one user.
 - `cw-sqlite`: one private SQLite database: WAL, owner-only files, a
   read-only reader per read (opt-in strict, which creates and changes no file),
   one `IMMEDIATE` write transaction per write, and
@@ -322,7 +332,8 @@ By clippy, in every crate:
   binary's `main.rs`; those are the two exemptions in production code.
 - No `Command::output`, `status` or `spawn`, no `CommandExt::exec`, no
   `std::process::Child`, `exit` or `abort`: the template spawns no process
-  (a project that must spawn one uses the kit's `cw_supervise`).
+  (a project that must spawn one uses the kit's `cw_supervise`; here, the
+  core's `git/`).
 - Tests: an integration test file that sets up fixtures or runs the built
   binary expects the file and process bans for its whole module. A unit-test
   module keeps its file set-up in a `fixture` submodule that carries the
