@@ -1,0 +1,507 @@
+//! The format 1 lint over the example canon (docs/format.md §8; design
+//! §15, "Format"): the example passes, each lint code fires on a copy made
+//! to break it, and an unknown format is refused. The example is read from
+//! `tests/fixture/canon/` into a [`Tree`]; nothing is written.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test reads the example canon from the repository; production code may not"
+)]
+
+use canon_core::format::lint::{self, Severity};
+use canon_core::format::{File, FileKind, Tree};
+use std::path::{Path, PathBuf};
+
+/// The fixture's first standard.
+const STD01: &str = "STD-01-commit-messages";
+
+/// The fixture's second standard.
+const STD02: &str = "STD-02-todo-comments";
+
+/// The fixture canon's repository root.
+fn example_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture/canon")
+}
+
+/// Every file under `dir`, keyed by its path relative to `base`.
+fn walk(base: &Path, dir: &Path, tree: &mut Tree) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            walk(base, &path, tree);
+            continue;
+        }
+        let rel = path
+            .strip_prefix(base)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        tree.files.insert(
+            rel,
+            File {
+                kind: FileKind::Regular,
+                bytes: std::fs::read(&path).unwrap(),
+            },
+        );
+    }
+}
+
+/// The example canon: its `canon.toml` text and its standards tree.
+fn example() -> (String, Tree) {
+    let root = example_root();
+    let config = std::fs::read_to_string(root.join("canon.toml")).unwrap();
+    let mut tree = Tree::default();
+    let standards = root.join("standards");
+    walk(&standards, &standards, &mut tree);
+    (config, tree)
+}
+
+/// The codes of a report's errors.
+fn error_codes(config: &str, tree: &Tree) -> Vec<&'static str> {
+    lint::canon(config, tree)
+        .problems
+        .into_iter()
+        .filter(|problem| problem.severity == Severity::Error)
+        .map(|problem| problem.code)
+        .collect()
+}
+
+/// Replace `from` with `to` in one file of the tree.
+fn edit(tree: &mut Tree, path: &str, from: &str, to: &str) {
+    let file = tree.files.get_mut(path).unwrap();
+    let text = String::from_utf8(file.bytes.clone()).unwrap();
+    assert!(text.contains(from), "{path} does not hold {from:?}");
+    file.bytes = text.replacen(from, to, 1).into_bytes();
+}
+
+#[test]
+fn the_example_canon_passes_with_its_two_standards() {
+    let (config, tree) = example();
+    let report = lint::canon(&config, &tree);
+    assert_eq!(report.problems, Vec::new());
+    let found: Vec<(&str, Option<u32>, usize)> = report
+        .standards
+        .iter()
+        .map(|standard| (standard.id.as_str(), standard.version, standard.live))
+        .collect();
+    assert_eq!(found, vec![("STD-01", Some(3), 3), ("STD-02", Some(1), 2)]);
+}
+
+#[test]
+fn an_unknown_format_is_refused_naming_the_one_needed() {
+    let (config, tree) = example();
+    let report = lint::canon(&config.replace("format = 1", "format = 2"), &tree);
+    assert_eq!(report.problems.len(), 1);
+    assert_eq!(report.problems[0].code, "format_unsupported");
+    assert_eq!(
+        report.problems[0].message,
+        "canon.toml: format 2 is not supported; this tool needs format 1"
+    );
+}
+
+#[test]
+fn a_config_problem_is_config_invalid() {
+    let (config, tree) = example();
+    for broken in [
+        config.replace("[canon.upkeep]", "[canon.upkeeps]"),
+        config.replace("name = \"example\"", "name = \"Example Canon\""),
+        config.replace("name = \"example\"\n", ""),
+        "not = [toml".to_owned(),
+        "[adopt]\ncanon = \"x\"\nstandards = []\n".to_owned(),
+    ] {
+        assert_eq!(
+            error_codes(&broken, &tree),
+            vec!["config_invalid"],
+            "{broken}"
+        );
+    }
+}
+
+#[test]
+fn each_lint_code_fires_on_a_copy_made_to_break_it() {
+    let rules01 = format!("{STD01}/STD-01.md");
+    let index01 = format!("{STD01}/rules.toml");
+    let index02 = format!("{STD02}/rules.toml");
+    type Break = Box<dyn Fn(&mut Tree)>;
+    let cases: Vec<(&str, Break)> = vec![
+        (
+            "layout_missing",
+            Box::new(move |tree| {
+                tree.files.remove(&format!("{STD01}/exemplars.md"));
+            }),
+        ),
+        (
+            "layout_extra",
+            Box::new(|tree| {
+                *tree = tree.clone().with(&format!("{STD01}/notes.md"), b"x\n");
+            }),
+        ),
+        (
+            "id_mismatch",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| {
+                    edit(
+                        tree,
+                        &rules01,
+                        "id: STD-01-commit-messages",
+                        "id: STD-01-commits",
+                    )
+                }
+            }),
+        ),
+        (
+            "id_retired",
+            Box::new(|tree| {
+                let copy: Vec<(String, File)> = tree
+                    .files
+                    .iter()
+                    .filter(|(path, _)| path.starts_with(STD02))
+                    .map(|(path, file)| {
+                        (
+                            path.replacen("STD-02-todo-comments", "STD-03-todo-comments", 1),
+                            file.clone(),
+                        )
+                    })
+                    .collect();
+                tree.files.retain(|path, _| !path.starts_with(STD02));
+                tree.files.extend(copy);
+                edit(
+                    tree,
+                    "STD-03-todo-comments/STD-02.md",
+                    "id: STD-02-todo-comments",
+                    "id: STD-03-todo-comments",
+                );
+            }),
+        ),
+        (
+            "frontmatter_invalid",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| edit(tree, &rules01, "last_validated: 2026-03-02\n", "")
+            }),
+        ),
+        (
+            "version_invalid",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| edit(tree, &rules01, "version: 3", "version: three")
+            }),
+        ),
+        (
+            "binds_invalid",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| edit(tree, &rules01, "  globs: []", "  paths: []")
+            }),
+        ),
+        (
+            "rules_missing",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| edit(tree, &rules01, "## Rules", "## Rulez")
+            }),
+        ),
+        (
+            "rule_reused",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| edit(tree, &rules01, "- **R3.** A commit", "- **R1.** A commit")
+            }),
+        ),
+        (
+            "rule_gap",
+            Box::new({
+                let rules01 = rules01.clone();
+                move |tree| edit(tree, &rules01, "- **R3.** A commit", "- **R5.** A commit")
+            }),
+        ),
+        (
+            "why_missing",
+            Box::new(move |tree| {
+                edit(
+                    tree,
+                    &format!("{STD02}/why.md"),
+                    "- **R2.** A reader",
+                    "- A reader",
+                );
+            }),
+        ),
+        (
+            "check_missing",
+            Box::new(move |tree| {
+                edit(
+                    tree,
+                    &format!("{STD02}/checks.md"),
+                    "| R2 | review-only |\n",
+                    "",
+                );
+            }),
+        ),
+        (
+            "changelog_missing",
+            Box::new(move |tree| {
+                edit(
+                    tree,
+                    &format!("{STD01}/CHANGELOG.md"),
+                    "- v3 (2026-03-02)",
+                    "- (2026-03-02)",
+                );
+            }),
+        ),
+        (
+            "line_wrapped",
+            Box::new(move |tree| {
+                edit(
+                    tree,
+                    &format!("{STD01}/exemplars.md"),
+                    "meets R1 and R4.",
+                    "meets R1\nand R4.",
+                );
+            }),
+        ),
+        (
+            "index_missing",
+            Box::new({
+                let index01 = index01.clone();
+                move |tree| {
+                    let text = tree.text(&index01).unwrap();
+                    let cut = text.find("[R4]").unwrap();
+                    tree.files.get_mut(&index01).unwrap().bytes = text.as_bytes()[..cut].to_vec();
+                }
+            }),
+        ),
+        (
+            "index_extra",
+            Box::new({
+                let index02 = index02.clone();
+                move |tree| {
+                    let mut text = tree.text(&index02).unwrap();
+                    text.push_str(concat!(
+                        "\n[R3]\nstate = \"live\"\ncluster = \"Form\"\n",
+                        "added = \"unknown\"\norigin = \"unrecorded\"\ncheck = \"review\"\n",
+                    ));
+                    tree.files.get_mut(&index02).unwrap().bytes = text.into_bytes();
+                }
+            }),
+        ),
+        (
+            "index_invalid",
+            Box::new({
+                let index02 = index02.clone();
+                move |tree| {
+                    edit(
+                        tree,
+                        &index02,
+                        "check = \"portable\"",
+                        "check = \"portable\"\npartial = true",
+                    )
+                }
+            }),
+        ),
+        (
+            "index_mismatch",
+            Box::new({
+                let index01 = index01.clone();
+                move |tree| {
+                    edit(
+                        tree,
+                        &index01,
+                        "cluster = \"Body\"",
+                        "cluster = \"Subject\"",
+                    )
+                }
+            }),
+        ),
+        (
+            "merge_invalid",
+            Box::new({
+                let index01 = index01.clone();
+                move |tree| {
+                    edit(
+                        tree,
+                        &index01,
+                        "merged_into = \"R4\"",
+                        "merged_into = \"R2\"",
+                    )
+                }
+            }),
+        ),
+        (
+            "script_missing",
+            Box::new(move |tree| {
+                tree.files.remove(&format!("{STD02}/checks/todo-item.sh"));
+            }),
+        ),
+        (
+            "script_unused",
+            Box::new(|tree| {
+                *tree = tree
+                    .clone()
+                    .with(&format!("{STD02}/checks/spare.sh"), b"#!/bin/sh\nexit 0\n");
+            }),
+        ),
+        (
+            "ref_unstated",
+            Box::new({
+                let index01 = index01.clone();
+                move |tree| edit(tree, &index01, "refs = [\"task-a\"]", "refs = [\"task-z\"]")
+            }),
+        ),
+    ];
+    let (config, clean) = example();
+    for (code, breaker) in cases {
+        let mut tree = clean.clone();
+        breaker(&mut tree);
+        let codes = error_codes(&config, &tree);
+        assert!(codes.contains(&code), "{code} did not fire; got {codes:?}");
+    }
+}
+
+#[test]
+fn passing_a_budget_line_warns_and_does_not_fail() {
+    let (config, tree) = example();
+    let config = config.replace("\"STD-01\" = { rules = 4 }", "\"STD-01\" = { rules = 2 }");
+    let report = lint::canon(&config, &tree);
+    assert!(!report.failed());
+    let warnings: Vec<(&str, &str)> = report
+        .problems
+        .iter()
+        .map(|problem| (problem.code, problem.message.as_str()))
+        .collect();
+    assert_eq!(
+        warnings,
+        vec![("over_budget", "STD-01: 3 live rules, past its budget of 2")]
+    );
+}
+
+#[test]
+fn a_merge_chain_through_a_retired_rule_to_a_live_one_passes() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    let index01 = format!("{STD01}/rules.toml");
+    edit(
+        &mut tree,
+        &rules01,
+        "- **R4.** The subject",
+        "- **R4.** *Retired in v3.* Merged into R1.\n- **R5.** The subject",
+    );
+    edit(
+        &mut tree,
+        &format!("{STD01}/why.md"),
+        "- **R4.** One form",
+        "- **R4.** Retired into R1 (direction `note-b`).\n- **R5.** One form",
+    );
+    edit(
+        &mut tree,
+        &format!("{STD01}/checks.md"),
+        "| R4 | review-only |",
+        "| R4 | Retired |\n| R5 | review-only |",
+    );
+    let mut text = tree.text(&index01).unwrap();
+    let cut = text.find("[R4]").unwrap();
+    text.truncate(cut);
+    text.push_str(concat!(
+        "[R4]\nstate = \"retired\"\ncluster = \"Subject\"\nadded = { version = 3, date = \"2026-03-02\" }\n",
+        "origin = \"direction\"\nrefs = [\"note-b\"]\ncheck = \"review\"\n",
+        "retired = { version = 3, date = \"2026-03-02\" }\nmerged_into = \"R1\"\n\n",
+        "[R5]\nstate = \"live\"\ncluster = \"Subject\"\nadded = { version = 3, date = \"2026-03-02\" }\n",
+        "origin = \"unrecorded\"\ncheck = \"review\"\n",
+    ));
+    tree.files.get_mut(&index01).unwrap().bytes = text.into_bytes();
+    let report = lint::canon(&config, &tree);
+    assert_eq!(report.problems, Vec::new());
+}
+
+#[test]
+fn a_misnamed_standard_directory_is_reported_not_skipped() {
+    let (config, clean) = example();
+    for name in ["STD-01-Commit", "STD-1-commit"] {
+        let tree = Tree {
+            files: clean
+                .files
+                .iter()
+                .map(|(path, file)| (path.replacen(STD01, name, 1), file.clone()))
+                .collect(),
+        };
+        let report = lint::canon(&config, &tree);
+        let found: Vec<(&str, &str)> = report
+            .problems
+            .iter()
+            .map(|problem| (problem.standard.as_str(), problem.code))
+            .collect();
+        assert_eq!(found, vec![("canon", "layout_extra")], "{name}");
+    }
+}
+
+#[test]
+fn merged_into_on_a_live_rule_is_merge_invalid() {
+    let (config, mut tree) = example();
+    let index01 = format!("{STD01}/rules.toml");
+    edit(
+        &mut tree,
+        &index01,
+        "refs = [\"note-b\"]",
+        "refs = [\"note-b\"]\nmerged_into = \"R1\"",
+    );
+    assert_eq!(error_codes(&config, &tree), vec!["merge_invalid"]);
+}
+
+#[test]
+fn a_quoted_or_block_list_first_tag_is_read() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "tags: [standard, git]",
+        "tags: [\"standard\", git]",
+    );
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+    edit(
+        &mut tree,
+        &rules01,
+        "tags: [\"standard\", git]",
+        "tags:\n  - standard\n  - git",
+    );
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+}
+
+#[test]
+fn a_signed_rule_number_is_not_a_rule_number() {
+    let (config, mut tree) = example();
+    let index01 = format!("{STD01}/rules.toml");
+    edit(&mut tree, &index01, "[R1]", "[\"R+1\"]");
+    assert_eq!(error_codes(&config, &tree), vec!["index_invalid"]);
+    let (_, mut tree) = example();
+    edit(
+        &mut tree,
+        &index01,
+        "merged_into = \"R4\"",
+        "merged_into = \"R+4\"",
+    );
+    assert_eq!(error_codes(&config, &tree), vec!["merge_invalid"]);
+}
+
+#[test]
+fn a_missing_version_is_version_invalid_and_a_tab_bullet_is_a_rule() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "- **R3.** A commit",
+        "-\t**R3.** A commit",
+    );
+    assert_eq!(error_codes(&config, &tree), Vec::<&str>::new());
+    edit(&mut tree, &rules01, "version: 3\n", "");
+    let codes = error_codes(&config, &tree);
+    assert!(codes.contains(&"version_invalid"), "{codes:?}");
+}
