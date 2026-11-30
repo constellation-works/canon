@@ -101,7 +101,8 @@ impl Worktree {
 
     /// Every file beneath the directory `path` (`""` for the root), keyed
     /// relative to it. A link is listed as [`FileKind::Other`] and never
-    /// followed; `.git` is skipped.
+    /// followed, and so is a name holding a backslash; `.git` and
+    /// `.DS_Store` are skipped.
     ///
     /// # Errors
     ///
@@ -123,18 +124,7 @@ impl Worktree {
                 base.join(&rel)
             };
             let shown = join(path, &rel);
-            let entries = std::fs::read_dir(&dir).map_err(|source| {
-                if source.kind() == std::io::ErrorKind::NotFound {
-                    Error::NotFound {
-                        path: shown.clone(),
-                    }
-                } else {
-                    Error::Io {
-                        path: shown.clone(),
-                        source,
-                    }
-                }
-            })?;
+            let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
             for entry in entries {
                 let entry = entry.map_err(|source| Error::Io {
                     path: shown.clone(),
@@ -153,12 +143,14 @@ impl Worktree {
                     path: join(path, &child),
                     source,
                 })?;
-                if kind.is_dir() {
+                let plain = !name.contains('\\');
+                if kind.is_dir() && plain {
                     pending.push(child);
-                } else if kind.is_file() && !name.contains('\\') {
+                } else if kind.is_file() && plain {
                     let bytes = self.read(&join(path, &child))?;
                     total += u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                     if total > TREE_CAP {
+                        let path = if path.is_empty() { "." } else { path };
                         return Err(Error::TooLarge {
                             path: path.to_owned(),
                         });
@@ -198,7 +190,7 @@ impl Worktree {
             source,
         };
         let permissions = match std::fs::symlink_metadata(&full) {
-            Ok(meta) if meta.file_type().is_file() => Some(meta.permissions()),
+            Ok(meta) if meta.file_type().is_file() => Some(kept_permissions(&meta)),
             Ok(_) => {
                 return Err(Error::NotRegular {
                     path: path.to_owned(),
@@ -210,12 +202,8 @@ impl Worktree {
         let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
             path: path.to_owned(),
         })?;
-        let name = full
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("file");
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp = parent.join(format!(".{name}.canon-{}-{counter}", std::process::id()));
+        let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -242,7 +230,7 @@ impl Worktree {
         let outside = || Error::OutsideRoot {
             path: path.to_owned(),
         };
-        if path.is_empty() || path.contains('\\') {
+        if path.is_empty() || path.contains(['\\', '\0']) {
             return Err(outside());
         }
         let mut parts = Vec::new();
@@ -420,6 +408,19 @@ fn new_permissions(mode: Mode) -> Option<std::fs::Permissions> {
         Mode::Plain => 0o644,
         Mode::Executable => 0o755,
     }))
+}
+
+/// A replaced file's permissions, without its setuid, setgid or sticky bit.
+#[cfg(unix)]
+fn kept_permissions(meta: &std::fs::Metadata) -> std::fs::Permissions {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::Permissions::from_mode(meta.permissions().mode() & 0o777)
+}
+
+/// A replaced file's permissions.
+#[cfg(not(unix))]
+fn kept_permissions(meta: &std::fs::Metadata) -> std::fs::Permissions {
+    meta.permissions()
 }
 
 /// The permissions a new file takes: the platform's default, since only

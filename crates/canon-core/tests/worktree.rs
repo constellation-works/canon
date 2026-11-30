@@ -59,6 +59,7 @@ fn a_path_that_leaves_the_root_is_refused_on_read_and_write() {
         ".git/HEAD",
         ".GIT/hooks/post-checkout",
         "docs/.git/config",
+        "docs/a\0.md",
     ] {
         assert_eq!(
             tree.read(path).unwrap_err().code(),
@@ -223,4 +224,56 @@ fn a_tree_refuses_a_name_that_is_not_utf8() {
     let name = std::ffi::OsStr::from_bytes(b"bad\xff.md");
     std::fs::write(tree.root().join("docs").join(name), "x\n").unwrap();
     assert_eq!(tree.tree("docs").unwrap_err().code(), "path_name_invalid");
+}
+
+#[test]
+fn a_replaced_file_keeps_only_its_permission_bits() {
+    let (_temp, tree) = fixture();
+    let path = tree.root().join("docs/a.md");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o1755)).unwrap();
+    tree.write("docs/a.md", b"b\n", Mode::Plain).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o755);
+}
+
+#[test]
+fn a_tree_lists_a_backslash_directory_as_other_without_descending() {
+    let (_temp, tree) = fixture();
+    std::fs::create_dir_all(tree.root().join("docs/a\\b")).unwrap();
+    std::fs::write(tree.root().join("docs/a\\b/x.md"), "x\n").unwrap();
+    let listed = tree.tree("docs").unwrap();
+    assert_eq!(listed.files.get("a\\b").unwrap().kind, FileKind::Other);
+    assert!(!listed.files.contains_key("a\\b/x.md"));
+}
+
+#[test]
+fn a_tree_of_a_file_is_named_not_regular() {
+    let (_temp, tree) = fixture();
+    assert_eq!(
+        tree.tree("docs/a.md").unwrap_err().code(),
+        "path_not_regular"
+    );
+}
+
+#[test]
+fn a_tree_skips_git_metadata_in_any_case_and_at_any_depth() {
+    let (_temp, tree) = fixture();
+    for dir in [".GIT", "docs/.git"] {
+        std::fs::create_dir_all(tree.root().join(dir)).unwrap();
+        std::fs::write(tree.root().join(dir).join("config"), "c\n").unwrap();
+    }
+    let paths: Vec<String> = tree.tree("").unwrap().files.into_keys().collect();
+    assert_eq!(paths, vec!["docs/a.md".to_owned()]);
+}
+
+#[test]
+fn a_tree_past_the_total_cap_is_refused() {
+    let (_temp, tree) = fixture();
+    let size = canon_core::worktree::FILE_CAP;
+    let count = canon_core::worktree::TREE_CAP / size + 1;
+    for index in 0..count {
+        let file = std::fs::File::create(tree.root().join(format!("docs/{index}.bin"))).unwrap();
+        file.set_len(size).unwrap();
+    }
+    assert_eq!(tree.tree("").unwrap_err().code(), "file_too_large");
 }
