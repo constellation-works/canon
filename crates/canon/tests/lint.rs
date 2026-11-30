@@ -119,6 +119,18 @@ fn an_unknown_revision_is_refused_with_a_hint_in_both_modes() {
     // hint says how to choose an existing one, in JSON and in human output.
     let (fx, dir) = canon();
     fx.git(&dir, &["init", "-q"]);
+    // Before any commit no revision exists, and the hint must still be
+    // actionable there: its remedy is to commit first.
+    let unborn = lint_in(&fx, &dir, &["--rev", "no-such-branch", "--json"]);
+    assert_eq!(unborn.status.code(), Some(1));
+    let unborn_error: serde_json::Value = serde_json::from_slice(&unborn.stderr).unwrap();
+    assert_eq!(unborn_error["code"], "rev_unknown");
+    assert!(
+        unborn_error["hint"]
+            .as_str()
+            .is_some_and(|hint| !hint.is_empty()),
+        "{unborn_error}"
+    );
     fx.git(&dir, &["add", "-A"]);
     fx.git(&dir, &["commit", "-q", "-m", "canon"]);
     let json = lint_in(&fx, &dir, &["--rev", "no-such-branch", "--json"]);

@@ -34,7 +34,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "rev_unknown",
-        "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits",
+        "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
     ),
     (
         "note_not_found",
