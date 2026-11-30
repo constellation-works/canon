@@ -45,6 +45,10 @@
 
 pub mod app;
 
+pub mod format;
+
+pub mod worktree;
+
 mod composition;
 
 mod environment;

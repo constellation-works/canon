@@ -1,0 +1,444 @@
+//! Reads and writes a repository's working tree beneath a root; imports format.
+//!
+//! The one module of the core that names `std::fs` (STD-02 R47: a canon's
+//! working tree is the core's subject, so finding and reading it live with
+//! its parsing). The root is handed in by the caller from composition; this
+//! module reads no environment and discovers no root (STD-02 R3).
+//!
+//! Containment is the boundary (STD-05): a path is root-relative, made of
+//! plain components, and no component of it may be a symbolic link, on a
+//! read or a write. A write goes to a temporary file in the same directory
+//! and is renamed over the target, keeping the target's mode, or giving a new
+//! file the mode the caller names.
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the working-tree adapter, the core's one file module (STD-02 R47)"
+)]
+
+use crate::format::{File, FileKind, Tree};
+use cw_base::Kind;
+use std::io::{Read as _, Write as _};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The most bytes one file may hold when read.
+pub const FILE_CAP: u64 = 4 << 20;
+
+/// The most bytes one [`Worktree::tree`] may hold in all.
+pub const TREE_CAP: u64 = 64 << 20;
+
+/// Distinguishes the temporary files of concurrent writes in one process.
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A repository's working tree, beneath an absolute root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+    root: PathBuf,
+}
+
+impl Worktree {
+    /// A working tree beneath `root`, which composition resolved.
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// The root.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The bytes of the regular file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, names no
+    /// regular file, is too large, or cannot be read.
+    pub fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let full = self.contained(path)?;
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(meta) => meta,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::NotFound {
+                    path: path.to_owned(),
+                });
+            }
+            Err(source) => {
+                return Err(Error::Io {
+                    path: path.to_owned(),
+                    source,
+                });
+            }
+        };
+        if !meta.file_type().is_file() {
+            return Err(Error::NotRegular {
+                path: path.to_owned(),
+            });
+        }
+        if meta.len() > FILE_CAP {
+            return Err(Error::TooLarge {
+                path: path.to_owned(),
+            });
+        }
+        let io = |source| Error::Io {
+            path: path.to_owned(),
+            source,
+        };
+        let file = std::fs::File::open(&full).map_err(io)?;
+        let mut bytes = Vec::new();
+        file.take(FILE_CAP + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > FILE_CAP {
+            return Err(Error::TooLarge {
+                path: path.to_owned(),
+            });
+        }
+        Ok(bytes)
+    }
+
+    /// Every file beneath the directory `path` (`""` for the root), keyed
+    /// relative to it. A link is listed as [`FileKind::Other`] and never
+    /// followed, and so is a name holding a backslash; `.git` and
+    /// `.DS_Store` are skipped.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the directory leaves the root, crosses a link, is
+    /// missing, or a file under it cannot be read.
+    pub fn tree(&self, path: &str) -> Result<Tree, Error> {
+        let base = if path.is_empty() {
+            self.root.clone()
+        } else {
+            self.contained(path)?
+        };
+        let mut tree = Tree::default();
+        let mut total: u64 = 0;
+        let mut pending = vec![String::new()];
+        while let Some(rel) = pending.pop() {
+            let dir = if rel.is_empty() {
+                base.clone()
+            } else {
+                base.join(&rel)
+            };
+            let shown = join(path, &rel);
+            let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
+            for entry in entries {
+                let entry = entry.map_err(|source| Error::Io {
+                    path: shown.clone(),
+                    source,
+                })?;
+                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    return Err(Error::NameInvalid {
+                        path: shown.clone(),
+                    });
+                };
+                if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
+                    continue;
+                }
+                let child = join(&rel, &name);
+                let kind = entry.file_type().map_err(|source| Error::Io {
+                    path: join(path, &child),
+                    source,
+                })?;
+                let plain = !name.contains('\\');
+                if kind.is_dir() && plain {
+                    pending.push(child);
+                } else if kind.is_file() && plain {
+                    let bytes = self.read(&join(path, &child))?;
+                    total += u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                    if total > TREE_CAP {
+                        let path = if path.is_empty() { "." } else { path };
+                        return Err(Error::TooLarge {
+                            path: path.to_owned(),
+                        });
+                    }
+                    let executable = is_executable(&entry.path());
+                    let kind = if executable {
+                        FileKind::Executable
+                    } else {
+                        FileKind::Regular
+                    };
+                    tree.files.insert(child, File { kind, bytes });
+                } else {
+                    tree.files.insert(
+                        child,
+                        File {
+                            kind: FileKind::Other,
+                            bytes: Vec::new(),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(tree)
+    }
+
+    /// Write `bytes` to `path`: a replaced file keeps its mode, a new one
+    /// takes `mode`. The parent directory must exist.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, names
+    /// something other than a regular file, or the write fails.
+    pub fn write(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        let io = |source| Error::Io {
+            path: path.to_owned(),
+            source,
+        };
+        let permissions = match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.file_type().is_file() => Some(kept_permissions(&meta)),
+            Ok(_) => {
+                return Err(Error::NotRegular {
+                    path: path.to_owned(),
+                });
+            }
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => new_permissions(mode),
+            Err(source) => return Err(classify(path, source)),
+        };
+        let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
+            path: path.to_owned(),
+        })?;
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|source| classify(path, source))?;
+        let result = (|| {
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            std::fs::rename(&temp, &full)?;
+            sync_dir(parent)
+        })();
+        if result.is_err() {
+            let _ignored = std::fs::remove_file(&temp);
+        }
+        result.map_err(io)
+    }
+
+    /// The absolute path of `path`, once it is checked to be plain
+    /// components beneath the root with no link among them.
+    fn contained(&self, path: &str) -> Result<PathBuf, Error> {
+        let outside = || Error::OutsideRoot {
+            path: path.to_owned(),
+        };
+        if path.is_empty() || path.contains(['\\', '\0']) {
+            return Err(outside());
+        }
+        let mut parts = Vec::new();
+        for part in path.split('/') {
+            if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") {
+                return Err(outside());
+            }
+            let mut components = Path::new(part).components();
+            let (Some(Component::Normal(normal)), None) = (components.next(), components.next())
+            else {
+                return Err(outside());
+            };
+            parts.push(normal);
+        }
+        let mut full = self.root.clone();
+        let mut exists = true;
+        for part in parts {
+            full.push(part);
+            if !exists {
+                continue;
+            }
+            match std::fs::symlink_metadata(&full) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(Error::Link {
+                        path: path.to_owned(),
+                        component: part.to_string_lossy().into_owned(),
+                    });
+                }
+                Ok(_) => {}
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => exists = false,
+                Err(source) => return Err(classify(path, source)),
+            }
+        }
+        Ok(full)
+    }
+}
+
+/// The mode a new file takes; a replaced file keeps its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// `0644`.
+    Plain,
+    /// `0755`.
+    Executable,
+}
+
+/// Why a working-tree access failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The path is empty, absolute, or holds `.`, `..` or a root.
+    #[error("{path}: not a plain path beneath the root")]
+    OutsideRoot {
+        /// The path as given.
+        path: String,
+    },
+    /// A component of the path is a symbolic link.
+    #[error("{path}: {component} is a symbolic link, which is never followed")]
+    Link {
+        /// The path as given.
+        path: String,
+        /// The component that is a link.
+        component: String,
+    },
+    /// The path names a directory, a device or anything but a regular file.
+    #[error("{path}: not a regular file")]
+    NotRegular {
+        /// The path as given.
+        path: String,
+    },
+    /// The file is larger than [`FILE_CAP`], or a tree past [`TREE_CAP`].
+    #[error("{path}: larger than the read cap")]
+    TooLarge {
+        /// The path as given.
+        path: String,
+    },
+    /// Nothing is at the path.
+    #[error("{path}: no such file")]
+    NotFound {
+        /// The path as given.
+        path: String,
+    },
+    /// A name under the directory is not UTF-8, so it cannot be listed.
+    #[error("{path}: holds a name that is not UTF-8")]
+    NameInvalid {
+        /// The directory as given.
+        path: String,
+    },
+    /// The operating system refused or failed.
+    #[error("{path}: {source}")]
+    Io {
+        /// The path as given.
+        path: String,
+        /// The underlying error.
+        source: std::io::Error,
+    },
+}
+
+impl Error {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::OutsideRoot { .. } => "path_outside_root",
+            Self::Link { .. } => "path_link",
+            Self::NotRegular { .. } => "path_not_regular",
+            Self::TooLarge { .. } => "file_too_large",
+            Self::NotFound { .. } => "file_not_found",
+            Self::NameInvalid { .. } => "path_name_invalid",
+            Self::Io { .. } => "io_failed",
+        }
+    }
+
+    /// How the failure is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::OutsideRoot { .. }
+            | Self::Link { .. }
+            | Self::NotRegular { .. }
+            | Self::TooLarge { .. }
+            | Self::NameInvalid { .. } => Kind::Refused,
+            Self::NotFound { .. } => Kind::NotFound,
+            Self::Io { .. } => Kind::Io,
+        }
+    }
+}
+
+impl From<Error> for cw_base::Error {
+    fn from(err: Error) -> Self {
+        Self::new(err.kind(), err.code(), err)
+    }
+}
+
+/// An OS error on `path`, named by what it means for the caller.
+fn classify(path: &str, source: std::io::Error) -> Error {
+    let kind = source.kind();
+    let path = path.to_owned();
+    if kind == std::io::ErrorKind::NotFound {
+        Error::NotFound { path }
+    } else if kind == std::io::ErrorKind::NotADirectory || kind == std::io::ErrorKind::IsADirectory
+    {
+        Error::NotRegular { path }
+    } else {
+        Error::Io { path, source }
+    }
+}
+
+/// Make a rename in `dir` durable (STD-03 R5).
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Directory sync is not available on this platform.
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// `base/name`, or `name` when `base` is empty.
+fn join(base: &str, name: &str) -> String {
+    match (base.is_empty(), name.is_empty()) {
+        (true, _) => name.to_owned(),
+        (false, true) => base.to_owned(),
+        (false, false) => format!("{base}/{name}"),
+    }
+}
+
+/// The permissions a new file takes.
+#[cfg(unix)]
+fn new_permissions(mode: Mode) -> Option<std::fs::Permissions> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Some(std::fs::Permissions::from_mode(match mode {
+        Mode::Plain => 0o644,
+        Mode::Executable => 0o755,
+    }))
+}
+
+/// A replaced file's permissions, without its setuid, setgid or sticky bit.
+#[cfg(unix)]
+fn kept_permissions(meta: &std::fs::Metadata) -> std::fs::Permissions {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::Permissions::from_mode(meta.permissions().mode() & 0o777)
+}
+
+/// A replaced file's permissions.
+#[cfg(not(unix))]
+fn kept_permissions(meta: &std::fs::Metadata) -> std::fs::Permissions {
+    meta.permissions()
+}
+
+/// The permissions a new file takes: the platform's default, since only
+/// Unix has an executable bit.
+#[cfg(not(unix))]
+fn new_permissions(_mode: Mode) -> Option<std::fs::Permissions> {
+    None
+}
+
+/// Whether a regular file has an executable bit.
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether a regular file has an executable bit; never on Windows.
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    false
+}

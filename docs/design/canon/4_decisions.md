@@ -57,6 +57,46 @@ copying, never by rules inside the tool.
 - Cost: the question lists need writing and upkeep, and a poor question is skipped as easily
   as a poor rule.
 
+## A repository's files are read and written in the core
+
+**Recorded:** 2026-11-29 · no task yet · the owner chose this layout during build step 1
+
+### Context
+
+The kit's file crate, `cw_fs`, serves a tool's own store: owner-only files beneath one home.
+canon also reads and writes other people's repositories: an adopter's vendored copies and a
+canon's working tree, whose files are group- or world-readable and some of them executable.
+Neither fits the store's rules, and STD-02 §R47 lets a library unit own the file access its
+subject needs, confined to one module.
+
+### Decision
+
+`canon-core` holds `worktree/` (the working tree) and `git/` (commits, through a `git` child
+under the kit's supervisor) beside `format/`. The store keeps the `$CANON_HOME` mirrors
+through `cw_fs`. `worktree/` holds four points:
+
+- Every path is `/`-separated and relative to a root the caller hands in. An empty, `.` or
+  `..` segment, a backslash, a `.git` segment in any case, or a link at any component is
+  refused on a read and a write.
+- A replaced file keeps its own mode; a new file takes the mode the caller names.
+- A command validates everything in memory first, then writes; there is no journal.
+- The module reads no environment, discovers no root (STD-02 §R3) and never imports an app.
+
+It deviates from STD-05@1 §R7: a path is checked component by component and then opened, so
+a local process racing the check could swap a directory for a link in between. Closing that
+needs `openat`-style access the standard library does not offer. The racer must already write
+to the repository, which canon never runs with more authority than its caller.
+
+### Consequences
+
+- The kit is not changed for one tool. When canon step 1 is built, the module is weighed for
+  promotion into the kit, as a crate for repository files beside `cw_fs`.
+- Rejected: route repository files through `cw_fs`. Its owner-only checks would refuse every
+  adopter's files, and loosening them weakens every tool's store.
+- Cost: `std::fs` appears in a second place, kept to one module by a module-level
+  expectation and named in `clippy.toml`.
+- Cost: the race above stays until the kit offers descriptor-relative access.
+
 ## Task References
 
 No task is filed yet.

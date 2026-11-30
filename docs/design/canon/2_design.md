@@ -548,6 +548,12 @@ timer. The host-side scribe relay is unchanged and stays in the umbrella.
   on the kit crates the template pins.
 - **Git through a subprocess.** The tool reads commits with `git show` and `git ls-tree`
   under the kit's process runner. It links no git library.
+- **A repository's files through one core module.** `canon-core` reads and writes an
+  adopter's or a canon's working tree through `worktree/` and reads commits through `git/`,
+  beside `format/`. Every path is relative to a root the caller hands in, and a path that
+  leaves it, crosses a link or names `.git` is refused. A write keeps the file's mode, and
+  nothing is written until everything is validated in memory
+  ([4_decisions.md](4_decisions.md#a-repositorys-files-are-read-and-written-in-the-core)).
 - **The store** is `$CANON_HOME`, default `~/.canon`: the inbox database and the canon
   mirrors. Nothing a canon or an adopter needs lives only there.
 - **What ships beside the binary:** the format specification, `_template/`, the foresight
