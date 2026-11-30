@@ -29,8 +29,9 @@ followed by a `hint:` line when there is a known fix. With `--json`, a
 result is one JSON document on one line of stdout, and a failure is one
 object on stderr: `{"error": ..., "code": ..., "hint": ...}`, with `hint`
 `null` when there is none. An ESC or other terminal control character in
-stored text is shown as an escape (`\u{1b}`), never sent to the terminal
-raw.
+stored text, DEL and the C1 controls (U+0080 to U+009F) included, is shown
+as an escape (`\u{1b}`; `\u001b` in JSON and MCP output), never sent to the
+terminal raw.
 
 ## Init
 
