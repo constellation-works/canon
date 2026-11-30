@@ -30,7 +30,7 @@ pub(crate) struct InitArgs {
     pub(crate) name: String,
     /// The directory the standards live in, beneath the root [default:
     /// docs/standards]
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "PATH")]
     #[serde(default)]
     pub(crate) path: Option<String>,
     /// The repository's root, where canon.toml goes; created when missing

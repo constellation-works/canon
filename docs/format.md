@@ -43,7 +43,7 @@ error (`config_invalid`), so a misspelt key never passes silently.
 |---|---|---|---|
 | `format` | integer | yes | The format version, `1` |
 | `name` | string | yes | The canon's name: lowercase letters, digits and single hyphens, 1 to 64 characters |
-| `path` | string | no, default `"docs/standards"` | The directory holding the standards |
+| `path` | string | no, default `"docs/standards"` | The directory holding the standards: relative, with no `.`, `..` or `.git` segment and no control character |
 | `retired` | array of tables | no | Standard ids that are never reused: `{ id = "STD-10", into = "STD-11" }`; `into` is optional |
 
 `[canon.budget]` maps a standard id to `{ rules = <n> }`, the number of live rules past which

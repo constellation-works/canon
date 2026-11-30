@@ -45,7 +45,12 @@ canon init my-rules rules-canon --path standards
 standard starts from. It writes nothing else. It checks everything first and
 writes nothing when `canon.toml`, the template or any of its files is already
 there (`canon_exists`), or when the name or path is not one the format accepts
-(`config_invalid`). Each `init` appends one line to `audit.jsonl` in the data
+(`config_invalid`: a path must be relative, with no `.`, `..` or `.git`
+segment and no control character), or when DIR is a file or a dangling link
+(`path_not_directory`). A link anywhere on the way is refused (`path_link`).
+The template is staged and renamed into place before `canon.toml` is written,
+and a failure on the way removes everything that run created, so `init` can
+simply be run again. Each `init` appends one line to `audit.jsonl` in the data
 directory. A started canon has no standards, and `canon lint` passes on it.
 
 ## Lint

@@ -7,9 +7,9 @@ Arguments:
   [DIR]   The repository's root, where canon.toml goes; created when missing [default: .]
 
 Options:
-      --path <DIR>  The directory the standards live in, beneath the root [default: docs/standards]
-  -h, --help        Print help
-  -V, --version     Print version
+      --path <PATH>  The directory the standards live in, beneath the root [default: docs/standards]
+  -h, --help         Print help
+  -V, --version      Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]

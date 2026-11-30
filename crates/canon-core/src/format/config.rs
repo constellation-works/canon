@@ -167,29 +167,43 @@ pub fn parse(text: &str) -> Result<Config, Refusal> {
     }
     let config: Config =
         toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
-    if let Some(canon) = &config.canon {
-        let valid = (1..=64).contains(&canon.name.len())
-            && canon.name.split('-').all(|part| {
-                !part.is_empty()
-                    && part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            });
-        if !valid {
-            return Err(Refusal::Invalid(format!(
-                "canon name {:?} must be 1 to 64 lowercase letters, digits and single hyphens",
-                canon.name
-            )));
-        }
+    if let Some(canon) = &config.canon
+        && !valid_name(&canon.name)
+    {
+        return Err(Refusal::Invalid(name_rule(&canon.name)));
     }
     Ok(config)
 }
 
+/// Whether `name` is a canon name: 1 to 64 lowercase letters, digits and
+/// single hyphens.
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+/// The sentence refusing `name` as a canon name.
+#[must_use]
+pub fn name_rule(name: &str) -> String {
+    format!("canon name {name:?} must be 1 to 64 lowercase letters, digits and single hyphens")
+}
+
 /// Whether `path` names a directory beneath the canon's root: not empty,
-/// and no segment empty, `.` or `..`.
+/// no control character, and no segment empty, `.`, `..` or `.git` in any
+/// case.
 #[must_use]
 pub fn beneath(path: &str) -> bool {
-    !path.is_empty() && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+    !path.is_empty()
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
 }
 
 /// The default directory of a canon's or an adopter's standards.

@@ -21,6 +21,10 @@ pub(crate) const TOOL_PANICKED: &str = "tool_panicked";
 /// the same data directory.
 const HINTS: &[(&str, &str)] = &[
     (
+        "canon_exists",
+        "pass another directory to 'canon init', or move the entry it names out of the way",
+    ),
+    (
         "canon_not_found",
         "pass the directory that holds canon.toml; with --rev, the repository's root",
     ),
