@@ -114,13 +114,32 @@ fn a_directory_without_a_canon_is_named() {
 }
 
 #[test]
-fn an_unknown_revision_is_refused() {
+fn an_unknown_revision_is_refused_with_a_hint_in_both_modes() {
+    // STD-01 R19, R20, R21: the error names the rejected revision, and its
+    // hint says how to choose an existing one, in JSON and in human output.
     let (fx, dir) = canon();
     fx.git(&dir, &["init", "-q"]);
-    let out = lint_in(&fx, &dir, &["--rev", "no-such-branch", "--json"]);
-    assert_eq!(out.status.code(), Some(1));
-    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+    let json = lint_in(&fx, &dir, &["--rev", "no-such-branch", "--json"]);
+    assert_eq!(json.status.code(), Some(1));
+    assert_eq!(text(&json.stdout), "");
+    let error: serde_json::Value = serde_json::from_slice(&json.stderr).unwrap();
     assert_eq!(error["code"], "rev_unknown");
+    let hint = error["hint"].as_str().expect("rev_unknown carries a hint");
+    assert!(!hint.is_empty(), "{error}");
+
+    let plain = lint_in(&fx, &dir, &["--rev", "no-such-branch"]);
+    assert_eq!(plain.status.code(), Some(1));
+    assert_eq!(text(&plain.stdout), "");
+    let stderr = text(&plain.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr:?}");
+    assert!(
+        lines[0].starts_with("error: no-such-branch: no such commit"),
+        "{stderr:?}"
+    );
+    assert_eq!(lines[1], format!("hint: {hint}"));
 }
 
 #[test]

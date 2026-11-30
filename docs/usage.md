@@ -69,7 +69,8 @@ stable code (format.md §8) and one line. A clean canon prints nothing on
 stdout and a notice on stderr. Any error makes it exit 1 after the rows, with
 `lint_failed`; a warning does not. `--rev <REV>` reads the canon at that
 commit from git objects instead of the working tree, so the directory must be
-a repository's root. With `--json`, the result is
+a repository's root; a revision that names no commit fails with `rev_unknown`
+and a hint to pass one that exists. With `--json`, the result is
 `{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`.
 A directory with no `canon.toml` fails with `canon_not_found`; a `path` that
 names no directory beneath it is a `layout_missing` row. `lint` reads only.
