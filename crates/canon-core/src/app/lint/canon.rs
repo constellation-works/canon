@@ -4,7 +4,7 @@ use super::{Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::config;
-use crate::format::lint::{self, Problem, Severity};
+use crate::format::lint::{self, Problem, Report, Severity};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;
@@ -31,7 +31,17 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
         None => {
             let worktree = Worktree::new(dir.clone());
             let config = match worktree.read(CONFIG) {
-                Ok(bytes) => text(bytes),
+                Ok(bytes) => match text(bytes) {
+                    Ok(config) => config,
+                    Err(report) => {
+                        let commit = None;
+                        return Ok(Outcome::Linted {
+                            dir,
+                            commit,
+                            report,
+                        });
+                    }
+                },
                 Err(WorktreeError::NotFound { .. }) => {
                     return Err(Error::NoConfig { dir, commit: None });
                 }
@@ -57,7 +67,17 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             let repository = Repository::new(dir.clone(), search_path);
             let commit = repository.commit(&rev)?;
             let config = match repository.read(&commit, CONFIG) {
-                Ok(bytes) => text(bytes),
+                Ok(bytes) => match text(bytes) {
+                    Ok(config) => config,
+                    Err(report) => {
+                        let commit = Some(commit);
+                        return Ok(Outcome::Linted {
+                            dir,
+                            commit,
+                            report,
+                        });
+                    }
+                },
                 Err(GitError::NotFound { .. }) => {
                     let commit = Some(commit);
                     return Err(Error::NoConfig { dir, commit });
@@ -111,9 +131,19 @@ fn standards(config: &str) -> Option<String> {
     config::parse(config).ok()?.canon.map(|canon| canon.path)
 }
 
-/// The bytes as text; invalid UTF-8 is replaced, and the lint reports the
-/// declaration as invalid TOML.
-fn text(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes)
-        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+/// The bytes as text, or the report of a declaration that is not UTF-8
+/// (docs/format.md): the standards are not read, as for a declaration that
+/// does not parse.
+fn text(bytes: Vec<u8>) -> Result<String, Report> {
+    String::from_utf8(bytes).map_err(|err| {
+        let offset = err.utf8_error().valid_up_to();
+        let mut report = Report::default();
+        report.problems.push(Problem {
+            standard: "canon".to_owned(),
+            code: "config_invalid",
+            severity: Severity::Error,
+            message: format!("{CONFIG}: is not valid UTF-8 (invalid byte at offset {offset})"),
+        });
+        report
+    })
 }

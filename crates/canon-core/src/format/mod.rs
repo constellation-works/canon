@@ -31,8 +31,8 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// The text of a regular file, lossily decoded, or `None` when absent
-    /// or not regular.
+    /// The text of a regular file, lossily decoded (the lint reports invalid
+    /// UTF-8 as `utf8_invalid`), or `None` when absent or not regular.
     #[must_use]
     pub fn text(&self, path: &str) -> Option<String> {
         self.files
