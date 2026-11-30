@@ -398,6 +398,8 @@ fn note_add_refuses_when_its_audit_line_cannot_be_started() {
         added["structuredContent"]["code"], "audit_start_failed",
         "{added}"
     );
+    // A refusal, never an internal failure.
+    assert_eq!(added["structuredContent"]["kind"], "refused", "{added}");
     let listed = cli_json(&fx, &["note", "list"]);
     assert_eq!(listed["total"], 1, "{listed}");
 }

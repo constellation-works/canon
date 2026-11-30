@@ -115,8 +115,17 @@ that append fails (`audit_start_failed`); the line's actor field is `self_report
   integrity), the outcome line, written after the command ran, still fails open with a
   warning.
 - Two kit readings differ from the old module and are taken as they are: a tree entry of
-  unknown mode is `git_output_unreadable` (it was a file of kind `Other`), and a link whose
-  blob is missing is `object_missing` (it was read as an empty `Other`).
+  unknown mode is `git_output_unreadable` (in a tree it was a file of kind `Other`; read as
+  one file it was `path_not_regular`), and a link whose blob is missing is `object_missing`
+  (it was read as an empty `Other`).
+- A data directory that is a link is now refused by the audit log's start, before the store
+  opens it: `audit_start_failed`, still a refusal and still naming the link, where it was
+  `store_symlink`.
+- canon keeps two old readings the kit would change: a listing past its cap is `git_failed`
+  (the kit says `TooLarge`), and a root must hold its own `.git` (the kit's ceiling would
+  read a bare repository or a `.git` directory given as the root). The worktree module gains
+  `resolved` and `holds_git` for these, since it is the core's one module that names
+  `std::fs`.
 
 ### Consequences
 

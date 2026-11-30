@@ -66,7 +66,7 @@ impl Repository {
         let prefix = plain(path)?;
         let listed = git
             .entries_limited(&commit, &prefix, LISTING_CAP)
-            .map_err(|err| translate(err, path))?;
+            .map_err(|err| listing(err, path))?;
         if listed.is_empty() && !prefix.is_empty() {
             return Err(Error::NotFound {
                 path: path.to_owned(),
@@ -159,15 +159,26 @@ impl Repository {
 
     /// The kit's sealed `git` for this repository. The kit confines
     /// discovery to a physical root, so the root is resolved first; a root
-    /// that cannot be resolved fails as `call` would have.
+    /// that cannot be resolved fails as `call` would have. The root must
+    /// hold its own `.git` (a directory, or a linked worktree's file), so a
+    /// bare repository or a `.git` directory given as the root is not read.
     fn git(&self, call: &'static str) -> Result<Git, Error> {
-        let root = Worktree::new(self.root.clone())
-            .resolved()
-            .map_err(|err| Error::Failed {
+        let worktree = Worktree::new(self.root.clone());
+        let root = worktree.resolved().map_err(|err| Error::Failed {
+            call,
+            status: None,
+            detail: format!("cannot change to {err}"),
+        })?;
+        if !Worktree::new(root.clone()).holds_git() {
+            return Err(Error::Failed {
                 call,
                 status: None,
-                detail: format!("cannot change to {err}"),
-            })?;
+                detail: format!(
+                    "not a git repository: {} holds no .git",
+                    self.root.display()
+                ),
+            });
+        }
         Ok(Git::sealed(root, self.search_path.clone()))
     }
 }
@@ -350,6 +361,21 @@ fn named(entry: Entry) -> Result<Option<Named>, Error> {
     }))
 }
 
+/// A listing's failure as canon's. A listing past its cap is git printing
+/// too much, as the old module's output cap reported it, not a file too
+/// large.
+fn listing(err: cw_git::Error, path: &str) -> Error {
+    if matches!(err, cw_git::Error::TooLarge { .. }) {
+        Error::Failed {
+            call: "ls-tree",
+            status: None,
+            detail: "printed past its output cap".to_owned(),
+        }
+    } else {
+        translate(err, path)
+    }
+}
+
 /// The kit's failure as canon's, for the read of `path` (or the revision).
 fn translate(err: cw_git::Error, path: &str) -> Error {
     match err {
@@ -368,7 +394,7 @@ fn translate(err: cw_git::Error, path: &str) -> Error {
             path: if path.is_empty() { "." } else { path }.to_owned(),
         },
         cw_git::Error::Unavailable(source) => Error::Unavailable {
-            detail: source.to_string(),
+            detail: chain(&source),
         },
         cw_git::Error::Failed { call, code, stderr } => Error::Failed {
             call,
@@ -396,6 +422,19 @@ fn translate(err: cw_git::Error, path: &str) -> Error {
         },
         cw_git::Error::Unreadable { call } => Error::Unreadable { call },
     }
+}
+
+/// `err` and each of its sources, joined by `: `, so the cause the
+/// supervisor saw (git not installed, permission denied) is kept.
+fn chain(err: &dyn std::error::Error) -> String {
+    let mut text = err.to_string();
+    let mut source = err.source();
+    while let Some(next) = source {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        source = next.source();
+    }
+    text
 }
 
 /// `path` as plain `/`-joined segments, or `""` for the root: the same

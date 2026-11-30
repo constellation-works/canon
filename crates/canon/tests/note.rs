@@ -144,11 +144,11 @@ mod unix {
         // store opens it, so nothing is written there.
         let stderr = support::text(&out.stderr);
         let error = stderr.lines().next().unwrap();
-        assert_eq!(
-            super::json(error.as_bytes())["code"],
-            "audit_start_failed",
-            "{stderr:?}"
-        );
+        let error = super::json(error.as_bytes());
+        assert_eq!(error["code"], "audit_start_failed", "{stderr:?}");
+        // The refusal still names the link, as the store's check did.
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("symbolic link"), "{message}");
         assert_eq!(fs::read_dir(target).unwrap().count(), 0);
     }
 

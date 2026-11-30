@@ -12,6 +12,12 @@ mod fixture {
     pub(super) fn read(path: &Path) -> String {
         std::fs::read_to_string(path).unwrap()
     }
+
+    /// Put a directory where the file `path` is, so an append to it fails.
+    pub(super) fn replace_with_dir(path: &Path) {
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+    }
 }
 
 use crate::app::note::{Command, NewNote};
@@ -111,4 +117,31 @@ fn lock_timeout_audited_command_waits_for_its_deadline_and_records_one_failure_l
     assert_eq!(lines[1]["self_reported_actor"], "alice");
     assert_eq!(lines[1]["surface"], "cli");
     assert_eq!(lines[1]["at"], "1970-01-01T00:00:00Z");
+}
+
+#[test]
+fn an_outcome_line_that_cannot_be_written_is_a_warning_and_the_write_stands() {
+    // The outcome line is written after the command ran: a failure there
+    // fails open (STD-02 R31), returned as a warning for the surface.
+    use crate::app::note::exec;
+    use crate::composition::{Runtime, State};
+    use canon_store::Store;
+    use cw_app::{Origin, Surface};
+
+    let dir = cw_testkit::TempRoot::new("CANON").unwrap();
+    let runtime = Runtime::new(dir.path(), State::new(Store::open(dir.path())));
+    let origin = Origin::new(Surface::CLI, None);
+    let audit_path = runtime.audit_log().path();
+    let finished = exec(&runtime, &origin, Command::Add(new_note("stands")));
+    assert!(finished.result().is_ok());
+    fixture::replace_with_dir(&audit_path);
+    let (result, warning) = finished.settle();
+    assert!(result.is_ok());
+    let warning = warning
+        .expect("the failed outcome line is a warning")
+        .to_string();
+    assert!(warning.contains("note add"), "{warning}");
+    let listed = exec(&runtime, &origin, Command::List(Default::default()));
+    let (listed, _) = listed.settle();
+    assert!(format!("{listed:?}").contains("stands"), "{listed:?}");
 }

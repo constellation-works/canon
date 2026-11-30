@@ -45,6 +45,8 @@ A change that knowingly leaves a limit lists it here in the same change.
   it over stdio, with no authentication of its own, and every tool can do
   what the matching command can do, including the mutating ones. Give it
   only to a client you would let run the command line.
-- **The audit log fails open.** A mutating command whose audit line cannot
-  be written still completes and prints a warning; the log records
-  identifiers and error codes, never argument values.
+- **The audit log is written ahead.** A mutating command whose started line
+  cannot be written is refused before it runs (`audit_start_failed`); one
+  whose outcome line cannot be written has already run, completes and
+  prints a warning. The log records identifiers and error codes, never
+  argument values.

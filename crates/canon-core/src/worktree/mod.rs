@@ -63,6 +63,13 @@ impl Worktree {
         })
     }
 
+    /// Whether the root holds a `.git` entry of its own (a directory, or a
+    /// linked worktree's file), so git need not search for a repository.
+    #[must_use]
+    pub fn holds_git(&self) -> bool {
+        std::fs::symlink_metadata(self.root.join(".git")).is_ok()
+    }
+
     /// The bytes of the regular file at `path`.
     ///
     /// # Errors

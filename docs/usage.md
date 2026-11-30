@@ -166,17 +166,21 @@ begins, so a write after reads succeeds.
 
 ## Audit log
 
-`audit.jsonl` holds one JSON line per command that changes a record: when it
-started (`at`), the surface (`cli` or `mcp`), the actor (`USER`, else
-`USERNAME`, on the command line; the client's name through a tool; written
-as `<invalid>` when it is not a plain identifier), the command, its
-`status`, the record it acted on (`target`), the error `code` on failure and
-`duration_ms`. It never holds an argument value or an error message. Lines are
-written in `format` 3, the cw-kit's audit format. A data directory from an
-earlier build keeps its format 1 and 2 lines; they stay readable, and new
-lines follow them in format 3. Earlier builds wrote `at` to the second;
-format 3 keeps fractions of a second. If a line cannot be written, the
-command still succeeds or fails on its own and prints
+`audit.jsonl` holds two JSON lines per command that changes a record, with
+one `id`: a `started` line written before the command runs and an `outcome`
+line after (`phase`). A line records when (`at`), the surface (`cli` or
+`mcp`), the actor the environment claims (`self_reported_actor`: `USER`,
+else `USERNAME`, on the command line; the client's name through a tool;
+written as `<invalid>` when it is not a plain identifier), the effective
+user id (`euid`), the command, and on the outcome line its `status`, the
+record it acted on (`target`), the error `code` on failure and
+`duration_ms`. It never holds an argument value or an error message. Lines
+are written in `format` 6, the cw-kit's audit format; lines an earlier build
+wrote in an earlier format stay readable.
+
+If the started line cannot be written, the command runs nothing and fails
+with `audit_start_failed`. If the outcome line cannot be written, the
+command has already run: it succeeds or fails on its own and prints
 `warning: the audit line for `<command>` was not written: <reason>` on
 stderr after its output.
 

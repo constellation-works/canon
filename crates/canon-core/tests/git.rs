@@ -282,10 +282,11 @@ fn git_not_on_the_search_path_is_named_unavailable() {
     let empty = fixture.temp.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     let repository = Repository::new(fixture.root.clone(), Some(empty.into_os_string()));
-    assert_eq!(
-        repository.commit("HEAD").unwrap_err().code(),
-        "git_unavailable"
-    );
+    let err = repository.commit("HEAD").unwrap_err();
+    assert_eq!(err.code(), "git_unavailable");
+    // The supervisor's cause is kept, so git missing reads as missing.
+    let message = err.to_string();
+    assert!(message.contains("os error"), "{message}");
 }
 
 #[test]
@@ -388,4 +389,22 @@ fn a_tree_whose_listing_passes_a_mebibyte_is_read() {
     fixture.commit_all("many");
     let tree = fixture.repository().tree("HEAD", "docs/many").unwrap();
     assert_eq!(tree.files.len(), count);
+}
+
+#[test]
+fn a_root_without_its_own_git_entry_is_not_read() {
+    // The kit's ceiling would resolve a `.git` directory or a bare
+    // repository given as the root; canon reads only a root holding `.git`.
+    let fixture = Fixture::new();
+    let bare = fixture.temp.path().join("bare");
+    fixture.git(&["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+    for root in [fixture.path(".git"), bare] {
+        let repository = Repository::new(root.clone(), Some(OsString::from(SEARCH_PATH)));
+        assert_eq!(
+            repository.commit("HEAD").unwrap_err().code(),
+            "git_failed",
+            "{}",
+            root.display()
+        );
+    }
 }
