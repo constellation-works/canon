@@ -142,6 +142,7 @@ format/              Defines the canon format 1 and its lint; imports nothing fr
   index.rs           rules.toml, the facts of each rule
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint.rs            the lint of a canon: every problem as a stable code and one line
+worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.
 composition.rs       Builds the runtime from the captured environment; imports no sibling modules.
 ```
@@ -178,9 +179,15 @@ composition.rs       Builds the runtime from the captured environment; imports n
   names no store type.
 - `composition.rs` builds the runtime from the captured `Env`: the data
   directory is the kit's pure function of it (`--root` > `CANON_ROOT` >
-  `$HOME/.canon`). Nothing in the core reads the process environment,
-  discovers a path or touches a file: the records are reached through the
-  store and the audit log through the kit.
+  `$HOME/.canon`). Nothing in the core but `environment.rs` reads the
+  process environment, and nothing discovers a path: the records are reached
+  through the store and the audit log through the kit.
+- `worktree/` is the one module of the core that touches a file: a canon's
+  or an adopter's working tree is the core's subject, so finding, reading and
+  parsing it live together (STD-02@11 §R47). It takes the root from its
+  caller, reads no environment, never imports `app/`, and refuses a path that
+  leaves the root or crosses a link (STD-05). The data directory stays the
+  store's, through `cw_fs`.
 
 ## `canon-store`
 
@@ -305,8 +312,9 @@ Three mechanisms hold these rules, each where it is exact:
 By clippy, in every crate:
 
 - No `std::fs` function, no `std::path::Path` I/O method and no `std::fs`
-  file, directory, metadata or permission type: file access is `cw_fs`'s,
-  named only by the store.
+  file, directory, metadata or permission type: the data directory's file
+  access is `cw_fs`'s, named only by the store, and a repository's working
+  tree is the core's `worktree/`, its one module-level exemption.
 - No `std::env` function (`var`, `var_os`, `vars`, `vars_os`, `set_var`,
   `remove_var`, `current_dir`, `set_current_dir`, `home_dir`, `temp_dir`,
   `current_exe`, `args`, `args_os`) and no `Env::capture`: the environment

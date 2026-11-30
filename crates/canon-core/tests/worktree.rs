@@ -1,0 +1,147 @@
+//! The working-tree adapter's boundary (STD-05): every path stays beneath
+//! the root, a link is never followed on a read or a write, and a write keeps
+//! a file's mode. Each test works in its own temporary root (STD-03 R20).
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test sets up fixture files; production code may not"
+)]
+#![cfg(unix)]
+
+use canon_core::format::FileKind;
+use canon_core::worktree::{Mode, Worktree};
+use cw_testkit::TempRoot;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::Path;
+
+/// A fresh root with `docs/a.md` in it.
+fn fixture() -> (TempRoot, Worktree) {
+    let temp = TempRoot::new("CANON").unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/a.md"), "a\n").unwrap();
+    (temp, Worktree::new(root))
+}
+
+/// The permission bits of a file.
+fn mode_of(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn a_file_beneath_the_root_is_read() {
+    let (_temp, tree) = fixture();
+    assert_eq!(tree.read("docs/a.md").unwrap(), b"a\n");
+}
+
+#[test]
+fn a_path_that_leaves_the_root_is_refused_on_read_and_write() {
+    let (_temp, tree) = fixture();
+    let outside = format!("{}/x", tree.root().display());
+    for path in [
+        "",
+        "../x",
+        "docs/../a.md",
+        "./docs/a.md",
+        outside.as_str(),
+        "docs\\a.md",
+    ] {
+        assert_eq!(
+            tree.read(path).unwrap_err().code(),
+            "path_outside_root",
+            "{path}"
+        );
+        assert_eq!(
+            tree.write(path, b"x", Mode::Plain).unwrap_err().code(),
+            "path_outside_root",
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_link_at_any_component_is_refused_and_nothing_is_written_through_it() {
+    let (temp, tree) = fixture();
+    let elsewhere = temp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("secret"), "s\n").unwrap();
+    symlink(&elsewhere, tree.root().join("linked")).unwrap();
+    symlink(elsewhere.join("secret"), tree.root().join("docs/b.md")).unwrap();
+    assert_eq!(tree.read("linked/secret").unwrap_err().code(), "path_link");
+    assert_eq!(tree.read("docs/b.md").unwrap_err().code(), "path_link");
+    for path in ["linked/new", "docs/b.md"] {
+        assert_eq!(
+            tree.write(path, b"x", Mode::Plain).unwrap_err().code(),
+            "path_link"
+        );
+    }
+    assert!(!elsewhere.join("new").exists());
+    assert_eq!(std::fs::read(elsewhere.join("secret")).unwrap(), b"s\n");
+}
+
+#[test]
+fn a_new_file_takes_the_mode_named_and_a_replaced_one_keeps_its_own() {
+    let (_temp, tree) = fixture();
+    tree.write("docs/plain.md", b"p\n", Mode::Plain).unwrap();
+    tree.write("docs/check.sh", b"#!/bin/sh\n", Mode::Executable)
+        .unwrap();
+    assert_eq!(mode_of(&tree.root().join("docs/plain.md")), 0o644);
+    assert_eq!(mode_of(&tree.root().join("docs/check.sh")), 0o755);
+    tree.write("docs/check.sh", b"#!/bin/sh\nexit 0\n", Mode::Plain)
+        .unwrap();
+    assert_eq!(mode_of(&tree.root().join("docs/check.sh")), 0o755);
+    assert_eq!(tree.read("docs/check.sh").unwrap(), b"#!/bin/sh\nexit 0\n");
+    let leftovers: Vec<_> = std::fs::read_dir(tree.root().join("docs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with('.'))
+        .collect();
+    assert_eq!(leftovers, Vec::<String>::new());
+}
+
+#[test]
+fn a_tree_lists_files_with_their_kind_skips_git_and_never_follows_a_link() {
+    let (temp, tree) = fixture();
+    std::fs::create_dir_all(tree.root().join(".git")).unwrap();
+    std::fs::write(tree.root().join(".git/HEAD"), "ref\n").unwrap();
+    tree.write("docs/check.sh", b"#!/bin/sh\n", Mode::Executable)
+        .unwrap();
+    let elsewhere = temp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("secret"), "s\n").unwrap();
+    symlink(&elsewhere, tree.root().join("docs/linked")).unwrap();
+    let listed = tree.tree("").unwrap();
+    let kinds: Vec<(&str, FileKind)> = listed
+        .files
+        .iter()
+        .map(|(path, file)| (path.as_str(), file.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("docs/a.md", FileKind::Regular),
+            ("docs/check.sh", FileKind::Executable),
+            ("docs/linked", FileKind::Other),
+        ]
+    );
+    let docs = tree.tree("docs").unwrap();
+    assert_eq!(docs.text("a.md").as_deref(), Some("a\n"));
+}
+
+#[test]
+fn a_missing_file_or_a_directory_is_named_as_such() {
+    let (_temp, tree) = fixture();
+    assert_eq!(
+        tree.read("docs/none.md").unwrap_err().code(),
+        "file_not_found"
+    );
+    assert_eq!(tree.read("docs").unwrap_err().code(), "path_not_regular");
+    assert_eq!(tree.tree("none").unwrap_err().code(), "file_not_found");
+}
