@@ -30,10 +30,11 @@ const OUTPUT_CAP: usize = 80 << 20;
 const ERROR_CAP: usize = 64 << 10;
 
 /// The variables a `git` child gets, besides the search path.
-const CHILD_VARS: [(&str, &str); 6] = [
+const CHILD_VARS: [(&str, &str); 7] = [
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_NO_REPLACE_OBJECTS", "1"),
+    ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_LITERAL_PATHSPECS", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("LC_ALL", "C"),
@@ -70,7 +71,9 @@ impl Repository {
         let args = ["rev-parse", "--verify", "--quiet", spec.as_str()];
         let bytes = match self.git("rev-parse", &args, None) {
             Ok(bytes) => bytes,
-            Err(Error::Failed { .. }) => {
+            Err(Error::Failed {
+                status: Some(1), ..
+            }) => {
                 return Err(Error::RevUnknown {
                     rev: rev.to_owned(),
                 });
@@ -94,7 +97,10 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// [`Error`] when `path` is not plain components, names no directory at
+    /// A name in the tree that the working tree would refuse (`..`, `.git`, a
+    /// backslash) fails the read; `.DS_Store` is skipped, as there.
+    ///
+    /// [`Error`] when `path` or a name in the tree is not plain segments, names no directory at
     /// the commit, a file passes [`FILE_CAP`] or all of them [`TREE_CAP`],
     /// the commit is unknown, or `git` fails.
     pub fn tree(&self, commit: &str, path: &str) -> Result<Tree, Error> {
@@ -179,6 +185,11 @@ impl Repository {
                 .ok_or_else(unreadable)?;
             let header = std::str::from_utf8(rest.get(..newline).ok_or_else(unreadable)?)
                 .map_err(|_| unreadable())?;
+            if header == format!("{object} missing") {
+                return Err(Error::ObjectMissing {
+                    object: (*object).to_owned(),
+                });
+            }
             let mut fields = header.split(' ');
             let (Some(id), Some("blob"), Some(size), None) =
                 (fields.next(), fields.next(), fields.next(), fields.next())
@@ -216,6 +227,9 @@ impl Repository {
             .map(|value| (OsString::from("PATH"), value.clone()));
         Allow::names(["PATH"]).apply_from(&mut command, path);
         command.envs(CHILD_VARS);
+        if let Some(parent) = self.root.parent() {
+            command.env("GIT_CEILING_DIRECTORIES", parent);
+        }
         let mut run = Run::new(command, DEADLINE)
             .stdout(Cap::kill(OUTPUT_CAP))
             .stderr(Cap::truncate(ERROR_CAP));
@@ -223,17 +237,24 @@ impl Repository {
             run = run.stdin(bytes);
         }
         let outcome = run.run().map_err(Error::Unavailable)?;
-        let detail = match outcome.end {
+        let (status, detail) = match outcome.end {
             End::Exited(status) if status.success() => return Ok(outcome.stdout.bytes),
-            End::Exited(_) => String::from_utf8_lossy(&outcome.stderr.bytes)
-                .lines()
-                .next()
-                .unwrap_or("exited with an error")
-                .to_owned(),
-            End::TimedOut => format!("ran past its {}s deadline", DEADLINE.as_secs()),
-            End::OutputLimit => "printed past its output cap".to_owned(),
+            End::Exited(status) => {
+                let stderr = String::from_utf8_lossy(&outcome.stderr.bytes);
+                let first = stderr.lines().next().unwrap_or("exited with an error");
+                (status.code(), first.to_owned())
+            }
+            End::TimedOut => (
+                None,
+                format!("ran past its {}s deadline", DEADLINE.as_secs()),
+            ),
+            End::OutputLimit => (None, "printed past its output cap".to_owned()),
         };
-        Err(Error::Failed { call, detail })
+        Err(Error::Failed {
+            call,
+            status,
+            detail,
+        })
     }
 }
 
@@ -286,6 +307,19 @@ pub enum Error {
         /// The file or directory.
         path: String,
     },
+    /// A name in the commit's tree is not UTF-8.
+    #[error("{name}: a name in the tree that is not UTF-8")]
+    NameInvalid {
+        /// The name, with invalid bytes replaced.
+        name: String,
+    },
+    /// An object the commit's tree names is not in the repository (a shallow
+    /// or partial clone, or a pruned object).
+    #[error("{object}: not in the repository")]
+    ObjectMissing {
+        /// The object id.
+        object: String,
+    },
     /// `git` could not be started.
     #[error("git could not be started: {0}")]
     Unavailable(#[source] cw_supervise::Error),
@@ -294,6 +328,8 @@ pub enum Error {
     Failed {
         /// The subcommand.
         call: &'static str,
+        /// Its exit code, when it exited on its own.
+        status: Option<i32>,
         /// The first line of its stderr, or why it stopped.
         detail: String,
     },
@@ -316,6 +352,8 @@ impl Error {
             Self::NotFound { .. } => "file_not_found",
             Self::NotDirectory { .. } => "path_not_directory",
             Self::TooLarge { .. } => "file_too_large",
+            Self::NameInvalid { .. } => "path_name_invalid",
+            Self::ObjectMissing { .. } => "object_missing",
             Self::Unavailable(_) => "git_unavailable",
             Self::Failed { .. } => "git_failed",
             Self::Unreadable { .. } => "git_output_unreadable",
@@ -329,8 +367,11 @@ impl Error {
             Self::RevInvalid { .. }
             | Self::OutsideRoot { .. }
             | Self::NotDirectory { .. }
-            | Self::TooLarge { .. } => Kind::Refused,
-            Self::RevUnknown { .. } | Self::NotFound { .. } => Kind::NotFound,
+            | Self::TooLarge { .. }
+            | Self::NameInvalid { .. } => Kind::Refused,
+            Self::RevUnknown { .. } | Self::NotFound { .. } | Self::ObjectMissing { .. } => {
+                Kind::NotFound
+            }
             Self::Unavailable(_) => Kind::Config,
             Self::Failed { .. } => Kind::Io,
             Self::Unreadable { .. } => Kind::Internal,
@@ -352,8 +393,16 @@ fn listing_entries(listing: &[u8], prefix: &str) -> Result<Vec<Entry>, Error> {
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty())
     {
-        let record = std::str::from_utf8(record).map_err(|_| unreadable())?;
-        let (meta, name) = record.split_once('\t').ok_or_else(unreadable)?;
+        let tab = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(unreadable)?;
+        let (meta, name) = (record.get(..tab), record.get(tab + 1..));
+        let meta = std::str::from_utf8(meta.ok_or_else(unreadable)?).map_err(|_| unreadable())?;
+        let name = name.ok_or_else(unreadable)?;
+        let name = std::str::from_utf8(name).map_err(|_| Error::NameInvalid {
+            name: String::from_utf8_lossy(name).into_owned(),
+        })?;
         let mut fields = meta.split_whitespace();
         let (Some(mode), Some(_type), Some(object), Some(size), None) = (
             fields.next(),
@@ -375,6 +424,14 @@ fn listing_entries(listing: &[u8], prefix: &str) -> Result<Vec<Entry>, Error> {
                 .and_then(|rest| rest.strip_prefix('/'))
                 .ok_or_else(unreadable)?
         };
+        if plain(name).is_err() || name.is_empty() {
+            return Err(Error::OutsideRoot {
+                path: name.to_owned(),
+            });
+        }
+        if name.rsplit('/').next() == Some(".DS_Store") {
+            continue;
+        }
         let kind = match mode {
             "100644" | "100664" => FileKind::Regular,
             "100755" => FileKind::Executable,
@@ -382,6 +439,10 @@ fn listing_entries(listing: &[u8], prefix: &str) -> Result<Vec<Entry>, Error> {
         };
         let size = if kind == FileKind::Other {
             0
+        } else if size == "BAD" {
+            return Err(Error::ObjectMissing {
+                object: object.to_owned(),
+            });
         } else {
             size.parse().map_err(|_| unreadable())?
         };

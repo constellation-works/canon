@@ -18,11 +18,11 @@
 
 use canon_core::format::FileKind;
 use canon_core::git::Repository;
-use canon_core::worktree::FILE_CAP;
+use canon_core::worktree::{FILE_CAP, TREE_CAP};
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The system's program directories, where the tests find `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
@@ -70,6 +70,35 @@ impl Fixture {
             .unwrap();
         assert!(output.status.success(), "git {args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Run `git` in the repository with `input` on its stdin.
+    fn git_input(&self, args: &[&str], input: &[u8]) -> String {
+        use std::io::Write as _;
+        let mut child = self
+            .temp
+            .command("git")
+            .arg("-C")
+            .arg(&self.root)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// A commit whose root tree holds one blob under the raw `name`.
+    fn crafted(&self, name: &[u8]) -> String {
+        let blob = self.git(&["rev-parse", "HEAD:docs/a.md"]);
+        let mut line = format!("100644 blob {blob}\t").into_bytes();
+        line.extend_from_slice(name);
+        line.push(0);
+        let tree = self.git_input(&["mktree", "-z"], &line);
+        self.git(&["commit-tree", &tree, "-m", "crafted"])
     }
 
     /// Stage everything and commit it.
@@ -232,7 +261,7 @@ fn a_missing_directory_or_a_file_is_named_as_such() {
 }
 
 #[test]
-fn a_file_past_the_cap_is_refused_before_it_is_read() {
+fn a_file_past_the_cap_is_refused() {
     let fixture = Fixture::new();
     let big = std::fs::File::create(fixture.path("docs/big.bin")).unwrap();
     big.set_len(FILE_CAP + 1).unwrap();
@@ -260,12 +289,87 @@ fn git_not_on_the_search_path_is_named_unavailable() {
 }
 
 #[test]
-fn a_directory_that_is_not_a_repository_fails_with_git_failed() {
+fn a_root_inside_another_repository_never_reads_the_outer_one() {
     let fixture = Fixture::new();
-    let plain: &Path = fixture.temp.path();
-    let outside = plain.join("plain");
-    std::fs::create_dir_all(&outside).unwrap();
-    let repository = Repository::new(outside, Some(OsString::from(SEARCH_PATH)));
-    let code = repository.tree("HEAD", "").unwrap_err().code();
-    assert!(matches!(code, "rev_unknown" | "git_failed"), "{code}");
+    let plain = fixture.temp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    for root in [plain, fixture.path("docs")] {
+        let repository = Repository::new(root.clone(), Some(OsString::from(SEARCH_PATH)));
+        assert_eq!(
+            repository.commit("HEAD").unwrap_err().code(),
+            "git_failed",
+            "{}",
+            root.display()
+        );
+    }
+}
+
+#[test]
+fn a_name_in_the_tree_that_the_working_tree_refuses_fails_the_read() {
+    let fixture = Fixture::new();
+    let repository = fixture.repository();
+    for name in [&b".git"[..], b"..", b".GIT", b"a\\b"] {
+        let commit = fixture.crafted(name);
+        assert_eq!(
+            repository.tree(&commit, "").unwrap_err().code(),
+            "path_outside_root",
+            "{}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    let commit = fixture.crafted(b"bad\xff.md");
+    assert_eq!(
+        repository.tree(&commit, "").unwrap_err().code(),
+        "path_name_invalid"
+    );
+}
+
+#[test]
+fn a_name_with_a_tab_or_a_newline_is_read_whole() {
+    let fixture = Fixture::new();
+    let commit = fixture.crafted(b"a\tb\nc.md");
+    let tree = fixture.repository().tree(&commit, "").unwrap();
+    assert_eq!(tree.text("a\tb\nc.md").as_deref(), Some("a\n"));
+}
+
+#[test]
+fn a_submodule_is_listed_as_other_without_bytes() {
+    let fixture = Fixture::new();
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let entry = format!("160000,{head},docs/sub");
+    fixture.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    fixture.git(&["commit", "-q", "-m", "sub"]);
+    let tree = fixture.repository().tree("HEAD", "docs").unwrap();
+    assert_eq!(tree.files["sub"].kind, FileKind::Other);
+    assert!(tree.files["sub"].bytes.is_empty());
+}
+
+#[test]
+fn a_tree_past_the_total_cap_is_refused() {
+    let fixture = Fixture::new();
+    let count = TREE_CAP / FILE_CAP + 1;
+    for index in 0..count {
+        let path = fixture.path(&format!("docs/{index}.bin"));
+        std::fs::File::create(path)
+            .unwrap()
+            .set_len(FILE_CAP)
+            .unwrap();
+    }
+    fixture.commit_all("big");
+    let code = fixture.repository().tree("HEAD", "").unwrap_err().code();
+    assert_eq!(code, "file_too_large");
+}
+
+#[test]
+fn a_missing_object_is_named_not_internal() {
+    let fixture = Fixture::new();
+    let blob = fixture.git(&["rev-parse", "HEAD:docs2/b.md"]);
+    let (dir, file) = blob.split_at(2);
+    std::fs::remove_file(fixture.path(&format!(".git/objects/{dir}/{file}"))).unwrap();
+    let code = fixture
+        .repository()
+        .tree("HEAD", "docs2")
+        .unwrap_err()
+        .code();
+    assert_eq!(code, "object_missing");
 }
