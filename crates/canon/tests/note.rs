@@ -962,6 +962,69 @@ fn title_rejects_control_characters_and_piped_output_strips_body_control_bytes()
     );
 }
 
+/// DEL and every C1 control (U+007F to U+009F) between two letters.
+fn del_and_c1_controls() -> String {
+    std::iter::once('x')
+        .chain((0x7f..=0x9f).filter_map(char::from_u32))
+        .chain(" y".chars())
+        .collect()
+}
+
+/// Where `bytes` holds DEL or a C1 control raw: 0x7F, or the UTF-8 pair
+/// 0xC2 0x80..=0x9F.
+fn raw_del_or_c1(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().enumerate().position(|(at, &byte)| {
+        byte == 0x7f || (byte == 0xc2 && matches!(bytes.get(at + 1), Some(0x80..=0x9f)))
+    })
+}
+
+#[test]
+fn every_output_mode_escapes_del_and_c1_controls_in_a_note_body() {
+    // docs/usage.md: a terminal control character in stored text is shown
+    // as an escape, never sent raw. JSON once wrote DEL and C1 raw, since
+    // serde_json escapes only U+0000 to U+001F.
+    let fx = Fixture::new();
+    let body = del_and_c1_controls();
+    fx.ok(&["note", "add", "Controls", "--body", &body]);
+    for args in [
+        &["note", "list", "--include-body"][..],
+        &["note", "list", "--include-body", "--format", "table"][..],
+        &["note", "show", "1"][..],
+        &["note", "show", "1", "--format", "table"][..],
+        &["note", "show", "1", "--json"][..],
+        &["note", "show", "1", "--format", "json"][..],
+        &["note", "list", "--include-body", "--json"][..],
+    ] {
+        let out = fx.ok(args);
+        assert_eq!(
+            raw_del_or_c1(&out.stdout),
+            None,
+            "{args:?} wrote a raw control: {:?}",
+            support::text(&out.stdout)
+        );
+    }
+    // The escape changes the bytes, not the value: JSON still decodes to
+    // the body as stored.
+    let shown = json(&fx.ok(&["note", "show", "1", "--json"]).stdout);
+    assert_eq!(shown["body"], body.as_str(), "{shown}");
+    let listed = json(&fx.ok(&["note", "list", "--include-body", "--json"]).stdout);
+    assert_eq!(listed["notes"][0]["body"], body.as_str(), "{listed}");
+    // And the --json error envelope, for a refused value that holds them.
+    let refused = fx.run(&["note", "add", "x", "--tag", &body, "--json"]);
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "{}",
+        support::text(&refused.stderr)
+    );
+    assert_eq!(
+        raw_del_or_c1(&refused.stderr),
+        None,
+        "{:?}",
+        support::text(&refused.stderr)
+    );
+}
+
 #[test]
 fn warnings_go_to_stderr_before_the_notice() {
     // STD-01 R12: stdout carries the payload alone.
