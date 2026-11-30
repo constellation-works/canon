@@ -21,6 +21,10 @@ pub(crate) const TOOL_PANICKED: &str = "tool_panicked";
 /// the same data directory.
 const HINTS: &[(&str, &str)] = &[
     (
+        "lint_failed",
+        "fix each error the lint lists on stdout, then run 'canon lint' again",
+    ),
+    (
         "note_not_found",
         "run 'canon note list' with the same --root to see existing ids",
     ),
@@ -45,6 +49,14 @@ enum SurfaceError {
     /// The MCP server could not be built or served.
     #[error(transparent)]
     Mcp(cw_mcp::Error),
+    /// A lint found errors; its payload, already printed, lists them.
+    #[error("{dir}: the canon has {errors} lint error(s)")]
+    LintFailed {
+        /// The directory the canon was read from.
+        dir: String,
+        /// How many errors the lint found.
+        errors: usize,
+    },
 }
 
 impl SurfaceError {
@@ -62,6 +74,7 @@ impl SurfaceError {
             Self::Mcp(cw_mcp::Error::Panicked { .. }) => TOOL_PANICKED,
             Self::Mcp(cw_mcp::Error::Runtime(_)) => "mcp_runtime",
             Self::Mcp(cw_mcp::Error::Connection(_)) => "mcp_connection",
+            Self::LintFailed { .. } => "lint_failed",
         }
     }
 
@@ -72,6 +85,7 @@ impl SurfaceError {
             Self::Usage(_) => Kind::Usage,
             Self::Encode(_) => Kind::Internal,
             Self::Mcp(err) => err.kind(),
+            Self::LintFailed { .. } => Kind::Refused,
         }
     }
 }
@@ -98,6 +112,17 @@ pub(crate) fn encode_error(source: serde_json::Error) -> Error {
 /// The MCP server's own failure, as the workspace's error type.
 pub(crate) fn mcp_error(source: cw_mcp::Error) -> Error {
     SurfaceError::Mcp(source).into()
+}
+
+/// A lint that found errors in the canon read from `dir`, as the workspace's
+/// error type: the command printed its payload and still exits 1 (STD-01
+/// R20).
+pub(crate) fn lint_failed(dir: &str, errors: usize) -> Error {
+    SurfaceError::LintFailed {
+        dir: dir.to_owned(),
+        errors,
+    }
+    .into()
 }
 
 /// A command line that is not usable as typed, as the workspace's error

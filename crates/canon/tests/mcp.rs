@@ -439,3 +439,22 @@ fn structured(result: &Value) -> Value {
     assert_eq!(result["isError"], json!(false), "{result}");
     result["structuredContent"].clone()
 }
+
+#[test]
+fn lint_returns_a_failing_report_as_its_result_not_a_tool_error() {
+    // STD-01 R6, R10: the tool returns what `--json` prints; only the command
+    // line exits 1 on a lint error.
+    let fx = Fixture::new();
+    let dir = fx.canon("canon");
+    std::fs::remove_file(dir.join("standards/STD-01-todo-comments/why.md")).unwrap();
+    let dir_arg = dir.to_str().unwrap();
+    let mut session = Session::start(&fx);
+    let result = session.call("lint", &json!({"dir": dir_arg}));
+    assert_ne!(result["isError"], json!(true), "{result}");
+    let cli = fx.run(&["lint", dir_arg, "--json"]);
+    assert_eq!(cli.status.code(), Some(1));
+    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(structured(&result), printed);
+    assert_eq!(structured(&result)["ok"], json!(false));
+    session.close();
+}

@@ -32,6 +32,27 @@ object on stderr: `{"error": ..., "code": ..., "hint": ...}`, with `hint`
 stored text is shown as an escape (`\u{1b}`), never sent to the terminal
 raw.
 
+## Lint
+
+```sh
+canon lint
+canon lint ../my-canon
+canon lint --rev HEAD
+canon lint --json | jq '.problems[] | select(.severity == "error")'
+```
+
+`lint` checks that a canon follows format 1 ([format.md](format.md)): it reads
+`canon.toml` in the directory given (default `.`) and the standards under its
+`path`, and prints one row per problem: the standard, `error` or `warning`, a
+stable code (format.md §8) and one line. A clean canon prints nothing on
+stdout and a notice on stderr. Any error makes it exit 1 after the rows, with
+`lint_failed`; a warning does not. `--rev <REV>` reads the canon at that
+commit from git objects instead of the working tree, so the directory must be
+a repository's root. With `--json`, the result is
+`{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`.
+A directory with no `canon.toml` fails with `canon_not_found`. `lint` reads
+only.
+
 ## Notes
 
 Run `canon note --help` for the verbs.

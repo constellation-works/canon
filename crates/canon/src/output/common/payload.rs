@@ -6,6 +6,7 @@
 //! or retyping one is a breaking change, pinned by the output goldens. This
 //! shape is deliberately separate from the store's persisted document.
 
+use crate::output::lint::LintPayload;
 use crate::output::status::StatusPayload;
 use serde::Serialize;
 
@@ -27,6 +28,9 @@ pub(crate) struct Output {
     /// Structured skipped records not already carried by a list payload,
     /// surfaced in MCP tool results alongside the payload.
     pub(crate) skipped: Vec<SkippedRecord>,
+    /// Why the command line exits 1 after printing the payload: a report
+    /// that found errors (STD-01 R20). An MCP tool returns the payload alone.
+    pub(crate) failure: Option<Failure>,
 }
 
 impl Output {
@@ -37,8 +41,21 @@ impl Output {
             notice: None,
             warnings: Vec::new(),
             skipped: Vec::new(),
+            failure: None,
         }
     }
+}
+
+/// A failure the payload itself reports, raised after it is printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// A lint of the canon in `dir` found `errors` errors.
+    Lint {
+        /// The directory the canon was read from.
+        dir: String,
+        /// How many errors the lint found.
+        errors: usize,
+    },
 }
 
 /// The payload a command produced.
@@ -60,6 +77,8 @@ pub(crate) enum Payload {
     },
     /// A single note (`show`, `add`).
     Note(NotePayload),
+    /// A lint of a canon.
+    Lint(LintPayload),
 }
 
 impl Payload {
@@ -80,6 +99,7 @@ impl Payload {
                 warnings: skipped,
             }),
             Self::Note(note) => Json::Note(note),
+            Self::Lint(lint) => Json::Lint(lint),
         }
     }
 }
@@ -94,4 +114,6 @@ pub(crate) enum Json<'a> {
     Notes(ListPayload<'a>),
     /// One note.
     Note(&'a NotePayload),
+    /// A lint's report.
+    Lint(&'a LintPayload),
 }

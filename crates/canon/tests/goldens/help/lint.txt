@@ -1,0 +1,25 @@
+Check that a canon follows the format
+
+Usage: canon lint [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The directory holding the canon's canon.toml; with --rev, the repository's root [default: .]
+
+Options:
+      --rev <REV>  Read the canon at this commit instead of the working tree: a branch, a tag or a commit id [default: the working tree]
+  -h, --help       Print help
+  -V, --version    Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon lint
+  canon lint ../my-canon
+  canon lint --rev HEAD
+  canon lint --json | jq '.problems[] | select(.severity == "error")'
+
+Each problem is one row: the standard, error or warning, a stable code and
+one line. A warning does not fail the lint. Exits 1 when any error is found.

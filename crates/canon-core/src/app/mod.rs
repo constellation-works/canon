@@ -1,4 +1,4 @@
-//! Defines one app per subject; imports composition.
+//! Defines one app per subject; imports composition, format, git and worktree.
 //!
 //! The apps: one per subject a user names on the command line.
 //!
@@ -9,6 +9,8 @@
 //! with the app's pure `rule`, and commits in one store write. There is no
 //! `app/common`, `app/shared` or `app/util`: code two apps need goes to the
 //! lower app.
+
+pub mod lint;
 
 pub mod note;
 

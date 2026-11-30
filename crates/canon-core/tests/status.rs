@@ -16,7 +16,7 @@
 )]
 
 use canon_core::app::status::{self, Command, Outcome};
-use canon_core::{Error, Origin, Runtime, Surface};
+use canon_core::{Error, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_base::Clock;
 use std::path::Path;
@@ -24,8 +24,8 @@ use time::OffsetDateTime;
 
 /// Run `command` against the data directory `root` with the clock pinned.
 fn run(root: &Path, command: Command) -> Result<Outcome, Error> {
-    let runtime =
-        Runtime::new(root, Store::open(root)).with_clock(Clock::fixed(OffsetDateTime::UNIX_EPOCH));
+    let runtime = Runtime::new(root, State::new(Store::open(root)))
+        .with_clock(Clock::fixed(OffsetDateTime::UNIX_EPOCH));
     let origin = Origin::new(Surface::CLI, None);
     let (outcome, warning) = status::exec(&runtime, &origin, command).settle();
     assert!(warning.is_none(), "status wrote an audit line: {warning:?}");

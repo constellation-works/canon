@@ -15,6 +15,7 @@ use canon_store::Store;
 use cw_app::Env;
 use cw_app::env::{HOME, ROOT};
 use cw_base::Kind;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The program's name. The kit derives its variables from it
@@ -22,17 +23,54 @@ use std::path::{Path, PathBuf};
 /// directory (`$HOME/.canon`).
 pub const APP: &str = "canon";
 
-/// What every command runs against: the store, the data directory the
+/// What every command runs against: the [`State`], the data directory the
 /// audit log lives in, and the clock. A test pins the clock with
 /// `Runtime::with_clock(Clock::fixed(..))`.
-pub type Runtime = cw_app::Runtime<Store>;
+pub type Runtime = cw_app::Runtime<State>;
 
-/// What the runtime holds: the store. A surface names it only as the
-/// runtime's state, where a kit type asks for it.
-pub type State = Store;
+/// What the runtime holds: the store, and the search path a `git` child is
+/// found on. A surface names it only as the runtime's state, where a kit
+/// type asks for it.
+#[derive(Clone, Debug)]
+pub struct State {
+    store: Store,
+    search_path: Option<OsString>,
+}
 
-/// What a flow runs against: the store, the clock and the client.
-pub(crate) type Ctx<'a> = cw_app::Ctx<'a, Store>;
+impl State {
+    /// `store`, with no search path: a command that runs `git` fails as
+    /// `git_unavailable`. [`start`] adds the captured `PATH`.
+    #[must_use]
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            search_path: None,
+        }
+    }
+
+    /// The same state, with `git` found on `search_path`.
+    #[must_use]
+    pub fn with_search_path(self, search_path: Option<OsString>) -> Self {
+        Self {
+            search_path,
+            ..self
+        }
+    }
+
+    /// The store.
+    #[must_use]
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The search path a `git` child is found on.
+    pub(crate) fn search_path(&self) -> Option<&OsString> {
+        self.search_path.as_ref()
+    }
+}
+
+/// What a flow runs against: the state, the clock and the client.
+pub(crate) type Ctx<'a> = cw_app::Ctx<'a, State>;
 
 /// Why composition could not resolve what an app runs against.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -82,7 +120,9 @@ impl From<Error> for cw_base::Error {
 pub fn start(env: &Env, root: Option<&Path>) -> Result<Runtime, cw_base::Error> {
     let root = data_dir(env, root)?;
     tracing::debug!(root = ?root, "resolved data directory");
-    Ok(Runtime::new(&root, Store::open(&root)))
+    let search_path = env.var("PATH").map(ToOwned::to_owned);
+    let state = State::new(Store::open(&root)).with_search_path(search_path);
+    Ok(Runtime::new(&root, state))
 }
 
 /// The data directory, resolved by the kit from the captured environment.
