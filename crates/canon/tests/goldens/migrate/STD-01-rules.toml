@@ -4,7 +4,7 @@ cluster = "Form"
 added = { version = 1, date = "2026-02-15" }
 changed = { version = 3, date = "2026-04-10" }
 origin = "incident"
-refs = ["ORB-101", "example/repo#12"]
+refs = ["TASK-101", "example/repo#12"]
 check = "local"
 
 [R2]
