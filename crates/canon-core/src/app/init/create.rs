@@ -85,7 +85,12 @@ pub(super) fn create(
         template: None,
     };
     for target in std::iter::once(&template).chain(files.iter()) {
-        if worktree.exists(target)? {
+        let exists = if target == &template {
+            worktree.exists_unlinked(target)?
+        } else {
+            worktree.exists(target)?
+        };
+        if exists {
             undo.run();
             return Err(Error::Exists {
                 root,

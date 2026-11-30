@@ -4,7 +4,7 @@
 use super::config::{self, Canon};
 use super::index::{self, Check, Entry, Index, Stamp, State};
 use super::rule::{self, Bullet};
-use super::{FileKind, Tree, frontmatter, wrap};
+use super::{FileKind, Tree, date, frontmatter, wrap};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The prose files every standard holds, the rules file aside.
@@ -274,7 +274,7 @@ fn lint_standard(
     for field in ["created_date", "updated_date", "last_validated"] {
         if let Some(value) = fields
             .get(field)
-            .filter(|value| !value.is_empty() && !index::is_date(value))
+            .filter(|value| !value.is_empty() && !date::is_date(value))
         {
             findings.error(
                 "frontmatter_invalid",
@@ -499,7 +499,7 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
     dated.extend(entry.changed.iter().map(|changed| ("changed", changed)));
     dated.extend(entry.retired.iter().map(|retired| ("retired", retired)));
     for (name, stamp) in dated {
-        if !index::is_date(&stamp.date) {
+        if !date::is_date(&stamp.date) {
             problems.push(format!("{name}.date {:?} is not YYYY-MM-DD", stamp.date));
         }
         if version.is_some_and(|current| stamp.version > current || stamp.version == 0) {
@@ -540,7 +540,7 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
     if let Some(kept) = entry
         .kept
         .as_ref()
-        .filter(|kept| !index::is_date(&kept.date))
+        .filter(|kept| !date::is_date(&kept.date))
     {
         problems.push(format!("kept.date {:?} is not YYYY-MM-DD", kept.date));
     }
@@ -552,10 +552,7 @@ fn merge_chain(parsed: &Index, start: u32, first: &str) -> Result<(), String> {
     let mut visited = BTreeSet::from([start]);
     let mut target = first.to_owned();
     loop {
-        let number = target
-            .strip_prefix('R')
-            .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|digits| digits.parse::<u32>().ok())
+        let number = rule::parse_rule_number(&target)
             .ok_or_else(|| format!("{target:?} is not a rule such as R12"))?;
         if !visited.insert(number) {
             return Err("the chain loops".to_owned());

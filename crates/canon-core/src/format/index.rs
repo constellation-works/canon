@@ -1,6 +1,7 @@
 //! `rules.toml` (docs/format.md §4): the facts a machine needs about each
 //! rule of a standard, one table per rule number.
 
+use super::rule;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -130,28 +131,9 @@ pub fn parse(text: &str) -> Result<Index, String> {
     })?;
     let mut index = Index::new();
     for (key, entry) in raw {
-        let number = key
-            .strip_prefix('R')
-            .filter(|digits| {
-                !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit())
-            })
-            .and_then(|digits| digits.parse::<u32>().ok())
-            .filter(|number| *number > 0)
+        let number = rule::parse_rule_number(&key)
             .ok_or_else(|| format!("table [{key}] is not a rule number such as [R1]"))?;
         index.insert(number, entry);
     }
     Ok(index)
-}
-
-/// Whether a date is `YYYY-MM-DD`.
-#[must_use]
-pub fn is_date(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(offset, byte)| offset == 4 || offset == 7 || byte.is_ascii_digit())
 }

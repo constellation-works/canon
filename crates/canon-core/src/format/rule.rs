@@ -168,7 +168,7 @@ fn rule_marker(line: &str) -> Option<(u32, &str)> {
         .filter(|after| after.starts_with(char::is_whitespace))
         .map_or(line, str::trim_start);
     let digits_and_rest = rest.strip_prefix("**R")?;
-    let (number, after) = leading_number(digits_and_rest)?;
+    let (number, after) = leading_rule_number(digits_and_rest)?;
     if after.starts_with(|character: char| character.is_alphanumeric() || character == '_') {
         return None;
     }
@@ -197,7 +197,7 @@ pub fn numbers(span: &str) -> Vec<u32> {
     let mut rest = span;
     while let Some(start) = rest.find('R') {
         rest = &rest[start + 1..];
-        let Some((first, after)) = leading_number(rest) else {
+        let Some((first, after)) = leading_rule_number(rest) else {
             continue;
         };
         rest = after;
@@ -217,7 +217,23 @@ fn range_end(after: &str) -> Option<(u32, &str)> {
         .iter()
         .find_map(|separator| trimmed.strip_prefix(separator))?
         .trim_start();
-    leading_number(joined.strip_prefix('R').unwrap_or(joined))
+    leading_rule_number(joined.strip_prefix('R').unwrap_or(joined))
+}
+
+/// The rule `text` names in full: `R` and a rule number, as `R12`.
+#[must_use]
+pub fn parse_rule_number(text: &str) -> Option<u32> {
+    let (number, after) = leading_rule_number(text.strip_prefix('R')?)?;
+    after.is_empty().then_some(number)
+}
+
+/// The rule number a text starts with, and the text after it. A rule number
+/// is a positive integer with no leading zero (docs/format.md §3.2), so `R0`
+/// and `R02` name no rule.
+fn leading_rule_number(text: &str) -> Option<(u32, &str)> {
+    let (number, after) = leading_number(text)?;
+    let digits = &text[..text.len() - after.len()];
+    (!digits.starts_with('0')).then_some((number, after))
 }
 
 /// The decimal number a text starts with, and the text after it.
@@ -233,7 +249,7 @@ fn leading_number(text: &str) -> Option<(u32, &str)> {
 fn first_date(text: &str) -> Option<String> {
     text.char_indices()
         .filter_map(|(start, _)| text.get(start..start + 10))
-        .find(|candidate| super::index::is_date(candidate))
+        .find(|candidate| super::date::is_date(candidate))
         .map(str::to_owned)
 }
 

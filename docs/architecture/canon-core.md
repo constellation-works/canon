@@ -40,8 +40,9 @@ For the template's own example, start with
   `note` is the example domain: one file per command and its rules in
   `rule.rs`.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
-  file's frontmatter and bullets, `rules.toml`, the one-line-per-block rule,
-  and `lint::canon`, which reports every problem as a stable code.
+  file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
+  (`date`, a leaf the others share), the one-line-per-block rule, and
+  `lint::canon`, which reports every problem as a stable code.
 - [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
   module that touches a file (STD-02 R47): reads, mode-keeping writes and
   `tree`, refusing a path that leaves the root, crosses a link or names

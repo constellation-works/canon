@@ -213,7 +213,7 @@ fn standard(tree: &Tree, directory: &str, id: &str) -> Migrated {
     let fields = frontmatter::fields(&rules_file);
     let updated = fields
         .get("updated_date")
-        .filter(|date| crate::format::index::is_date(date))
+        .filter(|date| crate::format::date::is_date(date))
         .cloned();
     let why = rule::why_entries(&read("why.md"));
     let checks = rule::checks_cells(&read("checks.md"));

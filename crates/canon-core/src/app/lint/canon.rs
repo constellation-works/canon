@@ -18,14 +18,14 @@ enum Read {
     Nothing,
     /// The standards' files.
     Tree(Tree),
-    /// `path` names no directory beneath the root.
+    /// A well-formed `path` names no directory beneath the root.
     Missing(String),
 }
 
 /// Lint the canon in `dir`, from its working tree or at `rev`. When
 /// `canon.toml` cannot be parsed, the standards are not read and the lint
-/// reports the declaration's problem alone. A `path` that names no directory
-/// beneath the root is a problem in the report, not a failure.
+/// reports the declaration's problem alone. A well-formed `path` that names
+/// no directory beneath the root is a problem in the report, not a failure.
 pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<Outcome, Error> {
     let (commit, config, read) = match rev {
         None => {
@@ -39,7 +39,6 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             };
             let read = match standards(&config) {
                 None => Read::Nothing,
-                Some(path) if !config::beneath(&path) => Read::Missing(path),
                 Some(path) => match worktree.tree(&path) {
                     Ok(tree) => Read::Tree(tree),
                     Err(
@@ -67,7 +66,6 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             };
             let read = match standards(&config) {
                 None => Read::Nothing,
-                Some(path) if !config::beneath(&path) => Read::Missing(path),
                 Some(path) => match repository.tree(&commit, &path) {
                     Ok(tree) => Read::Tree(tree),
                     Err(
@@ -97,7 +95,8 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
     })
 }
 
-/// The problem for a `path` that names no directory beneath the root.
+/// The problem for a well-formed `path` that names no directory beneath
+/// the root.
 fn missing(path: &str) -> Problem {
     Problem {
         standard: "canon".to_owned(),

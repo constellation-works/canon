@@ -2,7 +2,7 @@
 type: guide
 summary: "How to run canon: its commands, output modes, data directory, environment variables and exit status."
 created_date: 2026-11-22
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 ---
 
 # Using canon
@@ -47,8 +47,8 @@ writes nothing when `canon.toml`, the template or any of its files is already
 there (`canon_exists`), or when the name or path is not one the format accepts
 (`config_invalid`: a path must be relative, with no `.`, `..` or `.git`
 segment and no control character), or when DIR is a file
-(`path_not_directory`). A link as DIR or on the way to a target is refused
-(`path_link`), including a dangling link as DIR.
+(`path_not_directory`). A link as DIR, at the template directory, or on the way
+to a target is refused (`path_link`), including a dangling link.
 The template is staged and renamed into place before `canon.toml` is written,
 and a failure on the way removes everything that run created, so `init` can
 simply be run again. Each `init` appends one line to `audit.jsonl` in the data
@@ -73,8 +73,10 @@ commit from git objects instead of the working tree, so the directory must be
 a repository's root; a revision that names no commit fails with `rev_unknown`
 and a hint to pass one that exists or to commit first. With `--json`, the result is
 `{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`.
-A directory with no `canon.toml` fails with `canon_not_found`; a `path` that
-names no directory beneath it is a `layout_missing` row. `lint` reads only.
+A directory with no `canon.toml` fails with `canon_not_found`; a well-formed
+`path` that names no directory beneath it is a `layout_missing` row, while an
+unsafe `path` (a `.`, `..` or `.git` segment, an absolute path, empty, or a
+control character) is a `config_invalid` row. `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
@@ -131,8 +133,9 @@ Use an ID from `note list` with `note show`. By default, `note list` returns
 at most 20 notes without bodies; pass `--limit <N>`, `--all`, or
 `--include-body` for more. With `--json`, a list is
 `{"notes": [...], "total": N, "truncated": false, "warnings": [...]}` and
-one note is an object. Each `note add` appends one event to `audit.jsonl`
-with the note ID and outcome.
+one note is an object. In a pipe, `note show` and `note add` print the list's
+tab-separated line for that note, with its body as the last column. Each
+`note add` appends one event to `audit.jsonl` with the note ID and outcome.
 
 ## MCP server
 
