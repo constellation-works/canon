@@ -140,6 +140,14 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
     let mut misnamed = BTreeSet::new();
     for path in tree.files.keys() {
         let Some((directory, _)) = path.split_once('/') else {
+            // The tree holds no directory, so a first-level entry named like a
+            // standard is a link, a fifo or a file where the directory belongs.
+            if standard_id(path).is_some() {
+                report.findings("canon").error(
+                    "layout_extra",
+                    format!("{path} is not a directory, so it is not read as a standard"),
+                );
+            }
             continue;
         };
         if let Some((id, number)) = standard_id(directory) {

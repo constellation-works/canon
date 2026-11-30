@@ -381,3 +381,69 @@ fn rev_in_a_subdirectory_of_a_repository_never_reads_the_repository() {
         "{error}"
     );
 }
+
+/// Remove the standard directory, so its place can hold something else.
+fn remove_standard(standard: &Path) {
+    std::fs::remove_dir_all(standard).unwrap();
+}
+
+/// Move the standard out of the canon and link its place to it. Its
+/// `why.md` is removed first, so a lint that followed the link would report
+/// a missing entry for `STD-01`.
+fn link_to_directory(fx: &Fixture, standard: &Path) {
+    let outside = fx.elsewhere("outside/STD-01-todo-comments");
+    std::fs::rename(standard, &outside).unwrap();
+    std::fs::remove_file(outside.join("why.md")).unwrap();
+    std::os::unix::fs::symlink(&outside, standard).unwrap();
+}
+
+fn link_to_file(fx: &Fixture, standard: &Path) {
+    remove_standard(standard);
+    let file = fx.elsewhere("outside.md");
+    std::fs::write(&file, "# a file\n").unwrap();
+    std::os::unix::fs::symlink(&file, standard).unwrap();
+}
+
+fn dangling_link(fx: &Fixture, standard: &Path) {
+    remove_standard(standard);
+    std::os::unix::fs::symlink(fx.elsewhere("missing"), standard).unwrap();
+}
+
+fn link_to_itself(_fx: &Fixture, standard: &Path) {
+    remove_standard(standard);
+    std::os::unix::fs::symlink(standard, standard).unwrap();
+}
+
+fn regular_file(_fx: &Fixture, standard: &Path) {
+    remove_standard(standard);
+    std::fs::write(standard, "# a file\n").unwrap();
+}
+
+#[test]
+fn a_standard_entry_that_is_not_a_directory_is_layout_extra_and_never_followed() {
+    type Make = fn(&Fixture, &Path);
+    let cases: [(&str, Make); 5] = [
+        ("a link to a directory", link_to_directory),
+        ("a link to a file", link_to_file),
+        ("a dangling link", dangling_link),
+        ("a link to itself", link_to_itself),
+        ("a regular file", regular_file),
+    ];
+    for (case, make) in cases {
+        for rev in [false, true] {
+            let (fx, dir) = canon();
+            make(&fx, &dir.join("standards/STD-01-todo-comments"));
+            if rev {
+                fx.git(&dir, &["init", "-q"]);
+                fx.git(&dir, &["add", "-A"]);
+                fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+            }
+            let codes = lint_codes(&fx, &dir, rev);
+            assert_eq!(
+                codes,
+                vec![("canon".to_owned(), "layout_extra".to_owned())],
+                "{case} rev={rev}"
+            );
+        }
+    }
+}
