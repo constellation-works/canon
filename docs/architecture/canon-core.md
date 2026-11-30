@@ -2,13 +2,13 @@
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
 created_date: 2026-11-25
-updated_date: 2026-11-25
+updated_date: 2026-11-30
 ---
 
 # canon-core
 
-The library that holds what the program does. Its module tree and rules are
-in [ARCHITECTURE.md](../../ARCHITECTURE.md#canon-core).
+The library that holds what the program does. The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates)
+apply to this component; its module tree is [below](#canon-core).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
 For the template's own example, start with
@@ -73,3 +73,83 @@ and touches no terminal; the full list is the table in
 - `start(env, root)`: the runtime for a surface.
 - `app::<app>::exec(runtime, origin, command)`: each app's one entry,
   forwarding to `cw_app::exec`.
+
+## `canon-core`
+
+```
+lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
+app/                 Defines one app per subject; imports composition, format, git and worktree.
+  init/
+    mod.rs           Command, Outcome, Error, exec, as for status; InitApp: cw_app::App (audited)
+    create.rs        one flow: canon.toml and the template, validated in memory, then written
+    template/        the five files a new standard starts from, shipped in the binary
+  lint/
+    mod.rs           Command, Outcome, Error, exec, as for status; LintApp: cw_app::App (nothing audited)
+    canon.rs         one flow: a canon's canon.toml and standards, from its working tree or a commit, linted
+  status/
+    mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); StatusApp: cw_app::App (nothing audited)
+    show.rs          one flow per command: the data directory and the store format, read-only
+  note/              the example domain
+    mod.rs           Command, Outcome, Error, exec, as for status; NoteApp: cw_app::App (audit, run, target)
+    add.rs list.rs show.rs   one flow per command
+    rule.rs          the note rules: the next id, a stored note from a new one, list selection
+format/              Defines the canon format 1 and its lint; imports nothing from the apps.
+  config.rs          canon.toml: [canon] and [adopt]
+  frontmatter.rs     a rules file's frontmatter fields and binds
+  rule.rs            the rule bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name
+  index.rs           rules.toml, the facts of each rule
+  wrap.rs            the one-line-per-block rule of a canon's Markdown
+  lint.rs            the lint of a canon: every problem as a stable code and one line
+git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
+worktree/            Reads and writes a repository's working tree beneath a root; imports format.
+environment.rs       Captures the process environment once; imports no sibling modules.
+composition.rs       Builds the runtime from the captured environment; imports no sibling modules.
+```
+
+- An app's public surface is `Command`, `Outcome`, its typed `Error` and
+  `exec(runtime, origin, command) -> Finished<Outcome>`. `exec` is one line:
+  it forwards to the kit's chokepoint, `cw_app::exec`, which starts the
+  audit record of a mutating command (as a failure until the command reports
+  otherwise), runs it, translates its error once and returns the result with
+  the pending record. The surface renders the result, then settles the
+  record. The app supplies what differs by implementing `cw_app::App` on a
+  crate-private marker: its state (the `Store`), whether a command is
+  audited, its dispatch (`run`), and its outcome's record id for the audit
+  line. Nothing calls `run` but the chokepoint
+  (`scripts/check-dependency-direction.sh`). A flow receives the kit's
+  `Ctx` over the store, and reads the clock and the actor from it.
+- A flow loads from one `store.read()`, decides with the app's pure `rule`,
+  and commits in one `store.write(|tx| …)`, re-checking inside the closure
+  anything that must be atomic with the write.
+- An app may call another only through what its `mod.rs` exports. There is
+  no common, shared or util app: code two apps need goes to the lower app.
+- Errors: each unit keeps a typed enum for its own matching (the app's
+  `Error`, composition's, the store's) and translates it into
+  `cw_base::Error` in one `From` impl beside the enum, naming its `Kind` and
+  its stable code. `exec` returns that type, whatever the app; `run` returns the app's typed one. An
+  app's enum holds its own refusals and one `Store(#[from] cw_base::Error)`
+  variant, so a flow uses `?` on a store call with no hand-written
+  conversion. What crosses a crate boundary is `cw_base::Error`: every public
+  store operation returns it, translated at the store's edge, and a caller
+  that needs the store's variant gets it back with `downcast_ref`.
+- `format/` is the canon format ([docs/format.md](../../docs/format.md)) as pure
+  functions over bytes: a caller hands in a `Tree` of a canon's files, so a
+  working tree and a git commit are linted alike. It reads no file and
+  names no store type.
+- `composition.rs` builds the runtime from the captured `Env`: the data
+  directory is the kit's pure function of it (`--root` > `CANON_ROOT` >
+  `$HOME/.canon`). Nothing in the core but `environment.rs` reads the
+  process environment, and nothing discovers a path: the records are reached
+  through the store and the audit log through the kit.
+- `worktree/` is the one module of the core that touches a file: a canon's
+  or an adopter's working tree is the core's subject, so finding, reading and
+  parsing it live together (STD-02@11 §R47). It takes the root from its
+  caller, reads no environment, never imports `app/`, and refuses a path that
+  leaves the root or crosses a link (STD-05). The data directory stays the
+  store's, through `cw_fs`.
+- `git/` reads a commit's files from git objects, as canon's adapter over the
+  kit's `cw_git::Git::sealed` (the child, its cleared environment, deadline,
+  capped output and discovery confined to the root are the kit's). It takes
+  the root and the search path from its caller and keeps canon's rules: the
+  working tree's names, `.DS_Store` skipped, the size caps checked before any
+  blob is read, the mapping to `Tree` and canon's error codes.

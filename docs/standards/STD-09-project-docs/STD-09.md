@@ -3,9 +3,9 @@ id: STD-09-project-docs
 title: Project docs — a shared structure for the README and common repository documentation
 summary: Normative rules for the README and common project documentation, including shared frontmatter, an index, links, changelog, architecture, runbooks, contributing and security.
 tags: [standard, docs, readme]
-version: 5
+version: 6
 created_date: 2026-11-21
-updated_date: 2026-11-27
+updated_date: 2026-11-30
 last_validated: 2026-11-21
 related: [STD-04-testing-and-verification, STD-08-economy]
 ---
@@ -83,7 +83,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 ### Architecture
 
-- **R21.** The root `ARCHITECTURE.md` MUST hold the layering rules and the component dependency table. A repository has one architecture map: no second file holds it.
+- **R21.** The root `ARCHITECTURE.md` MUST be a slim overview that defers to `docs/architecture/`: it holds the layering rules, the component dependency table and one link per component page (R23), and nothing per component beyond that. Module trees and other per-component detail MUST live in `docs/architecture/<component>.md`. A repository has one architecture map, the root file with the pages it links: no other file holds the layering rules or the dependency table. A gate that reads the architecture map reads it from where this rule puts it.
 - **R22.** A script in the repository MUST enforce every edge in the component dependency table. A change that alters an edge MUST update the table in the same commit.
 - **R23.** With more than one component, `docs/architecture/README.md` MUST give the end-to-end data flow and link one page per component. Each page `docs/architecture/<component>.md` MUST have the sections What it owns, Main modules, Dependencies and Entry points; it MUST describe the code as it is and link `docs/design` for intent.
 
