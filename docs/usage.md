@@ -47,8 +47,8 @@ writes nothing when `canon.toml`, the template or any of its files is already
 there (`canon_exists`), or when the name or path is not one the format accepts
 (`config_invalid`: a path must be relative, with no `.`, `..` or `.git`
 segment and no control character), or when DIR is a file
-(`path_not_directory`). A link as DIR or on the way to a target is refused
-(`path_link`), including a dangling link as DIR.
+(`path_not_directory`). A link as DIR, at the template directory, or on the way
+to a target is refused (`path_link`), including a dangling link.
 The template is staged and renamed into place before `canon.toml` is written,
 and a failure on the way removes everything that run created, so `init` can
 simply be run again. Each `init` appends one line to `audit.jsonl` in the data

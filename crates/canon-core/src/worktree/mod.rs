@@ -216,11 +216,17 @@ impl Worktree {
             }
             Err(err) => return Err(err),
         };
-        match std::fs::symlink_metadata(&full) {
-            Ok(_) => Ok(true),
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(source) => Err(classify(path, source)),
-        }
+        self.exists_at(path, &full)
+    }
+
+    /// Whether a path exists, refusing a symbolic link at any component.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, or the check fails.
+    pub(crate) fn exists_unlinked(&self, path: &str) -> Result<bool, Error> {
+        let full = self.contained(path)?;
+        self.exists_at(path, &full)
     }
 
     /// Make the root a directory: create it, with its parents, when nothing
@@ -395,6 +401,15 @@ impl Worktree {
             let _ignored = std::fs::remove_file(&temp);
         }
         result.map_err(io)
+    }
+
+    /// Check an already contained path for an entry.
+    fn exists_at(&self, path: &str, full: &Path) -> Result<bool, Error> {
+        match std::fs::symlink_metadata(full) {
+            Ok(_) => Ok(true),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(classify(path, source)),
+        }
     }
 
     /// The absolute path of `path`, once it is checked to be plain
