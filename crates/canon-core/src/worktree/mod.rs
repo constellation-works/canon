@@ -176,6 +176,51 @@ impl Worktree {
         Ok(tree)
     }
 
+    /// Whether anything (a file, a directory, a link) is at `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link on the way,
+    /// or the check fails.
+    pub fn exists(&self, path: &str) -> Result<bool, Error> {
+        let full = match self.contained(path) {
+            Ok(full) => full,
+            Err(Error::Link { component, .. })
+                if Some(component.as_str()) == path.rsplit('/').next() =>
+            {
+                return Ok(true);
+            }
+            Err(err) => return Err(err),
+        };
+        match std::fs::symlink_metadata(&full) {
+            Ok(_) => Ok(true),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
+    /// Create the directory `path` and any missing parents beneath the root.
+    /// A directory already there is kept.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, names a file,
+    /// or the creation fails.
+    pub fn create_dir(&self, path: &str) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.is_dir() => return Ok(()),
+            Ok(_) => {
+                return Err(Error::NotRegular {
+                    path: path.to_owned(),
+                });
+            }
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(classify(path, source)),
+        }
+        std::fs::create_dir_all(&full).map_err(|source| classify(path, source))
+    }
+
     /// Write `bytes` to `path`: a replaced file keeps its mode, a new one
     /// takes `mode`. The parent directory must exist.
     ///

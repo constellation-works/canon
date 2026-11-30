@@ -3,6 +3,7 @@ A command-line tool with a private local store
 Usage: canon [OPTIONS] <COMMAND>
 
 Canon:
+  init    Start a canon: canon.toml and the template for standards
   lint    Check that a canon follows the format
 
 Notes:

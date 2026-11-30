@@ -185,6 +185,13 @@ pub fn parse(text: &str) -> Result<Config, Refusal> {
     Ok(config)
 }
 
+/// Whether `path` names a directory beneath the canon's root: not empty,
+/// and no segment empty, `.` or `..`.
+#[must_use]
+pub fn beneath(path: &str) -> bool {
+    !path.is_empty() && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
 /// The default directory of a canon's or an adopter's standards.
 fn default_path() -> String {
     "docs/standards".to_owned()

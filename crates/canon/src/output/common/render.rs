@@ -4,6 +4,7 @@ use super::error::report;
 use super::payload::Failure;
 use super::payload::{Output, Payload};
 use crate::error;
+use crate::output::init;
 use crate::output::lint;
 use crate::output::note::{self, ListedNotePayload, NoteSummaryPayload};
 use crate::output::status;
@@ -70,6 +71,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         }),
         Payload::Note(note) => sink.emit_text(&json, |_| note::detail_text(note)),
         Payload::Lint(report) => sink.emit(&json, |_| lint::to_table(report)),
+        Payload::Init(created) => sink.emit(&json, |_| init::to_table(created)),
     };
 
     emitted

@@ -1,0 +1,25 @@
+Start a canon: canon.toml and the template for standards
+
+Usage: canon init [OPTIONS] <NAME> [DIR]
+
+Arguments:
+  <NAME>  The canon's name: lowercase letters, digits and single hyphens, 1 to 64 characters
+  [DIR]   The repository's root, where canon.toml goes; created when missing [default: .]
+
+Options:
+      --path <DIR>  The directory the standards live in, beneath the root [default: docs/standards]
+  -h, --help        Print help
+  -V, --version     Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon init my-rules new-canon
+  canon init my-rules other-canon --path standards
+  canon init my-rules third-canon --json
+
+It writes canon.toml and <path>/_template/ and nothing else, and refuses,
+writing nothing, when any of them is already there. Run 'canon lint' next.

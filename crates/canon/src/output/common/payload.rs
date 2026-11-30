@@ -6,6 +6,7 @@
 //! or retyping one is a breaking change, pinned by the output goldens. This
 //! shape is deliberately separate from the store's persisted document.
 
+use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::status::StatusPayload;
 use serde::Serialize;
@@ -79,6 +80,8 @@ pub(crate) enum Payload {
     Note(NotePayload),
     /// A lint of a canon.
     Lint(LintPayload),
+    /// A started canon.
+    Init(InitPayload),
 }
 
 impl Payload {
@@ -100,6 +103,7 @@ impl Payload {
             }),
             Self::Note(note) => Json::Note(note),
             Self::Lint(lint) => Json::Lint(lint),
+            Self::Init(init) => Json::Init(init),
         }
     }
 }
@@ -116,4 +120,6 @@ pub(crate) enum Json<'a> {
     Note(&'a NotePayload),
     /// A lint's report.
     Lint(&'a LintPayload),
+    /// The files a started canon wrote.
+    Init(&'a InitPayload),
 }
