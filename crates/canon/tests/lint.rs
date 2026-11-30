@@ -193,7 +193,7 @@ fn a_relative_directory_is_read_from_where_the_command_runs() {
 
 #[test]
 fn a_path_that_names_no_directory_beneath_the_root_is_a_problem_row() {
-    for path in ["", ".", "..", "../elsewhere", "standards/../..", "none"] {
+    for path in ["none", "missing/dir"] {
         let (fx, dir) = canon();
         let config = format!("[canon]\nformat = 1\nname = \"example\"\npath = {path:?}\n");
         std::fs::write(dir.join("canon.toml"), config).unwrap();
@@ -211,7 +211,86 @@ fn a_path_that_names_no_directory_beneath_the_root_is_a_problem_row() {
             .iter()
             .filter_map(|problem| problem["code"].as_str())
             .collect();
-        assert!(codes.contains(&"layout_missing"), "{path:?}: {codes:?}");
+        assert_eq!(codes, vec!["layout_missing"], "{path:?}: {codes:?}");
+    }
+}
+
+#[test]
+fn an_unsafe_path_is_config_invalid_without_reading_it() {
+    // Every unsafe form is refused as `config_invalid`, naming `path`, in
+    // the working tree and at a commit. `./standards` exists, so
+    // `config_invalid` there proves the path was validated, not read.
+    let unsafe_toml: Vec<String> = [
+        ".",
+        "..",
+        "../x",
+        "a/../b",
+        "a/./b",
+        "./standards",
+        ".git",
+        ".GIT",
+        ".Git/x",
+        ".GIT/x",
+        "/etc",
+        "/",
+        "",
+    ]
+    .iter()
+    .map(|path| format!("[canon]\nformat = 1\nname = \"example\"\npath = {path:?}\n"))
+    .chain(std::iter::once(
+        "[canon]\nformat = 1\nname = \"example\"\npath = \"a\\u0001b\"\n".to_owned(),
+    ))
+    .collect();
+    for config in &unsafe_toml {
+        for rev in [false, true] {
+            let (fx, dir) = canon();
+            std::fs::write(dir.join("canon.toml"), config).unwrap();
+            fx.git(&dir, &["init", "-q"]);
+            fx.git(&dir, &["add", "-A"]);
+            fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+            // Break the working tree after the commit, so a read of the
+            // working tree would see a different canon than the commit.
+            // Both modes must still report the declaration alone.
+            break_canon(&dir);
+            let args: Vec<&str> = if rev {
+                vec!["--rev", "HEAD", "--json"]
+            } else {
+                vec!["--json"]
+            };
+            let out = lint_in(&fx, &dir, &args);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{config:?} rev={rev}: {}",
+                text(&out.stderr)
+            );
+            let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let problems = payload["problems"].as_array().unwrap();
+            let codes: Vec<&str> = problems
+                .iter()
+                .filter_map(|problem| problem["code"].as_str())
+                .collect();
+            assert_eq!(
+                codes,
+                vec!["config_invalid"],
+                "{config:?} rev={rev}: {codes:?}"
+            );
+            let message = problems[0]["message"].as_str().unwrap();
+            assert!(
+                message.contains("path"),
+                "{config:?} rev={rev}: {message:?}"
+            );
+            assert_eq!(
+                payload["standards"].as_array().unwrap().len(),
+                0,
+                "{config:?} rev={rev}"
+            );
+            let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(
+                error["code"], "lint_failed",
+                "{config:?} rev={rev}: {error}"
+            );
+        }
     }
 }
 

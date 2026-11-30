@@ -73,8 +73,10 @@ commit from git objects instead of the working tree, so the directory must be
 a repository's root; a revision that names no commit fails with `rev_unknown`
 and a hint to pass one that exists or to commit first. With `--json`, the result is
 `{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`.
-A directory with no `canon.toml` fails with `canon_not_found`; a `path` that
-names no directory beneath it is a `layout_missing` row. `lint` reads only.
+A directory with no `canon.toml` fails with `canon_not_found`; a well-formed
+`path` that names no directory beneath it is a `layout_missing` row, while an
+unsafe `path` (a `.`, `..` or `.git` segment, an absolute path, empty, or a
+control character) is a `config_invalid` row. `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 

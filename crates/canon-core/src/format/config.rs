@@ -167,10 +167,13 @@ pub fn parse(text: &str) -> Result<Config, Refusal> {
     }
     let config: Config =
         toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
-    if let Some(canon) = &config.canon
-        && !valid_name(&canon.name)
-    {
-        return Err(Refusal::Invalid(name_rule(&canon.name)));
+    if let Some(canon) = &config.canon {
+        if !valid_name(&canon.name) {
+            return Err(Refusal::Invalid(name_rule(&canon.name)));
+        }
+        if !beneath(&canon.path) {
+            return Err(Refusal::Invalid(path_rule(&canon.path)));
+        }
     }
     Ok(config)
 }
@@ -192,6 +195,12 @@ pub fn valid_name(name: &str) -> bool {
 #[must_use]
 pub fn name_rule(name: &str) -> String {
     format!("canon name {name:?} must be 1 to 64 lowercase letters, digits and single hyphens")
+}
+
+/// The sentence refusing `path` as a canon path.
+#[must_use]
+pub fn path_rule(path: &str) -> String {
+    format!("canon path {path:?} must name a directory beneath the canon root")
 }
 
 /// Whether `path` names a directory beneath the canon's root: not empty,
