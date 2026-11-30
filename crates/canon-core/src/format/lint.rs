@@ -552,10 +552,7 @@ fn merge_chain(parsed: &Index, start: u32, first: &str) -> Result<(), String> {
     let mut visited = BTreeSet::from([start]);
     let mut target = first.to_owned();
     loop {
-        let number = target
-            .strip_prefix('R')
-            .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|digits| digits.parse::<u32>().ok())
+        let number = rule::parse_rule_number(&target)
             .ok_or_else(|| format!("{target:?} is not a rule such as R12"))?;
         if !visited.insert(number) {
             return Err("the chain loops".to_owned());

@@ -505,3 +505,83 @@ fn a_missing_version_is_version_invalid_and_a_tab_bullet_is_a_rule() {
     let codes = error_codes(&config, &tree);
     assert!(codes.contains(&"version_invalid"), "{codes:?}");
 }
+
+#[test]
+fn a_rule_bullet_with_a_leading_zero_or_zero_is_not_a_rule() {
+    let rules02 = format!("{STD02}/STD-02.md");
+    for number in ["R02", "R0"] {
+        let (config, mut tree) = example();
+        edit(
+            &mut tree,
+            &rules02,
+            "- **R2.** A TODO SHOULD",
+            &format!("- **{number}.** A TODO SHOULD"),
+        );
+        assert_eq!(error_codes(&config, &tree), vec!["index_extra"], "{number}");
+    }
+}
+
+#[test]
+fn rule_bullets_that_are_all_leading_zero_define_no_rules() {
+    let (config, mut tree) = example();
+    let rules02 = format!("{STD02}/STD-02.md");
+    edit(&mut tree, &rules02, "- **R1.** A TODO", "- **R01.** A TODO");
+    edit(&mut tree, &rules02, "- **R2.** A TODO", "- **R02.** A TODO");
+    let codes = error_codes(&config, &tree);
+    assert!(codes.contains(&"rules_missing"), "{codes:?}");
+}
+
+#[test]
+fn a_why_or_checks_entry_with_a_leading_zero_covers_no_rule() {
+    let why02 = format!("{STD02}/why.md");
+    let checks02 = format!("{STD02}/checks.md");
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &why02,
+        "- **R2.** A reader",
+        "- **R02.** A reader",
+    );
+    assert_eq!(
+        error_codes(&config, &tree),
+        vec!["why_missing", "ref_unstated"]
+    );
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &why02,
+        "- **R2.** A reader",
+        "- **R0.** A reader",
+    );
+    assert_eq!(
+        error_codes(&config, &tree),
+        vec!["why_missing", "ref_unstated"]
+    );
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &checks02,
+        "| R2 | review-only |",
+        "| R02 | review-only |",
+    );
+    assert_eq!(error_codes(&config, &tree), vec!["check_missing"]);
+}
+
+#[test]
+fn a_merged_into_with_a_leading_zero_is_merge_invalid() {
+    let index01 = format!("{STD01}/rules.toml");
+    for target in ["R04", "R0"] {
+        let (config, mut tree) = example();
+        edit(
+            &mut tree,
+            &index01,
+            "merged_into = \"R4\"",
+            &format!("merged_into = \"{target}\""),
+        );
+        assert_eq!(
+            error_codes(&config, &tree),
+            vec!["merge_invalid"],
+            "{target}"
+        );
+    }
+}
