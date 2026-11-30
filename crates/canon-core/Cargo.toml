@@ -17,8 +17,8 @@ path = "src/lib.rs"
 [dependencies]
 cw-app = { workspace = true }
 cw-base = { workspace = true }
-# The supervisor the git module runs `git` under.
-cw-supervise = { workspace = true }
+# The kit's git runner, which the git module adapts to canon's rules.
+cw-git = { workspace = true }
 canon-store = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

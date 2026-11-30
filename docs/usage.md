@@ -107,8 +107,10 @@ canon --root <DIR> mcp
 Each tool is named after its command, with `_` between the words
 (`status`), takes the command's arguments as JSON fields, and returns what
 the command prints with `--json`. When a successful call has warnings (an
-audit line that could not be written, or unreadable store records skipped on
-a read), the tool result carries them in a `warnings` field. A failure is a
+outcome line that could not be written to the audit log, or unreadable store
+records skipped on a read), the tool result carries them in a `warnings`
+field. A mutating command whose started line cannot be written to the audit
+log runs nothing and fails with `audit_start_failed`. A failure is a
 tool error carrying the same `code` the command line reports. A change made
 through a tool is audited with the surface `mcp` and the client's name as
 the actor.
@@ -130,7 +132,7 @@ kit's, then the CLI's own); `make goldens UPDATE=1` rewrites it:
 | `TERM` | The terminal type, such as `dumb`. | — | — |
 | `COLUMNS` | The width in columns that a table must fit, when it is a positive number. | — | — |
 | `HOME` | The home directory; the default data directory is under it. | — | — |
-| `USER` | The user the environment claims, recorded as the actor; a claim, not an identity. | — | — |
+| `USER` | The user the environment claims, recorded as the self-reported actor; a claim, not an identity. | — | — |
 | `USERNAME` | The claimed user when the one above is unset, empty or not UTF-8, on every platform. | — | — |
 <!-- end generated -->
 

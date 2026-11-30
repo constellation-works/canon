@@ -140,13 +140,13 @@ mod unix {
             "--json",
         ]);
         assert_eq!(out.status.code(), Some(1));
-        // The error object comes first; the audit log, refused the same
-        // root, adds its warning after it.
+        // The kit's audit log refuses the linked root first, before the
+        // store opens it, so nothing is written there.
         let stderr = support::text(&out.stderr);
         let error = stderr.lines().next().unwrap();
         assert_eq!(
             super::json(error.as_bytes())["code"],
-            "store_symlink",
+            "audit_start_failed",
             "{stderr:?}"
         );
         assert_eq!(fs::read_dir(target).unwrap().count(), 0);
@@ -735,11 +735,21 @@ fn add_names_the_record_and_the_file_it_wrote() {
     );
 }
 
-fn audit_lines(fx: &Fixture) -> Vec<serde_json::Value> {
+/// Every line of the audit log: a mutating command writes a started line
+/// before it runs and an outcome line after.
+fn all_audit_lines(fx: &Fixture) -> Vec<serde_json::Value> {
     std::fs::read_to_string(fx.root().join("audit.jsonl"))
         .unwrap_or_default()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The audit log's outcome lines, one per command that ran.
+fn audit_lines(fx: &Fixture) -> Vec<serde_json::Value> {
+    all_audit_lines(fx)
+        .into_iter()
+        .filter(|line| line["phase"] == "outcome")
         .collect()
 }
 
@@ -752,6 +762,7 @@ fn each_add_writes_one_audit_line_and_reads_write_none() {
     fx.ok(&["note", "add", "Private words", "--tag", "home"]);
     fx.ok(&["note", "list", "--json"]);
     fx.ok(&["note", "show", "1"]);
+    assert_eq!(all_audit_lines(&fx).len(), 2);
     let lines = audit_lines(&fx);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(lines[0]["command"], "note add");
@@ -938,10 +949,11 @@ fn warnings_go_to_stderr_before_the_notice() {
 
 #[cfg(unix)]
 #[test]
-fn json_error_object_precedes_audit_failure_warning_on_stderr() {
+fn a_write_whose_audit_line_cannot_be_started_runs_nothing() {
+    // The kit's write-ahead audit fails closed on its started line
+    // (STD-02 R31): the command is refused and the store is not touched.
     let fx = Fixture::new();
     fx.ok(&["note", "add", "seed"]);
-    support::corrupt_store(&fx.root());
     let audit = fx.root().join("audit.jsonl");
     let target = fx.elsewhere("audit-target");
     std::fs::write(&target, b"").unwrap();
@@ -955,16 +967,11 @@ fn json_error_object_precedes_audit_failure_warning_on_stderr() {
     let err: serde_json::Value = serde_json::from_str(first_line).unwrap_or_else(|err| {
         panic!("first stderr line must be JSON error object ({err}): {stderr:?}")
     });
-    assert_eq!(err["code"], "store_corrupt");
-    // The audit failure is a warning after the error object, and the exit
-    // code is the command's own.
-    assert!(
-        stderr
-            .lines()
-            .skip(1)
-            .any(|line| line.starts_with("warning: the audit line for `note add` was not written")),
-        "expected the audit warning after the error: {stderr:?}"
-    );
+    assert_eq!(err["code"], "audit_start_failed");
+    std::fs::remove_file(&audit).unwrap();
+    let listed = fx.ok(&["note", "list", "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["total"], 1, "{listed}");
 }
 
 #[test]
@@ -988,19 +995,19 @@ fn audit_line_records_actor_from_user_or_username_else_null() {
 
     let lines = audit_lines(&fx);
     assert_eq!(lines.len(), 4, "{lines:?}");
-    // The kit's line: format 3, which records the surface.
-    assert_eq!(lines[0]["format"], 3);
+    // The kit's line: format 6, which records the surface.
+    assert_eq!(lines[0]["format"], 6);
     assert_eq!(lines[0]["surface"], "cli");
     assert!(
         lines[0]
-            .get("actor")
+            .get("self_reported_actor")
             .is_some_and(serde_json::Value::is_null),
         "expected explicit null actor: {:?}",
         lines[0]
     );
-    assert_eq!(lines[1]["actor"], "alice");
-    assert_eq!(lines[2]["actor"], "bob");
-    assert_eq!(lines[3]["actor"], "<invalid>");
+    assert_eq!(lines[1]["self_reported_actor"], "alice");
+    assert_eq!(lines[2]["self_reported_actor"], "bob");
+    assert_eq!(lines[3]["self_reported_actor"], "<invalid>");
 }
 
 #[test]

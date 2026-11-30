@@ -313,7 +313,7 @@ fn note_add_returns_the_note_json_prints_and_is_audited_as_mcp() {
     let audit = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
     let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
     assert_eq!(line["surface"], "mcp", "{line}");
-    assert_eq!(line["actor"], CLIENT, "{line}");
+    assert_eq!(line["self_reported_actor"], CLIENT, "{line}");
     assert_eq!(line["target"], id.as_str(), "{line}");
 }
 
@@ -382,8 +382,9 @@ fn note_show_schema_advertises_accepted_id_range() {
 }
 
 #[test]
-fn note_add_reports_audit_write_failure_in_tool_result() {
-    // STD-02 R31: audit failure fails open, and the tool result reports it.
+fn note_add_refuses_when_its_audit_line_cannot_be_started() {
+    // The kit's write-ahead audit: a mutating command whose started line
+    // cannot be appended runs nothing and fails closed (STD-02 R31).
     let fx = Fixture::new();
     fx.ok(&["note", "add", "seed"]);
     let audit = fx.root().join("audit.jsonl");
@@ -392,20 +393,13 @@ fn note_add_reports_audit_write_failure_in_tool_result() {
     let mut session = Session::start(&fx);
     let added = session.call("note_add", &json!({"title": "Audit fails"}));
     session.close();
-    let result = structured(&added);
-    assert_eq!(result["id"], 2, "{result}");
-    assert_eq!(result["title"], "Audit fails", "{result}");
-    let warnings = result["warnings"]
-        .as_array()
-        .expect("audit failure reported in warnings");
-    assert_eq!(warnings.len(), 1, "{result}");
-    assert!(
-        warnings[0]
-            .as_str()
-            .unwrap()
-            .contains("the audit line for `note add` was not written"),
-        "{result}"
+    assert_eq!(added["isError"], json!(true), "{added}");
+    assert_eq!(
+        added["structuredContent"]["code"], "audit_start_failed",
+        "{added}"
     );
+    let listed = cli_json(&fx, &["note", "list"]);
+    assert_eq!(listed["total"], 1, "{listed}");
 }
 
 #[test]

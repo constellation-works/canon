@@ -50,6 +50,19 @@ impl Worktree {
         &self.root
     }
 
+    /// The root as an absolute path with every link resolved, for a tool
+    /// that needs a physical root (git's discovery ceiling).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the root does not exist or cannot be resolved.
+    pub fn resolved(&self) -> Result<PathBuf, Error> {
+        std::fs::canonicalize(&self.root).map_err(|source| Error::Io {
+            path: self.root.display().to_string(),
+            source,
+        })
+    }
+
     /// The bytes of the regular file at `path`.
     ///
     /// # Errors

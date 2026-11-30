@@ -533,7 +533,9 @@ fn add_refuses_when_max_id_is_already_in_use() {
 }
 
 #[test]
-fn encode_failure_is_not_io_and_names_no_path() {
+fn a_time_that_cannot_be_formatted_refuses_at_the_audit_start_and_names_no_path() {
+    // The kit's write-ahead audit formats the time for its started line
+    // before the command runs, so the write is refused before the store.
     let dir = tempdir();
     let store = Store::open(dir.path());
     // RFC 3339 cannot format negative years, forcing a real encode error.
@@ -542,11 +544,8 @@ fn encode_failure_is_not_io_and_names_no_path() {
     let err = store
         .add(new_note("encode fail", &[], Priority::Normal), bad_time)
         .unwrap_err();
-    assert!(
-        matches!(store_error(&err), Some(StoreError::Timestamp { .. })),
-        "got {err:?}"
-    );
-    assert_eq!(err.code(), "encode_error");
+    assert_eq!(err.code(), "audit_start_failed", "got {err:?}");
+    assert_eq!(err.kind(), canon_core::Kind::Internal, "got {err:?}");
     let msg = err.to_string();
     assert!(
         !msg.contains(&dir.path().display().to_string()) && !msg.contains(STORE_FILE),

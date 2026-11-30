@@ -1,46 +1,29 @@
 //! Reads a repository's files at a commit from git objects; imports format and worktree.
 //!
 //! A vendored copy must correspond to a commit, so a canon is read from git
-//! objects, never from a working tree (design §5.2). `git` runs as a child
-//! under the kit's supervisor (`cw_supervise`): its own process group, a
-//! deadline and capped output. The child gets a cleared environment, with
-//! no system or global git config and no replace objects, so what it reads is
-//! the repository's objects alone. The repository root and the search path
-//! are handed in by composition; this module reads no environment and
-//! discovers no root (STD-02 R3).
+//! objects, never from a working tree (design §5.2). Running `git` is the
+//! kit's: [`cw_git::Git::sealed`] gives the child a cleared environment with
+//! no system or global config, no replace objects and no hooks, a deadline,
+//! capped output and discovery confined to the root. This module is canon's
+//! adapter over it and keeps canon's rules: the names a tree may hold (the
+//! working tree's), `.DS_Store` skipped, [`FILE_CAP`] and [`TREE_CAP`]
+//! checked from the listing before any blob is read, the mapping to
+//! [`Tree`], and canon's stable error codes. The repository root and the
+//! search path are handed in by composition; this module reads no
+//! environment and discovers no root (STD-02 R3).
 
 use crate::format::{File, FileKind, Tree};
-use crate::worktree::{FILE_CAP, TREE_CAP};
+use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
-use cw_supervise::env::Allow;
-use cw_supervise::{Cap, End, Run};
+use cw_git::{Entry, EntryKind, Git, ObjectId, Rev};
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::Command;
-use std::time::Duration;
 
-/// How long one `git` call may run.
-const DEADLINE: Duration = Duration::from_secs(60);
+/// The most bytes of `git ls-tree` output one listing may hold: the tree
+/// cap, with room for each record's mode, id and size.
+const LISTING_CAP: u64 = 80 << 20;
 
-/// The most bytes one `git` call may print: the tree cap, with room for the
-/// listing and the object headers.
-const OUTPUT_CAP: usize = 80 << 20;
-
-/// The most bytes of `git`'s stderr kept, for the first line of a failure.
-const ERROR_CAP: usize = 64 << 10;
-
-/// The variables a `git` child gets, besides the search path.
-const CHILD_VARS: [(&str, &str); 7] = [
-    ("GIT_CONFIG_NOSYSTEM", "1"),
-    ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ("GIT_NO_REPLACE_OBJECTS", "1"),
-    ("GIT_NO_LAZY_FETCH", "1"),
-    ("GIT_LITERAL_PATHSPECS", "1"),
-    ("GIT_TERMINAL_PROMPT", "0"),
-    ("LC_ALL", "C"),
-];
-
-/// A git repository, beneath an absolute root.
+/// A git repository, beneath a root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repository {
     root: PathBuf,
@@ -62,33 +45,7 @@ impl Repository {
     /// [`Error`] when `rev` could be read as an option, names no commit, or
     /// `git` fails.
     pub fn commit(&self, rev: &str) -> Result<String, Error> {
-        if rev.is_empty() || rev.starts_with('-') || rev.contains(['\n', '\0']) {
-            return Err(Error::RevInvalid {
-                rev: rev.to_owned(),
-            });
-        }
-        let spec = format!("{rev}^{{commit}}");
-        let args = ["rev-parse", "--verify", "--quiet", spec.as_str()];
-        let bytes = match self.git("rev-parse", &args, None) {
-            Ok(bytes) => bytes,
-            Err(Error::Failed {
-                status: Some(1), ..
-            }) => {
-                return Err(Error::RevUnknown {
-                    rev: rev.to_owned(),
-                });
-            }
-            Err(other) => return Err(other),
-        };
-        let unreadable = || Error::Unreadable { call: "rev-parse" };
-        let id = String::from_utf8(bytes).map_err(|_| unreadable())?;
-        let id = id.trim();
-        let hex = id.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if matches!(id.len(), 40 | 64) && hex {
-            Ok(id.to_owned())
-        } else {
-            Err(unreadable())
-        }
+        Ok(self.object(rev)?.as_str().to_owned())
     }
 
     /// Every file beneath the directory `path` (`""` for the root) at
@@ -104,51 +61,46 @@ impl Repository {
     /// the commit, a file passes [`FILE_CAP`] or all of them [`TREE_CAP`],
     /// the commit is unknown, or `git` fails.
     pub fn tree(&self, commit: &str, path: &str) -> Result<Tree, Error> {
-        let commit = self.commit(commit)?;
+        let git = self.git("rev-parse")?;
+        let commit = object(&git, commit)?;
         let prefix = plain(path)?;
-        let mut args = vec![
-            "ls-tree",
-            "-r",
-            "-z",
-            "--long",
-            "--full-tree",
-            commit.as_str(),
-        ];
-        if !prefix.is_empty() {
-            args.extend(["--", prefix.as_str()]);
-        }
-        let listing = self.git("ls-tree", &args, None)?;
-        let entries = listing_entries(&listing, &prefix)?;
-        if entries.is_empty() && !prefix.is_empty() {
+        let listed = git
+            .entries_limited(&commit, &prefix, LISTING_CAP)
+            .map_err(|err| translate(err, path))?;
+        if listed.is_empty() && !prefix.is_empty() {
             return Err(Error::NotFound {
                 path: path.to_owned(),
             });
         }
+        let mut entries = Vec::with_capacity(listed.len());
         let mut total: u64 = 0;
-        for entry in &entries {
+        for entry in listed {
+            let Some(entry) = named(entry)? else {
+                continue;
+            };
             if entry.size > FILE_CAP {
                 return Err(Error::TooLarge {
                     path: join(&prefix, &entry.name),
                 });
             }
             total = total.saturating_add(entry.size);
+            entries.push(entry);
         }
         if total > TREE_CAP {
-            let shown = if prefix.is_empty() {
-                "."
-            } else {
-                prefix.as_str()
-            };
+            let shown = if prefix.is_empty() { "." } else { &prefix };
             return Err(Error::TooLarge {
                 path: shown.to_owned(),
             });
         }
-        let objects: Vec<&str> = entries
+        let objects: Vec<ObjectId> = entries
             .iter()
             .filter(|entry| entry.kind != FileKind::Other)
-            .map(|entry| entry.object.as_str())
+            .map(|entry| entry.object.clone())
             .collect();
-        let mut contents = self.blobs(&objects)?.into_iter();
+        let mut contents = git
+            .blobs(&objects, TREE_CAP)
+            .map_err(|err| translate(err, path))?
+            .into_iter();
         let mut tree = Tree::default();
         for entry in entries {
             let bytes = if entry.kind == FileKind::Other {
@@ -175,136 +127,56 @@ impl Repository {
     /// regular file at the commit, passes [`FILE_CAP`], the commit is
     /// unknown, or `git` fails.
     pub fn read(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
-        let commit = self.commit(commit)?;
+        let git = self.git("rev-parse")?;
+        let commit = object(&git, commit)?;
         let path = plain(path)?;
         if path.is_empty() {
             return Err(Error::NotRegular { path });
         }
-        let args = [
-            "ls-tree",
-            "-z",
-            "--long",
-            "--full-tree",
-            commit.as_str(),
-            "--",
-            path.as_str(),
-        ];
-        let listing = self.git("ls-tree", &args, None)?;
-        let mut entries = listing_entries(&listing, "")?.into_iter();
-        let Some(entry) = entries.next() else {
-            return Err(Error::NotFound { path });
+        let entry = match git.entry(&commit, &path) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return Err(Error::NotFound { path }),
+            Err(cw_git::Error::NotFile { .. }) => return Err(Error::NotRegular { path }),
+            Err(err) => return Err(translate(err, &path)),
         };
-        if entry.name != path || entry.kind == FileKind::Other || entries.next().is_some() {
+        if !matches!(entry.kind, EntryKind::File | EntryKind::Executable) {
             return Err(Error::NotRegular { path });
         }
-        if entry.size > FILE_CAP {
+        if entry.size.unwrap_or(0) > FILE_CAP {
             return Err(Error::TooLarge { path });
         }
-        let mut blobs = self.blobs(&[entry.object.as_str()])?.into_iter();
+        let mut blobs = git
+            .blobs(&[entry.object], FILE_CAP)
+            .map_err(|err| translate(err, &path))?
+            .into_iter();
         blobs.next().ok_or(Error::Unreadable { call: "cat-file" })
     }
 
-    /// The bytes of each blob, in order, from one `git cat-file --batch`.
-    fn blobs(&self, objects: &[&str]) -> Result<Vec<Vec<u8>>, Error> {
-        if objects.is_empty() {
-            return Ok(Vec::new());
-        }
-        let input: String = objects.iter().map(|object| format!("{object}\n")).collect();
-        let args = ["cat-file", "--batch"];
-        let output = self.git("cat-file", &args, Some(input.into_bytes()))?;
-        let unreadable = || Error::Unreadable { call: "cat-file" };
-        let mut found = Vec::with_capacity(objects.len());
-        let mut rest = output.as_slice();
-        for object in objects {
-            let newline = rest
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .ok_or_else(unreadable)?;
-            let header = std::str::from_utf8(rest.get(..newline).ok_or_else(unreadable)?)
-                .map_err(|_| unreadable())?;
-            if header == format!("{object} missing") {
-                return Err(Error::ObjectMissing {
-                    object: (*object).to_owned(),
-                });
-            }
-            let mut fields = header.split(' ');
-            let (Some(id), Some("blob"), Some(size), None) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                return Err(unreadable());
-            };
-            if id != *object {
-                return Err(unreadable());
-            }
-            let size: usize = size.parse().map_err(|_| unreadable())?;
-            let start = newline + 1;
-            let end = start.checked_add(size).ok_or_else(unreadable)?;
-            let bytes = rest.get(start..end).ok_or_else(unreadable)?;
-            if rest.get(end) != Some(&b'\n') {
-                return Err(unreadable());
-            }
-            found.push(bytes.to_vec());
-            rest = rest.get(end + 1..).ok_or_else(unreadable)?;
-        }
-        Ok(found)
+    /// The commit `rev` names, as the kit's id.
+    fn object(&self, rev: &str) -> Result<ObjectId, Error> {
+        object(&self.git("rev-parse")?, rev)
     }
 
-    /// Run `git -C <root> <args>` and return its stdout.
-    fn git(
-        &self,
-        call: &'static str,
-        args: &[&str],
-        stdin: Option<Vec<u8>>,
-    ) -> Result<Vec<u8>, Error> {
-        let mut command = Command::new("git");
-        // `--git-dir` names the root's own `.git` (a directory, or a linked
-        // worktree's file), so git never searches for a repository: a root
-        // that is a plain directory inside another one fails, even when the
-        // root is relative and a ceiling could not name its parent.
-        command
-            .arg("-C")
-            .arg(&self.root)
-            .arg("--git-dir=.git")
-            .args(args);
-        let path = self
-            .search_path
-            .iter()
-            .map(|value| (OsString::from("PATH"), value.clone()));
-        Allow::names(["PATH"]).apply_from(&mut command, path);
-        command.envs(CHILD_VARS);
-        let mut run = Run::new(command, DEADLINE)
-            .stdout(Cap::kill(OUTPUT_CAP))
-            .stderr(Cap::truncate(ERROR_CAP));
-        if let Some(bytes) = stdin {
-            run = run.stdin(bytes);
-        }
-        let outcome = run.run().map_err(Error::Unavailable)?;
-        let (status, detail) = match outcome.end {
-            End::Exited(status) if status.success() => return Ok(outcome.stdout.bytes),
-            End::Exited(status) => {
-                let stderr = String::from_utf8_lossy(&outcome.stderr.bytes);
-                let first = stderr.lines().next().unwrap_or("exited with an error");
-                (status.code(), first.to_owned())
-            }
-            End::TimedOut => (
-                None,
-                format!("ran past its {}s deadline", DEADLINE.as_secs()),
-            ),
-            End::OutputLimit => (None, "printed past its output cap".to_owned()),
-        };
-        Err(Error::Failed {
-            call,
-            status,
-            detail,
-        })
+    /// The kit's sealed `git` for this repository. The kit confines
+    /// discovery to a physical root, so the root is resolved first; a root
+    /// that cannot be resolved fails as `call` would have.
+    fn git(&self, call: &'static str) -> Result<Git, Error> {
+        let root = Worktree::new(self.root.clone())
+            .resolved()
+            .map_err(|err| Error::Failed {
+                call,
+                status: None,
+                detail: format!("cannot change to {err}"),
+            })?;
+        Ok(Git::sealed(root, self.search_path.clone()))
     }
 }
 
-/// One entry of a `git ls-tree --long` listing.
-struct Entry {
+/// One entry of a listing, as canon reads it.
+struct Named {
     name: String,
     kind: FileKind,
-    object: String,
+    object: ObjectId,
     size: u64,
 }
 
@@ -370,8 +242,11 @@ pub enum Error {
         object: String,
     },
     /// `git` could not be started.
-    #[error("git could not be started: {0}")]
-    Unavailable(#[source] cw_supervise::Error),
+    #[error("git could not be started: {detail}")]
+    Unavailable {
+        /// Why the supervisor could not start it.
+        detail: String,
+    },
     /// `git` failed, ran past its deadline or printed past its cap.
     #[error("git {call} failed: {detail}")]
     Failed {
@@ -404,7 +279,7 @@ impl Error {
             Self::TooLarge { .. } => "file_too_large",
             Self::NameInvalid { .. } => "path_name_invalid",
             Self::ObjectMissing { .. } => "object_missing",
-            Self::Unavailable(_) => "git_unavailable",
+            Self::Unavailable { .. } => "git_unavailable",
             Self::Failed { .. } => "git_failed",
             Self::Unreadable { .. } => "git_output_unreadable",
         }
@@ -423,7 +298,7 @@ impl Error {
             Self::RevUnknown { .. } | Self::NotFound { .. } | Self::ObjectMissing { .. } => {
                 Kind::NotFound
             }
-            Self::Unavailable(_) => Kind::Config,
+            Self::Unavailable { .. } => Kind::Config,
             Self::Failed { .. } => Kind::Io,
             Self::Unreadable { .. } => Kind::Internal,
         }
@@ -436,75 +311,91 @@ impl From<Error> for cw_base::Error {
     }
 }
 
-/// The entries of a `-z --long` listing under `prefix`, keyed relative to it.
-fn listing_entries(listing: &[u8], prefix: &str) -> Result<Vec<Entry>, Error> {
-    let unreadable = || Error::Unreadable { call: "ls-tree" };
-    let mut entries = Vec::new();
-    for record in listing
-        .split(|byte| *byte == 0)
-        .filter(|record| !record.is_empty())
-    {
-        let tab = record
-            .iter()
-            .position(|byte| *byte == b'\t')
-            .ok_or_else(unreadable)?;
-        let (meta, name) = (record.get(..tab), record.get(tab + 1..));
-        let meta = std::str::from_utf8(meta.ok_or_else(unreadable)?).map_err(|_| unreadable())?;
-        let name = name.ok_or_else(unreadable)?;
-        let name = std::str::from_utf8(name).map_err(|_| Error::NameInvalid {
-            name: String::from_utf8_lossy(name).into_owned(),
-        })?;
-        let mut fields = meta.split_whitespace();
-        let (Some(mode), Some(_type), Some(object), Some(size), None) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            return Err(unreadable());
-        };
-        let name = if prefix.is_empty() {
-            name
-        } else if name == prefix {
-            return Err(Error::NotDirectory {
-                path: prefix.to_owned(),
-            });
-        } else {
-            name.strip_prefix(prefix)
-                .and_then(|rest| rest.strip_prefix('/'))
-                .ok_or_else(unreadable)?
-        };
-        if plain(name).is_err() || name.is_empty() {
-            return Err(Error::OutsideRoot {
-                path: name.to_owned(),
-            });
-        }
-        if name.rsplit('/').next() == Some(".DS_Store") {
-            continue;
-        }
-        let kind = match mode {
-            "100644" | "100664" => FileKind::Regular,
-            "100755" => FileKind::Executable,
-            _ => FileKind::Other,
-        };
-        let size = if kind == FileKind::Other {
-            0
-        } else if size == "BAD" {
-            return Err(Error::ObjectMissing {
-                object: object.to_owned(),
-            });
-        } else {
-            size.parse().map_err(|_| unreadable())?
-        };
-        entries.push(Entry {
-            name: name.to_owned(),
-            kind,
-            object: object.to_owned(),
-            size,
-        });
+/// The commit `rev` names. Canon refuses a revision that could be read as
+/// an option, or holds a newline, before the kit sees it.
+fn object(git: &Git, rev: &str) -> Result<ObjectId, Error> {
+    let invalid = || Error::RevInvalid {
+        rev: rev.to_owned(),
+    };
+    if rev.is_empty() || rev.starts_with('-') || rev.contains(['\n', '\0']) {
+        return Err(invalid());
     }
-    Ok(entries)
+    let spec = Rev::new(rev).map_err(|_| invalid())?;
+    git.commit(&spec).map_err(|err| translate(err, rev))
+}
+
+/// A listed entry with canon's rules applied: a name the working tree would
+/// refuse fails, `.DS_Store` is skipped (`None`), a link or a submodule is
+/// [`FileKind::Other`] with no size.
+fn named(entry: Entry) -> Result<Option<Named>, Error> {
+    let name = String::from_utf8(entry.path).map_err(|err| Error::NameInvalid {
+        name: String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    })?;
+    if name.is_empty() || plain(&name).is_err() {
+        return Err(Error::OutsideRoot { path: name });
+    }
+    if name.rsplit('/').next() == Some(".DS_Store") {
+        return Ok(None);
+    }
+    let (kind, size) = match entry.kind {
+        EntryKind::File => (FileKind::Regular, entry.size.unwrap_or(0)),
+        EntryKind::Executable => (FileKind::Executable, entry.size.unwrap_or(0)),
+        EntryKind::Link | EntryKind::Submodule => (FileKind::Other, 0),
+    };
+    Ok(Some(Named {
+        name,
+        kind,
+        object: entry.object,
+        size,
+    }))
+}
+
+/// The kit's failure as canon's, for the read of `path` (or the revision).
+fn translate(err: cw_git::Error, path: &str) -> Error {
+    match err {
+        cw_git::Error::RevInvalid { rev } => Error::RevInvalid { rev },
+        cw_git::Error::RevUnknown { rev } => Error::RevUnknown { rev },
+        cw_git::Error::NotDirectory { .. } => Error::NotDirectory {
+            path: path.to_owned(),
+        },
+        cw_git::Error::NotFile { .. } => Error::NotRegular {
+            path: path.to_owned(),
+        },
+        cw_git::Error::ObjectMissing { object } => Error::ObjectMissing {
+            object: object.as_str().to_owned(),
+        },
+        cw_git::Error::TooLarge { .. } => Error::TooLarge {
+            path: if path.is_empty() { "." } else { path }.to_owned(),
+        },
+        cw_git::Error::Unavailable(source) => Error::Unavailable {
+            detail: source.to_string(),
+        },
+        cw_git::Error::Failed { call, code, stderr } => Error::Failed {
+            call,
+            status: code,
+            detail: stderr
+                .lines()
+                .next()
+                .unwrap_or("exited with an error")
+                .to_owned(),
+        },
+        cw_git::Error::TimedOut { call, deadline } => Error::Failed {
+            call,
+            status: None,
+            detail: format!("ran past its {}s deadline", deadline.as_secs()),
+        },
+        cw_git::Error::Interrupted { call, signal } => Error::Failed {
+            call,
+            status: None,
+            detail: format!("interrupted by {}", signal.name()),
+        },
+        cw_git::Error::OutputLimit { call } => Error::Failed {
+            call,
+            status: None,
+            detail: "printed past its output cap".to_owned(),
+        },
+        cw_git::Error::Unreadable { call } => Error::Unreadable { call },
+    }
 }
 
 /// `path` as plain `/`-joined segments, or `""` for the root: the same

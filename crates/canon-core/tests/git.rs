@@ -373,3 +373,19 @@ fn a_missing_object_is_named_not_internal() {
         .code();
     assert_eq!(code, "object_missing");
 }
+
+#[test]
+fn a_tree_whose_listing_passes_a_mebibyte_is_read() {
+    // The kit caps a listing at 1 MiB unless the caller sets its own; canon
+    // reads a tree up to its own caps, so a listing of this size must pass.
+    let fixture = Fixture::new();
+    let count = 12_000;
+    for index in 0..count {
+        let name = format!("docs/many/a-long-enough-name-for-the-listing-{index:05}.md");
+        std::fs::create_dir_all(fixture.path("docs/many")).unwrap();
+        std::fs::write(fixture.path(&name), "x\n").unwrap();
+    }
+    fixture.commit_all("many");
+    let tree = fixture.repository().tree("HEAD", "docs/many").unwrap();
+    assert_eq!(tree.files.len(), count);
+}

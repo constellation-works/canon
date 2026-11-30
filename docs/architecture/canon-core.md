@@ -45,8 +45,9 @@ For the template's own example, start with
   `tree`, refusing a path that leaves the root, crosses a link or names
   `.git`.
 - [git/](../../crates/canon-core/src/git/): `Repository`, the full id of a
-  commit and the files under a directory at it, through `git` under
-  `cw_supervise` with a cleared environment.
+  commit, one file at it and the files under a directory at it: canon's
+  adapter over the kit's sealed `cw_git::Git`, keeping canon's names, size
+  caps and error codes.
 - [composition.rs](../../crates/canon-core/src/composition.rs): `start`,
   the `Runtime`, and the data-directory resolution.
 - [environment.rs](../../crates/canon-core/src/environment.rs):
@@ -55,8 +56,8 @@ For the template's own example, start with
 ## Dependencies
 
 `canon-store`, and the kit's `cw-base` (the one error type), `cw-app`
-(the chokepoint, the environment and the audit log) and `cw-supervise` (the
-`git` child); `serde` and `toml` for the format. It parses no argument
+(the chokepoint, the environment and the audit log) and `cw-git` (running
+`git`); `serde` and `toml` for the format. It parses no argument
 and touches no terminal; the full list is the table in
 [ARCHITECTURE.md](../../ARCHITECTURE.md#crates).
 

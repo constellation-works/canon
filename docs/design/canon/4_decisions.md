@@ -97,6 +97,33 @@ to the repository, which canon never runs with more authority than its caller.
   expectation and named in `clippy.toml`.
 - Cost: the race above stays until the kit offers descriptor-relative access.
 
+## Git runs through the kit, and its audit fails closed on start
+
+Moving to `cw-git` moves every kit crate to one satellites commit, which also brings the
+kit's write-ahead audit (cw-app, STD-05@1 §R1, §R2). The scaffold's audit failed open: a
+mutating command whose line could not be written succeeded with a warning. Now the kit
+appends a started line before a mutating command runs and refuses it, writing nothing, when
+that append fails (`audit_start_failed`); the line's actor field is `self_reported_actor`.
+
+### Decision
+
+- `git/` is canon's adapter over `cw_git::Git::sealed`. The child, its environment, its
+  deadline, its output caps and discovery are the kit's. Canon keeps its names, `.DS_Store`,
+  `FILE_CAP` and `TREE_CAP` from the listing before any blob, the `Tree` mapping and its
+  error codes. A listing may hold up to 80 MiB, past the kit's 1 MiB default.
+- canon takes the kit's audit as it is: the started line fails closed (STD-02@11 §R31, as
+  integrity), the outcome line, written after the command ran, still fails open with a
+  warning.
+- Two kit readings differ from the old module and are taken as they are: a tree entry of
+  unknown mode is `git_output_unreadable` (it was a file of kind `Other`), and a link whose
+  blob is missing is `object_missing` (it was read as an empty `Other`).
+
+### Consequences
+
+- canon gains nothing to maintain for `git`; a fix in the kit reaches it at the next pin.
+- A broken audit log now stops `init` and `note add` until it is fixed.
+- Cost: every pin move brings every kit change at once; the PR that moves it lists them.
+
 ## Task References
 
 No task is filed yet.

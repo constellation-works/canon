@@ -8,11 +8,6 @@ mod fixture {
 
     use std::path::Path;
 
-    /// Whether `path` exists.
-    pub(super) fn exists(path: &Path) -> bool {
-        path.exists()
-    }
-
     /// The text of the file `path`.
     pub(super) fn read(path: &Path) -> String {
         std::fs::read_to_string(path).unwrap()
@@ -73,8 +68,8 @@ fn lock_timeout_audited_command_waits_for_its_deadline_and_records_one_failure_l
     let finished = exec(&runtime, &origin, Command::Add(new_note("blocked")));
     let elapsed = started.elapsed();
     let err_code = finished.result().unwrap_err().code();
-    // The surface renders before it settles: no line exists yet.
-    let audit_written_before_settle = fixture::exists(&audit_path);
+    // The surface renders before it settles: only the started line exists.
+    let lines_before_settle = fixture::read(&audit_path).lines().count();
     let (_result, warning) = finished.settle();
     drop(release_tx);
     let join_deadline = Instant::now() + Duration::from_secs(30);
@@ -86,9 +81,9 @@ fn lock_timeout_audited_command_waits_for_its_deadline_and_records_one_failure_l
 
     assert_eq!(err_code, "store_locked");
     assert!(warning.is_none(), "unexpected audit warning: {warning:?}");
-    assert!(
-        !audit_written_before_settle,
-        "the audit line is written by settle, after rendering"
+    assert_eq!(
+        lines_before_settle, 1,
+        "only the started line is written before settle"
     );
     // A lower bound only: how long a loaded host takes past the deadline is not
     // part of the behaviour under test.
@@ -102,11 +97,18 @@ fn lock_timeout_audited_command_waits_for_its_deadline_and_records_one_failure_l
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(lines.len(), 1, "expected 1 audit line, got {lines:?}");
-    assert_eq!(lines[0]["command"], "note add");
-    assert_eq!(lines[0]["status"], "failure");
-    assert_eq!(lines[0]["error_code"], "store_locked");
-    assert_eq!(lines[0]["actor"], "alice");
-    assert_eq!(lines[0]["surface"], "cli");
-    assert_eq!(lines[0]["at"], "1970-01-01T00:00:00Z");
+    assert_eq!(
+        lines.len(),
+        2,
+        "expected a started and an outcome line, got {lines:?}"
+    );
+    assert_eq!(lines[0]["phase"], "started");
+    assert_eq!(lines[1]["phase"], "outcome");
+    assert_eq!(lines[1]["id"], lines[0]["id"]);
+    assert_eq!(lines[1]["command"], "note add");
+    assert_eq!(lines[1]["status"], "failure");
+    assert_eq!(lines[1]["error_code"], "store_locked");
+    assert_eq!(lines[1]["self_reported_actor"], "alice");
+    assert_eq!(lines[1]["surface"], "cli");
+    assert_eq!(lines[1]["at"], "1970-01-01T00:00:00Z");
 }
