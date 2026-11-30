@@ -11,6 +11,7 @@
 )]
 #![expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "a test sets up fixture files; production code may not"
 )]
 #![cfg(unix)]
@@ -52,6 +53,12 @@ fn a_path_that_leaves_the_root_is_refused_on_read_and_write() {
         "./docs/a.md",
         outside.as_str(),
         "docs\\a.md",
+        "docs/./a.md",
+        "docs//a.md",
+        "docs/",
+        ".git/HEAD",
+        ".GIT/hooks/post-checkout",
+        "docs/.git/config",
     ] {
         assert_eq!(
             tree.read(path).unwrap_err().code(),
@@ -144,4 +151,76 @@ fn a_missing_file_or_a_directory_is_named_as_such() {
     );
     assert_eq!(tree.read("docs").unwrap_err().code(), "path_not_regular");
     assert_eq!(tree.tree("none").unwrap_err().code(), "file_not_found");
+}
+
+#[test]
+fn a_write_never_reaches_git_metadata() {
+    let (_temp, tree) = fixture();
+    std::fs::create_dir_all(tree.root().join(".git/hooks")).unwrap();
+    let refused = tree.write(".git/hooks/post-checkout", b"#!/bin/sh\n", Mode::Executable);
+    assert_eq!(refused.unwrap_err().code(), "path_outside_root");
+    assert!(!tree.root().join(".git/hooks/post-checkout").exists());
+}
+
+#[test]
+fn a_replaced_private_file_stays_private() {
+    let (_temp, tree) = fixture();
+    let path = tree.root().join("docs/a.md");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    tree.write("docs/a.md", b"b\n", Mode::Plain).unwrap();
+    assert_eq!(mode_of(&path), 0o600);
+    assert_eq!(tree.read("docs/a.md").unwrap(), b"b\n");
+}
+
+#[test]
+fn a_write_onto_a_directory_or_under_a_missing_one_is_named_as_such() {
+    let (_temp, tree) = fixture();
+    assert_eq!(
+        tree.write("docs", b"x", Mode::Plain).unwrap_err().code(),
+        "path_not_regular"
+    );
+    assert_eq!(
+        tree.write("none/a.md", b"x", Mode::Plain)
+            .unwrap_err()
+            .code(),
+        "file_not_found"
+    );
+    assert_eq!(
+        tree.write("docs/a.md/b", b"x", Mode::Plain)
+            .unwrap_err()
+            .code(),
+        "path_not_regular"
+    );
+}
+
+#[test]
+fn a_file_past_the_cap_is_refused() {
+    let (_temp, tree) = fixture();
+    let big = std::fs::File::create(tree.root().join("docs/big.bin")).unwrap();
+    big.set_len(canon_core::worktree::FILE_CAP + 1).unwrap();
+    assert_eq!(
+        tree.read("docs/big.bin").unwrap_err().code(),
+        "file_too_large"
+    );
+    assert_eq!(tree.tree("docs").unwrap_err().code(), "file_too_large");
+}
+
+#[test]
+fn a_tree_lists_a_backslash_name_as_other() {
+    let (_temp, tree) = fixture();
+    std::fs::write(tree.root().join("docs/a\\b.md"), "x\n").unwrap();
+    let listed = tree.tree("docs").unwrap();
+    let file = listed.files.get("a\\b.md").unwrap();
+    assert_eq!(file.kind, FileKind::Other);
+    assert!(file.bytes.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tree_refuses_a_name_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let (_temp, tree) = fixture();
+    let name = std::ffi::OsStr::from_bytes(b"bad\xff.md");
+    std::fs::write(tree.root().join("docs").join(name), "x\n").unwrap();
+    assert_eq!(tree.tree("docs").unwrap_err().code(), "path_name_invalid");
 }

@@ -25,6 +25,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The most bytes one file may hold when read.
 pub const FILE_CAP: u64 = 4 << 20;
 
+/// The most bytes one [`Worktree::tree`] may hold in all.
+pub const TREE_CAP: u64 = 64 << 20;
+
 /// Distinguishes the temporary files of concurrent writes in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -111,6 +114,7 @@ impl Worktree {
             self.contained(path)?
         };
         let mut tree = Tree::default();
+        let mut total: u64 = 0;
         let mut pending = vec![String::new()];
         while let Some(rel) = pending.pop() {
             let dir = if rel.is_empty() {
@@ -137,9 +141,11 @@ impl Worktree {
                     source,
                 })?;
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                    continue;
+                    return Err(Error::NameInvalid {
+                        path: shown.clone(),
+                    });
                 };
-                if name == ".git" || name == ".DS_Store" {
+                if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
                     continue;
                 }
                 let child = join(&rel, &name);
@@ -149,8 +155,14 @@ impl Worktree {
                 })?;
                 if kind.is_dir() {
                     pending.push(child);
-                } else if kind.is_file() {
+                } else if kind.is_file() && !name.contains('\\') {
                     let bytes = self.read(&join(path, &child))?;
+                    total += u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                    if total > TREE_CAP {
+                        return Err(Error::TooLarge {
+                            path: path.to_owned(),
+                        });
+                    }
                     let executable = is_executable(&entry.path());
                     let kind = if executable {
                         FileKind::Executable
@@ -193,7 +205,7 @@ impl Worktree {
                 });
             }
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => new_permissions(mode),
-            Err(source) => return Err(io(source)),
+            Err(source) => return Err(classify(path, source)),
         };
         let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
             path: path.to_owned(),
@@ -204,17 +216,19 @@ impl Worktree {
             .unwrap_or("file");
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let temp = parent.join(format!(".{name}.canon-{}-{counter}", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|source| classify(path, source))?;
         let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp)?;
-            file.write_all(bytes)?;
             if let Some(permissions) = permissions {
                 file.set_permissions(permissions)?;
             }
+            file.write_all(bytes)?;
             file.sync_all()?;
-            std::fs::rename(&temp, &full)
+            std::fs::rename(&temp, &full)?;
+            sync_dir(parent)
         })();
         if result.is_err() {
             let _ignored = std::fs::remove_file(&temp);
@@ -232,11 +246,16 @@ impl Worktree {
             return Err(outside());
         }
         let mut parts = Vec::new();
-        for component in Path::new(path).components() {
-            let Component::Normal(part) = component else {
+        for part in path.split('/') {
+            if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") {
+                return Err(outside());
+            }
+            let mut components = Path::new(part).components();
+            let (Some(Component::Normal(normal)), None) = (components.next(), components.next())
+            else {
                 return Err(outside());
             };
-            parts.push(part);
+            parts.push(normal);
         }
         let mut full = self.root.clone();
         let mut exists = true;
@@ -254,12 +273,7 @@ impl Worktree {
                 }
                 Ok(_) => {}
                 Err(source) if source.kind() == std::io::ErrorKind::NotFound => exists = false,
-                Err(source) => {
-                    return Err(Error::Io {
-                        path: path.to_owned(),
-                        source,
-                    });
-                }
+                Err(source) => return Err(classify(path, source)),
             }
         }
         Ok(full)
@@ -299,8 +313,8 @@ pub enum Error {
         /// The path as given.
         path: String,
     },
-    /// The file is larger than [`FILE_CAP`].
-    #[error("{path}: larger than {FILE_CAP} bytes")]
+    /// The file is larger than [`FILE_CAP`], or a tree past [`TREE_CAP`].
+    #[error("{path}: larger than the read cap")]
     TooLarge {
         /// The path as given.
         path: String,
@@ -309,6 +323,12 @@ pub enum Error {
     #[error("{path}: no such file")]
     NotFound {
         /// The path as given.
+        path: String,
+    },
+    /// A name under the directory is not UTF-8, so it cannot be listed.
+    #[error("{path}: holds a name that is not UTF-8")]
+    NameInvalid {
+        /// The directory as given.
         path: String,
     },
     /// The operating system refused or failed.
@@ -331,6 +351,7 @@ impl Error {
             Self::NotRegular { .. } => "path_not_regular",
             Self::TooLarge { .. } => "file_too_large",
             Self::NotFound { .. } => "file_not_found",
+            Self::NameInvalid { .. } => "path_name_invalid",
             Self::Io { .. } => "io_failed",
         }
     }
@@ -342,7 +363,8 @@ impl Error {
             Self::OutsideRoot { .. }
             | Self::Link { .. }
             | Self::NotRegular { .. }
-            | Self::TooLarge { .. } => Kind::Refused,
+            | Self::TooLarge { .. }
+            | Self::NameInvalid { .. } => Kind::Refused,
             Self::NotFound { .. } => Kind::NotFound,
             Self::Io { .. } => Kind::Io,
         }
@@ -353,6 +375,32 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
     }
+}
+
+/// An OS error on `path`, named by what it means for the caller.
+fn classify(path: &str, source: std::io::Error) -> Error {
+    let kind = source.kind();
+    let path = path.to_owned();
+    if kind == std::io::ErrorKind::NotFound {
+        Error::NotFound { path }
+    } else if kind == std::io::ErrorKind::NotADirectory || kind == std::io::ErrorKind::IsADirectory
+    {
+        Error::NotRegular { path }
+    } else {
+        Error::Io { path, source }
+    }
+}
+
+/// Make a rename in `dir` durable (STD-03 R5).
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Directory sync is not available on this platform.
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// `base/name`, or `name` when `base` is empty.
