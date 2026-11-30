@@ -67,24 +67,8 @@ pub(super) fn create(
     name: &str,
     path: Option<String>,
 ) -> Result<Outcome, Error> {
-    if !config::valid_name(name) {
-        return Err(Error::Invalid(config::name_rule(name)));
-    }
     let path = path.unwrap_or_else(|| DEFAULT_PATH.to_owned());
-    if !config::beneath(&path) || path.contains(['"', '\\']) {
-        return Err(Error::Invalid(format!(
-            "--path {path:?} must name a directory beneath the root"
-        )));
-    }
-    let declaration = format!("[canon]\nformat = 1\nname = \"{name}\"\npath = \"{path}\"\n");
-    let parsed =
-        config::parse(&declaration).map_err(|refusal| Error::Invalid(refusal.message()))?;
-    let same = parsed
-        .canon
-        .is_some_and(|canon| canon.name == name && canon.path == path);
-    if !same {
-        return Err(Error::Invalid(config::name_rule(name)));
-    }
+    let declaration = config::declaration(name, &path).map_err(Error::Invalid)?;
     let template = format!("{path}/_template");
     let mut files: Vec<String> = TEMPLATE
         .iter()

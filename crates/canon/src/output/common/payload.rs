@@ -8,6 +8,7 @@
 
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
+use crate::output::migrate::MigratePayload;
 use crate::output::status::StatusPayload;
 use serde::Serialize;
 
@@ -57,6 +58,14 @@ pub(crate) enum Failure {
         /// How many errors the lint found.
         errors: usize,
     },
+    /// The canon in `dir`, migrated, would have `errors` lint errors, so
+    /// nothing was written.
+    Migrate {
+        /// The root the canon was read from.
+        dir: String,
+        /// How many errors the lint of the migrated canon found.
+        errors: usize,
+    },
 }
 
 /// The payload a command produced.
@@ -82,6 +91,8 @@ pub(crate) enum Payload {
     Lint(LintPayload),
     /// A started canon.
     Init(InitPayload),
+    /// The files a migration wrote.
+    Migrate(MigratePayload),
 }
 
 impl Payload {
@@ -104,6 +115,7 @@ impl Payload {
             Self::Note(note) => Json::Note(note),
             Self::Lint(lint) => Json::Lint(lint),
             Self::Init(init) => Json::Init(init),
+            Self::Migrate(migrate) => Json::Migrate(migrate),
         }
     }
 }
@@ -122,4 +134,6 @@ pub(crate) enum Json<'a> {
     Lint(&'a LintPayload),
     /// The files a started canon wrote.
     Init(&'a InitPayload),
+    /// The standards a migration wrote an index for.
+    Migrate(&'a MigratePayload),
 }

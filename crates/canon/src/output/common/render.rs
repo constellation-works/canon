@@ -6,6 +6,7 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::init;
 use crate::output::lint;
+use crate::output::migrate;
 use crate::output::note::{self, ListedNotePayload};
 use crate::output::status;
 use canon_core::Error;
@@ -31,6 +32,9 @@ pub(crate) fn finish<O: Write, E: Write>(
     match &output.failure {
         None => ExitCode::SUCCESS,
         Some(Failure::Lint { dir, errors }) => report(sink, &error::lint_failed(dir, *errors)),
+        Some(Failure::Migrate { dir, errors }) => {
+            report(sink, &error::migrate_unclean(dir, *errors))
+        }
     }
 }
 
@@ -71,6 +75,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Note(note) => sink.emit_text(&json, |_| note::detail_text(note)),
         Payload::Lint(report) => sink.emit(&json, |_| lint::to_table(report)),
         Payload::Init(created) => sink.emit(&json, |_| init::to_table(created)),
+        Payload::Migrate(migrated) => sink.emit(&json, |_| migrate::to_table(migrated)),
     };
 
     emitted

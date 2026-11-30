@@ -133,6 +133,39 @@ that append fails (`audit_start_failed`); the line's actor field is `self_report
 - A broken audit log now stops `init` and `note add` until it is fixed.
 - Cost: every pin move brings every kit change at once; the PR that moves it lists them.
 
+## The migration lints its result before it writes, and reads the changelog by clause
+
+Design §14 step 1 says what `migrate` reads from each kind of prose. Running it over the
+constellation canon showed three places where the text could be read more than one way.
+
+### Decision
+
+- `migrate` builds `canon.toml` and every `rules.toml` in memory and lints the result. When
+  it would not pass `lint`, it prints the lint's rows, writes nothing and exits 1
+  (`migrate_unclean`). Section 15 asks that the migrated canon pass `lint`, so a result that
+  does not is not written. The refusal is the app's error, so the audit line records it as a
+  failure with its code, and the surface reads the report back from the error to print it.
+- A changelog entry is read clause by clause, a clause ending at `;`, `:`, `.` or a
+  parenthesis. Inside a clause, numbers after another standard's id belong to that standard:
+  in "R7 covers STD-10 R3, R5", only R7 counts. The earliest entry naming a rule added it
+  when it is the changelog's first version, or when its clause has the word "add", "adds",
+  "added" or "adding" (but not "adds that"), "new rule", "initial" or "publication". A word
+  that only contains one of these, such as "padding", does not count. Otherwise `added` is `"unknown"`, and
+  that entry is the rule's last change unless a later one names it. An entry with no date
+  stamps nothing.
+- A rule with no `checks.md` row migrates as `review`, and the lint reports the row as
+  missing. A retired rule takes its date from the changelog entry of the version its bullet
+  names, or else from the standard's `updated_date`.
+
+### Consequences
+
+- On the constellation canon, every standard migrates and lints clean.
+- `added` stays `"unknown"` where an initial entry lists no rule numbers. STD-04's first entry
+  is one of these, so 24 of its 25 rules are undated. That is what the design expects: the
+  migration cannot recover every rule's first version.
+- `merged_into` is never inferred. A retirement that names the rule absorbing it is still
+  prose, and the next `amend` records the merge.
+
 ## Task References
 
 No task is filed yet.

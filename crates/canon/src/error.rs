@@ -22,7 +22,7 @@ pub(crate) const TOOL_PANICKED: &str = "tool_panicked";
 const HINTS: &[(&str, &str)] = &[
     (
         "canon_exists",
-        "pass another directory to 'canon init', or move the entry it names out of the way",
+        "pass another directory, or move the entry it names out of the way",
     ),
     (
         "canon_not_found",
@@ -31,6 +31,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",
+    ),
+    (
+        "migrate_unclean",
+        "fix each error listed on stdout in the standards' prose, then run 'canon migrate' again",
     ),
     (
         "rev_unknown",
@@ -61,6 +65,17 @@ enum SurfaceError {
     /// The MCP server could not be built or served.
     #[error(transparent)]
     Mcp(cw_mcp::Error),
+    /// A migration would leave lint errors; its payload, already printed,
+    /// lists them, and nothing was written.
+    #[error(
+        "{dir}: after migration the canon would have {errors} lint error(s); nothing was written"
+    )]
+    MigrateUnclean {
+        /// The root the canon was read from.
+        dir: String,
+        /// How many errors the lint of the migrated canon found.
+        errors: usize,
+    },
     /// A lint found errors; its payload, already printed, lists them.
     #[error("{dir}: the canon has {errors} lint error(s)")]
     LintFailed {
@@ -87,6 +102,7 @@ impl SurfaceError {
             Self::Mcp(cw_mcp::Error::Runtime(_)) => "mcp_runtime",
             Self::Mcp(cw_mcp::Error::Connection(_)) => "mcp_connection",
             Self::LintFailed { .. } => "lint_failed",
+            Self::MigrateUnclean { .. } => "migrate_unclean",
         }
     }
 
@@ -97,7 +113,7 @@ impl SurfaceError {
             Self::Usage(_) => Kind::Usage,
             Self::Encode(_) => Kind::Internal,
             Self::Mcp(err) => err.kind(),
-            Self::LintFailed { .. } => Kind::Refused,
+            Self::LintFailed { .. } | Self::MigrateUnclean { .. } => Kind::Refused,
         }
     }
 }
@@ -131,6 +147,17 @@ pub(crate) fn mcp_error(source: cw_mcp::Error) -> Error {
 /// R20).
 pub(crate) fn lint_failed(dir: &str, errors: usize) -> Error {
     SurfaceError::LintFailed {
+        dir: dir.to_owned(),
+        errors,
+    }
+    .into()
+}
+
+/// A migration of the canon in `dir` that would leave `errors` lint errors,
+/// as the workspace's error type: the command printed the lint's payload,
+/// wrote nothing, and exits 1 (STD-01 R20).
+pub(crate) fn migrate_unclean(dir: &str, errors: usize) -> Error {
+    SurfaceError::MigrateUnclean {
         dir: dir.to_owned(),
         errors,
     }

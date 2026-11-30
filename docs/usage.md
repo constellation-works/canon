@@ -82,6 +82,44 @@ UTF-8 is a `utf8_invalid` row. `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
+## Migrate
+
+```sh
+canon migrate my-rules legacy-canon
+```
+
+`migrate <NAME> [DIR]` turns a canon in the layout that predates format 1
+into a format 1 canon, once: it writes `canon.toml` with `[canon]` in DIR
+(default `.`), and one `rules.toml` in each `STD-nn-<slug>/` under `--path`
+(default `docs/standards`). It reads each rule's facts from the prose
+([design](design/canon/2_design.md) §14, step 1):
+
+- `state` and `cluster` from the rule bullet;
+- `check` from the rule's `checks.md` row: a cell that is `review-only`, or
+  starts with it, is `review`; one that names a gate and also says
+  review-only is `local` with `partial`; any other is `local`;
+- `origin` and `refs` from the rule's `why.md` entry: a scribe
+  `standard-N` reference is `direction`, any other record (an id such as
+  `PREFIX-N` or `F2026-09-203`, a pull request as `repo#N`, `owner/repo#N`
+  or `#N`, or `commit <hex>`) `incident`, none `unrecorded`;
+- `added` and `changed` from the `CHANGELOG.md` version entries that name
+  the rule. The earliest added it when it is the first version or its clause
+  says it adds the rule ("adds R4", "R4 added", "new rule"); otherwise `added` is `"unknown"`. A rule named after
+  another standard's id, as in `STD-02 R5`, is that standard's.
+
+It builds everything in memory and lints the result first. When the
+migrated canon would not pass `canon lint`, it prints the lint's rows,
+writes nothing and exits 1 with `migrate_unclean`, which the audit line
+records. It refuses, writing
+nothing, when `canon.toml` or any `rules.toml` is already there
+(`canon_exists`), when `--path` holds no standard (`standards_missing`), or
+when the name or path is not one the format accepts (`config_invalid`). The
+indexes are written first and `canon.toml` last, each created new so a file
+that appears meanwhile is refused, never replaced; a failure on the way
+removes what that run wrote. Each `migrate` appends one line to
+`audit.jsonl` in the data directory. Review the result as one editorial
+change per standard, with no version bump.
+
 ## Notes
 
 Run `canon note --help` for the verbs.

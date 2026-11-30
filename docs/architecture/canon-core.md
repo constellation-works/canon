@@ -34,12 +34,15 @@ For the template's own example, start with
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `init` starts a canon (its `canon.toml` and the shipped template);
   `lint` reads a canon from its working tree or a commit and lints it;
+  `migrate` gives a canon in the old layout its `canon.toml` and each
+  standard its `rules.toml`, read from the prose by its pure `rule.rs`;
   `status` reports the data directory and the store format.
   `note` is the example domain: one file per command and its rules in
   `rule.rs`.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
-  file's frontmatter and bullets, `rules.toml`, the one-line-per-block rule,
-  and `lint::canon`, which reports every problem as a stable code.
+  file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
+  (`date`, a leaf the others share), the one-line-per-block rule, and
+  `lint::canon`, which reports every problem as a stable code.
 - [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
   module that touches a file (STD-02 R47): reads, mode-keeping writes and
   `tree`, refusing a path that leaves the root, crosses a link or names

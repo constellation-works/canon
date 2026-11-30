@@ -215,6 +215,30 @@ pub fn beneath(path: &str) -> bool {
             .all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
 }
 
+/// The `[canon]` declaration of a new canon named `name` with its
+/// standards under `path`, once both are ones the format accepts and the
+/// text parses back to them.
+///
+/// # Errors
+///
+/// The one-line reason when the name or the path is refused.
+pub fn declaration(name: &str, path: &str) -> Result<String, String> {
+    if !valid_name(name) {
+        return Err(name_rule(name));
+    }
+    if !beneath(path) || path.contains(['"', '\\']) {
+        return Err(format!(
+            "--path {path:?} must name a directory beneath the root"
+        ));
+    }
+    let text = format!("[canon]\nformat = {FORMAT}\nname = \"{name}\"\npath = \"{path}\"\n");
+    let parsed = parse(&text).map_err(|refusal| refusal.message())?;
+    let same = parsed
+        .canon
+        .is_some_and(|canon| canon.name == name && canon.path == path);
+    if same { Ok(text) } else { Err(name_rule(name)) }
+}
+
 /// The default directory of a canon's or an adopter's standards.
 fn default_path() -> String {
     "docs/standards".to_owned()

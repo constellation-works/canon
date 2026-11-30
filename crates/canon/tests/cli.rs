@@ -41,8 +41,8 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     assert_eq!(wide.stdout, fx.ok(&["help"]).stdout);
     assert!(wide.stderr.is_empty() && narrow.stderr.is_empty());
     let rendered = support::text(&wide.stdout);
-    assert!(rendered.contains("Store:\n  status  Show the data directory and the store format\n"));
-    assert!(rendered.contains("Help:\n  help    Print this message"));
+    assert!(rendered.contains("Store:\n  status   Show the data directory and the store format\n"));
+    assert!(rendered.contains("Help:\n  help     Print this message"));
 }
 
 #[test]
@@ -413,6 +413,15 @@ fn documented_examples_run_through_the_binary() {
     // working directory, and a copy beside it at `../my-canon`.
     let work = fx.canon("work");
     fx.canon("my-canon");
+    // The migrate examples each turn a copy of the legacy canon.
+    for legacy in [
+        "work/old-canon",
+        "work/legacy-three",
+        "other-legacy",
+        "work/legacy-canon",
+    ] {
+        fx.legacy(legacy);
+    }
     fx.git(&work, &["init", "-q"]);
     fx.git(&work, &["add", "-A"]);
     fx.git(&work, &["commit", "-q", "-m", "canon"]);

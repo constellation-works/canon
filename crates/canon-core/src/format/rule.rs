@@ -1,6 +1,7 @@
 //! The parts of a standard's prose files the tool reads (docs/format.md
 //! §3.2 to §3.4): the rule bullets and their clusters, the rule numbers
-//! `why.md` and `checks.md` name, and the versions `CHANGELOG.md` has.
+//! `why.md` and `checks.md` name, and the versions `CHANGELOG.md` has, with
+//! each version entry's text for the one-time migration.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,17 @@ pub struct Bullet {
     /// Whether the bullet reads `*Retired in vN.*`.
     pub retired: bool,
     /// The bullet's text after its `**Rn.**` marker.
+    pub text: String,
+}
+
+/// One version entry of `CHANGELOG.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    /// The version it is for.
+    pub version: u32,
+    /// The first `YYYY-MM-DD` in it, if any.
+    pub date: Option<String>,
+    /// Its text: the bullet line and the indented lines under it.
     pub text: String,
 }
 
@@ -87,6 +99,61 @@ pub fn in_checks(text: &str) -> BTreeSet<u32> {
     covered
 }
 
+/// Each rule number `checks.md` has a row for, with the text of its other
+/// cells; a later row naming the same number adds to it.
+#[must_use]
+pub fn checks_cells(text: &str) -> BTreeMap<u32, String> {
+    let mut cells: BTreeMap<u32, String> = BTreeMap::new();
+    for line in text.lines().filter(|line| line.starts_with('|')) {
+        let mut parts = line.trim().trim_matches('|').split('|');
+        let first = parts.next().unwrap_or_default().trim();
+        let names_rule = first
+            .strip_prefix('R')
+            .is_some_and(|rest| rest.starts_with(|character: char| character.is_ascii_digit()));
+        if !names_rule {
+            continue;
+        }
+        let rest = parts.map(str::trim).collect::<Vec<_>>().join(" | ");
+        for number in numbers(first) {
+            let cell = cells.entry(number).or_default();
+            if !cell.is_empty() {
+                cell.push_str(" | ");
+            }
+            cell.push_str(&rest);
+        }
+    }
+    cells
+}
+
+/// The version entries of `CHANGELOG.md`, in file order. An entry runs from
+/// its top-level bullet to the next line that is not indented.
+#[must_use]
+pub fn releases(text: &str) -> Vec<Release> {
+    let mut found: Vec<Release> = Vec::new();
+    let mut open = false;
+    for line in text.lines() {
+        if let Some(version) = version_entry(line) {
+            found.push(Release {
+                version,
+                date: None,
+                text: line.to_owned(),
+            });
+            open = true;
+        } else if open && line.starts_with([' ', '\t']) {
+            if let Some(release) = found.last_mut() {
+                release.text.push('\n');
+                release.text.push_str(line);
+            }
+        } else {
+            open = false;
+        }
+    }
+    for release in &mut found {
+        release.date = first_date(&release.text);
+    }
+    found
+}
+
 /// The versions `CHANGELOG.md` has an entry for.
 #[must_use]
 pub fn changelog_versions(text: &str) -> BTreeSet<u32> {
@@ -124,7 +191,8 @@ fn bold_lead(line: &str) -> Option<&str> {
 }
 
 /// Every number a span such as `R3`, `R3–R5`, `R3 to R5` or `R1, R4` names.
-fn numbers(span: &str) -> Vec<u32> {
+#[must_use]
+pub fn numbers(span: &str) -> Vec<u32> {
     let mut found = Vec::new();
     let mut rest = span;
     while let Some(start) = rest.find('R') {
@@ -175,6 +243,14 @@ fn leading_number(text: &str) -> Option<(u32, &str)> {
         .unwrap_or(text.len());
     let number = text[..end].parse().ok()?;
     Some((number, &text[end..]))
+}
+
+/// The first `YYYY-MM-DD` in `text`.
+fn first_date(text: &str) -> Option<String> {
+    text.char_indices()
+        .filter_map(|(start, _)| text.get(start..start + 10))
+        .find(|candidate| super::date::is_date(candidate))
+        .map(str::to_owned)
 }
 
 /// The version a changelog line's entry is for: `- v3`, `- 3`, `- **v3`.

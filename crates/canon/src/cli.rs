@@ -35,7 +35,7 @@ const ROOT_EXAMPLES: &str = concat!(
 const GROUPS: &[Group<'_>] = &[
     Group {
         heading: "Canon",
-        commands: &["init", "lint"],
+        commands: &["init", "lint", "migrate"],
     },
     Group {
         heading: "Notes",

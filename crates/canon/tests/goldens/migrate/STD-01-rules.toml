@@ -1,0 +1,43 @@
+[R1]
+state = "live"
+cluster = "Form"
+added = { version = 1, date = "2026-02-15" }
+changed = { version = 3, date = "2026-04-10" }
+origin = "incident"
+refs = ["TASK-101", "example/repo#12"]
+check = "local"
+
+[R2]
+state = "live"
+cluster = "Form"
+added = { version = 1, date = "2026-02-15" }
+changed = { version = 2, date = "2026-03-01" }
+origin = "unrecorded"
+check = "review"
+
+[R3]
+state = "retired"
+cluster = "Form"
+added = { version = 1, date = "2026-02-15" }
+changed = { version = 3, date = "2026-04-10" }
+retired = { version = 3, date = "2026-04-10" }
+origin = "incident"
+refs = ["4f2a9c1"]
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Removal"
+added = { version = 2, date = "2026-03-01" }
+origin = "direction"
+refs = ["standard-7"]
+check = "local"
+partial = true
+
+[R5]
+state = "live"
+cluster = "Removal"
+added = "unknown"
+changed = { version = 3, date = "2026-04-10" }
+origin = "unrecorded"
+check = "review"
