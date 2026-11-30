@@ -10,6 +10,8 @@
 //! `app/common`, `app/shared` or `app/util`: code two apps need goes to the
 //! lower app.
 
+pub mod init;
+
 pub mod lint;
 
 pub mod note;

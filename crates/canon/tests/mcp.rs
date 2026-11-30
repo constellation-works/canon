@@ -458,3 +458,25 @@ fn lint_returns_a_failing_report_as_its_result_not_a_tool_error() {
     assert_eq!(structured(&result)["ok"], json!(false));
     session.close();
 }
+
+#[test]
+fn init_through_the_tool_writes_what_the_command_line_writes() {
+    // STD-01 R6, R10: the tool returns what `--json` prints.
+    let fx = Fixture::new();
+    let by_tool = fx.elsewhere("by-tool");
+    let by_cli = fx.elsewhere("by-cli");
+    let mut session = Session::start(&fx);
+    let result = session.call(
+        "init",
+        &json!({"name": "my-rules", "dir": by_tool.to_str().unwrap()}),
+    );
+    let tool = structured(&result);
+    session.close();
+    let cli = fx.run(&["init", "my-rules", by_cli.to_str().unwrap(), "--json"]);
+    assert_eq!(cli.status.code(), Some(0), "{}", support::text(&cli.stderr));
+    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(tool["files"], printed["files"]);
+    assert_eq!(tool["path"], printed["path"]);
+    assert!(by_tool.join("canon.toml").is_file());
+    assert!(by_tool.join("docs/standards/_template/STD-nn.md").is_file());
+}

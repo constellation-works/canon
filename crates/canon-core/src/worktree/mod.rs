@@ -176,6 +176,155 @@ impl Worktree {
         Ok(tree)
     }
 
+    /// Whether anything (a file, a directory, a link) is at `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link on the way,
+    /// or the check fails.
+    pub fn exists(&self, path: &str) -> Result<bool, Error> {
+        let full = match self.contained(path) {
+            Ok(full) => full,
+            Err(err @ Error::Link { .. }) => {
+                // The link is the last component when its parent holds none.
+                let parent = path.rsplit_once('/').map(|(parent, _)| parent);
+                return match parent {
+                    None => Ok(true),
+                    Some(parent) if self.contained(parent).is_ok() => Ok(true),
+                    Some(_) => Err(err),
+                };
+            }
+            Err(err) => return Err(err),
+        };
+        match std::fs::symlink_metadata(&full) {
+            Ok(_) => Ok(true),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
+    /// Make the root a directory: create it, with its parents, when nothing
+    /// is there, and return whether it was created. A link to a directory is
+    /// a directory.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotDirectory`] when the root is a file, a dangling link or
+    /// anything but a directory; [`Error::Io`] when it cannot be created.
+    pub fn make_root(&self) -> Result<bool, Error> {
+        let root = self.root.display().to_string();
+        match std::fs::symlink_metadata(&self.root) {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(&self.root)
+                    .map_err(|source| Error::Io { path: root, source })?;
+                Ok(true)
+            }
+            Err(source) => Err(Error::Io { path: root, source }),
+            Ok(_) => match std::fs::metadata(&self.root) {
+                Ok(meta) if meta.is_dir() => Ok(false),
+                Ok(_) | Err(_) => Err(Error::NotDirectory { path: root }),
+            },
+        }
+    }
+
+    /// Remove the root and everything beneath it. Only for a root this run
+    /// created with [`Worktree::make_root`], to undo it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the removal fails.
+    pub fn remove_root(&self) -> Result<(), Error> {
+        std::fs::remove_dir_all(&self.root).map_err(|source| Error::Io {
+            path: self.root.display().to_string(),
+            source,
+        })
+    }
+
+    /// Create the directory `path` and any missing parents beneath the root,
+    /// one level at a time, so a link planted on the way is refused rather
+    /// than followed. A directory already there is kept. Returns the
+    /// outermost directory created, if any, so a caller can undo it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, names a file,
+    /// or the creation fails.
+    pub fn create_dir(&self, path: &str) -> Result<Option<String>, Error> {
+        self.contained(path)?;
+        let mut created = None;
+        let mut prefix = String::new();
+        for part in path.split('/') {
+            prefix = join(&prefix, part);
+            let full = self.root.join(&prefix);
+            match std::fs::create_dir(&full) {
+                Ok(()) => {
+                    created.get_or_insert_with(|| prefix.clone());
+                    continue;
+                }
+                Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(source) => return Err(classify(&prefix, source)),
+            }
+            match std::fs::symlink_metadata(&full) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(Error::Link {
+                        path: path.to_owned(),
+                        component: part.to_owned(),
+                    });
+                }
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => return Err(Error::NotDirectory { path: prefix }),
+                Err(source) => return Err(classify(&prefix, source)),
+            }
+        }
+        Ok(created)
+    }
+
+    /// Rename the directory `from` to `to`, which must not exist, and make
+    /// the rename durable.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when either path leaves the root or crosses a link, `to`
+    /// is already there, or the rename fails.
+    pub fn rename_dir(&self, from: &str, to: &str) -> Result<(), Error> {
+        let source_dir = self.contained(from)?;
+        let target = self.contained(to)?;
+        if self.exists(to)? {
+            return Err(Error::Exists {
+                path: to.to_owned(),
+            });
+        }
+        std::fs::rename(&source_dir, &target).map_err(|source| classify(to, source))?;
+        let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
+            path: to.to_owned(),
+        })?;
+        sync_dir(parent).map_err(|source| Error::Io {
+            path: to.to_owned(),
+            source,
+        })
+    }
+
+    /// Remove the directory `path` and everything beneath it; nothing there
+    /// is not a failure.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, names
+    /// something other than a directory, or the removal fails.
+    pub fn remove_dir(&self, path: &str) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.is_dir() => {
+                std::fs::remove_dir_all(&full).map_err(|source| classify(path, source))
+            }
+            Ok(_) => Err(Error::NotDirectory {
+                path: path.to_owned(),
+            }),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
     /// Write `bytes` to `path`: a replaced file keeps its mode, a new one
     /// takes `mode`. The parent directory must exist.
     ///
@@ -307,6 +456,19 @@ pub enum Error {
         /// The path as given.
         path: String,
     },
+    /// The path names a file, or anything but a directory, where a
+    /// directory is needed.
+    #[error("{path}: not a directory")]
+    NotDirectory {
+        /// The path as given.
+        path: String,
+    },
+    /// Something is already at the path a rename would create.
+    #[error("{path}: already exists")]
+    Exists {
+        /// The path as given.
+        path: String,
+    },
     /// Nothing is at the path.
     #[error("{path}: no such file")]
     NotFound {
@@ -337,6 +499,8 @@ impl Error {
             Self::OutsideRoot { .. } => "path_outside_root",
             Self::Link { .. } => "path_link",
             Self::NotRegular { .. } => "path_not_regular",
+            Self::NotDirectory { .. } => "path_not_directory",
+            Self::Exists { .. } => "path_exists",
             Self::TooLarge { .. } => "file_too_large",
             Self::NotFound { .. } => "file_not_found",
             Self::NameInvalid { .. } => "path_name_invalid",
@@ -351,6 +515,8 @@ impl Error {
             Self::OutsideRoot { .. }
             | Self::Link { .. }
             | Self::NotRegular { .. }
+            | Self::NotDirectory { .. }
+            | Self::Exists { .. }
             | Self::TooLarge { .. }
             | Self::NameInvalid { .. } => Kind::Refused,
             Self::NotFound { .. } => Kind::NotFound,

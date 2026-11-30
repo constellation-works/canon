@@ -39,7 +39,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             };
             let read = match standards(&config) {
                 None => Read::Nothing,
-                Some(path) if !beneath(&path) => Read::Missing(path),
+                Some(path) if !config::beneath(&path) => Read::Missing(path),
                 Some(path) => match worktree.tree(&path) {
                     Ok(tree) => Read::Tree(tree),
                     Err(
@@ -67,7 +67,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             };
             let read = match standards(&config) {
                 None => Read::Nothing,
-                Some(path) if !beneath(&path) => Read::Missing(path),
+                Some(path) if !config::beneath(&path) => Read::Missing(path),
                 Some(path) => match repository.tree(&commit, &path) {
                     Ok(tree) => Read::Tree(tree),
                     Err(
@@ -95,13 +95,6 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
         commit,
         report,
     })
-}
-
-/// Whether `path` names a directory beneath the root: not empty, and no
-/// segment empty, `.` or `..`. The readers refuse most of the rest; this
-/// also catches the root itself, which they would read whole.
-fn beneath(path: &str) -> bool {
-    !path.is_empty() && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 /// The problem for a `path` that names no directory beneath the root.

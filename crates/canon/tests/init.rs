@@ -1,0 +1,261 @@
+//! `canon init` through the built binary: it writes `canon.toml` and the
+//! template and nothing else, the canon it starts lints clean, it is audited
+//! in the data directory, and it refuses, writing nothing, when a target
+//! exists or an argument is not one the format accepts.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test reads what the binary wrote and locks a directory's mode"
+)]
+
+mod support;
+
+use cw_testkit::Goldens;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Output;
+use support::Fixture;
+
+/// The goldens folder.
+fn goldens() -> Goldens {
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+}
+
+/// The binary with `args`, run in `dir`.
+fn run_in(fx: &Fixture, dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = fx.cmd(args);
+    cmd.current_dir(dir);
+    cmd.output().unwrap()
+}
+
+/// Every file and link under `dir`, relative to it, with its bytes (a
+/// link's target), never following a link.
+fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            let kind = std::fs::symlink_metadata(&path).unwrap().file_type();
+            if kind.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let rel = path
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let bytes = if kind.is_symlink() {
+                std::fs::read_link(&path)
+                    .unwrap()
+                    .into_os_string()
+                    .into_encoded_bytes()
+            } else {
+                std::fs::read(&path).unwrap()
+            };
+            found.insert(rel, bytes);
+        }
+    }
+    found
+}
+
+/// Text of a stream.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// A working directory in the fixture, outside the home and the data root.
+fn work(fx: &Fixture) -> std::path::PathBuf {
+    let dir = fx.elsewhere("work/.keep").parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn init_writes_the_declaration_and_the_template_and_the_canon_lints_clean() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    let out = run_in(&fx, &work, &["init", "my-rules", "new", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    goldens().assert("output/init.json", &text(&out.stdout));
+    let written: Vec<String> = files(&work.join("new")).into_keys().collect();
+    assert_eq!(
+        written,
+        vec![
+            "canon.toml",
+            "docs/standards/_template/CHANGELOG.md",
+            "docs/standards/_template/STD-nn.md",
+            "docs/standards/_template/checks.md",
+            "docs/standards/_template/exemplars.md",
+            "docs/standards/_template/why.md",
+        ]
+    );
+    let config = std::fs::read_to_string(work.join("new/canon.toml")).unwrap();
+    assert_eq!(
+        config,
+        "[canon]\nformat = 1\nname = \"my-rules\"\npath = \"docs/standards\"\n"
+    );
+    let lint = run_in(&fx, &work, &["lint", "new"]);
+    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+}
+
+#[test]
+fn init_is_audited_in_the_data_directory_never_in_the_canon() {
+    // The positional directory once shared the global `--root` flag's id, so
+    // the canon's directory became the data directory.
+    let fx = Fixture::new();
+    let work = work(&fx);
+    let out = run_in(&fx, &work, &["init", "my-rules", "new"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        !text(&out.stderr).contains("warning"),
+        "{}",
+        text(&out.stderr)
+    );
+    let audit = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
+    let line: serde_json::Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["command"], "init");
+    assert_eq!(line["status"], "success");
+    assert!(!work.join("new/audit.jsonl").exists());
+}
+
+#[test]
+fn init_takes_a_standards_directory_of_its_own() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    let out = run_in(&fx, &work, &["init", "my-rules", ".", "--path", "rules"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(work.join("rules/_template/STD-nn.md").is_file());
+    assert_eq!(run_in(&fx, &work, &["lint"]).status.code(), Some(0));
+}
+
+#[test]
+fn init_writes_nothing_over_a_declaration_or_a_template_already_there() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    for existing in [
+        "canon.toml",
+        "docs/standards/_template/why.md",
+        "docs/standards/_template",
+    ] {
+        let dir = work.join(existing.replace('/', "-"));
+        let target = dir.join(existing);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        if existing.ends_with("_template") {
+            std::fs::create_dir_all(&target).unwrap();
+        } else {
+            std::fs::write(&target, "mine\n").unwrap();
+        }
+        let before = files(&dir);
+        let out = run_in(&fx, &dir, &["init", "my-rules", "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{existing}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "canon_exists", "{existing}");
+        assert_eq!(files(&dir), before, "{existing}");
+    }
+}
+
+#[test]
+fn init_refuses_a_name_or_a_path_the_format_does_not_accept() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    let cases: [&[&str]; 9] = [
+        &["Bad_Name"],
+        &["a\"b"],
+        &[""],
+        &["ok", "--path", "../out"],
+        &["ok", "--path", ""],
+        &["ok", "--path", "a/./b"],
+        &["ok", "--path", ".git/x"],
+        &["ok", "--path", "a/.GIT"],
+        &["ok", "--path", "a\tb"],
+    ];
+    for args in cases {
+        let mut full = vec!["init", "--json"];
+        full.extend_from_slice(args);
+        let out = run_in(&fx, &work, &full);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "config_invalid", "{args:?}");
+        if !args.contains(&"--path") {
+            let message = error["error"].as_str().unwrap();
+            assert!(message.starts_with("canon name "), "{args:?}: {message}");
+        }
+        assert!(files(&work).is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_failure_after_the_template_is_written_removes_what_init_created() {
+    // The template was once left behind when canon.toml could not be
+    // written, and the retry then refused it as already there.
+    use std::os::unix::fs::PermissionsExt as _;
+    let fx = Fixture::new();
+    let dir = work(&fx).join("locked");
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(dir.join("probe"), "").is_ok() {
+        // Running as a user the mode does not bind: nothing to test.
+        return;
+    }
+    let out = run_in(&fx, &dir, &["init", "my-rules", "--json"]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(files(&dir).is_empty(), "{:?}", files(&dir).keys());
+    let left: Vec<_> = std::fs::read_dir(dir.join("docs")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    let retry = run_in(&fx, &dir, &["init", "my-rules"]);
+    assert_eq!(retry.status.code(), Some(0), "{}", text(&retry.stderr));
+}
+
+#[test]
+fn a_root_that_is_not_a_directory_is_named() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    std::fs::write(work.join("file"), "mine\n").unwrap();
+    std::os::unix::fs::symlink("nowhere", work.join("dangling")).unwrap();
+    for root in ["file", "dangling"] {
+        let out = run_in(&fx, &work, &["init", "my-rules", root, "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{root}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "path_not_directory", "{root}");
+        assert_eq!(error["error"], format!("{root}: not a directory"));
+    }
+    assert_eq!(files(&work).len(), 2);
+}
+
+#[test]
+fn a_link_on_the_way_to_any_target_is_refused_and_nothing_is_written() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    let outside = work.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    for (link, path, code) in [
+        ("canon.toml", "docs/standards", "canon_exists"),
+        ("docs", "docs/standards", "path_link"),
+        ("docs/standards/_template", "docs/standards", "canon_exists"),
+        ("_template", "_template", "path_link"),
+        ("rules", "rules/inner", "path_link"),
+    ] {
+        let dir = work.join(link.replace('/', "-"));
+        let at = dir.join(link);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &at).unwrap();
+        let before = files(&dir);
+        let out = run_in(&fx, &dir, &["init", "my-rules", "--json", "--path", path]);
+        assert_eq!(out.status.code(), Some(1), "{link}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{link}: {error}");
+        assert_eq!(files(&dir), before, "{link}");
+        assert!(files(&outside).is_empty(), "{link}");
+    }
+}
