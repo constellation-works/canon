@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: output contract — streams, modes, JSON fields, readers, sizes, errors and exit codes"
 created_date: 2026-09-26
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 last_validated: 2026-11-27
 ---
 
@@ -23,7 +23,7 @@ agents break silently when the machine form drifts.
 | Mode | Chosen by | Shape |
 |------|-----------|-------|
 | `table` | `--format table`, or auto on a terminal | header row + one line per record (`BODY` added with `--include-body`); `show` is one field per line |
-| `plain` | auto off a terminal | one tab-separated line per record, no header: `id priority title tags created_at` (plus `body` with `--include-body`) |
+| `plain` | auto off a terminal | one tab-separated line per record, no header: `id priority title tags created_at` (plus `body` as the last column with `--include-body`, and always for a piped `note show` and `note add`) |
 | `json` | `--json`, `--format json`, or `CANON_FORMAT=json` | one document: the list envelope for `list` (at most 20 compact notes by default), a note object for `show`/`add` |
 
 Precedence: flag > `CANON_FORMAT` > auto. An unrecognized environment

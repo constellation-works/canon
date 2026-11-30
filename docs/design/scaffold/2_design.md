@@ -2,7 +2,7 @@
 title: scaffold — Design
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 last_validated: 2026-11-27
 status: Draft
 feature: scaffold
@@ -121,7 +121,8 @@ when color is allowed (the `note show` detail view is uncoloured: the kit
 escapes its text whole). On a terminal with a known width the TITLE (and,
 with `--include-body`, BODY) column shrinks and ends in `…`; `note show`
 and `--json` always carry the full values. `plain` (auto in a pipe) is one
-tab-separated line per record without a header. `json` is one document on one
+tab-separated line per record without a header; a piped `note show` and `note
+add` end that line with the body. `json` is one document on one
 line; for a list it is always the envelope `{"notes", "total", "truncated",
 "warnings"}`. A single-record list is still a table; an empty list prints
 nothing (or the envelope with no notes) plus one stderr line naming the

@@ -350,6 +350,44 @@ fn piped_output_is_one_undecorated_line_per_record() {
 }
 
 #[test]
+fn a_piped_show_and_add_carry_the_body_as_the_list_lines_last_column() {
+    // STD-01 R9, R10: a script reads every field of a piped `show` or `add`
+    // from one tab-separated line, the line `note list --include-body` prints
+    // for the same note. A note without a body shows `-` in that column.
+    let fx = Fixture::new();
+    let added = support::text(
+        &fx.ok(&[
+            "note",
+            "add",
+            "Piped body",
+            "--body",
+            "first\nsecond",
+            "--tag",
+            "work",
+        ])
+        .stdout,
+    );
+    let shown = support::text(&fx.ok(&["note", "show", "1"]).stdout);
+    assert_eq!(shown, added, "add and show print the same line");
+    assert_eq!(shown.lines().count(), 1, "{shown:?}");
+    let fields: Vec<&str> = shown.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(fields.len(), 6, "{shown:?}");
+    assert_eq!(fields[2], "Piped body");
+    assert_eq!(
+        fields[5], r"first\nsecond",
+        "a line break is escaped, so the record stays on one line"
+    );
+    let listed = support::text(&fx.ok(&["note", "list", "--include-body"]).stdout);
+    assert_eq!(listed, shown);
+
+    fx.ok(&["note", "add", "bare"]);
+    let bare = support::text(&fx.ok(&["note", "show", "2"]).stdout);
+    let bare_fields: Vec<&str> = bare.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(bare_fields.len(), 6, "{bare:?}");
+    assert_eq!(bare_fields[5], "-", "{bare:?}");
+}
+
+#[test]
 fn an_explicit_table_off_a_terminal_has_a_header_and_no_color_or_truncation() {
     let fx = Fixture::new();
     fx.seed();
