@@ -224,7 +224,7 @@ impl Worktree {
     /// # Errors
     ///
     /// [`Error`] when the path leaves the root, crosses a link, or the check fails.
-    pub fn exists_unlinked(&self, path: &str) -> Result<bool, Error> {
+    pub(crate) fn exists_unlinked(&self, path: &str) -> Result<bool, Error> {
         let full = self.contained(path)?;
         self.exists_at(path, &full)
     }
