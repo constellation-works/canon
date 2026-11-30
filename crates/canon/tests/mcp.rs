@@ -70,6 +70,20 @@ impl Session {
         reply.get("result").cloned().unwrap_or(reply)
     }
 
+    /// `tools/call`, as the line the server wrote.
+    fn call_line(&mut self, name: &str, arguments: &Value) -> String {
+        let id = self.next_id;
+        self.next_id += 1;
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        });
+        self.harness.send(&message.to_string()).unwrap();
+        self.harness.receive_line().unwrap()
+    }
+
     fn tools(&mut self) -> Value {
         self.request("tools/list", &json!({}))["result"]["tools"].clone()
     }
@@ -499,4 +513,34 @@ fn migrate_through_the_tool_writes_what_the_command_line_writes() {
         std::fs::read(by_tool.join("docs/standards/STD-01-todo-comments/rules.toml")).unwrap(),
         std::fs::read(by_cli.join("docs/standards/STD-01-todo-comments/rules.toml")).unwrap()
     );
+}
+
+#[test]
+fn a_tool_result_escapes_del_and_c1_controls_on_the_wire() {
+    // The frame once carried DEL and C1 raw; the decoded value is unchanged.
+    let fx = Fixture::new();
+    let body: String = std::iter::once('x')
+        .chain((0x7f..=0x9f).filter_map(char::from_u32))
+        .collect();
+    let mut session = Session::start(&fx);
+    structured(&session.call("note_add", &json!({"title": "Controls", "body": body})));
+    for (tool, arguments) in [
+        ("note_show", json!({"id": 1})),
+        ("note_list", json!({"include_body": true})),
+    ] {
+        let line = session.call_line(tool, &arguments);
+        let raw = line
+            .chars()
+            .find(|&ch| ch == '\u{7f}' || ('\u{80}'..='\u{9f}').contains(&ch));
+        assert_eq!(raw, None, "{tool} wrote a raw control: {line:?}");
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        let result = structured(&reply["result"]);
+        let stored = if tool == "note_show" {
+            &result["body"]
+        } else {
+            &result["notes"][0]["body"]
+        };
+        assert_eq!(stored, body.as_str(), "{tool}: {result}");
+    }
+    session.close();
 }

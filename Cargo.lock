@@ -210,7 +210,7 @@ dependencies = [
 [[package]]
 name = "cw-app"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "cw-base",
  "cw-fs",
@@ -225,7 +225,7 @@ dependencies = [
 [[package]]
 name = "cw-base"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "thiserror",
  "time",
@@ -234,7 +234,7 @@ dependencies = [
 [[package]]
 name = "cw-cli"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "clap",
  "cw-app",
@@ -251,7 +251,7 @@ dependencies = [
 [[package]]
 name = "cw-fs"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "cw-base",
  "rustix",
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "cw-git"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "cw-base",
  "cw-supervise",
@@ -272,7 +272,7 @@ dependencies = [
 [[package]]
 name = "cw-mcp"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "cw-app",
  "cw-base",
@@ -287,7 +287,7 @@ dependencies = [
 [[package]]
 name = "cw-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "cw-base",
  "cw-fs",
@@ -299,7 +299,7 @@ dependencies = [
 [[package]]
 name = "cw-supervise"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "libc",
  "rustix",
@@ -309,7 +309,7 @@ dependencies = [
 [[package]]
 name = "cw-testkit"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=f4d461845683fd17a5e19e4f68688bf2b8bbb18d#f4d461845683fd17a5e19e4f68688bf2b8bbb18d"
+source = "git+https://github.com/constellation-works/satellites?rev=99619ff5476e2ac78d5519eb5ac7bba3ca2375c7#99619ff5476e2ac78d5519eb5ac7bba3ca2375c7"
 dependencies = [
  "rustix",
  "tempfile",
