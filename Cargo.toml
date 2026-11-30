@@ -32,16 +32,16 @@ repository = "https://github.com/constellation-works/canon"
 # release is published yet, so the workspace pins one commit of the
 # satellites `agent-main` for every kit crate; moving the pin is a change of
 # its own.
-cw-app = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
-cw-cli = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
-cw-mcp = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
-cw-base = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
-cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
-cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
-cw-git = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
+cw-app = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
+cw-cli = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
+cw-mcp = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
+cw-base = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
+cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
+cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
+cw-git = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
 # Test isolation (a private temp root, an isolated child, goldens): a
 # dev-dependency only (scripts/check-dependency-direction.sh).
-cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "33e08150ea6b6d057666c188944c8e62410e2dad" }
+cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "f4d461845683fd17a5e19e4f68688bf2b8bbb18d" }
 canon-store = { path = "crates/canon-store" }
 canon-core = { path = "crates/canon-core" }
 # No `color` or `wrap_help`: both make clap query the terminal itself, and the

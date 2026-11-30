@@ -30,7 +30,7 @@ canon  ->  canon-core  ->  canon-store
 dev-dependency only), all from
 [constellation-works/satellites](https://github.com/constellation-works/satellites),
 a git dependency pinned in the root `Cargo.toml` to commit
-`33e08150ea6b6d057666c188944c8e62410e2dad` (no release is published yet; moving the
+`f4d461845683fd17a5e19e4f68688bf2b8bbb18d` (no release is published yet; moving the
 pin is a change of its own). Every kit crate is pinned to that one rev.
 
 | Crate | Kind | Owns | Internal and kit dependencies | Banned |
