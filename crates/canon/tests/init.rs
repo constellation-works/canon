@@ -249,7 +249,7 @@ fn a_link_on_the_way_to_any_target_is_refused_and_nothing_is_written() {
     for (link, path, code) in [
         ("canon.toml", "docs/standards", "canon_exists"),
         ("docs", "docs/standards", "path_link"),
-        ("docs/standards/_template", "docs/standards", "canon_exists"),
+        ("docs/standards/_template", "docs/standards", "path_link"),
         ("_template", "_template", "path_link"),
         ("rules", "rules/inner", "path_link"),
     ] {
@@ -265,6 +265,21 @@ fn a_link_on_the_way_to_any_target_is_refused_and_nothing_is_written() {
         assert_eq!(files(&dir), before, "{link}");
         assert!(files(&outside).is_empty(), "{link}");
     }
+}
+
+#[test]
+fn a_dangling_template_link_is_refused_without_writes() {
+    let fx = Fixture::new();
+    let dir = work(&fx);
+    let parent = dir.join("docs/standards");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::os::unix::fs::symlink("missing", parent.join("_template")).unwrap();
+    let before = files(&dir);
+    let out = run_in(&fx, &dir, &["init", "good", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "path_link");
+    assert_eq!(files(&dir), before);
 }
 
 #[test]
