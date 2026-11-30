@@ -223,12 +223,19 @@ fn a_root_that_is_not_a_directory_is_named() {
     let work = work(&fx);
     std::fs::write(work.join("file"), "mine\n").unwrap();
     std::os::unix::fs::symlink("nowhere", work.join("dangling")).unwrap();
-    for root in ["file", "dangling"] {
+    for (root, code, message) in [
+        ("file", "path_not_directory", "file: not a directory"),
+        (
+            "dangling",
+            "path_link",
+            "dangling: dangling is a symbolic link, which is never followed",
+        ),
+    ] {
         let out = run_in(&fx, &work, &["init", "my-rules", root, "--json"]);
         assert_eq!(out.status.code(), Some(1), "{root}");
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-        assert_eq!(error["code"], "path_not_directory", "{root}");
-        assert_eq!(error["error"], format!("{root}: not a directory"));
+        assert_eq!(error["code"], code, "{root}");
+        assert_eq!(error["error"], message, "{root}");
     }
     assert_eq!(files(&work).len(), 2);
 }
@@ -257,5 +264,23 @@ fn a_link_on_the_way_to_any_target_is_refused_and_nothing_is_written() {
         assert_eq!(error["code"], code, "{link}: {error}");
         assert_eq!(files(&dir), before, "{link}");
         assert!(files(&outside).is_empty(), "{link}");
+    }
+}
+
+#[test]
+fn a_directory_link_as_init_root_is_refused_without_writes() {
+    let fx = Fixture::new();
+    let work = work(&fx);
+    let outside = work.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink("outside", work.join("link")).unwrap();
+    let before = files(&work);
+    for root in ["link", "link/", "link/."] {
+        let out = run_in(&fx, &work, &["init", "good", root, "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "path_link", "{root}");
+        assert_eq!(files(&work), before);
+        assert!(files(&outside).is_empty());
     }
 }

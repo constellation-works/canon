@@ -224,26 +224,30 @@ impl Worktree {
     }
 
     /// Make the root a directory: create it, with its parents, when nothing
-    /// is there, and return whether it was created. A link to a directory is
-    /// a directory.
+    /// is there, and return whether it was created. A symbolic link is refused.
     ///
     /// # Errors
     ///
-    /// [`Error::NotDirectory`] when the root is a file, a dangling link or
-    /// anything but a directory; [`Error::Io`] when it cannot be created.
+    /// [`Error::Link`] when the root is a link, [`Error::NotDirectory`] when
+    /// it is anything but a directory; [`Error::Io`] when it cannot be created.
     pub fn make_root(&self) -> Result<bool, Error> {
         let root = self.root.display().to_string();
-        match std::fs::symlink_metadata(&self.root) {
+        let normalized: PathBuf = self.root.components().collect();
+        match std::fs::symlink_metadata(&normalized) {
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir_all(&self.root)
                     .map_err(|source| Error::Io { path: root, source })?;
                 Ok(true)
             }
             Err(source) => Err(Error::Io { path: root, source }),
-            Ok(_) => match std::fs::metadata(&self.root) {
-                Ok(meta) if meta.is_dir() => Ok(false),
-                Ok(_) | Err(_) => Err(Error::NotDirectory { path: root }),
-            },
+            Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
+                component: normalized
+                    .file_name()
+                    .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
+                path: root,
+            }),
+            Ok(meta) if meta.is_dir() => Ok(false),
+            Ok(_) => Err(Error::NotDirectory { path: root }),
         }
     }
 
