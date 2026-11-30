@@ -73,7 +73,9 @@ in this repository's design docs).
 
 A standard is a directory `<path>/STD-nn-<slug>/`. `nn` is two or more digits and the id is
 `STD-nn`; `<slug>` is lowercase letters, digits and hyphens. Two directories never share an id,
-and an id listed in `retired` has no directory. The directory holds exactly these entries:
+and an id listed in `retired` has no directory. An entry at the top of `<path>` named
+`STD-nn-<slug>` that is not a directory is not a standard: it is a `layout_extra` problem, and a
+link is never followed. The directory holds exactly these entries:
 
 | Entry | Required | Holds |
 |---|---|---|
@@ -262,7 +264,7 @@ lint.
 | `config_invalid` | error | `canon.toml` is not valid UTF-8 or not TOML, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path`) |
 | `utf8_invalid` | error | A `.md` file or a standard's `rules.toml` is not valid UTF-8 |
 | `layout_missing` | error | A standard lacks a required entry, or a well-formed `path` names no directory beneath the canon root |
-| `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file |
+| `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file; or an entry at the top of `path` named `STD-nn-<slug>` is not a directory |
 | `id_mismatch` | error | The frontmatter `id` is not the directory name, or two directories share an id |
 | `id_retired` | error | A directory has an id that `retired` lists |
 | `frontmatter_invalid` | error | A required field is missing or malformed, `tags` is not a list, or the frontmatter has no closing `---` line |
