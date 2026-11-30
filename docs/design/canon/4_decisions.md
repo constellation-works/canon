@@ -143,12 +143,14 @@ constellation canon showed three places where the text could be read more than o
 - `migrate` builds `canon.toml` and every `rules.toml` in memory and lints the result. When
   it would not pass `lint`, it prints the lint's rows, writes nothing and exits 1
   (`migrate_unclean`). Section 15 asks that the migrated canon pass `lint`, so a result that
-  does not is not written.
+  does not is not written. The refusal is the app's error, so the audit line records it as a
+  failure with its code, and the surface reads the report back from the error to print it.
 - A changelog entry is read clause by clause, a clause ending at `;`, `:`, `.` or a
   parenthesis. Inside a clause, numbers after another standard's id belong to that standard:
   in "R7 covers STD-10 R3, R5", only R7 counts. The earliest entry naming a rule added it
-  when it is the changelog's first version, or when its clause says "add", "new rule",
-  "initial" or "publication" (and not "adds that"). Otherwise `added` is `"unknown"`, and
+  when it is the changelog's first version, or when its clause has the word "add", "adds",
+  "added" or "adding" (but not "adds that"), "new rule", "initial" or "publication". A word
+  that only contains one of these, such as "padding", does not count. Otherwise `added` is `"unknown"`, and
   that entry is the rule's last change unless a later one names it. An entry with no date
   stamps nothing.
 - A rule with no `checks.md` row migrates as `review`, and the lint reports the row as

@@ -392,29 +392,40 @@ impl Worktree {
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => new_permissions(mode),
             Err(source) => return Err(classify(path, source)),
         };
-        let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
-            path: path.to_owned(),
-        })?;
-        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .map_err(|source| classify(path, source))?;
-        let result = (|| {
-            if let Some(permissions) = permissions {
-                file.set_permissions(permissions)?;
-            }
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            std::fs::rename(&temp, &full)?;
-            sync_dir(parent)
-        })();
+        let (parent, temp) = staged(&full, path, permissions, bytes)?;
+        let result = std::fs::rename(&temp, &full).and_then(|()| sync_dir(parent));
         if result.is_err() {
             let _ignored = std::fs::remove_file(&temp);
         }
         result.map_err(io)
+    }
+
+    /// Write `bytes` to the new file `path`, with `mode`, never replacing
+    /// anything: the file appears whole, or not at all when something is
+    /// already there. The parent directory must exist.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Exists`] when anything is at `path`; otherwise [`Error`]
+    /// when the path leaves the root, crosses a link, or the write fails.
+    pub fn create(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        let (parent, temp) = staged(&full, path, new_permissions(mode), bytes)?;
+        // A hard link, unlike a rename, refuses a target that exists.
+        let linked = std::fs::hard_link(&temp, &full);
+        let _ignored = std::fs::remove_file(&temp);
+        match linked {
+            Ok(()) => sync_dir(parent).map_err(|source| Error::Io {
+                path: path.to_owned(),
+                source,
+            }),
+            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Error::Exists {
+                    path: path.to_owned(),
+                })
+            }
+            Err(source) => Err(classify(path, source)),
+        }
     }
 
     /// The absolute path of `path`, once it is checked to be plain
@@ -572,6 +583,44 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
+    }
+}
+
+/// A synced temporary file beside `full` holding `bytes`, with
+/// `permissions` when given, and its parent directory. A failure removes
+/// the temporary file.
+fn staged<'full>(
+    full: &'full Path,
+    path: &str,
+    permissions: Option<std::fs::Permissions>,
+    bytes: &[u8],
+) -> Result<(&'full Path, PathBuf), Error> {
+    let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
+        path: path.to_owned(),
+    })?;
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = parent.join(format!(".canon-{}-{counter}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|source| classify(path, source))?;
+    let result = (|| {
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    match result {
+        Ok(()) => Ok((parent, temp)),
+        Err(source) => {
+            let _ignored = std::fs::remove_file(&temp);
+            Err(Error::Io {
+                path: path.to_owned(),
+                source,
+            })
+        }
     }
 }
 

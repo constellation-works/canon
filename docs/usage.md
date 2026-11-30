@@ -95,20 +95,23 @@ into a format 1 canon, once: it writes `canon.toml` with `[canon]` in DIR
   starts with it, is `review`; one that names a gate and also says
   review-only is `local` with `partial`; any other is `local`;
 - `origin` and `refs` from the rule's `why.md` entry: a scribe
-  `standard-N` reference is `direction`, any other record (a `PREFIX-N` id,
-  a pull request, a commit) `incident`, none `unrecorded`;
+  `standard-N` reference is `direction`, any other record (an id such as
+  `PREFIX-N` or `F2026-09-203`, a pull request as `repo#N`, `owner/repo#N`
+  or `#N`, or `commit <hex>`) `incident`, none `unrecorded`;
 - `added` and `changed` from the `CHANGELOG.md` version entries that name
-  the rule. The earliest added it when it is the first version or says it
-  adds the rule; otherwise `added` is `"unknown"`. A rule named after
+  the rule. The earliest added it when it is the first version or its clause
+  says it adds the rule ("adds R4", "R4 added", "new rule"); otherwise `added` is `"unknown"`. A rule named after
   another standard's id, as in `STD-02 R5`, is that standard's.
 
 It builds everything in memory and lints the result first. When the
 migrated canon would not pass `canon lint`, it prints the lint's rows,
-writes nothing and exits 1 with `migrate_unclean`. It refuses, writing
+writes nothing and exits 1 with `migrate_unclean`, which the audit line
+records. It refuses, writing
 nothing, when `canon.toml` or any `rules.toml` is already there
 (`canon_exists`), when `--path` holds no standard (`standards_missing`), or
 when the name or path is not one the format accepts (`config_invalid`). The
-indexes are written first and `canon.toml` last, and a failure on the way
+indexes are written first and `canon.toml` last, each created new so a file
+that appears meanwhile is refused, never replaced; a failure on the way
 removes what that run wrote. Each `migrate` appends one line to
 `audit.jsonl` in the data directory. Review the result as one editorial
 change per standard, with no version bump.

@@ -277,3 +277,25 @@ fn a_tree_past_the_total_cap_is_refused() {
     }
     assert_eq!(tree.tree("").unwrap_err().code(), "file_too_large");
 }
+
+#[test]
+fn a_create_writes_a_new_file_and_never_replaces_or_removes_one_already_there() {
+    let (_temp, tree) = fixture();
+    tree.create("docs/new.md", b"n\n", Mode::Plain).unwrap();
+    assert_eq!(tree.read("docs/new.md").unwrap(), b"n\n");
+    assert_eq!(mode_of(&tree.root().join("docs/new.md")), 0o644);
+    let err = tree
+        .create("docs/a.md", b"other\n", Mode::Plain)
+        .unwrap_err();
+    assert_eq!(err.code(), "path_exists");
+    assert_eq!(tree.read("docs/a.md").unwrap(), b"a\n");
+    tree.remove_file("docs/new.md").unwrap();
+    assert!(!tree.exists("docs/new.md").unwrap());
+    tree.remove_file("docs/new.md").unwrap();
+    let leftovers: Vec<_> = std::fs::read_dir(tree.root().join("docs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with('.'))
+        .collect();
+    assert_eq!(leftovers, Vec::<String>::new());
+}

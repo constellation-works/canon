@@ -183,6 +183,12 @@ fn a_migration_that_would_not_lint_clean_prints_the_lint_and_writes_nothing() {
     assert_eq!(payload["problems"][0]["code"], "why_missing");
     assert_eq!(payload["problems"][0]["standard"], "STD-02");
     assert_eq!(files(&dir), before);
+    // The audit line once called the refused run a success.
+    let audit = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
+    let line: serde_json::Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["command"], "migrate");
+    assert_eq!(line["status"], "failure");
+    assert_eq!(line["error_code"], "migrate_unclean");
 }
 
 #[test]

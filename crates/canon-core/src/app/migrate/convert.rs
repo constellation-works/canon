@@ -5,7 +5,7 @@
 use super::{Error, Outcome, Standard, rule};
 use crate::composition::Ctx;
 use crate::format::config;
-use crate::format::lint;
+use crate::format::lint::{self, Severity};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use std::path::PathBuf;
 
@@ -60,7 +60,16 @@ pub(super) fn convert(
     }
     let report = lint::canon(&declaration, &after);
     if report.failed() {
-        return Ok(Outcome::Unclean { root, report });
+        let errors = report
+            .problems
+            .iter()
+            .filter(|problem| problem.severity == Severity::Error)
+            .count();
+        return Err(Error::Unclean {
+            root,
+            errors,
+            report,
+        });
     }
     let mut written: Vec<String> = Vec::new();
     let result = write(&worktree, &path, &migrated, &declaration, &mut written);
@@ -86,8 +95,9 @@ pub(super) fn convert(
     })
 }
 
-/// Write each standard's index, refusing one that appeared since the read,
-/// then the declaration, recording each file in `written`.
+/// Create each standard's index, then the declaration, recording each file
+/// in `written`. A file that appeared since the read is refused, never
+/// replaced, and so never removed by the undo.
 fn write(
     worktree: &Worktree,
     path: &str,
@@ -105,10 +115,7 @@ fn write(
         })
         .chain(std::iter::once((CONFIG.to_owned(), declaration)));
     for (target, text) in targets {
-        if worktree.exists(&target)? {
-            return Err(WorktreeError::Exists { path: target });
-        }
-        worktree.write(&target, text.as_bytes(), Mode::Plain)?;
+        worktree.create(&target, text.as_bytes(), Mode::Plain)?;
         written.push(target);
     }
     Ok(())

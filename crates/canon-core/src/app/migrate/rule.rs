@@ -285,15 +285,21 @@ fn own_part<'clause>(clause: &'clause str, id: &str) -> &'clause str {
     clause
 }
 
-/// Whether a clause says it adds a rule: "adds R3", "R3 added", "New rule
-/// R3", but not "R3 adds that".
+/// Whether a clause says it adds a rule, read word by word: "adds R3",
+/// "Add R3", "R3 added", "New rule R3", "initial publication", but not
+/// "R3 adds that" or a word that only contains "add", such as "padding".
 fn says_added(clause: &str) -> bool {
     let lower = clause.to_lowercase();
-    let adds_text = lower.contains("adds that") || lower.contains("adds a ");
-    (lower.contains("add") && !adds_text)
-        || lower.contains("new rule")
-        || lower.contains("initial")
-        || lower.contains("publication")
+    let words: Vec<&str> = lower
+        .split(|character: char| !character.is_alphabetic())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(at, word)| match *word {
+        "add" | "added" | "adding" | "initial" | "publication" => true,
+        "adds" => words.get(at + 1) != Some(&"that"),
+        "new" => words.get(at + 1) == Some(&"rule"),
+        _ => false,
+    })
 }
 
 /// The check kind a `checks.md` row's cells give: `review-only` alone or
@@ -346,7 +352,14 @@ fn records(reason: &str) -> Vec<String> {
                 .find(|&next| !(bytes[next].is_ascii_uppercase() || bytes[next].is_ascii_digit()))
                 .unwrap_or(bytes.len());
             if bytes.get(word_end) == Some(&b'-') {
-                let end = digits_end(bytes, word_end + 1);
+                let mut end = digits_end(bytes, word_end + 1);
+                // A record id may hold several groups, as `F2026-09-203`.
+                while end > word_end + 1
+                    && bytes.get(end) == Some(&b'-')
+                    && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)
+                {
+                    end = digits_end(bytes, end + 1);
+                }
                 let prefix = &reason[at..word_end];
                 let bounded = bytes
                     .get(end)
@@ -398,8 +411,8 @@ fn records(reason: &str) -> Vec<String> {
         .collect()
 }
 
-/// Where an `owner/repo` before the `#` at `hash` starts, or `hash` itself
-/// when there is none.
+/// Where an `owner/repo` or a `repo` before the `#` at `hash` starts, or
+/// `hash` itself when there is none.
 fn repository_start(bytes: &[u8], hash: usize) -> usize {
     let name = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.');
     let mut start = hash;
@@ -410,7 +423,7 @@ fn repository_start(bytes: &[u8], hash: usize) -> usize {
         }
         start -= 1;
     }
-    if slashes == 1 && start < hash && bytes[start] != b'/' && bytes[hash - 1] != b'/' {
+    if slashes <= 1 && start < hash && bytes[start] != b'/' && bytes[hash - 1] != b'/' {
         start
     } else {
         hash

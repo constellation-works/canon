@@ -61,13 +61,12 @@ pub(super) fn run<R>(
         path: args.path,
     };
     let (outcome, audit) = migrate::exec(runtime, origin, command).into_parts();
-    let rendered = finish(outcome.map(output));
+    let rendered = finish(outcome.map(output).or_else(unclean));
     (rendered, audit.settle())
 }
 
 /// The app's outcome as the payload every output mode renders: what was
-/// written with a notice (STD-01 R30), or the lint of what would have been,
-/// with a failure.
+/// written, with a notice (STD-01 R30).
 fn output(outcome: Outcome) -> Output {
     match outcome {
         Outcome::Migrated {
@@ -87,13 +86,28 @@ fn output(outcome: Outcome) -> Output {
             output.notice = Some(notice);
             output
         }
-        Outcome::Unclean { root, report } => {
-            let dir = root.display().to_string();
-            let payload = LintPayload::new(dir.clone(), None, &report);
-            let errors = payload.error_count;
-            let mut output = Output::new(Payload::Lint(payload));
-            output.failure = Some(Failure::Migrate { dir, errors });
-            output
-        }
     }
+}
+
+/// A refusal for a migrated canon that would not lint clean, as the lint of
+/// what would have been written, with a failure, so the rows reach stdout and
+/// the command still exits 1; any other error passes through. The audit line
+/// already records the refusal.
+fn unclean(err: Error) -> Result<Output, Error> {
+    let Some(migrate::Error::Unclean {
+        root,
+        errors,
+        report,
+    }) = err.downcast_ref::<migrate::Error>()
+    else {
+        return Err(err);
+    };
+    let dir = root.display().to_string();
+    let payload = LintPayload::new(dir.clone(), None, report);
+    let mut output = Output::new(Payload::Lint(payload));
+    output.failure = Some(Failure::Migrate {
+        dir,
+        errors: *errors,
+    });
+    Ok(output)
 }

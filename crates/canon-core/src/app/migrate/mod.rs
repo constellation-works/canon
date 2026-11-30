@@ -56,14 +56,6 @@ pub enum Outcome {
         /// Every file written, relative to the root, in the order written.
         files: Vec<String>,
     },
-    /// The migrated canon would not pass `lint`, so nothing was written;
-    /// the report is the lint of what would have been written.
-    Unclean {
-        /// The root, as given.
-        root: PathBuf,
-        /// The lint of the canon as migrated.
-        report: Report,
-    },
 }
 
 /// One migrated standard.
@@ -121,6 +113,21 @@ pub enum Error {
         /// The standards directory, beneath the root.
         path: String,
     },
+    /// The migrated canon would not pass `lint`, so nothing was written.
+    /// A surface reads the report back from the error to show the lint's
+    /// rows.
+    #[error(
+        "{root}: after migration the canon would have {errors} lint error(s); nothing was written",
+        root = root.display()
+    )]
+    Unclean {
+        /// The root, as given.
+        root: PathBuf,
+        /// How many of the report's problems are errors.
+        errors: usize,
+        /// The lint of the canon as migrated.
+        report: Report,
+    },
     /// The name or the standards directory is not one the format accepts.
     #[error("{0}")]
     Invalid(String),
@@ -136,6 +143,7 @@ impl Error {
         match self {
             Self::Exists { .. } => "canon_exists",
             Self::NoStandards { .. } => "standards_missing",
+            Self::Unclean { .. } => "migrate_unclean",
             Self::Invalid(_) => "config_invalid",
             Self::Worktree(err) => err.code(),
         }
@@ -145,7 +153,7 @@ impl Error {
     #[must_use]
     pub fn kind(&self) -> Kind {
         match self {
-            Self::Exists { .. } | Self::Invalid(_) => Kind::Refused,
+            Self::Exists { .. } | Self::Unclean { .. } | Self::Invalid(_) => Kind::Refused,
             Self::NoStandards { .. } => Kind::NotFound,
             Self::Worktree(err) => err.kind(),
         }
@@ -158,9 +166,10 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
             Error::Worktree(write) => write.into(),
-            Error::Exists { .. } | Error::NoStandards { .. } | Error::Invalid(_) => {
-                Self::new(err.kind(), err.code(), err)
-            }
+            Error::Exists { .. }
+            | Error::NoStandards { .. }
+            | Error::Unclean { .. }
+            | Error::Invalid(_) => Self::new(err.kind(), err.code(), err),
         }
     }
 }
@@ -198,3 +207,6 @@ impl App for MigrateApp {
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<MigrateApp>(runtime, origin, command)
 }
+
+#[cfg(test)]
+mod tests;
