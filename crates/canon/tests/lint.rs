@@ -294,6 +294,74 @@ fn an_unsafe_path_is_config_invalid_without_reading_it() {
     }
 }
 
+/// The `(standard, code)` pairs of a `--json` lint, working tree or commit.
+fn lint_codes(fx: &Fixture, dir: &Path, rev: bool) -> Vec<(String, String)> {
+    let args: Vec<&str> = if rev {
+        vec!["--rev", "HEAD", "--json"]
+    } else {
+        vec!["--json"]
+    };
+    let out = lint_in(fx, dir, &args);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "rev={rev}: {}",
+        text(&out.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    payload["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            (
+                problem["standard"].as_str().unwrap().to_owned(),
+                problem["code"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_non_utf8_canon_toml_is_config_invalid_in_both_modes() {
+    for rev in [false, true] {
+        let (fx, dir) = canon();
+        let mut bytes = b"# \xff\xfe comment\n".to_vec();
+        bytes.extend(std::fs::read(dir.join("canon.toml")).unwrap());
+        std::fs::write(dir.join("canon.toml"), bytes).unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+        let codes = lint_codes(&fx, &dir, rev);
+        assert_eq!(
+            codes,
+            vec![("canon".to_owned(), "config_invalid".to_owned())],
+            "rev={rev}"
+        );
+    }
+}
+
+#[test]
+fn a_non_utf8_standard_file_is_a_utf8_invalid_row_in_both_modes() {
+    for file in ["STD-01.md", "why.md", "exemplars.md", "rules.toml"] {
+        for rev in [false, true] {
+            let (fx, dir) = canon();
+            let path = dir.join("standards/STD-01-todo-comments").join(file);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes.splice(0..0, b"# \xff\xfe\n".iter().copied());
+            std::fs::write(&path, bytes).unwrap();
+            fx.git(&dir, &["init", "-q"]);
+            fx.git(&dir, &["add", "-A"]);
+            fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+            let codes = lint_codes(&fx, &dir, rev);
+            assert!(
+                codes.contains(&("STD-01".to_owned(), "utf8_invalid".to_owned())),
+                "{file} rev={rev}: {codes:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn rev_in_a_subdirectory_of_a_repository_never_reads_the_repository() {
     let (fx, dir) = canon();

@@ -76,7 +76,9 @@ and a hint to pass one that exists or to commit first. With `--json`, the result
 A directory with no `canon.toml` fails with `canon_not_found`; a well-formed
 `path` that names no directory beneath it is a `layout_missing` row, while an
 unsafe `path` (a `.`, `..` or `.git` segment, an absolute path, empty, or a
-control character) is a `config_invalid` row. `lint` reads only.
+control character) is a `config_invalid` row. A `canon.toml` that is not UTF-8 is a
+`config_invalid` row and its standards are not read; a `.md` file or `rules.toml` that is not
+UTF-8 is a `utf8_invalid` row. `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 

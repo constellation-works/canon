@@ -177,13 +177,29 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
         }
     }
     for (path, file) in &tree.files {
-        if file.kind == FileKind::Other || !path.ends_with(".md") {
+        let is_index = path.split_once('/').is_some_and(|(directory, rel)| {
+            standard_id(directory).is_some() && rel == "rules.toml"
+        });
+        let is_prose = path.ends_with(".md");
+        if file.kind == FileKind::Other || !(is_prose || is_index) {
             continue;
         }
         let owner = path
             .split_once('/')
             .and_then(|(directory, _)| standard_id(directory))
             .map_or_else(|| "canon".to_owned(), |(id, _)| id);
+        if let Err(err) = std::str::from_utf8(&file.bytes) {
+            report.findings(&owner).error(
+                "utf8_invalid",
+                format!(
+                    "{path}: is not valid UTF-8 (invalid byte at offset {})",
+                    err.valid_up_to()
+                ),
+            );
+        }
+        if !is_prose {
+            continue;
+        }
         for (line, block) in wrap::wrapped(&String::from_utf8_lossy(&file.bytes)) {
             report.findings(&owner).error(
                 "line_wrapped",

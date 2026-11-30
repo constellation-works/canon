@@ -259,7 +259,8 @@ lint.
 | Code | Kind | Reported when |
 |---|---|---|
 | `format_unsupported` | error | `format` is missing or names a version the tool does not read |
-| `config_invalid` | error | `canon.toml` is not TOML, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path`) |
+| `config_invalid` | error | `canon.toml` is not valid UTF-8 or not TOML, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path`) |
+| `utf8_invalid` | error | A `.md` file or a standard's `rules.toml` is not valid UTF-8 |
 | `layout_missing` | error | A standard lacks a required entry, or a well-formed `path` names no directory beneath the canon root |
 | `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file |
 | `id_mismatch` | error | The frontmatter `id` is not the directory name, or two directories share an id |
