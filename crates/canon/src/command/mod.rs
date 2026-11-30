@@ -16,6 +16,8 @@ mod init;
 
 mod lint;
 
+mod migrate;
+
 mod note;
 
 use crate::output::Output;
@@ -24,6 +26,7 @@ use clap::Subcommand;
 
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
+pub(crate) use migrate::MigrateArgs;
 pub(crate) use note::{AddArgs, ListArgs, NoteCommand, ShowArgs};
 pub(crate) use status::StatusArgs;
 
@@ -39,6 +42,9 @@ pub(crate) enum Command {
     /// Check that a canon follows the format
     #[command(after_help = lint::LINT_EXAMPLES)]
     Lint(LintArgs),
+    /// Give a canon in the old layout its canon.toml and rules.toml, once
+    #[command(after_help = migrate::MIGRATE_EXAMPLES)]
+    Migrate(MigrateArgs),
     /// Add, list and show notes
     #[command(subcommand, after_help = note::NOTE_EXAMPLES)]
     Note(NoteCommand),
@@ -57,6 +63,7 @@ pub(crate) fn run<R>(
         Command::Status(args) => status::run(args, runtime, origin, finish),
         Command::Init(args) => init::run(args, runtime, origin, finish),
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
+        Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Note(command) => note::run(command, runtime, origin, finish),
     }
 }

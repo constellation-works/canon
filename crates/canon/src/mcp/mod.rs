@@ -24,7 +24,7 @@
 //! `StatusArgs`, and add one line to [`tools`].
 
 use crate::cli::Cli;
-use crate::command::{self, Command, InitArgs, LintArgs, StatusArgs};
+use crate::command::{self, Command, InitArgs, LintArgs, MigrateArgs, StatusArgs};
 use crate::command::{AddArgs, ListArgs, NoteCommand, ShowArgs};
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -57,6 +57,7 @@ fn tools() -> Vec<Tool<State>> {
         tool::<StatusArgs>(&["status"], Access::ReadOnly, Command::Status),
         tool::<InitArgs>(&["init"], Access::Mutating, Command::Init),
         tool::<LintArgs>(&["lint"], Access::ReadOnly, Command::Lint),
+        tool::<MigrateArgs>(&["migrate"], Access::Mutating, Command::Migrate),
         tool::<AddArgs>(&["note", "add"], Access::Mutating, |args| {
             Command::Note(NoteCommand::Add(args))
         }),

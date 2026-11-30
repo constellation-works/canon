@@ -76,6 +76,40 @@
     "annotations": {
       "readOnlyHint": false
     },
+    "description": "Give a canon in the old layout its canon.toml and rules.toml, once",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml goes",
+          "type": "string"
+        },
+        "name": {
+          "description": "The canon's name: lowercase letters, digits and single hyphens, 1 to\n64 characters",
+          "type": "string"
+        },
+        "path": {
+          "default": null,
+          "description": "The directory the standards live in, beneath the root [default:\ndocs/standards]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "migrate"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
     "description": "Add a note and print it",
     "inputSchema": {
       "$defs": {

@@ -34,6 +34,8 @@ For the template's own example, start with
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `init` starts a canon (its `canon.toml` and the shipped template);
   `lint` reads a canon from its working tree or a commit and lints it;
+  `migrate` gives a canon in the old layout its `canon.toml` and each
+  standard its `rules.toml`, read from the prose by its pure `rule.rs`;
   `status` reports the data directory and the store format.
   `note` is the example domain: one file per command and its rules in
   `rule.rs`.

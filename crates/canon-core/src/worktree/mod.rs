@@ -349,6 +349,26 @@ impl Worktree {
         }
     }
 
+    /// Remove the regular file `path`; nothing there is not a failure.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, names
+    /// something other than a regular file, or the removal fails.
+    pub fn remove_file(&self, path: &str) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.file_type().is_file() => {
+                std::fs::remove_file(&full).map_err(|source| classify(path, source))
+            }
+            Ok(_) => Err(Error::NotRegular {
+                path: path.to_owned(),
+            }),
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
     /// Write `bytes` to `path`: a replaced file keeps its mode, a new one
     /// takes `mode`. The parent directory must exist.
     ///

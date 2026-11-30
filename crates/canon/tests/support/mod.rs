@@ -36,6 +36,10 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_canon");
 /// The fixture canon the lint tests and the documented examples read.
 pub const CANON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/canon");
 
+/// The canon in the layout that predates format 1: two standards and no
+/// `canon.toml` or `rules.toml`.
+pub const LEGACY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/legacy");
+
 /// The binary's environment prefix: the kit points `CANON_ROOT` at the
 /// fixture's data root.
 pub const PREFIX: &str = "CANON";
@@ -93,6 +97,14 @@ impl Fixture {
     pub fn canon(&self, name: &str) -> PathBuf {
         let dir = self.temp.elsewhere(name);
         copy_dir(Path::new(CANON), &dir);
+        dir
+    }
+
+    /// A copy of `tests/fixture/legacy/` at `name` outside the home and the
+    /// data root: a canon `migrate` turns into one that lints clean.
+    pub fn legacy(&self, name: &str) -> PathBuf {
+        let dir = self.temp.elsewhere(name);
+        copy_dir(Path::new(LEGACY), &dir);
         dir
     }
 
