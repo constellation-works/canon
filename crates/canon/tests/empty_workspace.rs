@@ -58,7 +58,7 @@ fn empty_workspace_exemption_decides_from_cargo_metadata_not_crates_glob() {
     let arch_err = String::from_utf8_lossy(&arch_out.stderr);
     assert_eq!(arch_out.status.code(), Some(1), "{arch_err}");
     assert!(
-        arch_err.contains("ARCHITECTURE.md: crate `demo` (packages/demo) has no section"),
+        arch_err.contains("ARCHITECTURE.md: crate `demo` (packages/demo) has no link"),
         "{arch_err}"
     );
 
