@@ -33,6 +33,10 @@ const HINTS: &[(&str, &str)] = &[
         "fix each error the lint lists on stdout, then run 'canon lint' again",
     ),
     (
+        "rev_unknown",
+        "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
+    ),
+    (
         "note_not_found",
         "run 'canon note list' with the same --root to see existing ids",
     ),
