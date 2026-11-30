@@ -264,7 +264,7 @@ lint.
 | `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file |
 | `id_mismatch` | error | The frontmatter `id` is not the directory name, or two directories share an id |
 | `id_retired` | error | A directory has an id that `retired` lists |
-| `frontmatter_invalid` | error | A required field is missing or malformed |
+| `frontmatter_invalid` | error | A required field is missing or malformed, `tags` is not a list, or the frontmatter has no closing `---` line |
 | `version_invalid` | error | `version` is not a positive integer |
 | `binds_invalid` | error | `binds` is not a mapping of `tags` and `globs` lists |
 | `rules_missing` | error | `## Rules` defines no rule |

@@ -125,8 +125,20 @@ pub fn binds(text: &str) -> Result<Binds, String> {
     validate(mapping)
 }
 
+/// Whether `text` opens its frontmatter with `---` and no `---` line closes
+/// it. The lint reports such a block; the readers still take its lines to the
+/// end of the text, as `block_lines` does.
+#[must_use]
+pub fn is_unterminated(text: &str) -> bool {
+    let mut lines = text
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    lines.next() == Some("---") && !lines.any(|line| line == "---")
+}
+
 /// The lines between the opening and closing `---`, or `None` when the
-/// text does not open with `---`.
+/// text does not open with `---`. A block with no closing line runs to the
+/// end of the text.
 fn block_lines(text: &str) -> Option<Vec<&str>> {
     let mut lines = text
         .lines()

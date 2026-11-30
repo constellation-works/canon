@@ -475,6 +475,40 @@ fn a_quoted_or_block_list_first_tag_is_read() {
 }
 
 #[test]
+fn frontmatter_with_no_closing_line_is_frontmatter_invalid() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(&mut tree, &rules01, "  globs: []\n---\n", "  globs: []\n\n");
+    let report = lint::canon(&config, &tree);
+    assert!(report.failed());
+    assert!(report.problems.iter().any(|problem| {
+        problem.code == "frontmatter_invalid"
+            && problem.severity == Severity::Error
+            && problem.message == "STD-01: frontmatter has no closing --- line"
+    }));
+}
+
+#[test]
+fn tags_that_are_not_a_list_are_frontmatter_invalid() {
+    let rules01 = format!("{STD01}/STD-01.md");
+    for written in ["tags: standard", "tags:\n  name: standard"] {
+        let (config, mut tree) = example();
+        edit(&mut tree, &rules01, "tags: [standard, git]", written);
+        let report = lint::canon(&config, &tree);
+        let messages: Vec<&str> = report
+            .problems
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            vec!["STD-01: frontmatter tags is not a list"],
+            "{written:?}"
+        );
+    }
+}
+
+#[test]
 fn a_signed_rule_number_is_not_a_rule_number() {
     let (config, mut tree) = example();
     let index01 = format!("{STD01}/rules.toml");
