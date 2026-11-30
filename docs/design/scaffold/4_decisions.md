@@ -2,7 +2,7 @@
 title: scaffold — Decisions
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 last_validated: 2026-11-27
 status: Draft
 feature: scaffold
@@ -1189,7 +1189,8 @@ crate names it.
 - Every byte goes through `cw_cli::Sink`: warnings with `warn`, the notice
   with `notice`, the payload with `emit` (a command's `Table`) or
   `emit_text` (the note detail view), then `finish`. A piped `note show`
-  stays the list's one tab-separated line.
+  stays the list's one tab-separated line; its body column was added later
+  (see "A piped note show and add carry the body" at the end of this file).
 - Errors reach stderr and the exit code only through `Sink::report`, which
   returns the kit's `Exit`; the template supplies the remedy (`hint`) and
   wraps the kit's output error with its own code. A usage error is reported
@@ -1363,3 +1364,32 @@ Alternatives considered and rejected:
 - Cost: scripts or callers expecting every note or `body` from bare `note
   list` must pass `--all` / `--limit <N>` or `--include-body` (or call
   `note show <id>`).
+
+## A piped note show and add carry the body
+
+**Recorded:** 2026-11-29
+**Code anchors:** `crates/canon/src/output/common/render.rs::emit`; `crates/canon/src/output/note.rs::list_table`; `crates/canon/tests/note.rs::a_piped_show_and_add_carry_the_body_as_the_list_lines_last_column`
+
+### Context
+
+A piped `note show` and `note add` printed the five-column line with no body,
+while `note show --help` promises the note in full and `note list
+--include-body` already put the body in plain output. A script had no plain
+way to read a body, and a QA sweep flagged it.
+
+### Decision
+
+- A piped `note show` and `note add` print the list's one tab-separated line
+  with the body as a last column: the line `note list --include-body` prints
+  for that note. An absent body is `-`.
+- The kit's table escapes a line break in a cell, so the record stays on one
+  line. A terminal or `--format table` still gets the detail view, which keeps
+  the body's line breaks.
+
+### Consequences
+
+- The plain golden `note-show.plain.txt` gains the body column: a contract
+  change, regenerated with `make goldens UPDATE=1`.
+- A script that splits a piped show's line on tabs reads six fields for a
+  note, not five. `--json` remains the form that keeps line breaks exactly.
+- The help text holds in every mode, so no help golden changes.

@@ -6,7 +6,7 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::init;
 use crate::output::lint;
-use crate::output::note::{self, ListedNotePayload, NoteSummaryPayload};
+use crate::output::note::{self, ListedNotePayload};
 use crate::output::status;
 use canon_core::Error;
 use cw_cli::Mode;
@@ -61,13 +61,12 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
             include_body,
             ..
         } => sink.emit(&json, |_| note::list_table(notes, *include_body)),
-        // A piped `show` is the list's one tab-separated line; a terminal
-        // or `--format table` gets the detail view.
+        // A piped `show` or `add` is the list's one tab-separated line with
+        // the body as its last column, the line `list --include-body` prints,
+        // so a script reads every field; a terminal or `--format table` gets
+        // the detail view.
         Payload::Note(note) if sink.terminal().mode() == Mode::Plain => sink.emit(&json, |_| {
-            note::list_table(
-                &[ListedNotePayload::Summary(NoteSummaryPayload::from(note))],
-                false,
-            )
+            note::list_table(&[ListedNotePayload::Full(note.clone())], true)
         }),
         Payload::Note(note) => sink.emit_text(&json, |_| note::detail_text(note)),
         Payload::Lint(report) => sink.emit(&json, |_| lint::to_table(report)),

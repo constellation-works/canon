@@ -2,7 +2,7 @@
 type: guide
 summary: "How to run canon: its commands, output modes, data directory, environment variables and exit status."
 created_date: 2026-11-22
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 ---
 
 # Using canon
@@ -93,8 +93,9 @@ Use an ID from `note list` with `note show`. By default, `note list` returns
 at most 20 notes without bodies; pass `--limit <N>`, `--all`, or
 `--include-body` for more. With `--json`, a list is
 `{"notes": [...], "total": N, "truncated": false, "warnings": [...]}` and
-one note is an object. Each `note add` appends one event to `audit.jsonl`
-with the note ID and outcome.
+one note is an object. In a pipe, `note show` and `note add` print the list's
+tab-separated line for that note, with its body as the last column. Each
+`note add` appends one event to `audit.jsonl` with the note ID and outcome.
 
 ## MCP server
 
