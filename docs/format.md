@@ -260,7 +260,7 @@ lint.
 |---|---|---|
 | `format_unsupported` | error | `format` is missing or names a version the tool does not read |
 | `config_invalid` | error | `canon.toml` is not TOML, or a key is missing, unknown or of the wrong type |
-| `layout_missing` | error | A standard lacks a required entry |
+| `layout_missing` | error | A standard lacks a required entry, or `path` names no directory beneath the canon root |
 | `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file |
 | `id_mismatch` | error | The frontmatter `id` is not the directory name, or two directories share an id |
 | `id_retired` | error | A directory has an id that `retired` lists |

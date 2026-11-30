@@ -257,16 +257,21 @@ impl Repository {
         stdin: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, Error> {
         let mut command = Command::new("git");
-        command.arg("-C").arg(&self.root).args(args);
+        // `--git-dir` names the root's own `.git` (a directory, or a linked
+        // worktree's file), so git never searches for a repository: a root
+        // that is a plain directory inside another one fails, even when the
+        // root is relative and a ceiling could not name its parent.
+        command
+            .arg("-C")
+            .arg(&self.root)
+            .arg("--git-dir=.git")
+            .args(args);
         let path = self
             .search_path
             .iter()
             .map(|value| (OsString::from("PATH"), value.clone()));
         Allow::names(["PATH"]).apply_from(&mut command, path);
         command.envs(CHILD_VARS);
-        if let Some(parent) = self.root.parent() {
-            command.env("GIT_CEILING_DIRECTORIES", parent);
-        }
         let mut run = Run::new(command, DEADLINE)
             .stdout(Cap::kill(OUTPUT_CAP))
             .stderr(Cap::truncate(ERROR_CAP));

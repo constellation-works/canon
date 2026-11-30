@@ -122,3 +122,84 @@ fn an_unknown_revision_is_refused() {
     let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "rev_unknown");
 }
+
+#[test]
+fn rev_reports_a_canon_broken_at_the_commit() {
+    let (fx, dir) = canon();
+    fx.git(&dir, &["init", "-q"]);
+    break_canon(&dir);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "broken"]);
+    let out = lint_in(&fx, &dir, &["--rev", "HEAD", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(payload["ok"], false);
+    assert_eq!(payload["problems"][0]["code"], "layout_missing");
+}
+
+#[test]
+fn a_relative_directory_is_read_from_where_the_command_runs() {
+    let (fx, dir) = canon();
+    let parent = dir.parent().unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+    for args in [
+        &["canon", "--json"][..],
+        &["canon", "--rev", "HEAD", "--json"],
+    ] {
+        let out = lint_in(&fx, parent, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(payload["dir"], "canon");
+    }
+}
+
+#[test]
+fn a_path_that_names_no_directory_beneath_the_root_is_a_problem_row() {
+    for path in ["", ".", "..", "../elsewhere", "standards/../..", "none"] {
+        let (fx, dir) = canon();
+        let config = format!("[canon]\nformat = 1\nname = \"example\"\npath = {path:?}\n");
+        std::fs::write(dir.join("canon.toml"), config).unwrap();
+        let out = lint_in(&fx, &dir, &["--json"]);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{path:?}: {}",
+            text(&out.stderr)
+        );
+        let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let codes: Vec<&str> = payload["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|problem| problem["code"].as_str())
+            .collect();
+        assert!(codes.contains(&"layout_missing"), "{path:?}: {codes:?}");
+    }
+}
+
+#[test]
+fn rev_in_a_subdirectory_of_a_repository_never_reads_the_repository() {
+    let (fx, dir) = canon();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+    let out = lint_in(&fx, &dir.join("standards"), &["--rev", "HEAD", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("not a git repository"),
+        "{error}"
+    );
+}

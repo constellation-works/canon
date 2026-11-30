@@ -21,6 +21,10 @@ pub(crate) const TOOL_PANICKED: &str = "tool_panicked";
 /// the same data directory.
 const HINTS: &[(&str, &str)] = &[
     (
+        "canon_not_found",
+        "pass the directory that holds canon.toml; with --rev, the repository's root",
+    ),
+    (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",
     ),

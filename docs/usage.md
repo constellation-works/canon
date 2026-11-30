@@ -50,8 +50,10 @@ stdout and a notice on stderr. Any error makes it exit 1 after the rows, with
 commit from git objects instead of the working tree, so the directory must be
 a repository's root. With `--json`, the result is
 `{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`.
-A directory with no `canon.toml` fails with `canon_not_found`. `lint` reads
-only.
+A directory with no `canon.toml` fails with `canon_not_found`; a `path` that
+names no directory beneath it is a `layout_missing` row. `lint` reads only.
+As an MCP tool, `lint` reads the directory it is given, relative to the
+server's working directory, with the access of the user running it.
 
 ## Notes
 
