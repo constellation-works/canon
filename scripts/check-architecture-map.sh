@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# scripts/check-architecture-map.sh — STD-02 R43: ARCHITECTURE.md maps every
-# unit, and the map matches the tree.
+# scripts/check-architecture-map.sh — STD-02 R43: the overview links component
+# pages that map every unit, and the map matches the tree.
 #
 # Fails, naming the file and the unit, when:
-#   (a) a workspace crate has no section in ARCHITECTURE.md: a `##` heading
-#       whose first code span is the crate's name;
+#   (a) a workspace crate lacks a linked component page or a section there:
+#       a `##` heading whose first code span is the crate's name;
 #   (b) a top-level module of a crate (`src/<name>.rs` or `src/<name>/`;
 #       `tests` and the crate roots excluded) is not named in its crate's
 #       section: as a top-level entry of the section's file tree, or as a
@@ -75,7 +75,18 @@ by_name = {crate["name"]: crate for crate in crates}
 if not os.path.isfile(DOC):
     print(f"architecture-map: {DOC} is missing; it maps every crate (STD-02 R43)", file=sys.stderr)
     sys.exit(1)
-lines = open(DOC, encoding="utf-8").read().split("\n")
+overview = open(DOC, encoding="utf-8").read().split("\n")
+documents = [(DOC, overview)]
+for crate in crates:
+    name = crate["name"]
+    page = f"docs/architecture/{name}.md"
+    link = re.compile(r"\[[^]\n]+\]\(" + re.escape(page) + r"(?:#[^)]*)?\)")
+    if not any(link.search(line) for line in overview):
+        fail(f"{DOC}: crate `{name}` ({rel(crate['"'"'dir'"'"'])}) has no link to {page}")
+    elif not os.path.isfile(page):
+        fail(f"{DOC}: component page {page} is missing")
+    else:
+        documents.append((page, open(page, encoding="utf-8").read().split("\n")))
 
 # Step 2: read the sections, fences and code spans of the doc.
 SPAN = re.compile(r"`([^`\n]+)`")
@@ -87,14 +98,15 @@ def looks_like_path(text):
     return (PATHISH.fullmatch(text) is not None and not text.startswith("-")
             and ("/" in text or EXT.search(text) is not None))
 
-sections = []  # (crate name or None, first line index, last line index)
-current = (None, 0)
-for line_index, line in enumerate(lines):
-    if line.startswith("## "):
-        sections.append((current[0], current[1], line_index))
-        spans = SPAN.findall(line)
-        current = (spans[0] if spans and spans[0] in by_name else None, line_index)
-sections.append((current[0], current[1], len(lines)))
+sections = []  # (document, lines, crate name, start, end)
+for doc, lines in documents:
+    current = (None, 0)
+    for line_index, line in enumerate(lines):
+        if line.startswith("## "):
+            sections.append((doc, lines, current[0], current[1], line_index))
+            spans = SPAN.findall(line)
+            current = (spans[0] if doc != DOC and spans and spans[0] in by_name and doc == f"docs/architecture/{spans[0]}.md" else None, line_index)
+    sections.append((doc, lines, current[0], current[1], len(lines)))
 
 def walk_paths(base):
     """Every file and directory under base, relative to it."""
@@ -128,7 +140,7 @@ def exists_span(text, crate):
 documented = {crate["name"]: set() for crate in crates}
 documented_rows = {crate["name"]: [] for crate in crates}
 seen_sections = set()
-for crate_name, start, end in sections:
+for doc, lines, crate_name, start, end in sections:
     crate = by_name.get(crate_name)
     if crate is not None:
         seen_sections.add(crate_name)
@@ -154,7 +166,7 @@ for crate_name, start, end in sections:
             parent = stack[-1][1] if stack else ""
             tokens = field.split(" ")
             if not stack and len(tokens) == 1 and sentence and not PLACEHOLDER.search(field) and looks_like_path(field):
-                documented_rows[crate_name].append((lineno, field, sentence))
+                documented_rows[crate_name].append((doc, lineno, field, sentence))
             for token in tokens:
                 if not looks_like_path(token) and not PLACEHOLDER.search(token):
                     continue
@@ -166,7 +178,7 @@ for crate_name, start, end in sections:
                 if PLACEHOLDER.search(full):
                     continue
                 if not os.path.exists(os.path.join(crate["src"], full)):
-                    fail(f"{DOC}:{lineno}: `{crate_name}`: the tree names "
+                    fail(f"{doc}:{lineno}: `{crate_name}`: the tree names "
                          f"`{full}`, which does not exist under {rel(crate['"'"'src'"'"'])}/")
             continue
         for text in SPAN.findall(line):
@@ -177,7 +189,7 @@ for crate_name, start, end in sections:
                 continue
             if not exists_span(text, crate):
                 where = f"`{crate_name}` section" if crate is not None else "the doc"
-                fail(f"{DOC}:{lineno}: {where} names `{text}`, which does not exist")
+                fail(f"{doc}:{lineno}: {where} names `{text}`, which does not exist")
 
 # Step 3: check (a), (b), (d) and (e) for each crate.
 def first_line(path):
@@ -387,7 +399,7 @@ def unit_files(crate, field):
 for crate in crates:
     name = crate["name"]
     if name not in seen_sections:
-        fail(f"{DOC}: crate `{name}` ({rel(crate['"'"'dir'"'"'])}) has no section "
+        fail(f"docs/architecture/{name}.md: crate `{name}` ({rel(crate['"'"'dir'"'"'])}) has no section "
              f"(a `## ` heading whose first code span is `{name}`)")
     for path in crate["roots"]:
         needs_doc(path, f"{name}: crate root {os.path.basename(path)}")
@@ -408,25 +420,25 @@ for crate in crates:
     for module, path in sorted(modules.items()):
         shown = rel(path) if path else rel(os.path.join(crate["src"], module)) + "/"
         if name in seen_sections and module not in documented[name]:
-            fail(f"{DOC}: the `{name}` section does not name module `{module}` ({shown})")
+            fail(f"docs/architecture/{name}.md: the `{name}` section does not name module `{module}` ({shown})")
         if path:
             needs_doc(path, f"{name}::{module}")
     sibling_names = set(modules.keys())
-    for lineno, field, sentence in documented_rows[name]:
+    for doc, lineno, field, sentence in documented_rows[name]:
         unit_label, mod_name, doc_path, files = unit_files(crate, field)
         if doc_path and os.path.isfile(doc_path):
             line1 = first_line(doc_path).rstrip("\r\n")
             if line1.startswith("//!"):
                 actual = line1[3:].strip()
                 if actual != sentence:
-                    fail(f"{rel(doc_path)}:1: `{unit_label}` first `//!` line `{actual}` does not match {DOC}:{lineno} `{sentence}`")
+                    fail(f"{rel(doc_path)}:1: `{unit_label}` first `//!` line `{actual}` does not match {doc}:{lineno} `{sentence}`")
         allowed = parse_imports(sentence)
         siblings = sibling_names if mod_name is None else (sibling_names - {mod_name})
         referenced = set()
         for src_file in files:
             referenced |= (crate_refs(src_file) & siblings)
         for target in sorted(referenced - allowed):
-            fail(f"{DOC}:{lineno}: `{unit_label}` references `crate::{target}`, which its row omits from its `imports` clause")
+            fail(f"{doc}:{lineno}: `{unit_label}` references `crate::{target}`, which its row omits from its `imports` clause")
 
 for message in fails:
     print(f"architecture-map: {message}", file=sys.stderr)

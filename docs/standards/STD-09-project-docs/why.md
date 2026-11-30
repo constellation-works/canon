@@ -27,12 +27,14 @@ The feature board provides the entry point to feature designs without duplicatin
 - **R19.** Scribe standard-9: a breaking change carries its migration in the changelog itself (scribe standard-9, ORB-27809).
 - **R20.** Scribe standard-9: the changelog reflects merged work, not task bookkeeping (scribe standard-9, ORB-27809).
 - **R21.** Scribe standard-9: one architecture map per repository, with its edges in one place (scribe standard-9, ORB-27809).
+
+Scribe standard-40: R21 named what the root file must hold but not what it must not, so canon's root `ARCHITECTURE.md` grew to 378 lines (template v43) with a module tree per crate, duplicating the per-component pages R23 already requires; Daniel's correction was that the root file should be a slim overview that references `docs/architecture/` (scribe standard-40).
 - **R22.** Scribe standard-9: the table is enforced, not just written (scribe standard-9, ORB-27809).
 - **R23.** Scribe standard-9: the multi-component layout, with the exemplar codebases/orbit/ARCHITECTURE.md and docs/architecture/ (scribe standard-9, ORB-27809).
 - **R24.** Scribe standard-9: runbooks are command-first and single-purpose (scribe standard-9, ORB-27809).
 - **R25.** Scribe standard-9: the security policy is part of the common docs group (scribe standard-9, ORB-27809).
 - **R26.** Scribe standard-9: the contributing guide is part of the common docs group (scribe standard-9, ORB-27809).
 - **R27.** Consistent source lines eliminate reflow noise in rule diffs and make a citation or search return the complete block (scribe standard-19).
-- **R28 (runbook naming).** Daniel asked to revise the runbook filename convention (quoting `R<nn>-<title>.md`) and confirmed the `RB-` prefix because `R<nn>` collides with rule citations (`STD-nn §Rn`) and existing runbook ids already use `RB-<nn>-<slug>`; never reusing `nn` keeps citations stable when a runbook is retired (scribe standard-10, ORB-28209). Moved from STD-13 §R1 (retired into STD-09@4).
+- **R28 (runbook naming).** The owner asked to revise the runbook filename convention (quoting `R<nn>-<title>.md`) and confirmed the `RB-` prefix because `R<nn>` collides with rule citations (`STD-nn §Rn`) and existing runbook ids already use `RB-<nn>-<slug>`; never reusing `nn` keeps citations stable when a runbook is retired (scribe standard-10, ORB-28209). Moved from STD-13 §R1 (retired into STD-09@4).
 - **R29 (created_date and updated_date).** Recording both dates lets any reader see when a doc was written and when it last changed using one consistent key pair across design docs, standards, runbooks and domain docs, instead of mixing `created`, `updated` and `last_updated` (scribe standard-10, ORB-28209). Moved from STD-13 §R2 (retired into STD-09@4).
 - **R30 (last_validated).** A wording or metadata edit updates `updated_date` without re-running every command or verifying code claims; keeping `last_validated` separate preserves honest validation status (scribe standard-10, ORB-28209). Moved from STD-13 §R3 (retired into STD-09@4).

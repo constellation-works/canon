@@ -50,9 +50,11 @@ fn architecture_fixture(root: &Path) -> PathBuf {
         ("crates/demo/src/tests/mod.rs", ""),
         (
             "ARCHITECTURE.md",
-            "# Architecture\n\n## Crates\n\n`demo` is the binary; \
-             `scripts/check-architecture-map.sh` checks this map.\n\n\
-             ## `demo` (binary)\n\n```\nmain.rs      The binary; imports cli and output.\ncli.rs       The flags; imports no sibling modules.\n\
+            "# Architecture\n\n[demo](docs/architecture/demo.md)\n",
+        ),
+        (
+            "docs/architecture/demo.md",
+            "# demo\n\n## `demo` (binary)\n\n```\nmain.rs      The binary; imports cli and output.\ncli.rs       The flags; imports no sibling modules.\n\
              output/      The output; imports no sibling modules.\n  sink.rs    the sink\n```\n\n`output/` alone writes.\n",
         ),
     ];
@@ -108,7 +110,7 @@ fn check_architecture_map_fails_on_a_crate_missing_from_the_doc() {
     let (code, stderr) = run_architecture_map(&temp, &script);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
-        stderr.contains("ARCHITECTURE.md: crate `extra` (crates/extra) has no section"),
+        stderr.contains("ARCHITECTURE.md: crate `extra` (crates/extra) has no link"),
         "{stderr}"
     );
 }
@@ -123,7 +125,7 @@ fn check_architecture_map_fails_on_a_module_missing_from_its_section() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
         stderr.contains(
-            "ARCHITECTURE.md: the `demo` section does not name module `help` (crates/demo/src/help.rs)"
+            "docs/architecture/demo.md: the `demo` section does not name module `help` (crates/demo/src/help.rs)"
         ),
         "{stderr}"
     );
@@ -134,7 +136,7 @@ fn check_architecture_map_fails_on_a_documented_path_that_does_not_exist() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path();
     let script = architecture_fixture(root);
-    let doc = fs::read_to_string(root.join("ARCHITECTURE.md")).unwrap();
+    let doc = fs::read_to_string(root.join("docs/architecture/demo.md")).unwrap();
     let doc = doc
         .replace(
             "cli.rs       The flags; imports no sibling modules.\n",
@@ -144,19 +146,15 @@ fn check_architecture_map_fails_on_a_documented_path_that_does_not_exist() {
             "`output/` alone",
             "`crates/demo/src/render.rs` and `output/` alone",
         );
-    fs::write(root.join("ARCHITECTURE.md"), doc).unwrap();
+    fs::write(root.join("docs/architecture/demo.md"), doc).unwrap();
     let (code, stderr) = run_architecture_map(&temp, &script);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
-        stderr.contains(
-            "ARCHITECTURE.md:12: `demo`: the tree names `error.rs`, which does not exist"
-        ),
+        stderr.contains("the tree names `error.rs`, which does not exist"),
         "{stderr}"
     );
     assert!(
-        stderr.contains(
-            "ARCHITECTURE.md:17: `demo` section names `crates/demo/src/render.rs`, which does not exist"
-        ),
+        stderr.contains("`demo` section names `crates/demo/src/render.rs`, which does not exist"),
         "{stderr}"
     );
 }
@@ -205,7 +203,7 @@ fn check_architecture_map_fails_when_imports_clause_omits_a_referenced_sibling_m
         ),
     )
     .unwrap();
-    let doc = fs::read_to_string(root.join("ARCHITECTURE.md")).unwrap();
+    let doc = fs::read_to_string(root.join("docs/architecture/demo.md")).unwrap();
     let doc = doc
         .replace(
             "main.rs      The binary; imports cli and output.\n",
@@ -217,7 +215,7 @@ fn check_architecture_map_fails_when_imports_clause_omits_a_referenced_sibling_m
              contract/    Record shapes; imports no sibling modules.\n\
              error.rs     Defines store errors; imports no sibling modules.\n",
         );
-    fs::write(root.join("ARCHITECTURE.md"), doc).unwrap();
+    fs::write(root.join("docs/architecture/demo.md"), doc).unwrap();
     let (code, stderr) = run_architecture_map(&temp, &script);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
@@ -245,6 +243,34 @@ fn check_architecture_map_fails_when_first_doc_line_differs_from_map_row() {
     );
     assert!(
         stderr.contains("crates/demo/src/main.rs") && stderr.contains("demo: crate root main.rs"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_architecture_map_rejects_missing_and_unlinked_component_pages() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = architecture_fixture(root);
+    fs::remove_file(root.join("docs/architecture/demo.md")).unwrap();
+    let (code, stderr) = run_architecture_map(&temp, &script);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("component page docs/architecture/demo.md is missing"),
+        "{stderr}"
+    );
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = architecture_fixture(root);
+    fs::write(
+        root.join("ARCHITECTURE.md"),
+        "# Architecture\n[demo](docs/architecture/wrong.md)\n",
+    )
+    .unwrap();
+    let (code, stderr) = run_architecture_map(&temp, &script);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("has no link to docs/architecture/demo.md"),
         "{stderr}"
     );
 }
