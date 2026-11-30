@@ -260,11 +260,23 @@ fn lint_standard(
             .unwrap_or_default()
     };
     let main = text(&rules_file);
+    if frontmatter::is_unterminated(&main) {
+        findings.error(
+            "frontmatter_invalid",
+            format!("{id}: frontmatter has no closing --- line"),
+        );
+    }
     let fields = frontmatter::fields(&main);
+    let first_tag = frontmatter::first_item(&main, "tags");
     for field in REQUIRED_FIELDS {
-        let missing = fields.get(field).is_none_or(String::is_empty)
-            && !(field == "tags" && frontmatter::first_item(&main, "tags").is_some());
-        if missing {
+        if field == "tags" && first_tag.is_none() && fields.contains_key(field) {
+            findings.error(
+                "frontmatter_invalid",
+                format!("{id}: frontmatter tags is not a list"),
+            );
+        } else if fields.get(field).is_none_or(String::is_empty)
+            && !(field == "tags" && first_tag.is_some())
+        {
             findings.error(
                 "frontmatter_invalid",
                 format!("{id}: frontmatter has no {field}"),
@@ -282,7 +294,7 @@ fn lint_standard(
             );
         }
     }
-    if let Some(first) = frontmatter::first_item(&main, "tags")
+    if let Some(first) = first_tag
         && first != "standard"
     {
         findings.error(
