@@ -35,7 +35,6 @@ cw-mcp = { workspace = true, features = ["test-support"] }
 # the tests, through the store's raw-SQL test support.
 canon-store = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 time = { workspace = true, features = ["macros"] }
 
 [lints]
