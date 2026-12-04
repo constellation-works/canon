@@ -247,20 +247,68 @@ fn lint_standard(
 ) -> Standard {
     let rules_file = format!("STD-{}.md", &id[4..]);
     let mut findings = report.findings(id);
+    let (has_index, scripts) = lint_layout(&mut findings, tree, directory, &rules_file);
+    let text = |name: &str| {
+        tree.text(&format!("{directory}/{name}"))
+            .unwrap_or_default()
+    };
+    let main = text(&rules_file);
+    let (fields, version) = lint_frontmatter(&mut findings, id, directory, &main);
+    let bullets = rule::bullets(&main);
+    let seen = lint_rule_numbers(&mut findings, id, &main, &bullets);
+    let why = rule::why_entries(&text("why.md"));
+    let checks = rule::in_checks(&text("checks.md"));
+    lint_prose_coverage(&mut findings, id, &seen, &why, &checks);
+    lint_changelog(&mut findings, id, version, &text("CHANGELOG.md"));
+    if has_index {
+        match index::parse(&text("rules.toml")) {
+            Ok(parsed) => lint_index(
+                &mut findings,
+                id,
+                &parsed,
+                &bullets,
+                version,
+                &why,
+                &scripts,
+            ),
+            Err(reason) => findings.error("index_invalid", format!("{id}: rules.toml: {reason}")),
+        }
+    }
+    let live = bullets.iter().filter(|bullet| !bullet.retired).count();
+    lint_budget(&mut findings, canon, id, live);
+    Standard {
+        id: id.to_owned(),
+        directory: directory.to_owned(),
+        version,
+        title: fields
+            .get("title")
+            .cloned()
+            .filter(|title| !title.is_empty()),
+        live,
+    }
+}
+
+/// Check the standard's required paths and its layout.
+fn lint_layout(
+    findings: &mut Findings<'_>,
+    tree: &Tree,
+    directory: &str,
+    rules_file: &str,
+) -> (bool, BTreeSet<String>) {
     let prefix = format!("{directory}/");
     let entries: BTreeMap<&str, FileKind> = tree
         .files
         .iter()
         .filter_map(|(path, file)| path.strip_prefix(&prefix).map(|rel| (rel, file.kind)))
         .collect();
-    let required: Vec<&str> = std::iter::once(rules_file.as_str())
+    let required: Vec<&str> = std::iter::once(rules_file)
         .chain(PROSE)
         .chain(["rules.toml"])
         .collect();
+    let mut scripts = BTreeSet::new();
     for missing in required.iter().filter(|name| !entries.contains_key(**name)) {
         findings.error("layout_missing", format!("{directory} has no {missing}"));
     }
-    let mut scripts = BTreeSet::new();
     for (rel, kind) in &entries {
         let is_script = rel
             .strip_prefix("checks/")
@@ -279,19 +327,24 @@ fn lint_standard(
             );
         }
     }
-    let text = |name: &str| {
-        tree.text(&format!("{directory}/{name}"))
-            .unwrap_or_default()
-    };
-    let main = text(&rules_file);
-    if frontmatter::is_unterminated(&main) {
+    (entries.contains_key("rules.toml"), scripts)
+}
+
+/// Check the standard rules file's frontmatter.
+fn lint_frontmatter(
+    findings: &mut Findings<'_>,
+    id: &str,
+    directory: &str,
+    main: &str,
+) -> (BTreeMap<String, String>, Option<u32>) {
+    if frontmatter::is_unterminated(main) {
         findings.error(
             "frontmatter_invalid",
             format!("{id}: frontmatter has no closing --- line"),
         );
     }
-    let fields = frontmatter::fields(&main);
-    let first_tag = frontmatter::first_item(&main, "tags");
+    let fields = frontmatter::fields(main);
+    let first_tag = frontmatter::first_item(main, "tags");
     for field in REQUIRED_FIELDS {
         if field == "tags" && first_tag.is_none() && fields.contains_key(field) {
             findings.error(
@@ -345,12 +398,21 @@ fn lint_standard(
             format!("{id}: frontmatter id {declared:?} is not the directory name {directory}"),
         );
     }
-    if let Err(reason) = frontmatter::binds(&main) {
+    if let Err(reason) = frontmatter::binds(main) {
         findings.error("binds_invalid", format!("{id}: frontmatter {reason}"));
     }
-    let bullets = rule::bullets(&main);
+    (fields, version)
+}
+
+/// Check rule numbering and return the numbers that are present.
+fn lint_rule_numbers(
+    findings: &mut Findings<'_>,
+    id: &str,
+    main: &str,
+    bullets: &[Bullet],
+) -> BTreeSet<u32> {
     let mut seen = BTreeSet::new();
-    for bullet in &bullets {
+    for bullet in bullets {
         if !seen.insert(bullet.number) {
             findings.error(
                 "rule_reused",
@@ -371,9 +433,18 @@ fn lint_standard(
             format!("{id}: its ## Rules section defines no rule"),
         );
     }
-    let why = rule::why_entries(&text("why.md"));
-    let checks = rule::in_checks(&text("checks.md"));
-    for number in &seen {
+    seen
+}
+
+/// Check that every numbered rule has its prose entries.
+fn lint_prose_coverage(
+    findings: &mut Findings<'_>,
+    id: &str,
+    seen: &BTreeSet<u32>,
+    why: &BTreeMap<u32, String>,
+    checks: &BTreeSet<u32>,
+) {
+    for number in seen {
         if !why.contains_key(number) {
             findings.error(
                 "why_missing",
@@ -387,29 +458,22 @@ fn lint_standard(
             );
         }
     }
+}
+
+/// Check that the current frontmatter version is listed in the changelog.
+fn lint_changelog(findings: &mut Findings<'_>, id: &str, version: Option<u32>, changelog: &str) {
     if let Some(current) =
-        version.filter(|current| !rule::changelog_versions(&text("CHANGELOG.md")).contains(current))
+        version.filter(|current| !rule::changelog_versions(changelog).contains(current))
     {
         findings.error(
             "changelog_missing",
             format!("{id}: version {current} has no entry in CHANGELOG.md"),
         );
     }
-    if entries.contains_key("rules.toml") {
-        match index::parse(&text("rules.toml")) {
-            Ok(parsed) => lint_index(
-                &mut findings,
-                id,
-                &parsed,
-                &bullets,
-                version,
-                &why,
-                &scripts,
-            ),
-            Err(reason) => findings.error("index_invalid", format!("{id}: rules.toml: {reason}")),
-        }
-    }
-    let live = bullets.iter().filter(|bullet| !bullet.retired).count();
+}
+
+/// Report a standard that exceeds its configured live-rule budget.
+fn lint_budget(findings: &mut Findings<'_>, canon: &Canon, id: &str, live: usize) {
     if let Some(budget) = canon
         .budget
         .get(id)
@@ -423,16 +487,6 @@ fn lint_standard(
                 budget.rules
             ),
         );
-    }
-    Standard {
-        id: id.to_owned(),
-        directory: directory.to_owned(),
-        version,
-        title: fields
-            .get("title")
-            .cloned()
-            .filter(|title| !title.is_empty()),
-        live,
     }
 }
 
