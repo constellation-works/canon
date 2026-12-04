@@ -1,7 +1,7 @@
 use crate::format::standard_id;
 
 #[test]
-fn standard_id_accepts_valid_directories_and_rejects_invalid_ones() {
+fn directory_naming_rule_accepts_valid_and_rejects_invalid() {
     assert_eq!(
         standard_id("STD-01-commit-messages").as_deref(),
         Some("STD-01")
