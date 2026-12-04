@@ -77,6 +77,7 @@ if not os.path.isfile(DOC):
     sys.exit(1)
 overview = open(DOC, encoding="utf-8").read().split("\n")
 documents = [(DOC, overview)]
+component_pages = set()
 for crate in crates:
     name = crate["name"]
     page = f"docs/architecture/{name}.md"
@@ -87,6 +88,7 @@ for crate in crates:
         fail(f"{DOC}: component page {page} is missing")
     else:
         documents.append((page, open(page, encoding="utf-8").read().split("\n")))
+        component_pages.add(name)
 
 # Step 2: read the sections, fences and code spans of the doc.
 SPAN = re.compile(r"`([^`\n]+)`")
@@ -398,7 +400,7 @@ def unit_files(crate, field):
 
 for crate in crates:
     name = crate["name"]
-    if name not in seen_sections:
+    if name in component_pages and name not in seen_sections:
         fail(f"docs/architecture/{name}.md: crate `{name}` ({rel(crate['"'"'dir'"'"'])}) has no section "
              f"(a `## ` heading whose first code span is `{name}`)")
     for path in crate["roots"]:
@@ -443,7 +445,7 @@ for crate in crates:
 for message in fails:
     print(f"architecture-map: {message}", file=sys.stderr)
 if fails:
-    print(f"architecture-map: {len(fails)} problem(s); map each unit in {DOC} (STD-02 R43)", file=sys.stderr)
+    print(f"architecture-map: {len(fails)} problem(s); link crates in {DOC} and map each unit in docs/architecture/<crate>.md (STD-02 R43)", file=sys.stderr)
     sys.exit(1)
 print(f"architecture-map: ok ({len(crates)} crate(s))")
 ' "$metadata"

@@ -248,7 +248,7 @@ fn check_architecture_map_fails_when_first_doc_line_differs_from_map_row() {
 }
 
 #[test]
-fn check_architecture_map_rejects_missing_and_unlinked_component_pages() {
+fn check_architecture_map_reports_link_and_page_errors_without_claiming_unread_sections() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path();
     let script = architecture_fixture(root);
@@ -257,6 +257,20 @@ fn check_architecture_map_rejects_missing_and_unlinked_component_pages() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
         stderr.contains("component page docs/architecture/demo.md is missing"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "link crates in ARCHITECTURE.md and map each unit in docs/architecture/<crate>.md"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("map each unit in ARCHITECTURE.md"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("docs/architecture/demo.md: crate `demo` (crates/demo) has no section"),
         "{stderr}"
     );
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
@@ -271,6 +285,20 @@ fn check_architecture_map_rejects_missing_and_unlinked_component_pages() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
         stderr.contains("has no link to docs/architecture/demo.md"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "link crates in ARCHITECTURE.md and map each unit in docs/architecture/<crate>.md"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("map each unit in ARCHITECTURE.md"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("docs/architecture/demo.md: crate `demo` (crates/demo) has no section"),
         "{stderr}"
     );
 }
