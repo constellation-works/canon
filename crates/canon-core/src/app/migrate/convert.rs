@@ -21,8 +21,9 @@ const INDEX: &str = "rules.toml";
 /// Migrate the canon in `root`, named `name`, with its standards under
 /// `path`. Nothing is written when the name or path is refused, a target is
 /// already there, no standard is found, or the migrated canon would not
-/// pass `lint`; a failure while writing removes what this run wrote
-/// (STD-03 R4, R5).
+/// pass `lint`; a failure while writing removes what this run wrote when
+/// cleanup succeeds, and reports cleanup failures alongside the write
+/// failure (STD-03 R4, R5).
 pub(super) fn convert(
     _ctx: &Ctx<'_>,
     root: PathBuf,
@@ -73,11 +74,20 @@ pub(super) fn convert(
     }
     let mut written: Vec<String> = Vec::new();
     let result = write(&worktree, &path, &migrated, &declaration, &mut written);
-    if let Err(err) = result {
+    if let Err(write_error) = result {
+        let mut cleanup_errors = Vec::new();
         for file in written.iter().rev() {
-            worktree.remove_file(file).ok();
+            if let Err(error) = worktree.remove_file(file) {
+                cleanup_errors.push(error);
+            }
         }
-        return Err(err.into());
+        if cleanup_errors.is_empty() {
+            return Err(write_error.into());
+        }
+        return Err(Error::Rollback {
+            write: write_error,
+            cleanup: cleanup_errors,
+        });
     }
     let standards = migrated
         .into_iter()
