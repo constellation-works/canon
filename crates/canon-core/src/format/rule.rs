@@ -55,13 +55,6 @@ pub fn bullets(text: &str) -> Vec<Bullet> {
     found
 }
 
-/// The rule numbers `why.md` gives a reason for: every bold lead that
-/// starts with a rule number or a range of them.
-#[must_use]
-pub fn in_why(text: &str) -> BTreeSet<u32> {
-    why_entries(text).into_keys().collect()
-}
-
 /// Each rule number `why.md` names, with the text of the entries naming it.
 #[must_use]
 pub fn why_entries(text: &str) -> BTreeMap<u32, String> {
