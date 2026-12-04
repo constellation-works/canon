@@ -2,13 +2,13 @@
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
 created_date: 2026-11-25
-updated_date: 2026-11-30
+updated_date: 2026-12-03
 ---
 
 # canon-core
 
 The library that holds what the program does. The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates)
-apply to this component; its module tree is [below](#canon-core).
+apply to this component; its module tree is [below](#canon-core-library).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
 For the template's own example, start with
@@ -74,7 +74,7 @@ and touches no terminal; the full list is the table in
 - `app::<app>::exec(runtime, origin, command)`: each app's one entry,
   forwarding to `cw_app::exec`.
 
-## `canon-core`
+## `canon-core` (library)
 
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.

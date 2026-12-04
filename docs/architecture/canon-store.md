@@ -2,13 +2,13 @@
 type: architecture
 summary: "The canon-store library as it is: the data directory, the SQLite database and its schema steps, one repository per record, and the record shapes."
 created_date: 2026-11-25
-updated_date: 2026-11-30
+updated_date: 2026-12-03
 ---
 
 # canon-store
 
 The library that keeps the data. The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates)
-apply to this component; its module tree is [below](#canon-store).
+apply to this component; its module tree is [below](#canon-store-library).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
 For the template's own example, the store's contract is the
@@ -50,7 +50,7 @@ any app; the full list is the table in
 - `snapshot.<record>()` and `tx.<record>()`: the only way to a record.
 - The `test-support` feature: raw SQL for other crates' tests.
 
-## `canon-store`
+## `canon-store` (library)
 
 ```
 lib.rs               Exports store types; imports contract, driver, error, repository and store.
