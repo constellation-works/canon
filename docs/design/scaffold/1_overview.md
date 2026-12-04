@@ -2,7 +2,7 @@
 title: scaffold — Overview
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-11-27
+updated_date: 2026-12-03
 last_validated: 2026-11-25
 status: Draft
 feature: scaffold
@@ -71,13 +71,13 @@ there.
 | Payloads, each command's view, error and usage reporting through the kit | [crates/canon/src/output/](../../../crates/canon/src/output/) |
 | The `note` app: `exec`, its `cw_app::App` impl, audited-command table, flows | [crates/canon-core/src/app/note/](../../../crates/canon-core/src/app/note/) |
 | Next-id rule, list selection (filter, count, limit) | [crates/canon-core/src/app/note/rule.rs](../../../crates/canon-core/src/app/note/rule.rs) |
-| The chokepoint, `Env`, the audit log and its line format | `cw-app` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/493a18f618e6bb11e2b01e430a648c246245562a/crates/cw-app) |
+| The chokepoint, `Env`, the audit log and its line format | `cw-app` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/99619ff5476e2ac78d5519eb5ac7bba3ca2375c7/crates/cw-app) |
 | Note record shapes, validation | [crates/canon-store/src/contract/](../../../crates/canon-store/src/contract/) |
-| The one error type and its classification | `cw-base` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/493a18f618e6bb11e2b01e430a648c246245562a/crates/cw-base) |
+| The one error type and its classification | `cw-base` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/99619ff5476e2ac78d5519eb5ac7bba3ca2375c7/crates/cw-base) |
 | The store's codes for the kit's errors | [crates/canon-store/src/error.rs](../../../crates/canon-store/src/error.rs) |
 | Store facade: read, write transaction | [crates/canon-store/src/store.rs](../../../crates/canon-store/src/store.rs) |
 | The notes database: file, lock wait; schema steps per table in `schema/` | [crates/canon-store/src/driver/sqlite/](../../../crates/canon-store/src/driver/sqlite/) |
 | Repositories: the notes' SQL and row mapping | [crates/canon-store/src/repository/](../../../crates/canon-store/src/repository/) |
-| Private SQLite database: WAL, one write transaction, read-only reader, migrations | `cw-sqlite` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/493a18f618e6bb11e2b01e430a648c246245562a/crates/cw-sqlite) |
-| Append, lock, private state | `cw-fs` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/493a18f618e6bb11e2b01e430a648c246245562a/crates/cw-fs) |
+| Private SQLite database: WAL, one write transaction, read-only reader, migrations | `cw-sqlite` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/99619ff5476e2ac78d5519eb5ac7bba3ca2375c7/crates/cw-sqlite) |
+| Append, lock, private state | `cw-fs` in [constellation-works/satellites](https://github.com/constellation-works/satellites/tree/99619ff5476e2ac78d5519eb5ac7bba3ca2375c7/crates/cw-fs) |
 | Goldens of help and output | [crates/canon/tests/golden.rs](../../../crates/canon/tests/golden.rs) |
