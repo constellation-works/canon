@@ -5,9 +5,9 @@
 //! changed from the `CHANGELOG.md` entries that name it.
 
 use super::Counts;
-use crate::format::Tree;
 use crate::format::frontmatter;
 use crate::format::rule::{self, Bullet, Release};
+use crate::format::{Tree, standard_id};
 use std::collections::BTreeSet;
 
 /// The marker of a scribe `standard` entry in a reason, before its number.
@@ -455,19 +455,6 @@ fn retired(bullet: &Bullet, releases: &[Release], updated: Option<&str>) -> Opti
         .and_then(|release| release.date.clone())
         .or_else(|| updated.map(str::to_owned))?;
     Some(Stamp { version, date })
-}
-
-/// The id `STD-nn` of a directory named `STD-nn-<slug>`.
-fn standard_id(directory: &str) -> Option<String> {
-    let rest = directory.strip_prefix("STD-")?;
-    let (digits, slug) = rest.split_once('-')?;
-    let valid = digits.len() >= 2
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-        && !slug.is_empty()
-        && slug
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-    valid.then(|| format!("STD-{digits}"))
 }
 
 /// A stamp as an inline TOML table.
