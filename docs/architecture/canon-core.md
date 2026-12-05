@@ -123,7 +123,7 @@ app/                 Defines one app per subject; imports composition, format, g
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
   check/
     mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited)
-    run.rs           one flow: declaration, each pin measured against the canon when reachable, then check.sh
+    run.rs           one flow: declaration, each pin measured against the canon when reachable, then the repository lock with the pins re-read (refused as concurrent_edit if changed), then check.sh
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
     update.rs        one flow: the declared URL, then its mirror cloned or updated

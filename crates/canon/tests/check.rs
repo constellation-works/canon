@@ -14,6 +14,7 @@
 )]
 #![expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "a test builds a canon and an adopter with files and git, and runs the binary"
 )]
 #![cfg(unix)]
@@ -23,7 +24,27 @@ mod support;
 use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::Fixture;
+use std::time::Duration;
+use support::{ChildGuard, Fixture};
+
+/// How long a test waits for the paused check to reach or leave a FIFO.
+const WAIT: Duration = Duration::from_secs(120);
+
+/// Run `step` on its own thread and fail unless it finishes within [`WAIT`].
+/// A FIFO open blocks until its peer arrives, so a check that never reaches
+/// the paused read would otherwise hang the test (STD-03 R17). A step that
+/// panics ends its thread and fails the wait the same way.
+fn within_wait(step: impl FnOnce() + Send + 'static) {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        step();
+        let _ = done.send(());
+    });
+    assert!(
+        finished.recv_timeout(WAIT).is_ok(),
+        "the check did not reach or release its paused canon read within {WAIT:?}"
+    );
+}
 
 /// The goldens folder.
 fn goldens() -> Goldens {
@@ -420,4 +441,92 @@ fn a_vendored_path_that_starts_with_a_dash_is_a_path_not_an_option() {
 
     assert_eq!(code, Some(0), "{payload} {error}");
     assert_eq!(payload["exit"], 0);
+}
+
+#[test]
+fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let rules = canon.join("standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, original.replace("version: 1", "version: 2")).unwrap();
+    commit(&fx, &canon, "version 2");
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    for fifo in [&ready, &release] {
+        assert!(fx.command("mkfifo").arg(fifo).status().unwrap().success());
+    }
+    let bin = fx.elsewhere("bin/git");
+    let real_git = fx.command("which").arg("git").output().unwrap();
+    assert!(real_git.status.success());
+    let real_git = text(&real_git.stdout).trim().to_owned();
+    let marker = fx.elsewhere("paused");
+    std::fs::write(&bin, format!(
+        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n printf x > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
+        marker = marker.display().to_string(), ready = ready.display().to_string(),
+        release = release.display().to_string(),
+    )).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap();
+    let mut path = bin.parent().unwrap().as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+    let at = canon.display().to_string();
+    let child = ChildGuard::new(
+        fx.cmd(&["check", "--json", "--canon", &at])
+            .current_dir(&dir)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let ready_path = ready.clone();
+    within_wait(move || {
+        let mut signal = [0];
+        std::fs::File::open(&ready_path)
+            .unwrap()
+            .read_exact(&mut signal)
+            .unwrap();
+    });
+    let synced = run_in(&fx, &dir, &["sync", "--canon", &at]);
+    let release_path = release.clone();
+    within_wait(move || {
+        std::fs::File::create(&release_path)
+            .unwrap()
+            .write_all(b"go\n")
+            .unwrap();
+    });
+    let out = child.finish();
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit", "{}", text(&out.stdout));
+    let (code, fresh, _) = check(&fx, &dir, &["--canon", &at]);
+    assert_eq!(code, Some(0));
+    assert_eq!(fresh["standards"][0]["pinned"], 2);
+    assert_eq!(fresh["standards"][0]["distance"], "current");
+}
+
+#[test]
+fn check_refuses_a_worktree_locked_by_a_writer() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let held = std::fs::File::open(&dir).unwrap();
+    held.try_lock().unwrap();
+    let (code, _, error) = check(&fx, &dir, &[]);
+    held.unlock().unwrap();
+
+    assert_ne!(code, Some(0));
+    assert_eq!(error["code"], "concurrent_edit");
 }

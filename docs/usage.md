@@ -629,6 +629,10 @@ failure after it. A refusal before the script runs prints no payload: no `check.
 the error's code tells them apart). The MCP `check` tool runs the same
 script with the server's access, so the same trust applies.
 
+A concurrent sync can make check return `concurrent_edit`; wait for the writer
+to finish and run `canon check` again. Check holds the repository lock while
+the script runs and refuses if the pins changed during measurement.
+
 With a canon to read, the mirror `canon fetch` fills or a local clone
 `--canon <dir>`, at its default commit or `--to <rev>`, it also says how far
 each pin in `canon.lock` is from that commit: `current`, `behind` (a later
