@@ -187,6 +187,19 @@ fn an_answer_to_a_question_not_shipped_is_a_warning() {
 }
 
 #[test]
+fn an_answer_to_a_question_not_shipped_ignores_its_rule_citations() {
+    let found = problems("[Q-secrets-99]\nrule = \"STD-05 §R99\"\n");
+    assert_eq!(
+        found,
+        [(
+            "foresight_question_unknown",
+            Severity::Warning,
+            "foresight.toml: [Q-secrets-99] answers no question this release ships".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn an_answer_to_a_merged_question_names_the_question_that_asks_it_now() {
     let found = problems("[Q-installing-4]\nnot_applicable = \"x\"\n");
     assert_eq!(
@@ -197,6 +210,33 @@ fn an_answer_to_a_merged_question_names_the_question_that_asks_it_now() {
             "foresight.toml: [Q-installing-4] answers a question merged into Q-secrets-3; \
              answer Q-secrets-3 instead"
                 .to_owned()
+        )]
+    );
+}
+
+#[test]
+fn an_answer_to_a_merged_question_ignores_its_rule_citations() {
+    let found = problems("[Q-installing-4]\nrule = \"STD-05 §R99\"\n");
+    assert_eq!(
+        found,
+        [(
+            "foresight_question_unknown",
+            Severity::Warning,
+            "foresight.toml: [Q-installing-4] answers a question merged into Q-secrets-3; \
+             answer Q-secrets-3 instead"
+                .to_owned()
+        )]
+    );
+}
+
+#[test]
+fn an_active_question_still_rejects_the_same_unresolved_rule_citation() {
+    assert_eq!(
+        problems("[Q-secrets-1]\nrule = \"STD-05 §R99\"\n"),
+        [(
+            "foresight_rule_unknown",
+            Severity::Error,
+            "foresight.toml: [Q-secrets-1] STD-05 §R99 names a rule STD-05 lacks".to_owned()
         )]
     );
 }

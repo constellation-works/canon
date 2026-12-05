@@ -101,6 +101,7 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
                 Severity::Warning,
                 format!("{FILE}: [{id}] {why}"),
             ));
+            continue;
         }
         let Answer::Rule(citations) = answer else {
             continue;
