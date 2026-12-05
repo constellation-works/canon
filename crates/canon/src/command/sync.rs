@@ -102,11 +102,14 @@ fn output(outcome: Outcome) -> Output {
             );
             let mut warnings = Vec::new();
             for entry in &changelog {
-                let first = entry.text.lines().next().unwrap_or_default().trim();
-                warnings.push(format!(
-                    "{} changelog v{}: {first}",
-                    entry.id, entry.version
-                ));
+                for note in entry
+                    .text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                {
+                    warnings.push(format!("{} changelog v{}: {note}", entry.id, entry.version));
+                }
             }
             for script in &scripts {
                 let change = if script.added { "added" } else { "changed" };
