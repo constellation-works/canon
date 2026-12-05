@@ -1346,9 +1346,11 @@ fn busy_sync_reports_holder_and_retry_hint() {
     let before = files(&dir);
     let held = std::fs::File::open(&dir).unwrap();
     held.try_lock().unwrap();
-    let out = run_in(&fx, &dir, &["sync"]);
+    let out = run_in(&fx, &dir, &["sync", "--json"]);
     let stderr = text(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit");
     assert!(
         stderr.contains("another operation holds this repository's worktree lock"),
         "{stderr}"
@@ -1362,10 +1364,7 @@ fn busy_sync_reports_holder_and_retry_hint() {
         "{stderr}"
     );
     #[cfg(target_os = "linux")]
-    assert!(
-        stderr.contains(&format!("pid {}", std::process::id())),
-        "{stderr}"
-    );
+    support::assert_lock_holder(&stderr, &dir, std::process::id());
     assert_eq!(files(&dir), before);
     held.unlock().unwrap();
 }

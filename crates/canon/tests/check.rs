@@ -885,6 +885,8 @@ fn sync_is_refused_while_a_check_verifies(tool: Checksum) {
     let at = canon.display().to_string();
     let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    #[cfg(target_os = "linux")]
+    support::assert_lock_holder(&text(&refused.stderr), &dir, holder);
     let adopt = run_in(&fx, &dir, &["adopt", "STD-02", "--json"]);
     let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     release_guard.signal();
@@ -901,11 +903,6 @@ fn sync_is_refused_while_a_check_verifies(tool: Checksum) {
     let sync_error = text(&refused.stderr);
     assert!(
         sync_error.contains("wait for any other operation to finish"),
-        "{sync_error}"
-    );
-    #[cfg(target_os = "linux")]
-    assert!(
-        sync_error.contains(&format!("pid {holder}")),
         "{sync_error}"
     );
     #[cfg(not(target_os = "linux"))]
