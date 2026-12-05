@@ -352,8 +352,17 @@ As built, settled by formation-0-capt:
 
 - **The mirror.** `fetch` clones with no checkout into `$CANON_HOME/canons/<key>`, the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
-  `-`, a trailing `.git` dropped). It is not a bare clone, so the `git/` module reads it like
+  `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
+  that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
   any clone. A later `fetch` runs `git fetch --prune` and `git remote set-head origin --auto`.
+  `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
+  (`mirror_mismatch`).
+- **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
+  `[user@]host:path`, checked before any `git` runs; a local path, `file://` or a remote helper
+  (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
+  `--canon <dir>`, which never fetches.
+- **Names.** A canon file name holding a control character is refused, as one that leaves the
+  root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
 - **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
   know (`format_unsupported`, section 3.7), and takes `[canon] path` and `name` from it.
 - **What a sync prints.** The old pin is read from the old `canon.lock`, else from each
@@ -368,6 +377,11 @@ As built, settled by formation-0-capt:
   relied on or replaced; a change in between is refused with `concurrent_edit`, as `adopt`
   does. Vendored files are staged and renamed one at a time, so a sync stopped part way
   leaves a tree `check.sh` fails, and the next sync repairs it.
+- **Repair.** A sync removes what it owns and no longer vendors before it writes, including a
+  directory where a vendored file now goes, so a path that turned from a file into a
+  directory, or back, is replaced. A file whose bytes are unchanged but whose mode changed is
+  removed and written anew, so an incremental sync equals a fresh one. A link or a special file
+  where a sync writes or removes is refused before anything is written (`vendored_link`).
 - **SHA-256** comes from the RustCrypto `sha2` crate, already in the tree through the kit.
 
 Four choices set new surface; the owner settled them in formation request
@@ -391,6 +405,8 @@ installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working 
 1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
    file holds the managed block.
 2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
+
+`.DS_Store`, which macOS writes and a sync's tree read skips, is never reported as unlisted.
 
 It exits 0 (intact and clean), 1 (tampered or findings) or 2 (cannot run). `canon check` runs
 the same script and adds the pin's distance from the canon when the canon is reachable.

@@ -23,7 +23,7 @@ pub(super) fn update(ctx: &Ctx<'_>, root: &Path) -> Result<Outcome, Error> {
     let mirror = Mirror::new(&url, canons, state.fetch_vars().to_vec())?;
     let fetched = mirror.fetch()?;
     let commit = mirror
-        .repository(state.search_path().cloned())
+        .repository(state.search_path().cloned())?
         .commit(DEFAULT_REV)
         .ok();
     Ok(Outcome::Fetched {

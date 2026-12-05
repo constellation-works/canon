@@ -200,7 +200,8 @@ impl Worktree {
 
     /// Every file beneath the directory `path` (`""` for the root), keyed
     /// relative to it. A link is listed as [`FileKind::Other`] and never
-    /// followed, and so is a name holding a backslash; `.git` and
+    /// followed, and so is a name holding a backslash or a control
+    /// character; `.git` and
     /// `.DS_Store` are skipped.
     ///
     /// # Errors
@@ -242,7 +243,7 @@ impl Worktree {
                     path: join(path, &child),
                     source,
                 })?;
-                let plain = !name.contains('\\');
+                let plain = !name.contains('\\') && !name.chars().any(char::is_control);
                 if kind.is_dir() && plain {
                     pending.push(child);
                 } else if kind.is_file() && plain {
@@ -606,7 +607,7 @@ impl Worktree {
         let outside = || Error::OutsideRoot {
             path: path.to_owned(),
         };
-        if path.is_empty() || path.contains(['\\', '\0']) {
+        if path.is_empty() || path.contains('\\') || path.chars().any(char::is_control) {
             return Err(outside());
         }
         let mut parts = Vec::new();

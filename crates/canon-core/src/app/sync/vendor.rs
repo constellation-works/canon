@@ -71,7 +71,7 @@ pub(super) fn vendor(
                     url: adopt.canon.clone(),
                 }));
             }
-            (mirror.repository(search_path), DEFAULT_REV)
+            (mirror.repository(search_path)?, DEFAULT_REV)
         }
     };
     let read =
@@ -114,6 +114,11 @@ pub(super) fn vendor(
     let scripts = report::scripts(&old, &vendored.files);
     let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);
     let stale = stale(&old, &vendored, &read.selected);
+    if let Some(path) = linked(&old, &vendored) {
+        return Err(refused(Refusal::Link {
+            path: format!("{}/{path}", adopt.path),
+        }));
+    }
 
     // Written only while canon.toml still holds what was read, so a
     // concurrent edit of the declaration is refused, never vendored past.
@@ -123,7 +128,8 @@ pub(super) fn vendor(
         }
         .into());
     }
-    let written = write(&worktree, &adopt.path, &old, &vendored)?;
+    // Removed first, so a path that turned from a file into a directory,
+    // or back, is free before the new files are written.
     let mut removed = Vec::with_capacity(stale.len());
     for (path, directory) in stale {
         let full = format!("{}/{path}", adopt.path);
@@ -134,6 +140,7 @@ pub(super) fn vendor(
         }
         removed.push(full);
     }
+    let written = write(&worktree, &adopt.path, &old, &vendored)?;
     match &current {
         None => worktree
             .create(&instruction, spliced.as_bytes(), Mode::Plain)
@@ -225,9 +232,10 @@ fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Fail
 /// What sync owns in `old` and no longer vendors, relative to the
 /// vendored directory, with whether each is a directory: a standard's
 /// directory not adopted, a file gone from an adopted standard or from
-/// `instructions/`, and the layout the umbrella vendored before format 1
-/// (single-file standards, root task instructions). Anything else stays,
-/// and `check.sh` reports it.
+/// `instructions/`, the layout the umbrella vendored before format 1
+/// (single-file standards, root task instructions), and a directory where
+/// a vendored file now goes. Anything else stays, and `check.sh` reports
+/// it.
 fn stale(old: &Tree, vendored: &Vendored, selected: &[Selected]) -> Vec<(String, bool)> {
     let kept: BTreeSet<&str> = selected
         .iter()
@@ -250,6 +258,17 @@ fn stale(old: &Tree, vendored: &Vendored, selected: &[Selected]) -> Vec<(String,
             files.push((path.clone(), false));
         }
     }
+    for path in vendored.files.files.keys() {
+        let prefix = format!("{path}/");
+        if old.files.keys().any(|known| known.starts_with(&prefix)) {
+            directories.insert(path.clone());
+        }
+    }
+    files.retain(|(path, _)| {
+        !directories
+            .iter()
+            .any(|directory| path.starts_with(&format!("{directory}/")))
+    });
     let mut stale: Vec<(String, bool)> = directories
         .into_iter()
         .map(|directory| (directory, true))
@@ -276,14 +295,17 @@ fn write(
     ordered.extend(vendored.files.files.get_key_value(SUMS));
     let mut written = 0;
     for (rel, file) in ordered {
-        if old
-            .files
-            .get(rel)
-            .is_some_and(|before| before.bytes == file.bytes && before.kind != FileKind::Other)
-        {
-            continue;
-        }
         let full = format!("{path}/{rel}");
+        if let Some(before) = old.files.get(rel) {
+            if before.bytes == file.bytes && before.kind == file.kind {
+                continue;
+            }
+            // A replaced file keeps its mode, so one whose mode changes is
+            // removed first and written new.
+            if before.kind != file.kind {
+                worktree.remove_file(&full)?;
+            }
+        }
         if let Some((parent, _)) = full.rsplit_once('/') {
             worktree.create_dir(parent)?;
         }
@@ -296,4 +318,30 @@ fn write(
         written += 1;
     }
     Ok(written)
+}
+
+/// The first entry of `old` that is a link or a special file
+/// ([`FileKind::Other`]) where sync writes or removes: under `instructions/`
+/// or a standard's directory, a generated or legacy root file, or above a
+/// vendored file. Checked before anything is written, so sync never stops
+/// part way on one.
+fn linked<'a>(old: &'a Tree, vendored: &Vendored) -> Option<&'a str> {
+    old.files
+        .iter()
+        .filter(|(_, file)| file.kind == FileKind::Other)
+        .map(|(path, _)| path.as_str())
+        .find(|path| {
+            let top = path.split('/').next().unwrap_or(path);
+            let prefix = format!("{path}/");
+            top == INSTRUCTIONS
+                || standard_id(top).is_some()
+                || path.strip_suffix(".md").and_then(standard_id).is_some()
+                || LEGACY_ROOT_FILES.contains(path)
+                || vendored.files.files.contains_key(*path)
+                || vendored
+                    .files
+                    .files
+                    .keys()
+                    .any(|known| known.starts_with(&prefix))
+        })
 }

@@ -9,10 +9,12 @@
 //! operator's profile and an allow-listed environment, so their credential
 //! helpers, ssh agent and proxies apply.
 
-use super::{Error, Repository, translate};
+use super::{Error, Repository, origin, translate};
 use crate::worktree::Worktree;
 use cw_git::{Call, Git};
+use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -38,7 +40,10 @@ impl Mirror {
     /// # Errors
     ///
     /// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds
-    /// a control character, or leaves no name for its directory.
+    /// a control character, or leaves no name for its directory;
+    /// [`Error::UrlUnsupported`] when it is not `https://`, `ssh://`,
+    /// `git://` or the ssh form `[user@]host:path`, so a local path, `file://`
+    /// or a remote helper (`<helper>::`) is never fetched.
     pub fn new(url: &str, canons: PathBuf, vars: Vec<(OsString, OsString)>) -> Result<Self, Error> {
         let invalid = || Error::UrlInvalid {
             url: url.to_owned(),
@@ -47,6 +52,11 @@ impl Mirror {
             return Err(invalid());
         }
         let key = key(url).ok_or_else(invalid)?;
+        if !supported(url) {
+            return Err(Error::UrlUnsupported {
+                url: url.to_owned(),
+            });
+        }
         Ok(Self {
             url: url.to_owned(),
             canons,
@@ -68,10 +78,16 @@ impl Mirror {
     }
 
     /// The mirror as a repository to read commits from, finding `git` on
-    /// `search_path`.
-    #[must_use]
-    pub fn repository(&self, search_path: Option<OsString>) -> Repository {
-        Repository::new(self.path(), search_path)
+    /// `search_path`, once its origin is the declared URL.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MirrorMismatch`] when the mirror was cloned from another
+    /// URL; [`Error`] when `git` fails.
+    pub fn repository(&self, search_path: Option<OsString>) -> Result<Repository, Error> {
+        let repository = Repository::new(self.path(), search_path);
+        self.verify(repository.origin()?)?;
+        Ok(repository)
     }
 
     /// Clone the mirror, or bring an existing one up to date.
@@ -83,6 +99,7 @@ impl Mirror {
         if self.exists() {
             let root = resolved(&Worktree::new(self.path()), "fetch")?;
             let git = self.git(root);
+            self.verify(origin(&git)?)?;
             run(
                 &git,
                 &Call::new("fetch")
@@ -115,6 +132,18 @@ impl Mirror {
                 .path(&self.key),
         )?;
         Ok(Fetched::Cloned)
+    }
+
+    /// Refuse a mirror whose `remote.origin.url` is not the declared URL:
+    /// two URLs folded to one name, or a directory put there by hand.
+    fn verify(&self, origin: Option<String>) -> Result<(), Error> {
+        match origin {
+            Some(found) if found == self.url => Ok(()),
+            found => Err(Error::MirrorMismatch {
+                url: self.url.clone(),
+                origin: found.unwrap_or_else(|| "none".to_owned()),
+            }),
+        }
     }
 
     /// `git` at `root` with the operator's profile.
@@ -150,7 +179,9 @@ fn resolved(worktree: &Worktree, call: &'static str) -> Result<PathBuf, Error> {
 
 /// `url` as one directory name: its scheme and user dropped, every run of
 /// characters other than letters, digits, `.`, `_` and `-` made one `-`,
-/// a trailing `.git` dropped, and no leading or trailing `-` or `.`.
+/// a trailing `.git` dropped, no leading or trailing `-` or `.`, and then
+/// `-` and the first 8 hex digits of the SHA-256 of the whole URL, so two
+/// URLs that fold to one name keep two mirrors.
 #[must_use]
 pub fn key(url: &str) -> Option<String> {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -169,5 +200,28 @@ pub fn key(url: &str) -> Option<String> {
         }
     }
     let out = out.trim_matches(['-', '.']);
-    (!out.is_empty()).then(|| out.to_owned())
+    if out.is_empty() {
+        return None;
+    }
+    let mut key = format!("{out}-");
+    for byte in Sha256::digest(url.as_bytes()).iter().take(4) {
+        let _infallible = write!(key, "{byte:02x}");
+    }
+    Some(key)
+}
+
+/// Whether `url` is in a transport a fetch uses: `https://`, `ssh://`,
+/// `git://`, or the ssh form `[user@]host:path` (no `/` before the first
+/// `:`, and no `::`, which names a remote helper).
+fn supported(url: &str) -> bool {
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let scheme = scheme.to_ascii_lowercase();
+        return matches!(scheme.as_str(), "https" | "ssh" | "git") && !rest.is_empty();
+    }
+    match url.split_once(':') {
+        Some((host, path)) => {
+            !host.is_empty() && !host.contains('/') && !path.is_empty() && !url.contains("::")
+        }
+        None => false,
+    }
 }

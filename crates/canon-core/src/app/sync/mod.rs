@@ -108,6 +108,12 @@ pub enum Refusal {
         /// The file, links followed.
         file: String,
     },
+    /// A link, or anything but a file or a directory, is where sync writes
+    /// or removes.
+    Link {
+        /// Its path, relative to the root.
+        path: String,
+    },
 }
 
 impl Refusal {
@@ -124,6 +130,7 @@ impl Refusal {
             },
             Self::Vendor(refusal) => refusal.code(),
             Self::Block { .. } => "block_malformed",
+            Self::Link { .. } => "vendored_link",
         }
     }
 
@@ -142,6 +149,10 @@ impl Refusal {
                 "{file} has a malformed managed block (need one opening and one closing \
                  marker line, in order, of one kind); fix it by hand, then sync again"
             ),
+            Self::Link { path } => format!(
+                "{path} is a link or a special file where sync writes or removes; \
+                 remove it by hand, then sync again"
+            ),
         }
     }
 
@@ -151,9 +162,11 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
             Self::NotFetched { .. } => Kind::NotFound,
-            Self::Canon(_) | Self::Format(_) | Self::Vendor(_) | Self::Block { .. } => {
-                Kind::Refused
-            }
+            Self::Canon(_)
+            | Self::Format(_)
+            | Self::Vendor(_)
+            | Self::Block { .. }
+            | Self::Link { .. } => Kind::Refused,
         }
     }
 }

@@ -120,14 +120,33 @@ fn commit(fx: &Fixture, dir: &Path, message: &str) -> String {
 
 /// An adopter declaring `ids` from the canon at `url`, with an AGENTS.md.
 fn adopter(fx: &Fixture, name: &str, url: &Path, ids: &[&str]) -> PathBuf {
+    adopter_of(fx, name, &url.display().to_string(), ids)
+}
+
+/// `https://example.invalid/<name>`, which the operator's git
+/// configuration in the fixture's home points at the local `canon`, so a
+/// fetch clones it over a transport it allows.
+fn served(fx: &Fixture, name: &str, canon: &Path) -> String {
+    let url = format!("https://example.invalid/{name}");
+    let config = fx.home().join(".gitconfig");
+    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+    text.push_str(&format!(
+        "[url \"{}\"]\n\tinsteadOf = {url}\n",
+        canon.display()
+    ));
+    std::fs::write(&config, text).unwrap();
+    url
+}
+
+/// An adopter declaring `ids` from the canon at the URL `url`.
+fn adopter_of(fx: &Fixture, name: &str, url: &str, ids: &[&str]) -> PathBuf {
     let dir = fx.elsewhere(name);
     std::fs::create_dir_all(&dir).unwrap();
     let list: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
     std::fs::write(
         dir.join("canon.toml"),
         format!(
-            "[adopt]\ncanon = \"{}\"\nstandards = [{}]\n",
-            url.display(),
+            "[adopt]\ncanon = \"{url}\"\nstandards = [{}]\n",
             list.join(", ")
         ),
     )
@@ -343,7 +362,8 @@ fn sync_runs_nothing_and_check_sh_runs_the_checks_only_when_intact() {
 fn fetch_fills_the_mirror_and_sync_reports_what_changed_between_pins() {
     let fx = Fixture::new();
     let (canon, first) = canon(&fx);
-    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let url = served(&fx, "canon", &canon);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
     let declaration = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
     std::fs::write(
         dir.join("canon.toml"),
@@ -454,5 +474,138 @@ fn sync_refuses_writing_nothing() {
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], code);
         assert_eq!(files(dir), before, "{code} wrote");
+    }
+}
+
+#[test]
+fn sync_repairs_a_file_that_became_a_directory_and_back() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let instructions = canon.join("standards/instructions");
+    sync(&fx, &dir, &canon);
+    std::fs::remove_file(instructions.join("task-review.md")).unwrap();
+    std::fs::create_dir_all(instructions.join("task-review.md")).unwrap();
+    std::fs::write(instructions.join("task-review.md/part.md"), "part\n").unwrap();
+    commit(&fx, &canon, "a file becomes a directory");
+    let to_dir = sync(&fx, &dir, &canon);
+    let after_dir = check(&fx, &dir);
+    std::fs::remove_dir_all(instructions.join("task-review.md")).unwrap();
+    std::fs::write(instructions.join("task-review.md"), "whole\n").unwrap();
+    commit(&fx, &canon, "and back");
+    let to_file = sync(&fx, &dir, &canon);
+    let after_file = check(&fx, &dir);
+
+    assert_eq!(
+        to_dir["removed"],
+        serde_json::json!(["docs/standards/instructions/task-review.md"])
+    );
+    assert_eq!(
+        after_dir.status.code(),
+        Some(0),
+        "{}",
+        text(&after_dir.stderr)
+    );
+    assert_eq!(
+        to_file["removed"],
+        serde_json::json!(["docs/standards/instructions/task-review.md"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("docs/standards/instructions/task-review.md")).unwrap(),
+        "whole\n"
+    );
+    assert_eq!(
+        after_file.status.code(),
+        Some(0),
+        "{}",
+        text(&after_file.stderr)
+    );
+}
+
+#[test]
+fn sync_refuses_a_link_where_it_writes_before_writing_anything() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01", "STD-02"]);
+    sync(&fx, &dir, &canon);
+    let why = dir.join("docs/standards/STD-02-copy/why.md");
+    std::fs::remove_file(&why).unwrap();
+    std::os::unix::fs::symlink("../STD-01-todo-comments/why.md", &why).unwrap();
+    let out = run_in(&fx, &dir, &["adopt", "--remove", "STD-01"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let before = files(&dir);
+
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "vendored_link");
+    assert_eq!(files(&dir), before, "a refused sync wrote");
+}
+
+#[test]
+fn sync_refuses_a_canon_file_name_with_a_control_character() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/two\nlines.md"),
+        "x\n",
+    )
+    .unwrap();
+    commit(&fx, &canon, "a name with a newline");
+    let before = files(&dir);
+
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "path_outside_root");
+    assert_eq!(files(&dir), before, "a refused sync wrote");
+}
+
+#[test]
+fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let local = adopter(&fx, "local", &canon, &["STD-01"]);
+    let helper = adopter_of(&fx, "helper", "fd::17", &["STD-01"]);
+    let file = adopter_of(
+        &fx,
+        "file",
+        &format!("file://{}", canon.display()),
+        &["STD-01"],
+    );
+    let url = served(&fx, "canon", &canon);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let fetched = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));
+    let fetched: serde_json::Value = serde_json::from_slice(&fetched.stdout).unwrap();
+    let mirror = PathBuf::from(fetched["mirror"].as_str().unwrap());
+    fx.git(
+        &mirror,
+        &[
+            "config",
+            "remote.origin.url",
+            "https://example.invalid/other",
+        ],
+    );
+
+    let refetch = run_in(&fx, &dir, &["fetch", "--json"]);
+    let resync = run_in(&fx, &dir, &["sync", "--json"]);
+
+    for unsupported in [&local, &helper, &file] {
+        let out = run_in(&fx, unsupported, &["fetch", "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "canon_url_unsupported");
+    }
+    assert!(!fx.root().join("canons").join("fd").exists());
+    for out in [refetch, resync] {
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "mirror_mismatch");
     }
 }

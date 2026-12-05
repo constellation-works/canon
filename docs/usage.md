@@ -231,8 +231,13 @@ canon sync --canon . --to HEAD --json
 ```
 
 `fetch` clones the canon `[adopt] canon` names into the data directory's
-`canons/`, as a clone with no checkout named after the URL, or brings that
-clone up to date. It is the only command that uses the network: its `git`
+`canons/`, as a clone with no checkout named after the URL and a short hash
+of it, or brings that clone up to date. The URL must be `https://`,
+`ssh://`, `git://` or the ssh form `host:path`: a local path, `file://` or a
+remote helper is refused (`canon_url_unsupported`); read a local clone with
+`--canon <dir>` instead. A mirror whose `remote.origin.url` is not the
+declared URL is refused by `fetch` and `sync` (`mirror_mismatch`). It is
+the only command that uses the network: its `git`
 runs with your own git configuration and an allow-listed environment
 (`PATH`, `HOME`, the ssh agent, the proxies and the certificate variables),
 so your credential helpers and ssh keys apply. With `--json`, the result is
@@ -247,8 +252,10 @@ so an uncommitted edit in the canon is never vendored, and it never
 fetches: without a mirror it fails with `canon_not_fetched`. It writes the
 files format.md §7 lists, rewrites the managed block in
 `[adopt] instruction_file` (default `AGENTS.md`, a link followed and kept),
-and removes only what it owns and no longer vendors. Unchanged files are not
-rewritten, so a second run changes nothing. Nothing from the canon runs.
+and removes only what it owns and no longer vendors, before it writes, so a
+file that became a directory, or back, is replaced. Unchanged files are not
+rewritten, and a file whose mode changed is written anew, so a second run
+changes nothing. Nothing from the canon runs.
 
 A sync is a diff to review like a dependency bump. It prints, as warnings,
 each changelog entry between the old pin and the new one, each check script
@@ -264,8 +271,10 @@ code), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
 this tool does not read (`format_unsupported`), an instruction file whose
-block markers are malformed (`block_malformed`), and a `canon.toml` changed
-while it ran (`concurrent_edit`). Then run `sh docs/standards/check.sh`:
+block markers are malformed (`block_malformed`), a link or a special file
+where it writes or removes (`vendored_link`), a canon file name that is
+not plain, such as one holding a control character (`path_outside_root`),
+and a `canon.toml` changed while it ran (`concurrent_edit`). Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 
 ## MCP server

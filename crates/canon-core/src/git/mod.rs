@@ -40,6 +40,15 @@ impl Repository {
         Self { root, search_path }
     }
 
+    /// The repository's `remote.origin.url`, when it has one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails.
+    pub fn origin(&self) -> Result<Option<String>, Error> {
+        origin(&self.git("config")?)
+    }
+
     /// The full commit id `rev` names.
     ///
     /// # Errors
@@ -319,6 +328,21 @@ pub enum Error {
         /// The URL as given.
         url: String,
     },
+    /// A canon URL in a transport a fetch does not use: only `https://`,
+    /// `ssh://`, `git://` and the ssh form `host:path`.
+    #[error("{url:?}: a canon is fetched only over https, ssh or git")]
+    UrlUnsupported {
+        /// The URL as given.
+        url: String,
+    },
+    /// The mirror at the URL's directory was cloned from another URL.
+    #[error("the mirror for {url} was cloned from {origin}")]
+    MirrorMismatch {
+        /// The declared URL.
+        url: String,
+        /// The mirror's `remote.origin.url`, or `none`.
+        origin: String,
+    },
     /// `git` printed something this module cannot read.
     #[error("git {call} printed output that could not be read")]
     Unreadable {
@@ -345,6 +369,8 @@ impl Error {
             Self::Failed { .. } => "git_failed",
             Self::Unreadable { .. } => "git_output_unreadable",
             Self::UrlInvalid { .. } => "canon_url_invalid",
+            Self::UrlUnsupported { .. } => "canon_url_unsupported",
+            Self::MirrorMismatch { .. } => "mirror_mismatch",
         }
     }
 
@@ -357,8 +383,9 @@ impl Error {
             | Self::NotDirectory { .. }
             | Self::NotRegular { .. }
             | Self::TooLarge { .. }
-            | Self::NameInvalid { .. } => Kind::Refused,
-            Self::UrlInvalid { .. } => Kind::Usage,
+            | Self::NameInvalid { .. }
+            | Self::MirrorMismatch { .. } => Kind::Refused,
+            Self::UrlInvalid { .. } | Self::UrlUnsupported { .. } => Kind::Usage,
             Self::RevUnknown { .. } | Self::NotFound { .. } | Self::ObjectMissing { .. } => {
                 Kind::NotFound
             }
@@ -373,6 +400,24 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
     }
+}
+
+/// The `remote.origin.url` of the repository `git` runs in, when it has one.
+fn origin(git: &Git) -> Result<Option<String>, Error> {
+    let reply = git
+        .run(
+            &Call::new("config")
+                .flag("--get")
+                .flag("remote.origin.url")
+                .exits(&[0, 1]),
+        )
+        .map_err(|err| translate(err, ""))?;
+    if reply.code != 0 {
+        return Ok(None);
+    }
+    String::from_utf8(reply.stdout)
+        .map(|text| Some(text.trim_end_matches('\n').to_owned()))
+        .map_err(|_| Error::Unreadable { call: "config" })
 }
 
 /// The commit `rev` names. Canon refuses a revision that could be read as
@@ -499,7 +544,7 @@ fn plain(path: &str) -> Result<String, Error> {
     let outside = || Error::OutsideRoot {
         path: path.to_owned(),
     };
-    if path.contains(['\\', '\0']) {
+    if path.contains('\\') || path.chars().any(char::is_control) {
         return Err(outside());
     }
     for part in path.split('/') {

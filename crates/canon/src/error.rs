@@ -49,6 +49,10 @@ const HINTS: &[(&str, &str)] = &[
         "set [adopt] canon in canon.toml to the canon's repository URL",
     ),
     (
+        "canon_url_unsupported",
+        "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, pass --canon <dir>",
+    ),
+    (
         "concurrent_edit",
         "another edit changed the file since it was read; run the command again",
     ),
@@ -59,6 +63,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "migrate_unclean",
         "fix each error listed on stdout in the standards' prose, then run 'canon migrate' again",
+    ),
+    (
+        "mirror_mismatch",
+        "the mirror directory under <data dir>/canons was cloned from another URL; move it out of the way, then run 'canon fetch' again",
     ),
     (
         "rev_unknown",
@@ -87,6 +95,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "store_wal_unavailable",
         "the next write creates the missing files: run a command that writes to this store, with the same --root, then read again",
+    ),
+    (
+        "vendored_link",
+        "replace the link with nothing (sync writes the file), then run 'canon sync' again",
     ),
 ];
 

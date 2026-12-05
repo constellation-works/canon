@@ -326,11 +326,14 @@ fn a_name_in_the_tree_that_the_working_tree_refuses_fails_the_read() {
 }
 
 #[test]
-fn a_name_with_a_tab_or_a_newline_is_read_whole() {
+fn a_name_with_a_tab_or_a_newline_is_refused() {
     let fixture = Fixture::new();
     let commit = fixture.crafted(b"a\tb\nc.md");
-    let tree = fixture.repository().tree(&commit, "").unwrap();
-    assert_eq!(tree.text("a\tb\nc.md").as_deref(), Some("a\n"));
+    let refused = fixture.repository().tree(&commit, "");
+    assert_eq!(
+        refused.map_err(|err| err.code()).err(),
+        Some("path_outside_root")
+    );
 }
 
 #[test]

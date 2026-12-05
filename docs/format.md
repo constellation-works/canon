@@ -253,7 +253,8 @@ stays, and `check.sh` reports it as unlisted.
 | `SHA256SUMS` | A `sha256sum` line, `<hex>  <path>`, for every other file in the directory, sorted by path bytes |
 
 `check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and can be run from anywhere. It
-checks integrity first: every file matches `SHA256SUMS`, no file is unlisted, and the
+checks integrity first: every file matches `SHA256SUMS`, no file is unlisted (`.DS_Store`
+aside, which a sync never vendors), and the
 instruction file holds the managed block. Only when all of that holds does it run each adopted
 standard's `checks/*.sh` from the repository root, so a changed script never runs. It exits 0
 (intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
