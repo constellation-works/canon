@@ -42,13 +42,18 @@ pub(super) fn join(lines: &[String]) -> String {
 /// neighbors. A trailing `\r` is the line-ending marker retained by
 /// [`lines`] for CRLF files.
 pub(super) fn splice(lines: &mut Vec<String>, range: Range<usize>, mut replacement: Vec<String>) {
-    let first_crlf = line_ending(lines, range.start);
-    let last_crlf = if range.is_empty() {
-        first_crlf
+    let (first_crlf, last_crlf) = if range.is_empty() {
+        let crlf = inserted_line_ending(lines, range.start);
+        (crlf, crlf)
     } else {
-        lines
-            .get(range.end - 1)
-            .is_some_and(|line| line.ends_with('\r'))
+        (
+            lines
+                .get(range.start)
+                .is_some_and(|line| line.ends_with('\r')),
+            lines
+                .get(range.end - 1)
+                .is_some_and(|line| line.ends_with('\r')),
+        )
     };
     let replacement_len = replacement.len();
     for (index, line) in replacement.iter_mut().enumerate() {
@@ -64,11 +69,13 @@ pub(super) fn splice(lines: &mut Vec<String>, range: Range<usize>, mut replaceme
     lines.splice(range, replacement);
 }
 
-/// Whether the line at `at`, or the previous line at end of file, uses CRLF.
-fn line_ending(lines: &[String], at: usize) -> bool {
-    lines
-        .get(at)
-        .or_else(|| at.checked_sub(1).and_then(|previous| lines.get(previous)))
+/// Whether an insertion at `at` takes CRLF: the line it follows does, or
+/// else the line it precedes. The line before goes first, since at the end
+/// of the text the piece after a final newline is empty and has no `\r`.
+fn inserted_line_ending(lines: &[String], at: usize) -> bool {
+    at.checked_sub(1)
+        .and_then(|previous| lines.get(previous))
+        .or_else(|| lines.get(at))
         .is_some_and(|line| line.ends_with('\r'))
 }
 

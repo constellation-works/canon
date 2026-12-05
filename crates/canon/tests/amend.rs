@@ -649,10 +649,15 @@ fn crlf_standard_accepts_normative_and_binds_amendments_without_normalizing_line
         "why": "The owner clarified the wording.",
         "check": "review-only", "changelog": "clarifies R1.",
     }));
-    let main = canon.read("STD-11", "main");
-    assert_crlf(&main);
-    assert!(main.contains("## Rules\r\n"));
-    assert!(main.contains("- **R1.** The CRLF rule remains normative.\r\n"));
+    let normative = canon.read("STD-11", "main");
+    assert_crlf(&normative);
+    assert!(normative.contains("## Rules\r\n"));
+    assert!(normative.contains("- **R1.** The CRLF rule remains normative.\r\n"));
+    let changed = changed_lines(&crlf, &normative);
+    assert_eq!(changed.len(), 3, "{changed:?}");
+    assert!(changed.iter().any(|line| line.starts_with("- **R1.**")));
+    assert!(changed.iter().any(|line| line.starts_with("version:")));
+    assert!(changed.iter().any(|line| line.starts_with("updated_date:")));
     canon.assert_lints();
     canon.commit("normative amendment");
 
@@ -661,10 +666,11 @@ fn crlf_standard_accepts_normative_and_binds_amendments_without_normalizing_line
         "binds": {"tags": ["docs"], "globs": ["docs/**/*.md"]},
         "changelog": "sets binds.",
     }));
-    let main = canon.read("STD-11", "main");
-    assert_crlf(&main);
-    assert!(main.contains("## Rules\r\n"));
-    assert!(main.contains("binds:\r\n  tags: [docs]\r\n  globs: [\"docs/**/*.md\"]\r\n---\r\n"));
+    let edited = canon.read("STD-11", "main");
+    assert_crlf(&edited);
+    assert!(edited.contains("## Rules\r\n"));
+    assert!(edited.contains("binds:\r\n  tags: [docs]\r\n  globs: [\"docs/**/*.md\"]\r\n---\r\n"));
+    assert_eq!(without_binds(&edited), without_binds(&normative));
     canon.assert_lints();
 }
 
@@ -674,6 +680,31 @@ fn assert_crlf(text: &str) {
         !text.replace("\r\n", "").contains('\n'),
         "text contains an LF line ending: {text:?}"
     );
+}
+
+/// The lines of `before` that `after` changes, compared line for line; the
+/// two must hold the same number of lines.
+fn changed_lines<'a>(before: &'a str, after: &str) -> Vec<&'a str> {
+    let before: Vec<&str> = before.split_inclusive('\n').collect();
+    let after: Vec<&str> = after.split_inclusive('\n').collect();
+    assert_eq!(
+        before.len(),
+        after.len(),
+        "the amendment added or removed a line"
+    );
+    before
+        .into_iter()
+        .zip(after)
+        .filter(|(old, new)| old != new)
+        .map(|(old, _)| old)
+        .collect()
+}
+
+/// `text` without its `binds` block, from `binds:` up to the closing `---`.
+fn without_binds(text: &str) -> String {
+    let start = text.find("binds:\r\n").unwrap();
+    let close = start + text[start..].find("---\r\n").unwrap();
+    format!("{}{}", &text[..start], &text[close..])
 }
 
 #[test]
