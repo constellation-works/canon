@@ -9,6 +9,7 @@ use super::{
 };
 use crate::app::fetch::declared;
 use crate::format::Tree;
+use crate::format::cite;
 use crate::format::frontmatter::{self, Binds};
 use crate::format::index::{self, Index as Facts, State};
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
@@ -94,7 +95,7 @@ pub(super) fn resolve(
     }
     let wanted = match wanted {
         None => None,
-        Some(given) => match rule::standard_id(given) {
+        Some(given) => match cite::standard_id(given) {
             Some(id) if ids.contains(&id) => Some(id),
             Some(id) => {
                 problems.push(Problem {
@@ -133,7 +134,7 @@ pub(super) fn resolve(
         reasons.entry(wanted.to_owned()).or_default();
     }
     let mut citations = Vec::new();
-    for (id, digits) in rule::citations(text) {
+    for (id, digits) in cite::citations(text) {
         match cite(&vendored, &ids, &id, &digits) {
             Ok(citation) => citations.push(citation),
             Err(Some(problem)) => problems.push(problem),

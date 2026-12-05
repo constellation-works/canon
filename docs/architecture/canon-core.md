@@ -155,13 +155,14 @@ app/                 Defines one app per subject; imports composition, foresight
   resolve/
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
-    rule.rs          pure: path selectors, bind globs, citations in text, rule summaries, rule ranges
+    rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
 format/              Defines the canon format 1 and its lint; imports foresight, never the apps.
   config.rs          canon.toml: [canon] and [adopt]
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
+  cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, and a standard id alone
   frontmatter.rs     a rules file's frontmatter fields and binds
   rule.rs            the rule bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name
   index.rs           rules.toml, the facts of each rule
