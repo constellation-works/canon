@@ -228,7 +228,9 @@ The fields:
   with `cluster`, `text`, `why`, `topic`, `check`, `kind`, `script`,
   `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is the
   canonical id to take (a retired id is refused as `standard_retired`, a taken
-  one as `standard_exists`); when omitted the id is the next one never used.
+  one as `standard_exists`); when omitted the id is the next one never used,
+  and once the largest id is used or retired the create is refused as
+  `standard_ids_exhausted` (an unused lower id can still be named).
   `create` takes no `expect_version` (or `0`); a new standard starts at
   version 1.
 - `absorbs` (`merge`) lists the rules, each `Rn` of the same standard,
@@ -268,7 +270,7 @@ whose fields do not fit the op; `unknown_standard`, `unknown_rule` or
 `unknown_cluster`; `rule_exists`, `rule_retired`, `rule_number_used` (an
 explicit `rule` on `add` at or below the highest number the standard has
 used), `standard_exists`,
-`standard_retired` or `slug_exists`; `merge_invalid` for a merge whose
+`standard_retired`, `standard_ids_exhausted` or `slug_exists`; `merge_invalid` for a merge whose
 rule or absorbed rules are not live rules of the standard, each named
 once; `source_not_found` for a `from` canon, revision or standard that is
 not there (a `canon` that is not a repository's root included), or a source
