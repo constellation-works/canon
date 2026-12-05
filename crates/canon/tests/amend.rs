@@ -1281,3 +1281,100 @@ fn an_invalid_merge_is_refused_and_writes_nothing() {
             "changelog": "x."}),
     );
 }
+
+/// The example canon, committed, outside the canon being amended: the
+/// source a `create` with `from` copies from. Returns its root and commit.
+fn seed_source(canon: &Canon) -> (PathBuf, String) {
+    let source = canon.fx.canon("source");
+    canon.fx.git(&source, &["init", "-q"]);
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "source"]);
+    let commit = canon
+        .fx
+        .command("git")
+        .arg("-C")
+        .arg(&source)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    (source, text(&commit.stdout).trim().to_owned())
+}
+
+/// A `create` copying the source's STD-01 at `rev`.
+fn seeded(source: &Path, rev: &str) -> Value {
+    json!({
+        "op": "create", "changelog": "initial publication.",
+        "from": {"canon": source.to_str().unwrap(), "rev": rev, "standard": "STD-01"},
+    })
+}
+
+#[test]
+fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
+    let canon = Canon::new();
+    let (source, commit) = seed_source(&canon);
+    let reference = format!("example@{}", &commit[..12]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    assert_eq!(out["op"], "create");
+    assert_eq!(out["to_version"], 1);
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
+    assert!(
+        out["directory"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("{id}-todo-comments"))
+    );
+    let main = canon.read(&id, "main");
+    assert_eq!(field(&main, "version"), "1");
+    assert_eq!(field(&main, "id"), format!("{id}-todo-comments"));
+    assert!(
+        !main.contains("STD-01 "),
+        "the source id is renamed: {main}"
+    );
+    let index = canon.read(&id, "rules.toml");
+    assert_eq!(index.matches("origin = \"seeded\"").count(), 2, "{index}");
+    assert_eq!(
+        index.matches(&format!("refs = [\"{reference}\"]")).count(),
+        2
+    );
+    assert_eq!(index.matches("added = { version = 1, date = ").count(), 2);
+    assert!(index.contains("script = \"checks/todo-item.sh\""));
+    assert!(
+        canon
+            .standard_dir(&id)
+            .join("checks/todo-item.sh")
+            .is_file()
+    );
+    let why = canon.read(&id, "why.md");
+    assert_eq!(why.matches(&reference).count(), 2, "{why}");
+    let log = canon.read(&id, "CHANGELOG.md");
+    assert!(log.contains(&format!("Seeded from {reference}.")), "{log}");
+    assert_eq!(log.lines().filter(|line| line.starts_with("- ")).count(), 1);
+    canon.assert_lints();
+}
+
+#[test]
+fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    canon.refused("source_not_found", seeded(&source, "no-such-branch"));
+    let mut absent = seeded(&source, "HEAD");
+    absent["from"]["standard"] = json!("STD-77");
+    canon.refused("source_not_found", absent);
+    let mut nowhere = seeded(&source, "HEAD");
+    nowhere["from"]["canon"] = json!(canon.fx.elsewhere("not-a-canon").to_str().unwrap());
+    canon.refused("source_not_found", nowhere);
+    let mut drafted = seeded(&source, "HEAD");
+    drafted["rules"] = json!([]);
+    canon.refused("invalid_input", drafted);
+    let mut index =
+        std::fs::read_to_string(source.join("standards/STD-01-todo-comments/rules.toml")).unwrap();
+    index = index.replacen("state = \"live\"", "state = \"retired\"", 1);
+    std::fs::write(
+        source.join("standards/STD-01-todo-comments/rules.toml"),
+        index,
+    )
+    .unwrap();
+    canon.fx.git(&source, &["commit", "-qam", "retire"]);
+    canon.refused("seed_unsupported", seeded(&source, "HEAD"));
+}

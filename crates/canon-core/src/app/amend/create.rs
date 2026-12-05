@@ -25,22 +25,7 @@ pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Ame
     let today = ctx.now().date().to_string();
     let id = free_id(&canon, change.standard.as_deref())?;
     let slug = change.slug.as_deref().unwrap_or_default();
-    let (tree_dirs, head_dirs) = canon.directories();
-    if let Some(taken) = tree_dirs
-        .values()
-        .chain(head_dirs.values())
-        .find(|directory| {
-            directory
-                .split_once('-')
-                .and_then(|(_, rest)| rest.split_once('-'))
-                .is_some_and(|(_, existing)| existing == slug)
-        })
-    {
-        return Err(Error::Refused {
-            code: "slug_exists",
-            message: format!("slug {slug:?} already exists on {taken}"),
-        });
-    }
+    slug_free(&canon, slug)?;
     let name = format!("{id}-{slug}");
     let templates = templates(&canon)?;
     let numbered = group(change.rules.as_deref().unwrap_or_default());
@@ -85,7 +70,11 @@ pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Ame
         .collect();
     let order: Vec<u32> = numbered.iter().map(|(number, _)| *number).collect();
     files.insert("rules.toml".to_owned(), index::render(&index, &order));
-    let live = check_lint(&canon, &id, &name, &files, &numbered)?;
+    let verbatim: Vec<&str> = numbered
+        .iter()
+        .map(|(_, rule)| rule.text.as_str())
+        .collect();
+    let live = check_lint(&canon, &id, &name, &files, &verbatim)?;
     write(&canon, &name, &files)?;
     let directory = canon.at(&name);
     Ok(Amended {
@@ -115,7 +104,7 @@ pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Ame
 
 /// The id the new standard takes: the one asked for, unless retired or
 /// taken, else one above every id used or retired.
-fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Error> {
+pub(super) fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Error> {
     let (tree_dirs, head_dirs) = canon.directories();
     let used: BTreeSet<u32> = tree_dirs
         .keys()
@@ -150,6 +139,27 @@ fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Error> {
         });
     }
     Ok(wanted.to_owned())
+}
+
+/// Refuse `slug` when a standard in the working tree or at `HEAD` has it.
+pub(super) fn slug_free(canon: &Canon, slug: &str) -> Result<(), Error> {
+    let (tree_dirs, head_dirs) = canon.directories();
+    if let Some(taken) = tree_dirs
+        .values()
+        .chain(head_dirs.values())
+        .find(|directory| {
+            directory
+                .split_once('-')
+                .and_then(|(_, rest)| rest.split_once('-'))
+                .is_some_and(|(_, existing)| existing == slug)
+        })
+    {
+        return Err(Error::Refused {
+            code: "slug_exists",
+            message: format!("slug {slug:?} already exists on {taken}"),
+        });
+    }
+    Ok(())
 }
 
 /// The number of an id `STD-nn`, however many digits it has.
@@ -241,12 +251,12 @@ fn entry(rule: &NewRule, today: &str) -> Entry {
 
 /// Lint the canon with the new standard and refuse when it fails or a
 /// rule's words did not land verbatim. Returns its live rules.
-fn check_lint(
+pub(super) fn check_lint(
     canon: &Canon,
     id: &str,
     name: &str,
     files: &BTreeMap<String, String>,
-    numbered: &[(u32, &NewRule)],
+    verbatim: &[&str],
 ) -> Result<usize, Error> {
     let mut tree: Tree = canon.tree.clone();
     for (file, content) in files {
@@ -259,10 +269,7 @@ fn check_lint(
         .filter(|problem| problem.standard == id && problem.severity == Severity::Error)
         .collect();
     let main = files.get(&format!("{id}.md")).map_or("", String::as_str);
-    if numbered
-        .iter()
-        .any(|(_, rule)| !main.contains(rule.text.as_str()))
-    {
+    if verbatim.iter().any(|text| !main.contains(text)) {
         problems.push(Problem {
             standard: id.to_owned(),
             code: "text_not_verbatim",
@@ -282,7 +289,11 @@ fn check_lint(
 
 /// Write the new directory beside the others under a temporary name, then
 /// rename it into place, so it appears whole or not at all.
-fn write(canon: &Canon, name: &str, files: &BTreeMap<String, String>) -> Result<(), Error> {
+pub(super) fn write(
+    canon: &Canon,
+    name: &str,
+    files: &BTreeMap<String, String>,
+) -> Result<(), Error> {
     let target = canon.at(name);
     if canon.worktree.exists(&target)? {
         return Err(canon::concurrent(&format!(
@@ -293,6 +304,9 @@ fn write(canon: &Canon, name: &str, files: &BTreeMap<String, String>) -> Result<
     canon.worktree.remove_dir(&staging)?;
     canon.worktree.create_dir(&staging)?;
     let staged = files.iter().try_for_each(|(file, content)| {
+        if let Some((parent, _)) = file.rsplit_once('/') {
+            canon.worktree.create_dir(&format!("{staging}/{parent}"))?;
+        }
         canon.worktree.create(
             &format!("{staging}/{file}"),
             content.as_bytes(),

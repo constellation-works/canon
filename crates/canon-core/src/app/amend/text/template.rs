@@ -191,6 +191,13 @@ fn frontmatter(lines: &mut [String], draft: &Draft<'_>) -> Result<(), String> {
         ("last_validated", draft.today.to_owned()),
         ("related", format!("[{}]", draft.related.join(", "))),
     ]);
+    set_fields(lines, &fields);
+    Ok(())
+}
+
+/// Set each frontmatter field of `fields` the frontmatter already has, its
+/// value written as given.
+pub(in crate::app::amend) fn set_fields(lines: &mut [String], fields: &BTreeMap<&str, String>) {
     for line in lines.iter_mut().skip(1) {
         if line == "---" {
             break;
@@ -201,12 +208,11 @@ fn frontmatter(lines: &mut [String], draft: &Draft<'_>) -> Result<(), String> {
             *line = format!("{key}: {value}");
         }
     }
-    Ok(())
 }
 
 /// A frontmatter value: plain when YAML reads it back as the same string,
 /// else double-quoted.
-fn scalar(value: &str) -> String {
+pub(in crate::app::amend) fn scalar(value: &str) -> String {
     let plain = value
         .chars()
         .next()
