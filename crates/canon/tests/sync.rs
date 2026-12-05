@@ -741,6 +741,26 @@ fn fetch_reports_no_default_for_a_detached_remote_head_at_no_single_branch_tip()
 }
 
 #[test]
+fn fetch_applies_the_ambiguous_detached_head_policy_on_the_first_clone_too() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    for cloned in [true, false, false] {
+        let payload = fetched(&fx, &dir);
+        assert_eq!(payload["cloned"], cloned);
+        assert!(payload["commit"].is_null(), "{payload}");
+    }
+
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    let single = fetched(&fx, &dir);
+    assert_eq!(single["commit"], commit, "{single}");
+}
+
+#[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
