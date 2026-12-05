@@ -198,7 +198,9 @@ fn inferable_head(git: &Git) -> Result<bool, Error> {
             &Call::new("ls-remote")
                 .flag("--symref")
                 .flag("origin")
-                .flag("HEAD"),
+                .flag("HEAD")
+                .flag("refs/heads/*")
+                .stdout_cap(LISTING),
         )
         .map_err(|err| translate(err, ""))?;
     let mut detached = None;
@@ -214,15 +216,7 @@ fn inferable_head(git: &Git) -> Result<bool, Error> {
     let Some(tip) = detached else {
         return Ok(false);
     };
-    let heads = git
-        .run(
-            &Call::new("ls-remote")
-                .flag("origin")
-                .flag("refs/heads/*")
-                .stdout_cap(LISTING),
-        )
-        .map_err(|err| translate(err, ""))?;
-    let at_tip = heads
+    let at_tip = head
         .stdout
         .split(|byte| *byte == b'\n')
         .filter(|line| {

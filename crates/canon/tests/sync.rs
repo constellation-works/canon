@@ -717,6 +717,58 @@ fn fetch_keeps_a_detached_remote_head_at_one_branch_tip_across_fetches() {
 }
 
 #[test]
+fn fetch_keeps_default_when_detached_head_and_branch_advance_during_discovery() {
+    let fx = Fixture::new();
+    let (upstream, old) = canon(&fx);
+    let branch = fx
+        .command("git")
+        .arg("-C")
+        .arg(&upstream)
+        .args(["symbolic-ref", "HEAD"])
+        .output()
+        .unwrap();
+    let branch = text(&branch.stdout).trim().to_owned();
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    std::fs::write(upstream.join("note.txt"), "next\n").unwrap();
+    let new = commit(&fx, &upstream, "next");
+    fx.git(&upstream, &["reset", "--hard", "-q", &old]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let initial = fetched(&fx, &dir);
+    let mirror = PathBuf::from(initial["mirror"].as_str().unwrap());
+    let script = fx.elsewhere("upload-pack");
+    let counter = fx.elsewhere("upload-count");
+    // The first transport is fetch, the second advertises discovery. Move
+    // both refs after that advertisement and before the next transport.
+    std::fs::write(&script, format!(
+        "#!/bin/sh\ngit-upload-pack \"$@\" || exit $?\ncount=0\n[ ! -f {counter:?} ] || count=$(cat {counter:?})\ncount=$((count + 1))\nprintf '%s' \"$count\" > {counter:?}\nif [ \"$count\" = 2 ]; then\n git -C {upstream:?} update-ref HEAD {new}\n git -C {upstream:?} update-ref {branch} {new}\nfi\n",
+        counter = counter.display().to_string(), upstream = upstream.display().to_string(),
+    )).unwrap();
+    chmod(&fx, "700", &script);
+    fx.git(
+        &mirror,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            script.to_str().unwrap(),
+        ],
+    );
+
+    let payload = fetched(&fx, &dir);
+    assert_eq!(payload["commit"], old, "{payload}");
+    for reference in ["HEAD", branch.as_str()] {
+        let tip = fx
+            .command("git")
+            .arg("-C")
+            .arg(&upstream)
+            .args(["rev-parse", reference])
+            .output()
+            .unwrap();
+        assert_eq!(text(&tip.stdout).trim(), new);
+    }
+}
+
+#[test]
 fn fetch_reports_no_default_for_a_detached_remote_head_at_no_single_branch_tip() {
     let fx = Fixture::new();
     let (upstream, commit) = canon(&fx);
