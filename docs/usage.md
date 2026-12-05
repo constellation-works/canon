@@ -117,7 +117,8 @@ nothing, when `canon.toml` or any `rules.toml` is already there
 when the name or path is not one the format accepts (`config_invalid`). The
 indexes are written first and `canon.toml` last, each created new so a file
 that appears meanwhile is refused, never replaced; a failure on the way
-removes what that run wrote. Each `migrate` appends one line to
+removes what that run wrote, and any rollback failures are reported with the
+write failure. Each `migrate` appends one line to
 `audit.jsonl` in the data directory. Review the result as one editorial
 change per standard, with no version bump.
 

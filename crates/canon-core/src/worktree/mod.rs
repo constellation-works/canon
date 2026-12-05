@@ -413,24 +413,34 @@ impl Worktree {
     /// # Errors
     ///
     /// [`Error::Exists`] when anything is at `path`; otherwise [`Error`]
-    /// when the path leaves the root, crosses a link, or the write fails.
+    /// when the path leaves the root, crosses a link, or the write fails. If
+    /// syncing the new link fails, the link is removed before the error is
+    /// returned.
     pub fn create(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
         let full = self.contained(path)?;
         let (parent, temp) = staged(&full, path, new_permissions(mode), bytes)?;
         // A hard link, unlike a rename, refuses a target that exists.
         let linked = std::fs::hard_link(&temp, &full);
-        let _ignored = std::fs::remove_file(&temp);
         match linked {
-            Ok(()) => sync_dir(parent).map_err(|source| Error::Io {
-                path: path.to_owned(),
-                source,
-            }),
+            Ok(()) => {
+                if let Err(source) = std::fs::remove_file(&temp) {
+                    return Err(undo_create(path, &full, &temp, parent, source));
+                }
+                match sync_dir(parent) {
+                    Ok(()) => Ok(()),
+                    Err(source) => Err(undo_create(path, &full, &temp, parent, source)),
+                }
+            }
             Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ignored = std::fs::remove_file(&temp);
                 Err(Error::Exists {
                     path: path.to_owned(),
                 })
             }
-            Err(source) => Err(classify(path, source)),
+            Err(source) => {
+                let _ignored = std::fs::remove_file(&temp);
+                Err(classify(path, source))
+            }
         }
     }
 
@@ -663,6 +673,37 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn sync_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
+}
+
+/// Remove a newly linked target and its staged name after a post-link
+/// failure, syncing the directory again so the undo is durable when possible.
+fn undo_create(
+    path: &str,
+    full: &Path,
+    temp: &Path,
+    parent: &Path,
+    cause: std::io::Error,
+) -> Error {
+    let mut cleanup_error = None;
+    for entry in [full, temp] {
+        match std::fs::remove_file(entry) {
+            Ok(()) => {}
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                if cleanup_error.is_none() {
+                    cleanup_error = Some(source);
+                }
+            }
+        }
+    }
+    match sync_dir(parent) {
+        Err(source) if cleanup_error.is_none() => cleanup_error = Some(source),
+        _ => {}
+    }
+    Error::Io {
+        path: path.to_owned(),
+        source: cleanup_error.map_or(cause, |source| source),
+    }
 }
 
 /// `base/name`, or `name` when `base` is empty.

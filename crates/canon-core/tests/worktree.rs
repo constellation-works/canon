@@ -299,3 +299,36 @@ fn a_create_writes_a_new_file_and_never_replaces_or_removes_one_already_there() 
         .collect();
     assert_eq!(leftovers, Vec::<String>::new());
 }
+
+#[test]
+fn a_failed_directory_sync_after_link_removes_rules_and_config_files() {
+    let (_temp, tree) = fixture();
+    std::fs::create_dir_all(tree.root().join("docs/standards")).unwrap();
+    for (path, parent) in [
+        ("docs/standards/rules.toml", "docs/standards"),
+        ("canon.toml", ""),
+    ] {
+        let directory = if parent.is_empty() {
+            tree.root().to_path_buf()
+        } else {
+            tree.root().join(parent)
+        };
+        let original_mode = std::fs::metadata(&directory).unwrap().permissions().mode();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o300)).unwrap();
+        if std::fs::File::open(&directory).is_ok() {
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(original_mode))
+                .unwrap();
+            return;
+        }
+
+        let error = tree.create(path, b"created\n", Mode::Plain).unwrap_err();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(original_mode))
+            .unwrap();
+
+        assert_eq!(error.code(), "io_failed", "{path}");
+        assert!(
+            !tree.root().join(path).exists(),
+            "{path} remained after failure"
+        );
+    }
+}

@@ -134,6 +134,14 @@ pub enum Error {
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
+    /// A write failed and removing one or more files from this run also failed.
+    #[error("migration failed while writing ({write}); rollback failed: {cleanup:?}")]
+    Rollback {
+        /// The write failure that started rollback.
+        write: crate::worktree::Error,
+        /// Every failure while removing files written by this run.
+        cleanup: Vec<crate::worktree::Error>,
+    },
 }
 
 impl Error {
@@ -146,6 +154,9 @@ impl Error {
             Self::Unclean { .. } => "migrate_unclean",
             Self::Invalid(_) => "config_invalid",
             Self::Worktree(err) => err.code(),
+            Self::Rollback { cleanup, .. } => {
+                cleanup.first().map_or("io_failed", |error| error.code())
+            }
         }
     }
 
@@ -156,6 +167,9 @@ impl Error {
             Self::Exists { .. } | Self::Unclean { .. } | Self::Invalid(_) => Kind::Refused,
             Self::NoStandards { .. } => Kind::NotFound,
             Self::Worktree(err) => err.kind(),
+            Self::Rollback { cleanup, .. } => {
+                cleanup.first().map_or(Kind::Io, |error| error.kind())
+            }
         }
     }
 }
@@ -166,10 +180,15 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
             Error::Worktree(write) => write.into(),
-            Error::Exists { .. }
+            err @ (Error::Exists { .. }
             | Error::NoStandards { .. }
             | Error::Unclean { .. }
-            | Error::Invalid(_) => Self::new(err.kind(), err.code(), err),
+            | Error::Invalid(_)
+            | Error::Rollback { .. }) => {
+                let kind = err.kind();
+                let code = err.code();
+                Self::new(kind, code, err)
+            }
         }
     }
 }
