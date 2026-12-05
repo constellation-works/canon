@@ -489,7 +489,8 @@ fn parity(
 
 /// What a twin holds after a call: each file under its directory, by its
 /// path, as normalized text (or its size, when it is not text). A git
-/// directory's internals and the inbox database are left out; the database
+/// directory's internals and the inbox database are left out: a repository
+/// is read as its head, status and refs, and the database
 /// is read through `inbox list`, and the audit log's surface and actor,
 /// the one difference a tool makes, are masked.
 fn effects(fx: &Fixture) -> std::collections::BTreeMap<String, String> {
@@ -499,7 +500,13 @@ fn effects(fx: &Fixture) -> std::collections::BTreeMap<String, String> {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if name == ".git" || name.starts_with("store.db") {
+            if name == ".git" {
+                let repo = path.parent().unwrap();
+                let key = repo.strip_prefix(fx.base()).unwrap().display().to_string();
+                out.insert(format!("{key} <git>"), git_state(fx, repo));
+                continue;
+            }
+            if name.starts_with("store.db") {
                 continue;
             }
             if path.is_dir() {
@@ -542,9 +549,46 @@ fn effects(fx: &Fixture) -> std::collections::BTreeMap<String, String> {
         ])
         .output_with_deadline()
         .unwrap();
-    let listed = String::from_utf8(listed.stdout).unwrap();
-    out.insert(String::from("<inbox>"), normal(fx, &Value::String(listed)));
+    assert_eq!(
+        listed.status.code(),
+        Some(0),
+        "inbox list: {}",
+        support::text(&listed.stderr)
+    );
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(listed["items"].is_array(), "{listed}");
+    out.insert(String::from("<inbox>"), normal(fx, &listed));
     out
+}
+
+/// A repository's head, its working tree's status and its refs, each as
+/// git prints it: the commits and refs a call made, which the walk skips
+/// with `.git`.
+fn git_state(fx: &Fixture, repo: &Path) -> String {
+    let state = [
+        &["rev-parse", "HEAD"][..],
+        &["status", "--porcelain"],
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    ]
+    .iter()
+    .map(|args| {
+        let out = fx
+            .command("git")
+            .arg("-C")
+            .arg(repo)
+            .args(*args)
+            .output_with_deadline()
+            .unwrap();
+        format!(
+            "{}: {}{}",
+            args[0],
+            support::text(&out.stdout),
+            support::text(&out.stderr)
+        )
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
+    normal(fx, &Value::String(state))
 }
 
 /// `value` as text, with the fixture's directory as `<fixture>` (in either
@@ -805,10 +849,13 @@ fn scribed(fx: &Fixture) -> Ready {
     ready
 }
 
-/// The canon, with a `PATH` that finds no scribe.
+/// The canon, with a `PATH` of one empty directory: no scribe, whatever
+/// the host has installed.
 fn no_scribe(fx: &Fixture) -> Ready {
     let mut ready = Ready::at(canon(fx));
-    ready.path = Some(OsString::from("/usr/bin:/bin"));
+    let empty = fx.elsewhere("empty-bin");
+    std::fs::create_dir_all(&empty).unwrap();
+    ready.path = Some(empty.into_os_string());
     ready
 }
 
