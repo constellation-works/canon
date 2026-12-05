@@ -145,9 +145,15 @@ impl Mirror {
                 .path(&staging),
         )
         .and_then(|()| {
-            canons
-                .rename_dir(&staging, &self.key)
-                .map_err(|err| failed("clone", &err))
+            canons.rename_dir(&staging, &self.key).map_err(|err| {
+                // The rename can land and the sync of its parent fail after:
+                // then the mirror is already visible and this attempt owns it.
+                if matches!(canons.exists(&staging), Ok(false)) {
+                    published_unsettled(&canons, &self.key, &staging, &err)
+                } else {
+                    failed("clone", &err)
+                }
+            })
         });
         if let Err(err) = cloned {
             // Best effort: this attempt created the directory, so it may remove
@@ -161,12 +167,7 @@ impl Mirror {
         let settled = resolved(&Worktree::new(self.path()), "clone")
             .and_then(|root| settle_head(&self.git(root)));
         if let Err(err) = settled {
-            // This attempt published the directory, so it may take it back:
-            // rename it out of sight first, then remove it.
-            if canons.rename_dir(&self.key, &staging).is_err() {
-                let _ignored = canons.remove_dir(&self.key);
-            }
-            let _ignored = canons.remove_dir(&staging);
+            take_back(&canons, &self.key, &staging);
             return Err(err);
         }
         Ok(Fetched::Cloned)
@@ -282,6 +283,34 @@ fn staging_name() -> String {
         .map_or(0, |elapsed| elapsed.as_nanos());
     let sequence = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!(".{}-{nanos}-{sequence}.clone", std::process::id())
+}
+
+/// Take back the mirror this attempt published: rename it out of sight
+/// first, then remove it, so no failed fetch leaves a visible mirror.
+fn take_back(canons: &Worktree, key: &str, staging: &str) {
+    if canons.rename_dir(key, staging).is_err() {
+        let _ignored = canons.remove_dir(key);
+    }
+    let _ignored = canons.remove_dir(staging);
+}
+
+/// The error of a clone whose rename into place landed but whose parent
+/// directory sync failed: the mirror is taken back, so the failure says it
+/// was published and withdrawn, not that the clone never finished.
+fn published_unsettled(
+    canons: &Worktree,
+    key: &str,
+    staging: &str,
+    cause: &dyn std::fmt::Display,
+) -> Error {
+    take_back(canons, key, staging);
+    Error::Failed {
+        call: "clone",
+        status: None,
+        detail: format!(
+            "published the mirror, then could not make it durable ({cause}); it was removed, so run the fetch again"
+        ),
+    }
 }
 
 /// A failed `call` that ended in the filesystem.
