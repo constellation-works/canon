@@ -120,10 +120,10 @@ pub enum Outcome {
         /// The canon commit measured against; `None` when no canon is
         /// reachable.
         canon: Option<Canon>,
-        /// Each pin in `canon.lock`, measured; empty without a canon.
+        /// Each pin in `canon.lock`, measured; empty without a canon or readable pins.
         standards: Vec<Standard>,
-        /// Why the canon could not be read, when neither `--to` nor
-        /// `--canon` asked for it and the check ran without it.
+        /// Why the pins could not be measured, when the lock could not be
+        /// read or an implicitly selected canon was unreachable.
         unreachable: Option<String>,
     },
 }

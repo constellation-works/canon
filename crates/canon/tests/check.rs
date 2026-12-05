@@ -181,6 +181,41 @@ fn check_fails_findings_and_tampering_with_1_and_a_check_that_cannot_run_with_2(
 }
 
 #[test]
+fn an_oversized_lock_still_reports_script_integrity_and_unavailable_distance() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let lock = dir.join("docs/standards/canon.lock");
+    std::fs::write(&lock, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
+    let script = fx
+        .command("sh")
+        .current_dir(&dir)
+        .arg("docs/standards/check.sh")
+        .output()
+        .unwrap();
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["check", "--json", "--canon", &at]);
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let lines: Vec<&str> = payload["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect();
+    assert_eq!(script.status.code(), Some(1));
+    assert_eq!(out.status.code(), script.status.code());
+    assert_eq!(lines.join("\n"), text(&script.stderr).trim_end());
+    assert!(lines.iter().any(|line| line.contains("canon.lock")));
+    assert_eq!(payload["standards"], serde_json::json!([]));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("pins are not measured") && stderr.contains("canon.lock"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("check_failed"), "{stderr}");
+}
+
+#[test]
 fn check_without_a_canon_omits_the_distance_and_never_fetches() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
