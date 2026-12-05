@@ -1525,6 +1525,51 @@ fn seeded(source: &Path, rev: &str) -> Value {
 }
 
 #[test]
+fn seeded_portable_findings_name_the_new_standard_and_keep_provenance() {
+    let canon = Canon::new();
+    let (source, commit) = seed_source(&canon);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap();
+    assert_ne!(id, "STD-01");
+    assert!(
+        canon
+            .read(id, "rules.toml")
+            .contains(&format!("example@{}", &commit[..12]))
+    );
+    canon.commit("seeded standard");
+    let repo = canon.fx.elsewhere("adopter");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(
+        repo.join("canon.toml"),
+        format!("[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"{id}\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(repo.join("src/main.rs"), "// TODO tidy\n").unwrap();
+    let sync = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{}", text(&sync.stderr));
+    let check = canon
+        .fx
+        .cmd(&["check", "--json"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(1), "{}", text(&check.stderr));
+    let payload: Value = serde_json::from_slice(&check.stdout).unwrap();
+    let lines = payload["lines"].to_string();
+    assert!(
+        lines.contains(&format!(
+            "{id} §R1 src/main.rs:1: TODO names no tracked item"
+        )),
+        "{lines}"
+    );
+}
+
+#[test]
 fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
     let canon = Canon::new();
     let (source, commit) = seed_source(&canon);
@@ -1674,7 +1719,7 @@ fn create_from_ignores_invalid_names_in_other_standards() {
 }
 
 #[test]
-fn create_from_reads_only_the_named_standard_and_copies_scripts_as_bytes() {
+fn create_from_reads_only_the_named_standard_and_preserves_other_script_bytes() {
     use std::os::unix::fs::PermissionsExt;
     let canon = Canon::new();
     let (source, _) = seed_source(&canon);
@@ -1683,10 +1728,10 @@ fn create_from_reads_only_the_named_standard_and_copies_scripts_as_bytes() {
     let other = source.join("standards/STD-02-large");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::write(other.join("large.bin"), vec![b'x'; 5 << 20]).unwrap();
-    // A script that is not UTF-8 is copied byte for byte, executable bit kept.
+    // Non-UTF-8 bytes and unrelated identifiers survive rebinding, with mode kept.
     let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
     let mut bytes = std::fs::read(&script).unwrap();
-    bytes.extend_from_slice(b"# \xff\xfe latin-1 bytes\n");
+    bytes.extend_from_slice(b"# \xff\xfe latin-1 bytes; STD-01@1 \xc2\xa7R1; STD-010 \xc2\xa7R1\n");
     std::fs::write(&script, &bytes).unwrap();
     let mode = std::fs::metadata(&script).unwrap().permissions().mode();
     assert_eq!(
@@ -1701,7 +1746,13 @@ fn create_from_reads_only_the_named_standard_and_copies_scripts_as_bytes() {
     let out = canon.amend(seeded(&source, "HEAD"));
     let id = out["standard"].as_str().unwrap().to_owned();
     let copied = canon.standard_dir(&id).join("checks/todo-item.sh");
-    assert_eq!(std::fs::read(&copied).unwrap(), bytes);
+    let old = "STD-01 §R1".as_bytes();
+    let new = format!("{id} §R1");
+    let mut expected = bytes.clone();
+    while let Some(at) = expected.windows(old.len()).position(|part| part == old) {
+        expected.splice(at..at + old.len(), new.bytes());
+    }
+    assert_eq!(std::fs::read(&copied).unwrap(), expected);
     let mode = std::fs::metadata(&copied).unwrap().permissions().mode();
     assert_eq!(mode & 0o111, 0o111, "{mode:o}");
     canon.assert_lints();

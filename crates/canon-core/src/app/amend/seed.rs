@@ -151,7 +151,7 @@ pub(super) fn seed(
         .collect();
     files.insert("rules.toml".to_owned(), index::render(&index, &order));
     let mut files = staged(&files);
-    // A check script is copied as its bytes, keeping its executable bit.
+    // Rebind conventional finding labels while retaining all other bytes and mode.
     for script in index
         .values()
         .filter(|entry| entry.check == Check::Portable)
@@ -168,7 +168,9 @@ pub(super) fn seed(
                     source.directory
                 ))
             })?;
-        files.files.insert(script.to_owned(), copy.clone());
+        let mut copy = copy.clone();
+        copy.bytes = rebind_findings(&copy.bytes, &source.id, &id);
+        files.files.insert(script.to_owned(), copy);
     }
     let live = check_lint(&canon, &id, &name, &files, &[])?;
     write(&canon, &name, &files)?;
@@ -197,6 +199,31 @@ pub(super) fn seed(
             ),
         ],
     })
+}
+
+/// Rebind literal conventional finding prefixes, without decoding script bytes.
+/// Other identifiers, versioned citations, and rule-less references stay intact.
+fn rebind_findings(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let prefix = format!("{from} §R");
+    let prefix = prefix.as_bytes();
+    let mut result = Vec::with_capacity(bytes.len());
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let rest = &bytes[offset..];
+        let boundary = offset == 0
+            || !matches!(bytes[offset - 1], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-');
+        if boundary
+            && rest.starts_with(prefix)
+            && rest.get(prefix.len()).is_some_and(u8::is_ascii_digit)
+        {
+            result.extend_from_slice(to.as_bytes());
+            offset += from.len();
+        } else {
+            result.push(bytes[offset]);
+            offset += 1;
+        }
+    }
+    result
 }
 
 /// The standard `from` names, read from the other canon's git objects at
