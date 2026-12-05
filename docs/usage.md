@@ -648,7 +648,10 @@ Whenever the script runs, what it printed comes first, on stdout, and the
 failure after it. A refusal before the script runs prints no payload: no `check.sh`
 (exit 2), and a declaration `canon lint` rejects, or a canon that `--to` or
 `--canon` names and that cannot be read (exit 1, the same code as findings;
-the error's code tells them apart). The MCP `check` tool runs the same
+the error's code tells them apart). The one usage error among those refusals
+is a `--to` with no `--canon` whose canon URL names no mirror
+(`canon_url_unsupported`, `canon_url_invalid`): it exits 2, as a missing
+`check.sh` does, and prints no payload. The MCP `check` tool runs the same
 script with the server's access, so the same trust applies.
 
 A concurrent sync can make check return `concurrent_edit`; wait for the writer
@@ -668,8 +671,9 @@ or a mirror or canon it cannot read (a URL that names no mirror, no
 out, says why in a notice, and continues toward the script. The later lock
 and pin recheck can still refuse with `concurrent_edit` before launch. If
 `--to` or `--canon` is explicit, the selected revision or local clone must be
-readable; otherwise the check refuses before the script runs (exit 1, no
-payload), including `canon_not_fetched` when `--to` is used without a mirror.
+readable; otherwise the check refuses before the script runs with no payload:
+exit 1, including `canon_not_fetched` when `--to` is used without a mirror, or
+exit 2 for the usage error above (a `--to` whose canon URL names no mirror).
 
 For pin measurement, a regular `canon.lock` larger than 4 MiB produces a
 notice that the pins are not measured, then the integrity script still runs.
