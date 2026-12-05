@@ -20,8 +20,13 @@ use std::path::PathBuf;
 const TEMPLATE: &str = "_template";
 
 /// Create the standard `change` describes in the canon in `dir`.
-pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Amended, Error> {
-    let canon = canon::open(ctx, dir.clone())?;
+pub(super) fn create(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    change: &Change,
+    expected: Option<&str>,
+) -> Result<Amended, Error> {
+    let canon = canon::open_for(ctx, dir.clone(), expected)?;
     let today = ctx.now().date().to_string();
     let id = free_id(&canon, change.standard.as_deref())?;
     let slug = change.slug.as_deref().unwrap_or_default();

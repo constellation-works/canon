@@ -178,6 +178,15 @@ type Touched<'files> = (String, Option<&'files [u8]>, &'files [u8]);
 /// Open the canon whose `canon.toml` is in `dir` for one change: take its
 /// lock, then read its declaration, its standards and its `HEAD`.
 pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
+    open_for(ctx, dir, None)
+}
+
+/// Open a canon and check an optional inbox destination against its declaration.
+pub(super) fn open_for(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    expected: Option<&str>,
+) -> Result<Canon, Error> {
     let worktree = Worktree::new(dir.clone());
     // A missing root or `canon.toml` is `canon_not_found`, before the lock
     // resolves the root's path; the file is read again under the lock.
@@ -220,6 +229,14 @@ pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
             });
         }
     };
+    if let Some(expected) = expected
+        && expected != declaration.name
+    {
+        return Err(Error::CanonMismatch {
+            expected: expected.to_owned(),
+            actual: declaration.name.clone(),
+        });
+    }
     let path = declaration.path.clone();
     let repository = Repository::new(dir.clone(), ctx.state().search_path().cloned());
     let commit = repository.commit("HEAD").map_err(|err| {
