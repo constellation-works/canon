@@ -12,7 +12,7 @@ Options:
           - antigravity: Antigravity
 
       --remove
-          Remove the files setup installed, keeping any changed since
+          Remove the files setup installed, keeping any changed since [default: false]
 
   -h, --help
           Print help (see a summary with '-h')

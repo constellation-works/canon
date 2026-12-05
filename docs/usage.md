@@ -957,10 +957,15 @@ user scope, for each provider whose directory exists, or for each
 | Antigravity | `~/.gemini` | `config/plugins/canon/`: `plugin.json`, `mcp.json` and `skills/canon/` |
 
 It never edits another program's configuration, so it does not add the MCP
-entry for Claude Code or Codex: its result lists the commands that do,
-`claude mcp add --scope user canon -- canon mcp` and `codex mcp add canon --
-canon mcp`, and a restart of each harness. Setup marks no hook as trusted;
-the plugin has none.
+entry for Claude Code or Codex: its result lists the commands that do and a
+restart of each harness.
+
+```text
+claude mcp add --scope user canon -- canon mcp
+codex mcp add canon -- canon mcp
+```
+
+Setup marks no hook as trusted; the plugin has none.
 
 A provider is skipped, with the reason, when its directory is missing (a
 named one), is writable by group or other users (`chmod go-w` on it lets

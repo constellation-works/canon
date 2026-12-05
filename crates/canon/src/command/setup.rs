@@ -27,7 +27,8 @@ pub(crate) struct SetupArgs {
     /// provider whose directory exists, or that setup installed for]
     #[arg(long = "provider", value_name = "PROVIDER", value_enum)]
     pub(crate) providers: Vec<ProviderArg>,
-    /// Remove the files setup installed, keeping any changed since
+    /// Remove the files setup installed, keeping any changed since [default:
+    /// false]
     #[arg(long)]
     pub(crate) remove: bool,
 }
