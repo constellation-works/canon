@@ -402,8 +402,8 @@ never interleave, commits nothing, changes no version and is audited.
 Keeping a rule again replaces its `kept` (`replaced` in the result). It is
 refused with:
 
-- `invalid_input` (exit 2) for an empty or multi-line reason, or a `RULE`
-  that names no rule;
+- `invalid_input` (exit 2) for an empty reason or one holding an
+  embedded line break (LF or CR), or a `RULE` that names no rule;
 - `unknown_standard` or `unknown_rule` (exit 1);
 - `rule_retired` (exit 1) for a retired rule;
 - `rules_invalid` (exit 1) for a `rules.toml` that does not parse.

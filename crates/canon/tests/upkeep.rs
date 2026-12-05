@@ -281,12 +281,13 @@ fn keep_refuses_a_rule_it_cannot_keep_and_writes_nothing() {
     );
     std::fs::write(&rules, &retired).unwrap();
     let dir_arg = dir.display().to_string();
-    let cases: [(&[&str], i32, &str); 6] = [
+    let cases: [(&[&str], i32, &str); 7] = [
         (&["STD-01 §R3", "--reason", "x"], 1, "rule_retired"),
         (&["STD-01 §R9", "--reason", "x"], 1, "unknown_rule"),
         (&["STD-09 §R1", "--reason", "x"], 1, "unknown_standard"),
         (&["STD-01 §R1", "--reason", "  "], 2, "invalid_input"),
         (&["STD-01 §R1", "--reason", "a\nb"], 2, "invalid_input"),
+        (&["STD-01 §R1", "--reason", "a\rb"], 2, "invalid_input"),
         (&["STD-01", "--reason", "x"], 2, "invalid_input"),
     ];
     for (args, exit, code) in cases {

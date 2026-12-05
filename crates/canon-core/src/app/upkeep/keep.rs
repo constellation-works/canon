@@ -22,7 +22,7 @@ pub(super) fn keep(ctx: &Ctx<'_>, dir: PathBuf, text: &str, reason: &str) -> Res
             "--reason is empty; say why the rule is kept".to_owned(),
         ));
     }
-    if reason.contains('\n') {
+    if reason.contains('\n') || reason.contains('\r') {
         return Err(refused(
             "invalid_input",
             "--reason holds a line break; give one line".to_owned(),
