@@ -306,10 +306,12 @@ or with `--remove` dropped, all of them or none, as one audited change. Only the
 change (an id is appended after the last element; a removed one goes with its comma), so
 comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, or no
 `canon.toml`, `--canon-url <url>` starts the table; `--canon` always means a local clone, as on
-`sync`. Until `fetch` exists, an id is checked for its form, not against the canon. Refusals,
-each writing nothing: `adopt_not_declared` (no table and no `--canon-url`), `standard_invalid`
-(not `STD-nn`, a usage error), `standard_duplicate` (already declared, or named twice),
-`standard_not_adopted` (`--remove` of an id not declared), `adopt_ids_empty` (the MCP tool's
+`sync`. `adopt` checks an id's form only, not against the canon: `sync` resolves each id at the
+commit it vendors (section 5.2) and refuses one that names no standard there (`standard_unknown`).
+Refusals, each writing nothing: `adopt_not_declared` (an addition with no table and no
+`--canon-url`), `standard_invalid` (not `STD-nn`, a usage error), `standard_duplicate` (already
+declared, or named twice), `standard_not_adopted` (`--remove` of an id not declared; with no table,
+every removal, as nothing is declared), `adopt_ids_empty` (the MCP tool's
 `ids` list is empty), and `adopt_remove_canon_url_conflict` (`remove` and `canon_url` are both
 set in an MCP request). `adopt` takes an advisory
 lock on the repository directory before reading `canon.toml` and holds it through
@@ -324,8 +326,8 @@ standard `adopt`: `standard_invalid` (an id in `standards` or a `binds` key not 
 `deviation_invalid` (a `rule` not `STD-nn@<version> §Rn`, or a `decision` not a path beneath
 the root), `config_invalid` (an unknown key, an unsafe `path` or `instruction_file`, an empty
 `canon` or glob), and the warning `not_adopted` (a bind, gate or deviation naming a standard
-`standards` does not list). The vendored copy is checked against `canon.lock` once `sync`
-writes one.
+`standards` does not list). `lint` does not read the vendored copy: `check.sh` (section 5.3)
+checks its integrity against `SHA256SUMS`, and `canon check` runs it.
 
 ### 5.2 `canon sync`
 
@@ -349,8 +351,8 @@ sentences on deviations and review. It accepts today's `constellation-standards`
 replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
-mirror under `canons/` in its data directory, which `canon fetch` fills. `fetch` is the only command that
-touches the network.
+mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
+which `canon fetch` fills. `fetch` is the only command that touches the network.
 
 Three properties are part of the design:
 
@@ -789,7 +791,7 @@ The command line:
 | Command | Does |
 |---|---|
 | `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
-| `canon lint` | Validates a canon, or an adopter's vendored copy and declaration; the declaration's codes are in section 5.1 |
+| `canon lint` | Validates a canon's standards, an adopter's `[adopt]` declaration, or both; the declaration's codes are in section 5.1. It does not read the vendored copy, which `canon check` verifies (section 5.3) |
 | `canon amend` | Writes one rule change into the canon's working tree |
 | `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
 | `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |

@@ -513,10 +513,13 @@ detects an outside edit. Run the command again after the edit completes.
 
 When `canon.toml` has no `[adopt]` table, or there is no `canon.toml`,
 `--canon-url <URL>` starts one at the end of the file with the canon's
-repository URL (when `[adopt]` is there, `--canon-url` changes nothing); without it, `adopt` fails with `adopt_not_declared`. It
-refuses, writing nothing, an id that is not `STD-nn` (`standard_invalid`,
-exit 2), one already declared or named twice (`standard_duplicate`), and,
-with `--remove`, one not declared (`standard_not_adopted`). A `canon.toml`
+repository URL (when `[adopt]` is there, `--canon-url` changes nothing);
+without it, an addition fails with `adopt_not_declared`. A `--remove` with no
+`[adopt]` table fails with `standard_not_adopted` instead, since no id is
+declared. It refuses, writing nothing, an id that is not `STD-nn`
+(`standard_invalid`, exit 2), one already declared or named twice
+(`standard_duplicate`), and, with `--remove`, one not declared
+(`standard_not_adopted`). A `canon.toml`
 that does not parse is refused with its lint code, and a link at
 `canon.toml` with `path_link`. With `--json`, the result is
 `{"root", "change", "ids", "standards"}`, `standards` being the declared set
@@ -526,8 +529,11 @@ finishes, sharing one id. If the `started` line cannot be written,
 `adopt` runs nothing and fails with `audit_start_failed`. If the `outcome`
 line cannot be written, `adopt` has already run and succeeds or fails on its
 own, then prints a warning on stderr after its output. Run `canon lint` next:
-in an adopter it validates the declaration (format.md §2.2). Whether an id
-names a standard of the canon is checked by `sync`.
+in an adopter it validates the declaration (format.md §2.2) and does not read the vendored copy.
+`adopt` checks an id's form only. `canon sync` resolves each id at the commit it vendors (the
+mirror's `origin/HEAD`, `HEAD` of `--canon <dir>`, or `--to`) and refuses one that names no
+standard there (`standard_unknown`), writing nothing. `canon check` verifies the vendored copy's
+integrity by running its `check.sh`.
 
 The MCP `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and
 `remove: true` together with a non-null `canon_url`
