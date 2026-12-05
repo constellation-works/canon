@@ -457,9 +457,10 @@ that is not https, ssh or git (`canon_url_unsupported`), a mirror cloned
 from another URL (`mirror_mismatch`), a canon file name that is
 not plain, such as one holding a control character (`path_outside_root`),
 a `canon.toml` changed while it ran, and another `sync` of the same repository
-running (`concurrent_edit`: a sync holds a lock in the data directory from before
-it reads the vendored files until after it writes them, so overlapping syncs
-never mix pins; the refused one writes nothing, run it again once the other
+running (`concurrent_edit`: a sync holds an advisory lock on the repository
+directory from before it reads the declaration until after it writes the files,
+even across different data directories, so overlapping syncs never mix pins;
+the refused one writes nothing, run it again once the other
 finishes). Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 

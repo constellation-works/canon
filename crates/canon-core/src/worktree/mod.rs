@@ -797,6 +797,14 @@ pub(crate) struct RootLock {
     _dir: std::fs::File,
 }
 
+impl Drop for RootLock {
+    fn drop(&mut self) {
+        // A concurrently forked child can briefly inherit this open file
+        // description before exec closes it; release the lock explicitly.
+        let _ = self._dir.unlock();
+    }
+}
+
 /// The mode a new file takes; a replaced file keeps its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
