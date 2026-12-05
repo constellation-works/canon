@@ -120,18 +120,40 @@ impl Mirror {
             detail: err.to_string(),
         })?;
         let root = resolved(&canons, "clone")?;
-        run(
+        // Clone beside the mirror and publish it only once settled: until then
+        // `exists` is false, so a failed discovery leaves no default visible.
+        // The staging directory is created exclusively under a name this
+        // attempt chose, so a clone another process is making is never touched.
+        let staging = staging_name(&self.key);
+        canons
+            .create_new_dir(&staging)
+            .map_err(|err| failed("clone", &err))?;
+        let cloned = run(
             &self.git(root),
             &Call::new("clone")
                 .flag("--quiet")
                 .flag("--no-checkout")
                 .path(&self.url)
-                .path(&self.key),
-        )?;
-        // Clone installs whatever default Git picks for an ambiguous detached
-        // `HEAD`; apply the policy an update does.
-        let root = resolved(&Worktree::new(self.path()), "clone")?;
-        settle_head(&self.git(root))?;
+                .path(&staging),
+        )
+        .and_then(|()| {
+            // Clone installs whatever default Git picks for an ambiguous
+            // detached `HEAD`; apply the policy an update does.
+            let root = resolved(&Worktree::new(self.canons.join(&staging)), "clone")?;
+            settle_head(&self.git(root))
+        })
+        .and_then(|()| {
+            canons
+                .rename_dir(&staging, &self.key)
+                .map_err(|err| failed("clone", &err))
+        });
+        if let Err(err) = cloned {
+            // Best effort: this attempt created the directory, so it may remove
+            // it. A leftover from an interrupted run is never exposed and never
+            // removed, since no later attempt can prove it owns one.
+            let _ignored = canons.remove_dir(&staging);
+            return Err(err);
+        }
         Ok(Fetched::Cloned)
     }
 
@@ -232,6 +254,24 @@ fn run(git: &Git, call: &Call) -> Result<(), Error> {
     git.run(call)
         .map(|_reply| ())
         .map_err(|err| translate(err, ""))
+}
+
+/// The name of one clone attempt's staging directory, beside the mirror: its
+/// key, the process and the time, so no other attempt chooses it.
+fn staging_name(key: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!(".{key}.{}-{nanos}.clone", std::process::id())
+}
+
+/// A failed `call` that ended in the filesystem.
+fn failed(call: &'static str, err: &dyn std::fmt::Display) -> Error {
+    Error::Failed {
+        call,
+        status: None,
+        detail: err.to_string(),
+    }
 }
 
 /// The physical path of `worktree`'s root.

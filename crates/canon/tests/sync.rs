@@ -813,6 +813,58 @@ fn fetch_applies_the_ambiguous_detached_head_policy_on_the_first_clone_too() {
 }
 
 #[test]
+fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    // Git's clone ignores the configured `uploadpack`, while the `ls-remote` of
+    // default discovery uses it: that one fails while `fail` exists.
+    let script = fx.elsewhere("upload-pack");
+    let fail = fx.elsewhere("upload-fail");
+    std::fs::write(&fail, "").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ -f {fail:?} ]; then\n echo injected >&2\n exit 1\nfi\nexec git-upload-pack \"$@\"\n",
+            fail = fail.display().to_string(),
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "700", &script);
+    let config = fx.home().join(".gitconfig");
+    let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+    gitconfig.push_str(&format!(
+        "[remote \"origin\"]\n\tuploadpack = {}\n",
+        script.display()
+    ));
+    std::fs::write(&config, gitconfig).unwrap();
+
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed", "{error}");
+    assert!(error.to_string().contains("injected"), "{error}");
+
+    let refused = run_in(&fx, &dir, &["sync", "--json"]);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched", "{error}");
+    assert!(!dir.join("canon.lock").exists(), "a sync vendored");
+
+    std::fs::remove_file(&fail).unwrap();
+    for cloned in [true, false] {
+        let payload = fetched(&fx, &dir);
+        assert_eq!(payload["cloned"], cloned);
+        assert!(payload["commit"].is_null(), "{payload}");
+    }
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], commit);
+}
+
+#[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
