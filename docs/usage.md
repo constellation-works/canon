@@ -150,7 +150,8 @@ The fields:
   or tag, and `STD-nn` there. `create` reads that standard from git
   objects at `rev` and copies it under the next free id (or, when given, the
   change's explicit `standard`) at version 1:
-  every rule keeps its number, text and check and becomes `seeded`, its
+  every rule keeps its number, text and check, including literal standard IDs and
+  historical citations, and becomes `seeded`, its
   one ref `<name>@<commit>` (the source's `[canon] name` and the commit's
   first 12 characters), cited in its `why.md` entry; the changelog is one
   `v1` entry ending `Seeded from <name>@<commit>.`; scripts a portable rule

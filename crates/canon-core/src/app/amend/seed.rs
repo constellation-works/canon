@@ -79,7 +79,7 @@ pub(super) fn seed(
         .filter(|(_, entry)| entry.state == State::Retired)
         .map(|(number, _)| *number)
         .collect();
-    let renamed = |text: &str| replace_id(text, &source.id, &id);
+    let renamed = |text: &str| rename_heading(text, &source.id, &id);
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     let mut main = text::lines(&renamed(&read(&format!("{}.md", source.id))?));
     let mut fields: BTreeMap<&str, String> = BTreeMap::from([
@@ -272,42 +272,54 @@ fn absent(err: &GitError) -> bool {
     )
 }
 
-/// `line` with the version after each `marker` (`… in v12`) made `1`: a
+/// `line` with the version after the first `marker` (`… in v12`) made `1`: a
 /// rule retired in the source is retired in the copy's first version.
 fn at_version_one(line: &str, marker: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find(marker) {
-        let after = rest.get(at + marker.len()..).unwrap_or_default();
-        let digits = after.len()
-            - after
-                .trim_start_matches(|character: char| character.is_ascii_digit())
-                .len();
-        out.push_str(rest.get(..at + marker.len()).unwrap_or_default());
-        out.push_str(if digits > 0 { "1" } else { "" });
-        rest = after.get(digits..).unwrap_or_default();
+    let Some((before, after)) = line.split_once(marker) else {
+        return line.to_owned();
+    };
+    let digits = after.len()
+        - after
+            .trim_start_matches(|character: char| character.is_ascii_digit())
+            .len();
+    if digits == 0 {
+        return line.to_owned();
     }
-    out.push_str(rest);
-    out
+    format!(
+        "{before}{marker}1{}",
+        after.get(digits..).unwrap_or_default()
+    )
 }
 
-/// `text` with each mention of the standard `from` naming `to` instead: a
-/// mention is `from` not followed by a digit, so `STD-1` is not in `STD-12`.
-fn replace_id(text: &str, from: &str, to: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(from) {
-        let after = rest.get(at + from.len()..).unwrap_or_default();
-        out.push_str(rest.get(..at).unwrap_or_default());
-        if after.starts_with(|character: char| character.is_ascii_digit()) {
-            out.push_str(from);
-        } else {
-            out.push_str(to);
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
+/// Rename an identity in a document's top-level heading, leaving its prose
+/// and citations untouched. Frontmatter identity is set separately.
+fn rename_heading(text: &str, from: &str, to: &str) -> String {
+    let mut seen_heading = false;
+    text.split_inclusive('\n')
+        .map(|line| {
+            if !seen_heading && line.starts_with("# ") {
+                seen_heading = true;
+                for prefix in [
+                    "# ",
+                    "# Why: ",
+                    "# Checks: ",
+                    "# Exemplars: ",
+                    "# Changelog: ",
+                ] {
+                    if let Some(after) = line
+                        .strip_prefix(prefix)
+                        .and_then(|line| line.strip_prefix(from))
+                        && !after.starts_with(|character: char| {
+                            character.is_ascii_alphanumeric() || matches!(character, '_' | '@')
+                        })
+                    {
+                        return format!("{prefix}{to}{after}");
+                    }
+                }
+            }
+            line.to_owned()
+        })
+        .collect()
 }
 
 /// The `source_not_found` refusal.

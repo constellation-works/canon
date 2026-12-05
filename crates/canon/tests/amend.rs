@@ -1532,10 +1532,7 @@ fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
     let main = canon.read(&id, "main");
     assert_eq!(field(&main, "version"), "1");
     assert_eq!(field(&main, "id"), format!("{id}-todo-comments"));
-    assert!(
-        !main.contains("STD-01 "),
-        "the source id is renamed: {main}"
-    );
+    assert!(main.contains("STD-01@<version> §Rn"), "{main}");
     let index = canon.read(&id, "rules.toml");
     assert_eq!(index.matches("origin = \"seeded\"").count(), 2, "{index}");
     assert_eq!(
@@ -1555,6 +1552,36 @@ fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
     let log = canon.read(&id, "CHANGELOG.md");
     assert!(log.contains(&format!("Seeded from {reference}.")), "{log}");
     assert_eq!(log.lines().filter(|line| line.starts_with("- ")).count(), 1);
+    canon.assert_lints();
+}
+
+#[test]
+fn create_from_preserves_rule_literals_and_historical_citations() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let standard = source.join("standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read_to_string(&standard).unwrap();
+    let words = "The literal `STD-01` MUST remain; see `STD-01@1 §R1` and `STD-01 §R2`.";
+    let updated = original
+        .replace("version: 1\n", "version: 2\n")
+        .replace("A TODO SHOULD say what is left in one sentence.", words);
+    std::fs::write(&standard, updated).unwrap();
+    let exemplars = source.join("standards/STD-01-todo-comments/exemplars.md");
+    let example = "An example cites `STD-01@1 §R1` and uses `STD-01` literally.";
+    std::fs::write(&exemplars, format!("# Exemplars: STD-01\n\n{example}\n")).unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "literal citations"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap();
+    assert_ne!(id, "STD-01");
+    let main = canon.read(id, "main");
+    assert_eq!(field(&main, "id"), format!("{id}-todo-comments"));
+    assert!(main.contains(words), "rule text changed: {main}");
+    let copied_examples = canon.read(id, "exemplars.md");
+    assert!(copied_examples.starts_with(&format!("# Exemplars: {id}\n")));
+    assert!(copied_examples.contains(example), "{copied_examples}");
     canon.assert_lints();
 }
 
