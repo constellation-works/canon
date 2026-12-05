@@ -124,10 +124,14 @@ impl Mirror {
             detail: err.to_string(),
         })?;
         let root = resolved(&canons, "clone")?;
-        // Clone beside the mirror and publish it only once settled: until then
-        // `exists` is false, so a failed discovery leaves no default visible.
-        // The staging directory is created exclusively under a name this
-        // attempt chose, so a clone another process is making is never touched.
+        // Clone beside the mirror, then publish it by rename and settle its
+        // default in the final directory, where an update settles it too: a
+        // Git configuration scoped to the mirror's path (`includeIf "gitdir:"`)
+        // must reach the first discovery as it reaches later ones. If that
+        // fails the mirror is hidden again before it is removed, so a failed
+        // discovery leaves no default visible. The staging directory is
+        // created exclusively under a name this attempt chose, so a clone
+        // another process is making is never touched.
         let staging = staging_name();
         canons
             .create_new_dir(&staging)
@@ -141,12 +145,6 @@ impl Mirror {
                 .path(&staging),
         )
         .and_then(|()| {
-            // Clone installs whatever default Git picks for an ambiguous
-            // detached `HEAD`; apply the policy an update does.
-            let root = resolved(&Worktree::new(self.canons.join(&staging)), "clone")?;
-            settle_head(&self.git(root))
-        })
-        .and_then(|()| {
             canons
                 .rename_dir(&staging, &self.key)
                 .map_err(|err| failed("clone", &err))
@@ -155,6 +153,19 @@ impl Mirror {
             // Best effort: this attempt created the directory, so it may remove
             // it. A leftover from an interrupted run is never exposed and never
             // removed, since no later attempt can prove it owns one.
+            let _ignored = canons.remove_dir(&staging);
+            return Err(err);
+        }
+        // Clone installs whatever default Git picks for an ambiguous detached
+        // `HEAD`; apply the policy an update does.
+        let settled = resolved(&Worktree::new(self.path()), "clone")
+            .and_then(|root| settle_head(&self.git(root)));
+        if let Err(err) = settled {
+            // This attempt published the directory, so it may take it back:
+            // rename it out of sight first, then remove it.
+            if canons.rename_dir(&self.key, &staging).is_err() {
+                let _ignored = canons.remove_dir(&self.key);
+            }
             let _ignored = canons.remove_dir(&staging);
             return Err(err);
         }

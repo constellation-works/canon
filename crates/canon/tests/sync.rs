@@ -864,6 +864,63 @@ fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
     assert_eq!(fetched(&fx, &dir)["commit"], commit);
 }
 
+#[test]
+fn a_first_fetch_honors_a_config_include_scoped_to_its_mirror_in_discovery() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let canons = fx.root().join("canons");
+    // An upload-pack that fails while `fail` exists, reached only through an
+    // include that applies to the published mirror's Git directory.
+    let script = fx.elsewhere("upload-pack");
+    let fail = fx.elsewhere("upload-fail");
+    std::fs::write(&fail, "").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ -f {fail:?} ]; then\n echo injected >&2\n exit 1\nfi\nexec git-upload-pack \"$@\"\n",
+            fail = fail.display().to_string(),
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "700", &script);
+    let included = fx.elsewhere("mirror.gitconfig");
+    std::fs::write(
+        &included,
+        format!("[remote \"origin\"]\n\tuploadpack = {}\n", script.display()),
+    )
+    .unwrap();
+    let config = fx.home().join(".gitconfig");
+    let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+    gitconfig.push_str(&format!(
+        "[includeIf \"gitdir:{}/example.invalid-*/\"]\n\tpath = {}\n",
+        canons.display(),
+        included.display()
+    ));
+    std::fs::write(&config, gitconfig).unwrap();
+
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed", "{error}");
+    assert!(error.to_string().contains("injected"), "{error}");
+    assert!(entries(&canons).is_empty(), "{:?}", entries(&canons));
+    let refused = run_in(&fx, &dir, &["sync", "--json"]);
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched", "{error}");
+
+    std::fs::remove_file(&fail).unwrap();
+    let payload = fetched(&fx, &dir);
+    assert_eq!(payload["cloned"], true);
+    assert!(payload["commit"].is_null(), "{payload}");
+    assert_eq!(entries(&canons).len(), 1, "{:?}", entries(&canons));
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], commit);
+}
+
 /// The names in `dir`, sorted, hidden ones included.
 fn entries(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
