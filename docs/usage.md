@@ -243,7 +243,11 @@ The fields:
   one ref `<name>@<commit>` (the source's `[canon] name` and the commit's
   first 12 characters), cited in its `why.md` entry; the changelog is one
   `v1` entry ending `Seeded from <name>@<commit>.`; scripts a portable rule
-  names are copied byte for byte, keeping the executable bit. Only that
+  names keep their executable bit and bytes except that literal conventional
+  finding prefixes `STD-nn §R<digits>` naming the source ID are rebound to
+  the new ID (including such literals in comments). Other script references
+  are unchanged; authors must review checks with nonliteral finding labels.
+  Only that
   standard's directory is read, so the read caps apply to it alone. A rule retired there is copied retired, its bullet and
   `checks.md` row stamped `v1`, keeping its number and `merged_into`. `slug` (default: the source's), `title` and `summary`
   override; `rules`, `intro`, `applies_to`, `tags`, `related` and `binds`

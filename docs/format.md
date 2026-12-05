@@ -227,6 +227,11 @@ is named by the `script` of at least one rule. A script:
 with only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` in its environment and a
 600-second deadline, so a script relies on nothing else.
 
+When `amend create` seeds a standard, it rebinds literal source-ID prefixes of the form
+`STD-nn §R<digits>` in portable scripts to the new ID, including occurrences in comments.
+It preserves other bytes and the executable bit. Dynamically constructed or unconventional
+finding labels require author review. Seeded rule references retain the source canon and commit.
+
 ## 6. Other files at the canon root
 
 The canon's root is the directory `path` names. Beside the standards it holds:
