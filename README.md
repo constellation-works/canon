@@ -6,7 +6,7 @@
 </div>
 
 A git-only CLI that keeps a canon of versioned engineering rules, each with its reason, origin and check, vendors pinned copies into the repositories that adopt them, and reports whether each rule is checked, used and still worth keeping.
-This project is pre-1.0, and nothing beyond the template scaffold is built yet; the design is in [docs/design/canon/](docs/design/canon/).
+This project is pre-1.0: `canon init`, `canon lint` and `canon migrate` are built beside the template's note example, while vendoring and the rule reports are still design in [docs/design/canon/](docs/design/canon/).
 
 ## Quick start
 
