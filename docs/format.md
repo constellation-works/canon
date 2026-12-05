@@ -2,7 +2,7 @@
 type: reference
 summary: "The canon format, version 1: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract and the codes lint reports."
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 ---
 
 # The canon format, version 1
@@ -68,6 +68,16 @@ repository in addition to its own. `[adopt.gates]` maps a citation `STD-nn §Rn`
 or CI job that enforces that `local` rule here. Each `[[adopt.deviation]]` has `rule`
 (`STD-nn@<version> §Rn`) and `decision` (a path, optionally with an `#anchor`, to the decision
 in this repository's design docs).
+
+`canon lint` reports, under the standard `adopt`: an id in `standards` or a
+`[adopt.binds]` key that is not `STD-nn` (`standard_invalid`), an id listed
+twice (`standard_duplicate`), a `[adopt.gates]` key that is not `STD-nn §Rn`
+or a gate with no command (`gate_invalid`), a deviation `rule` that is not
+`STD-nn@<version> §Rn` or a `decision` that is not a path beneath the root
+(`deviation_invalid`), an unsafe `path` or `instruction_file`, an empty
+`canon`, or an empty glob (`config_invalid`), and a warning when a bind, gate
+or deviation names a standard `standards` does not list (`not_adopted`).
+`canon adopt` edits `standards` and nothing else.
 
 ## 3. A standard
 
@@ -261,7 +271,7 @@ lint.
 | Code | Kind | Reported when |
 |---|---|---|
 | `format_unsupported` | error | `format` is missing or names a version the tool does not read |
-| `config_invalid` | error | `canon.toml` is not valid UTF-8 or not TOML, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path`) |
+| `config_invalid` | error | `canon.toml` is not valid UTF-8 or not TOML, holds neither `[canon]` nor `[adopt]`, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path` or `[adopt] instruction_file`) |
 | `utf8_invalid` | error | A `.md` file or a standard's `rules.toml` is not valid UTF-8 |
 | `layout_missing` | error | A standard lacks a required entry, or a well-formed `path` names no directory beneath the canon root |
 | `layout_extra` | error | A standard holds an entry section 3 does not list, or a non-regular file; or an entry at the top of `path` named `STD-nn-<slug>` is not a directory |
@@ -286,3 +296,8 @@ lint.
 | `script_unused` | error | A script under `checks/` is named by no rule |
 | `ref_unstated` | error | A `refs` value does not appear in the rule's `why.md` entry |
 | `over_budget` | warning | A standard has more live rules than its `[canon.budget]` line |
+| `standard_invalid` | error | An id in `[adopt] standards` or a key of `[adopt.binds]` is not `STD-nn` |
+| `standard_duplicate` | error | `[adopt] standards` lists an id twice |
+| `gate_invalid` | error | An `[adopt.gates]` key is not `STD-nn §Rn`, or its command is empty |
+| `deviation_invalid` | error | An `[[adopt.deviation]]` rule is not `STD-nn@<version> §Rn`, or its decision is not a path beneath the root |
+| `not_adopted` | warning | A bind, gate or deviation names a standard that `[adopt] standards` does not list |

@@ -36,6 +36,10 @@ const GROUPS: &[Group<'_>] = &[
         commands: &["init", "lint", "migrate"],
     },
     Group {
+        heading: "Adopter",
+        commands: &["adopt"],
+    },
+    Group {
         heading: "Agents",
         commands: &["mcp"],
     },

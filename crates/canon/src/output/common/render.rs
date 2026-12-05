@@ -4,6 +4,7 @@ use super::error::report;
 use super::payload::Failure;
 use super::payload::{Output, Payload};
 use crate::error;
+use crate::output::adopt;
 use crate::output::init;
 use crate::output::lint;
 use crate::output::migrate;
@@ -58,6 +59,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Lint(report) => sink.emit(&json, |_| lint::to_table(report)),
         Payload::Init(created) => sink.emit(&json, |_| init::to_table(created)),
         Payload::Migrate(migrated) => sink.emit(&json, |_| migrate::to_table(migrated)),
+        Payload::Adopt(adopted) => sink.emit(&json, |_| adopt::to_table(adopted)),
     };
 
     emitted

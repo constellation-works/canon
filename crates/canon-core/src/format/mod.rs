@@ -1,13 +1,16 @@
 //! Defines the canon format 1 and its lint; imports nothing from the apps.
 //!
 //! The canon format, version 1 (docs/format.md), as pure functions over
-//! bytes: `canon.toml` ([`config`]), the `YYYY-MM-DD` form ([`date`]), a
+//! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
+//! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
 //! one-line-per-block rule ([`wrap`]) and the lint that holds them together
 //! ([`lint`]). Nothing here
 //! reads a file: a caller hands in a [`Tree`], so a working tree and a git
 //! commit are linted the same way.
+
+pub mod adopt;
 
 pub mod config;
 

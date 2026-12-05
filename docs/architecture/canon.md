@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon binary crate as it is: the command line, each command's view, and the MCP server."
 created_date: 2026-11-25
-updated_date: 2026-11-30
+updated_date: 2026-12-05
 ---
 
 # canon
@@ -75,7 +75,7 @@ output/              Renders payloads and command views through the kit; imports
     payload.rs       the payloads every mode renders
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
-  init.rs lint.rs migrate.rs   each command's payload and its table
+  adopt.rs init.rs lint.rs migrate.rs   each command's payload and its table
 error.rs             Defines surface failures and remedies; imports no sibling modules.
 ```
 

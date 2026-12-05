@@ -2,7 +2,7 @@
 type: guide
 summary: "How to run canon: its commands, output modes, data directory, environment variables and exit status."
 created_date: 2026-11-22
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 ---
 
 # Using canon
@@ -63,7 +63,7 @@ canon lint --json | jq '.problems[] | select(.severity == "error")'
 `path`, and prints one row per problem: the standard, `error` or `warning`, a
 stable code (format.md §8) and one line. A clean canon prints nothing on
 stdout and a notice on stderr. Any error makes it exit 1 after the rows, with
-`lint_failed`; a warning does not. `--rev <REV>` reads the canon at that
+`lint_failed`; a warning does not. In a repository whose `canon.toml` has `[adopt]`, `lint` also validates the declaration, under the standard `adopt`: each id in `standards`, `[adopt.binds]` and the keys of `[adopt.gates]` and `[[adopt.deviation]]` (format.md §8). With both tables, one report holds both. `--rev <REV>` reads the canon at that
 commit from git objects instead of the working tree, so the directory must be
 a repository's root; a revision that names no commit fails with `rev_unknown`
 and a hint to pass one that exists or to commit first. With `--json`, the result is
@@ -115,6 +115,37 @@ removes what that run wrote, and any rollback failures are reported with the
 write failure. Each `migrate` appends one line to
 `audit.jsonl` in the data directory. Review the result as one editorial
 change per standard, with no version bump.
+
+## Adopt
+
+```sh
+canon adopt STD-03 --canon https://example.invalid/canon
+canon adopt STD-04 --dir .
+canon adopt --remove STD-04
+```
+
+`adopt <STD-nn>...` adds standards to the set this repository declares in
+`[adopt] standards` of `canon.toml` in `--dir` (default `.`); with
+`--remove`, it drops them. It vendors nothing: `canon sync` does that. All
+the ids change or none do. Only the list's bytes change: an id is appended
+after the last element, and a removed one goes with its comma, so comments,
+order and layout everywhere else are kept, comments inside the list
+included. The new text is read back before it is written, and replaces
+`canon.toml` whole (staged and renamed, keeping its mode).
+
+When `canon.toml` has no `[adopt]` table, or there is no `canon.toml`,
+`--canon <URL>` starts one at the end of the file with the canon's
+repository URL (when `[adopt]` is there, `--canon` changes nothing); without it, `adopt` fails with `adopt_not_declared`. It
+refuses, writing nothing, an id that is not `STD-nn` (`standard_invalid`,
+exit 2), one already declared or named twice (`standard_duplicate`), and,
+with `--remove`, one not declared (`standard_not_adopted`). A `canon.toml`
+that does not parse is refused with its lint code, and a link at
+`canon.toml` with `path_link`. With `--json`, the result is
+`{"root", "change", "ids", "standards"}`, `standards` being the declared set
+afterwards. Each `adopt` appends one line to `audit.jsonl` in the data
+directory. Run `canon lint` next: in an adopter it validates the
+declaration (format.md §2.2). Whether an id names a standard of the canon is
+checked once the canon is fetched.
 
 ## MCP server
 
