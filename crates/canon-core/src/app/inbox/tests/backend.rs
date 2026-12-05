@@ -493,5 +493,19 @@ fn a_drafted_or_applied_item_without_a_draft_is_bad_and_never_resolved() {
         &json!({"item": draftless("3", "applied", Some("STD-02@2"))}),
     );
     let id: ItemId = "3".parse().unwrap();
-    assert_eq!(fake.run(Command::Show(id)).unwrap_err().code(), "item_bad");
+    assert_eq!(
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
+        "item_bad"
+    );
+    let resolve = fake.run(Command::Resolve {
+        id,
+        resolution: Resolution::Applied(String::from("STD-02@12")),
+    });
+    assert_eq!(resolve.unwrap_err().code(), "item_bad");
+    assert_eq!(
+        fake.request(4)["op"],
+        json!("show"),
+        "the read before the write"
+    );
+    assert!(!fake.dir().join("req.5").exists(), "no resolve call");
 }
