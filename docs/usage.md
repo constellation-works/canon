@@ -342,7 +342,10 @@ Each kind is listed in order:
 
 A kind is computed only when every source it reads is present: the inbox
 for `missed`, and the inbox and the adopters for `unused`, `unproven` and
-`contested`. Otherwise the kind is `not computed`, never empty.
+`contested`. Otherwise the kind is `not computed`, never empty. The inbox
+is the canon's items in the local store, read as `inbox list --all` reads
+them, so it is always present; an inbox that cannot be read fails the pass
+with `inbox list`'s code. The adopters are absent without `--clones`.
 
 A signal is evidence that a rule was used:
 
@@ -378,7 +381,7 @@ the last pass, and the kinds not computed. With `--json`, the result is
   `<path>/UPKEEP.md` and the version bumps since it.
 - Each unread adopter is `{"name", "reason", "error"}`.
 - Each kind is `{"kind", "computed", "missing", "candidates"}`. `missing`
-  lists the absent sources, `inbox` or `adopters`.
+  lists the absent sources: `adopters`.
 - A rule candidate is `{"rule", "check", "origin"}`.
 - A pair is `{"first", "second", "by", "shared", "union"}`. `by` is
   `wording`, counting words, or `citation`, counting commit messages.

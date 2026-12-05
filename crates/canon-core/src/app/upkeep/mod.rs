@@ -302,6 +302,9 @@ pub enum Error {
     /// The repository could not be read.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
+    /// The inbox could not be read, as `canon inbox list` would fail.
+    #[error(transparent)]
+    Inbox(#[from] crate::app::inbox::Error),
 }
 
 impl Error {
@@ -314,6 +317,7 @@ impl Error {
             Self::Config(refusal) => refusal.code(),
             Self::Canon(err) => err.code(),
             Self::Git(err) => err.code(),
+            Self::Inbox(err) => err.code(),
         }
     }
 
@@ -330,6 +334,7 @@ impl Error {
             Self::Config(_) => Kind::Refused,
             Self::Canon(err) => err.kind(),
             Self::Git(err) => err.kind(),
+            Self::Inbox(err) => err.kind(),
         }
     }
 }
@@ -358,6 +363,7 @@ impl From<Error> for cw_base::Error {
         match err {
             Error::Git(read) => read.into(),
             Error::Canon(canon) => canon.into(),
+            Error::Inbox(inbox) => inbox.into(),
             err @ (Error::Refused { .. } | Error::NoCanon { .. } | Error::Config(_)) => {
                 let kind = err.kind();
                 let code = err.code();

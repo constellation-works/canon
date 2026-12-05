@@ -8,7 +8,6 @@
       "computed": false,
       "kind": "unused",
       "missing": [
-        "inbox",
         "adopters"
       ]
     },
@@ -17,7 +16,6 @@
       "computed": false,
       "kind": "unproven",
       "missing": [
-        "inbox",
         "adopters"
       ]
     },
@@ -26,7 +24,6 @@
       "computed": false,
       "kind": "contested",
       "missing": [
-        "inbox",
         "adopters"
       ]
     },
@@ -71,11 +68,9 @@
     },
     {
       "candidates": [],
-      "computed": false,
+      "computed": true,
       "kind": "missed",
-      "missing": [
-        "inbox"
-      ]
+      "missing": []
     }
   ],
   "since": null,

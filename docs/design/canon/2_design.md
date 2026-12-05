@@ -611,8 +611,11 @@ the task reports the pairs it finds. The measure is lexical. Whether two rules a
 principle is the owner's judgement.
 
 **As built.** The owner settled the surface and eight choices in formation request
-req-g-11-22daf5e7 (option a). The build waits for the inbox (section 7), so no pass ships
-without it.
+req-g-11-22daf5e7 (option a). The build waited for the inbox (section 7), so no pass
+shipped without it. A pass reads the canon's items through the inbox app's list read, every
+state included. The inbox is therefore always present: a store with no items reads as
+empty, and one that cannot be read fails the pass with the inbox's code, as `inbox list`
+does. An item naming no rule (`new`, or a new rule in a standard) is not a signal.
 
 - **Surface.**
   - `canon upkeep [DIR] [--rev] [--clones]` reads the canon from git objects at `--rev`, as

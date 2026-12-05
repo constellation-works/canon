@@ -93,6 +93,8 @@ pub(crate) enum Filed {
     Gap,
     /// A rule was violated unpointed.
     Miss,
+    /// The owner said something about the rule.
+    Correction,
 }
 
 /// Where an inbox item stands, as the kinds read it.
@@ -101,10 +103,6 @@ pub(crate) enum Held {
     /// `open` or `drafted`.
     Open,
     /// `applied` or `covered`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "made once the pass reads the inbox")
-    )]
     Closed,
     /// `rejected`.
     Rejected,

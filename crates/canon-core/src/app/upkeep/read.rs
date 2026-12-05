@@ -1,12 +1,13 @@
 //! `upkeep`: read the canon at one commit from git objects, as `status`
 //! does, so the pass and the count since the last one describe one commit;
-//! read each adopter's clone at its ref for signals, then select each
-//! candidate kind whose sources are all present. A kind with a source
-//! absent at run time is not computed, never reported empty. Nothing is
-//! written and nothing is run.
+//! read each adopter's clone at its ref and the canon's inbox items for
+//! signals, then select each candidate kind whose sources are all present.
+//! A kind with a source absent at run time, the adopters' clones, is not
+//! computed, never reported empty. Nothing is written and nothing is run.
 
-use super::rule::{self, Item, Ruled, Signal, Via, Worded};
+use super::rule::{self, Filed, Held, Item, Ruled, Signal, Via, Worded};
 use super::{Candidate, CandidateKind, Error, Pass, RuleRef, Selection, Source, Unread};
+use crate::app::inbox::{self, Filter};
 use crate::app::status::read::{Located, declaration, lint_at, locate, upkeep};
 use crate::composition::Ctx;
 use crate::format::Tree;
@@ -16,6 +17,9 @@ use crate::format::index::{self, State};
 use crate::format::rule::bullets;
 use crate::format::standard_id;
 use crate::git::{Error as GitError, Repository};
+use canon_store::contract::{
+    Item as Stored, Kind as StoredKind, RuleRef as StoredRule, State as StoredState,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -74,13 +78,26 @@ pub(super) fn pass(
         Some(clones) => adopters(&canon.adopter, clones, &search_path),
         None => Evidence::default(),
     };
-    let mut absent = vec![Source::Inbox];
-    if clones.is_none() {
-        absent.push(Source::Adopters);
-    }
+    let filter = Filter {
+        canon: Some(canon.name.clone()),
+        dir: dir.clone(),
+        kind: None,
+        state: None,
+        all: true,
+    };
+    let items: Vec<Item> = inbox::list(ctx, &filter)?
+        .items
+        .iter()
+        .filter_map(item)
+        .collect();
+    let absent: &[Source] = if clones.is_none() {
+        &[Source::Adopters]
+    } else {
+        &[]
+    };
     let kinds = CandidateKind::ALL
         .into_iter()
-        .map(|kind| select(kind, &live, &evidence, &[], since, &absent))
+        .map(|kind| select(kind, &live, &evidence, &items, since, absent))
         .collect();
     Ok(Pass {
         dir,
@@ -302,6 +319,28 @@ fn read_adopter(
         }
     }
     Ok(())
+}
+
+/// An inbox item as the kinds read it; `None` for one that names no rule
+/// of a standard.
+fn item(stored: &Stored) -> Option<Item> {
+    let StoredRule::Rule { pin, rule } = &stored.rule else {
+        return None;
+    };
+    Some(Item {
+        rule: (cite::standard_id(pin.id.as_str())?, *rule),
+        kind: match stored.kind {
+            StoredKind::Gap => Filed::Gap,
+            StoredKind::Miss => Filed::Miss,
+            StoredKind::Correction => Filed::Correction,
+        },
+        held: match stored.state {
+            StoredState::Open | StoredState::Drafted => Held::Open,
+            StoredState::Applied(_) | StoredState::Covered(_) => Held::Closed,
+            StoredState::Rejected(_) => Held::Rejected,
+        },
+        time: stored.filed.unix_timestamp(),
+    })
 }
 
 /// The rules `text` cites, `(STD-nn, n)`; a number too large for a rule is

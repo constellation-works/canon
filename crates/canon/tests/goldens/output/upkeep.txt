@@ -1,7 +1,7 @@
-UNUSED: not computed (no inbox, no adopters)
-UNPROVEN: not computed (no inbox, no adopters)
-CONTESTED: not computed (no inbox, no adopters)
+UNUSED: not computed (no adopters)
+UNPROVEN: not computed (no adopters)
+CONTESTED: not computed (no adopters)
 OVERLAPPING (2), without adopters
   STD-01 §R1 ~ STD-01 §R3  wording 5/7
   STD-01 §R2 ~ STD-01 §R3  wording 3/9
-MISSED: not computed (no inbox)
+MISSED (0)

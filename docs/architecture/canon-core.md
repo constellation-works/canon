@@ -61,7 +61,8 @@ For the template's own example, start with
   declaration and the vendored copy, its pure `rule.rs` matching globs
   and summarising rules;
   `upkeep` computes an upkeep pass's candidates from the canon at one
-  commit, read as `status` reads it, and writes `kept` and the line that
+  commit, read as `status` reads it, with the inbox's items through the
+  inbox app's list read, and writes `kept` and the line that
   closes a pass under `amend`'s lock and through its guarded write.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
@@ -161,7 +162,7 @@ app/                 Defines one app per subject; imports composition, foresight
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
   upkeep/
     mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
-    read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, then each kind whose sources are present
+    read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, the inbox's items, then each kind whose sources are present
     keep.rs          one flow: kept on one live rule in the working tree's rules.toml
     close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
     rule.rs          pure: each kind's selection, signals since a pass, kept skips, overlap by wording and citation, a rule id, a closed pass's line

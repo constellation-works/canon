@@ -1,8 +1,8 @@
 //! `canon upkeep` through the built binary (design §8.2): a pass lists the
-//! overlapping pairs and marks every kind whose sources are absent as not
-//! computed; `keep` writes `kept` on a live rule and refuses anything else;
-//! `close` appends exactly one line to `UPKEEP.md`, counting what changed
-//! since the last pass.
+//! overlapping pairs, reads the inbox's items, and marks every kind whose
+//! sources are absent as not computed; `keep` writes `kept` on a live rule
+//! and refuses anything else; `close` appends exactly one line to
+//! `UPKEEP.md`, counting what changed since the last pass.
 #![cfg_attr(
     test,
     allow(
@@ -110,17 +110,22 @@ fn a_pass_lists_overlapping_pairs_and_never_reports_an_absent_source_as_empty() 
 
     let pass = upkeep(&fx, &dir, &[]);
 
-    for (name, missing) in [
-        ("unused", json!(["inbox", "adopters"])),
-        ("unproven", json!(["inbox", "adopters"])),
-        ("contested", json!(["inbox", "adopters"])),
-        ("missed", json!(["inbox"])),
-    ] {
+    for name in ["unused", "unproven", "contested"] {
         let selection = kind(&pass, name);
         assert_eq!(selection["computed"], false, "{name}");
-        assert_eq!(selection["missing"], missing, "{name}");
+        assert_eq!(selection["missing"], json!(["adopters"]), "{name}");
         assert_eq!(selection["candidates"], json!([]), "{name}");
     }
+    let missed = kind(&pass, "missed");
+    assert_eq!(
+        (
+            &missed["computed"],
+            &missed["missing"],
+            &missed["candidates"]
+        ),
+        (&json!(true), &json!([]), &json!([])),
+        "the inbox is read, and empty"
+    );
     let overlapping = kind(&pass, "overlapping");
     assert_eq!(overlapping["computed"], true);
     assert_eq!(overlapping["missing"], json!(["adopters"]));
@@ -151,7 +156,7 @@ fn a_pass_lists_overlapping_pairs_and_never_reports_an_absent_source_as_empty() 
     let human = fx.run(&["upkeep", &dir.display().to_string()]);
     assert_eq!(human.status.code(), Some(0), "{}", text(&human.stderr));
     goldens().assert("output/upkeep.txt", &text(&human.stdout));
-    assert!(text(&human.stderr).contains("not computed: unused, unproven, contested, missed"));
+    assert!(text(&human.stderr).contains("not computed: unused, unproven, contested"));
 }
 
 #[test]
@@ -373,6 +378,67 @@ fn with_clones_overlapping_adds_rules_cited_together_and_an_unread_adopter_is_li
         (&json!(3), &json!(3))
     );
     for name in ["unused", "unproven", "contested"] {
-        assert_eq!(kind(&pass, name)["missing"], json!(["inbox"]), "{name}");
+        assert_eq!(kind(&pass, name)["missing"], json!([]), "{name}");
+        assert_eq!(kind(&pass, name)["computed"], true, "{name}");
     }
+}
+
+#[test]
+fn inbox_items_make_contested_and_missed_candidates() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    for args in [
+        &["gap", "--rule", "STD-01@1 §R3", "--text", "too strict"][..],
+        &["gap", "--rule", "STD-01@1 §R3", "--text", "unclear"],
+        &["gap", "--rule", "STD-01@1 §R2", "--text", "once only"],
+        &[
+            "gap",
+            "--miss",
+            "--rule",
+            "STD-01@1 §R3",
+            "--text",
+            "missed",
+        ],
+        &[
+            "gap",
+            "--correction",
+            "--rule",
+            "STD-01@1 §R1",
+            "--text",
+            "x",
+            "--quote",
+            "y",
+            "--source",
+            "s-1",
+        ],
+    ] {
+        let out = fx.cmd(args).current_dir(&dir).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+
+    let pass = upkeep(&fx, &dir, &[]);
+
+    let rules = |name: &str| -> Vec<Value> {
+        kind(&pass, name)["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|candidate| candidate["rule"].clone())
+            .collect()
+    };
+    assert_eq!(
+        kind(&pass, "contested")["computed"],
+        false,
+        "needs adopters"
+    );
+    assert_eq!(
+        rules("missed"),
+        [json!("STD-01 §R3")],
+        "a miss since no pass"
+    );
 }
