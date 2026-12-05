@@ -82,6 +82,32 @@ impl Worktree {
         })
     }
 
+    /// The absolute `path` relative to the resolved root, `""` for the root
+    /// itself: its deepest part that exists is resolved, links and all, and
+    /// the rest kept as written. `None` when it is not beneath the root, or
+    /// the part that does not exist holds a `..` or `.` segment.
+    #[must_use]
+    pub fn relative(&self, path: &Path) -> Option<String> {
+        let root = self.resolved().ok()?;
+        let mut existing = path;
+        let mut rest = Vec::new();
+        let base = loop {
+            match std::fs::canonicalize(existing) {
+                Ok(found) => break found,
+                Err(_) => {
+                    rest.push(existing.file_name()?);
+                    existing = existing.parent()?;
+                }
+            }
+        };
+        let mut full = base;
+        for part in rest.iter().rev() {
+            full.push(part);
+        }
+        let inside = full.strip_prefix(&root).ok()?;
+        inside.to_str().map(ToOwned::to_owned)
+    }
+
     /// Whether the root holds a `.git` entry of its own (a directory, or a
     /// linked worktree's file), so git need not search for a repository.
     #[must_use]

@@ -14,6 +14,7 @@ use crate::output::foresight::ForesightPayload;
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
+use crate::output::resolve::ResolvePayload;
 use crate::output::sync::SyncPayload;
 use serde::Serialize;
 
@@ -103,6 +104,8 @@ pub(crate) enum Payload {
     Foresight(ForesightPayload),
     /// An adopter's check.
     Check(CheckPayload),
+    /// The standards binding a change.
+    Resolve(ResolvePayload),
 }
 
 impl Payload {
@@ -119,6 +122,7 @@ impl Payload {
             Self::Sync(sync) => Json::Sync(sync),
             Self::Foresight(foresight) => Json::Foresight(foresight),
             Self::Check(check) => Json::Check(check),
+            Self::Resolve(resolve) => Json::Resolve(resolve),
         }
     }
 }
@@ -145,4 +149,6 @@ pub(crate) enum Json<'a> {
     Foresight(&'a ForesightPayload),
     /// What a check printed and each pin's distance.
     Check(&'a CheckPayload),
+    /// The standards binding a change, and why.
+    Resolve(&'a ResolvePayload),
 }

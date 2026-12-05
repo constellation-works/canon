@@ -12,6 +12,7 @@ use crate::output::foresight;
 use crate::output::init;
 use crate::output::lint;
 use crate::output::migrate;
+use crate::output::resolve;
 use crate::output::sync;
 use canon_core::Error;
 use cw_cli::Sink;
@@ -78,6 +79,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Sync(synced) => sink.emit(&json, |_| sync::to_table(synced)),
         Payload::Foresight(listed) => sink.emit(&json, |_| foresight::to_table(listed)),
         Payload::Check(checked) => sink.emit_text(&json, |_| check::to_text(checked)),
+        Payload::Resolve(resolved) => sink.emit_text(&json, |_| resolve::to_text(resolved)),
     };
 
     emitted

@@ -1,0 +1,344 @@
+//! The `resolve` app: say which adopted standards bind a change and list
+//! each one's rule index (design §6.1). Not audited: it writes nothing. It
+//! reads only the declaration and the vendored copy, never the canon.
+//!
+//! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
+//! app's. The one flow is `read.rs`; the pure part, `rule.rs`.
+
+mod read;
+
+mod rule;
+
+use crate::app::fetch::Refusal as Declaration;
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::index::Check;
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
+
+/// What the `resolve` app can be asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Resolve one change against the adopter at `root`.
+    Resolve {
+        /// The adopting repository's root.
+        root: PathBuf,
+        /// The paths the change touches: bare paths or `file:`, `dir:` and
+        /// `symbol:` selectors.
+        paths: Vec<String>,
+        /// The change's tags.
+        tags: Vec<String>,
+        /// The change's words, read for citations.
+        text: String,
+        /// Only this standard, with its full index.
+        standard: Option<String>,
+    },
+}
+
+impl Command {
+    /// What the audit log records: nothing, since `resolve` writes
+    /// nothing. Exhaustive, so a new command decides (STD-02 R27).
+    pub(crate) fn audit(&self) -> Option<AuditMeta> {
+        match self {
+            Self::Resolve { .. } => None,
+        }
+    }
+}
+
+/// What a `resolve` command produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The change was resolved.
+    Resolved(Resolved),
+}
+
+/// The standards binding a change, the citations it makes, and what could
+/// not be resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    /// Each binding standard, by id number.
+    pub standards: Vec<Bound>,
+    /// Each rule the text cites, in the order first cited.
+    pub citations: Vec<Citation>,
+    /// What could not be resolved; the rest is still answered.
+    pub problems: Vec<Problem>,
+    /// The rules the indexes list, against the limit.
+    pub size: Size,
+}
+
+/// One standard that binds the change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    /// `STD-nn`.
+    pub id: String,
+    /// The vendored version.
+    pub version: u32,
+    /// Why it binds.
+    pub reasons: Vec<Reason>,
+    /// Its rule index.
+    pub index: Index,
+}
+
+/// Why a standard binds a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// One of its `binds` tags is a tag of the change, matched ignoring
+    /// case.
+    Tag {
+        /// The tag as the change spells it.
+        tag: String,
+    },
+    /// One of its globs matches a path of the change.
+    Glob {
+        /// The glob.
+        glob: String,
+        /// The first path it matches.
+        path: String,
+        /// Where the glob comes from.
+        source: GlobSource,
+    },
+    /// The change's text cites its rules.
+    Citation {
+        /// The rule numbers cited.
+        rules: Vec<u32>,
+    },
+}
+
+/// Where a bind glob comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlobSource {
+    /// The standard's own `binds`, in the vendored copy.
+    Canon,
+    /// The adopter's `[adopt.binds]`.
+    Adopter,
+}
+
+impl GlobSource {
+    /// The name the output spells it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Canon => "canon",
+            Self::Adopter => "adopter",
+        }
+    }
+}
+
+/// A standard's live rules, whole or reduced to its clusters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Index {
+    /// Every live rule, by cluster.
+    Full(Vec<Cluster>),
+    /// Each cluster's rule count and ranges, when the response would list
+    /// more rules than the limit.
+    Headings(Vec<Heading>),
+}
+
+/// One cluster of a full index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cluster {
+    /// The `###` heading, or `Rules` before any.
+    pub name: String,
+    /// Its live rules, in file order.
+    pub rules: Vec<Line>,
+}
+
+/// One rule of a full index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// The rule number.
+    pub number: u32,
+    /// Its first sentence.
+    pub summary: String,
+    /// What enforces it, when the vendored copy has a `rules.toml`.
+    pub check: Option<Check>,
+}
+
+/// One cluster of a reduced index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    /// The `###` heading, or `Rules` before any.
+    pub name: String,
+    /// How many live rules it has.
+    pub count: usize,
+    /// Its rule numbers as ranges, `R1–R3, R7`.
+    pub ranges: String,
+}
+
+/// One rule the change's text cites.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Citation {
+    /// `STD-nn`.
+    pub standard: String,
+    /// The rule number.
+    pub rule: u32,
+    /// The vendored version.
+    pub version: u32,
+    /// Whether the rule is retired.
+    pub retired: bool,
+    /// When the rule is retired: the version that retired it, when the
+    /// copy records it.
+    pub retired_in: Option<u32>,
+    /// When the rule is retired and merged: the live rule it ended in.
+    pub merged_into: Option<u32>,
+}
+
+/// What could not be resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// A stable `snake_case` code.
+    pub code: &'static str,
+    /// `STD-nn`, unless the problem is a path or an id that names none.
+    pub standard: Option<String>,
+    /// The cited rule's digits, for a citation; kept as text, since a
+    /// number too large to be a rule is still reported.
+    pub rule: Option<String>,
+    /// The vendored version, when there is one.
+    pub pin: Option<u32>,
+    /// A one-line message.
+    pub message: String,
+}
+
+/// The rules the indexes list, against the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    /// The limit.
+    pub limit: usize,
+    /// The live rules of every binding standard.
+    pub rules: usize,
+    /// Whether the indexes are reduced to headings.
+    pub reduced: bool,
+}
+
+/// Why the change cannot be resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The declaration cannot be read.
+    Declaration(Declaration),
+    /// Nothing is vendored at the declared path.
+    NotSynced {
+        /// The declared path.
+        path: String,
+    },
+}
+
+impl Refusal {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Declaration(refusal) => refusal.code(),
+            Self::NotSynced { .. } => "not_synced",
+        }
+    }
+
+    /// A one-line message.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Declaration(refusal) => refusal.message(),
+            Self::NotSynced { path } => {
+                format!("nothing is vendored at {path:?}; run canon sync first")
+            }
+        }
+    }
+
+    /// How the refusal is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Declaration(refusal) => refusal.kind(),
+            Self::NotSynced { .. } => Kind::Refused,
+        }
+    }
+}
+
+/// Why a `resolve` command failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The change cannot be resolved; nothing was read past the refusal.
+    #[error("{root}: {message}", root = root.display(), message = refusal.message())]
+    Refused {
+        /// The root, as given.
+        root: PathBuf,
+        /// Why.
+        refusal: Refusal,
+    },
+    /// The working tree could not be read.
+    #[error(transparent)]
+    Worktree(#[from] crate::worktree::Error),
+}
+
+impl Error {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused { refusal, .. } => refusal.code(),
+            Self::Worktree(err) => err.code(),
+        }
+    }
+
+    /// How this failure is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Refused { refusal, .. } => refusal.kind(),
+            Self::Worktree(err) => err.kind(),
+        }
+    }
+}
+
+/// The `resolve` app's one translator into the workspace's error type
+/// (STD-02 R12): a working-tree failure crosses as its own error.
+impl From<Error> for cw_base::Error {
+    fn from(err: Error) -> Self {
+        match err {
+            Error::Worktree(worktree) => worktree.into(),
+            Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
+        }
+    }
+}
+
+/// The `resolve` app as the kit's chokepoint sees it.
+#[derive(Debug)]
+pub(crate) struct ResolveApp;
+
+impl App for ResolveApp {
+    type State = State;
+    type Command = Command;
+    type Outcome = Outcome;
+    type Error = Error;
+
+    fn audit(command: &Command) -> Option<AuditMeta> {
+        command.audit()
+    }
+
+    /// Dispatch only: the audit record and the error translation are the
+    /// chokepoint's.
+    fn run(_ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
+        match command {
+            Command::Resolve {
+                root,
+                paths,
+                tags,
+                text,
+                standard,
+            } => read::resolve(&root, &paths, &tags, &text, standard.as_deref()),
+        }
+    }
+
+    fn target(_outcome: &Outcome) -> Option<String> {
+        None
+    }
+}
+
+/// Run one `resolve` command through the kit's chokepoint, for the client
+/// `origin`.
+pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
+    cw_app::exec::<ResolveApp>(runtime, origin, command)
+}
+
+#[cfg(test)]
+mod tests;

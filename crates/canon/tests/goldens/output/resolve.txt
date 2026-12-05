@@ -1,0 +1,16 @@
+STD-01@1  cites R2, R3
+  Rules
+    R1   review   One MUST hold.
+    R2   review   Two MUST hold.
+    R3   review   Three MUST hold.
+STD-07@2  cites R1, R3, R4
+  Layout
+    R1   portable Declared layout. A page MUST declare its grid.
+    R2   local    Spacing MUST use the scale, e.g. `4px` steps.
+  Colour
+    R3   review   Colour MUST come from tokens.
+cited: STD-07 §R1 (v2)
+cited: STD-07 §R3 (v2)
+cited: STD-01 §R2 (v1)
+cited: STD-01 §R3 (v1)
+cited: STD-07 §R4 (v2), retired in v2, merged into §R2

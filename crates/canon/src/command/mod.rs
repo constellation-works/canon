@@ -24,6 +24,8 @@ mod lint;
 
 mod migrate;
 
+mod resolve;
+
 mod sync;
 
 use crate::output::Output;
@@ -38,6 +40,7 @@ pub(crate) use foresight::ForesightArgs;
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
+pub(crate) use resolve::ResolveArgs;
 pub(crate) use sync::SyncArgs;
 
 /// Top-level nouns.
@@ -70,6 +73,9 @@ pub(crate) enum Command {
     /// Run the vendored check.sh and say how far each pin is from the canon
     #[command(after_help = check::CHECK_EXAMPLES)]
     Check(CheckArgs),
+    /// Say which adopted standards bind a change, with their rule indexes
+    #[command(after_help = resolve::RESOLVE_EXAMPLES)]
+    Resolve(ResolveArgs),
 }
 
 impl Command {
@@ -85,6 +91,7 @@ impl Command {
             Self::Sync(_) => "sync",
             Self::Foresight(_) => "foresight",
             Self::Check(_) => "check",
+            Self::Resolve(_) => "resolve",
         }
     }
 }
@@ -108,5 +115,6 @@ pub(crate) fn run<R>(
         Command::Sync(args) => sync::run(args, runtime, origin, finish),
         Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
         Command::Check(args) => check::run(args, runtime, origin, finish),
+        Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
     }
 }

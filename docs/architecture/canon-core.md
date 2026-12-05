@@ -47,7 +47,10 @@ For the template's own example, start with
   `sync` vendors the declared standards at one canon commit, and holds
   the reading of a canon commit `check` shares;
   `foresight` lists each shipped foresight question with the canon's
-  answer from its foresight.toml.
+  answer from its foresight.toml;
+  `resolve` says which adopted standards bind a change, read from the
+  declaration and the vendored copy, its pure `rule.rs` matching globs,
+  reading citations and summarising rules.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
@@ -128,6 +131,10 @@ app/                 Defines one app per subject; imports composition, foresight
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block; locate and head, shared with check
+  resolve/
+    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
+    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
+    rule.rs          pure: path selectors, bind globs, citations in text, rule summaries, rule ranges
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
