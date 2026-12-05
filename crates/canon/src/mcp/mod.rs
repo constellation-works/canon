@@ -25,8 +25,9 @@
 
 use crate::cli::Cli;
 use crate::command::{
-    self, AdoptArgs, AmendArgs, CheckArgs, Command, FetchArgs, ForesightArgs, InitArgs, LintArgs,
-    MigrateArgs, ResolveArgs, StatusArgs, SyncArgs,
+    self, AdoptArgs, AmendArgs, CheckArgs, Command, FetchArgs, ForesightArgs, GapArgs, InboxArgs,
+    InboxCommand, InboxDraftArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs,
+    LintArgs, MigrateArgs, ResolveArgs, StatusArgs, SyncArgs,
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -67,7 +68,25 @@ fn tools() -> Vec<Tool<State>> {
         tool::<ForesightArgs>(&["foresight"], Access::ReadOnly, Command::Foresight),
         tool::<CheckArgs>(&["check"], Access::Mutating, Command::Check),
         tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
+        tool::<GapArgs>(&["gap"], Access::Mutating, Command::Gap),
+        tool::<InboxListArgs>(&["inbox", "list"], Access::ReadOnly, |args| {
+            inbox(InboxCommand::List(args))
+        }),
+        tool::<InboxShowArgs>(&["inbox", "show"], Access::ReadOnly, |args| {
+            inbox(InboxCommand::Show(args))
+        }),
+        tool::<InboxDraftArgs>(&["inbox", "draft"], Access::Mutating, |args| {
+            inbox(InboxCommand::Draft(args))
+        }),
+        tool::<InboxResolveArgs>(&["inbox", "resolve"], Access::Mutating, |args| {
+            inbox(InboxCommand::Resolve(args))
+        }),
     ]
+}
+
+/// The `inbox` command running one verb.
+fn inbox(command: InboxCommand) -> Command {
+    Command::Inbox(InboxArgs { command })
 }
 
 /// The tool for the command at `path`: named by the path joined with `_`,

@@ -11,6 +11,7 @@ use crate::output::amend::AmendPayload;
 use crate::output::check::CheckPayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
+use crate::output::inbox::{InboxItem, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
@@ -109,6 +110,10 @@ pub(crate) enum Payload {
     Resolve(ResolvePayload),
     /// A reading of a canon and its adopters.
     Status(StatusPayload),
+    /// One inbox item: filed, drafted, resolved or shown.
+    Item(InboxItem),
+    /// A listing of the inbox.
+    Inbox(InboxListPayload),
 }
 
 impl Payload {
@@ -127,6 +132,8 @@ impl Payload {
             Self::Check(check) => Json::Check(check),
             Self::Resolve(resolve) => Json::Resolve(resolve),
             Self::Status(status) => Json::Status(status),
+            Self::Item(item) => Json::Item(item),
+            Self::Inbox(list) => Json::Inbox(list),
         }
     }
 }
@@ -157,4 +164,8 @@ pub(crate) enum Json<'a> {
     Resolve(&'a ResolvePayload),
     /// A canon and its adopters, read.
     Status(&'a StatusPayload),
+    /// One inbox item.
+    Item(&'a InboxItem),
+    /// The items a listing selected, and the bad rows.
+    Inbox(&'a InboxListPayload),
 }

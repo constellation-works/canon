@@ -57,6 +57,10 @@ pub(super) fn read(
     for declared in &canon.adopter {
         adopters.push(adopter(clones, search_path.clone(), declared, &standards));
     }
+    // Fail open: the inbox is a side channel of a reading of git objects,
+    // so a store that cannot be read is reported by its code, and the rest
+    // of the reading stands (STD-02 R31).
+    let inbox = crate::app::inbox::unresolved(ctx.state(), &canon.name).map_err(|err| err.code());
     Ok(Outcome::Read {
         dir,
         commit,
@@ -64,6 +68,7 @@ pub(super) fn read(
         standards,
         adopters,
         upkeep,
+        inbox,
     })
 }
 

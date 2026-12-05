@@ -10,6 +10,7 @@ mod read;
 
 mod rule;
 
+use crate::app::inbox::Unresolved;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
 use crate::format::lint::Report;
@@ -197,6 +198,9 @@ pub enum Outcome {
         adopters: Vec<Adopter>,
         /// Whether an upkeep pass is due.
         upkeep: Upkeep,
+        /// The canon's unresolved inbox items, or the store's error code
+        /// when the inbox could not be read.
+        inbox: Result<Unresolved, &'static str>,
     },
 }
 

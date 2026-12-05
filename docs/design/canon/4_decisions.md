@@ -72,8 +72,8 @@ subject needs, confined to one module.
 ### Decision
 
 `canon-core` holds `worktree/` (the working tree) and `git/` (commits, through a `git` child
-under the kit's supervisor) beside `format/`. The store keeps the `$CANON_HOME` mirrors
-through `cw_fs`. `worktree/` holds four points:
+under the kit's supervisor) beside `format/`. The store keeps the mirrors in its data
+directory through `cw_fs`. `worktree/` holds four points:
 
 - Every path is `/`-separated and relative to a root the caller hands in. An empty, `.` or
   `..` segment, a backslash, a `.git` segment in any case, or a link at any component is
@@ -194,6 +194,48 @@ has no release, so that step only ever reached development databases.
   `-wal` and `-shm`; it holds only example notes.
 - Until the inbox lands, no command reads or writes the store, and `Tx` holds a transaction
   nothing uses yet.
+
+## The inbox's surface: its data directory, its ids and where an item belongs
+
+Section 7 left the inbox's surface open: the variable naming its directory, the id form, the
+flags, which canon an item belongs to, what `amend --item` does to the item, and how a bad
+row is treated.
+
+### Decision
+
+- The store is in the existing data directory, `--root`, else `CANON_ROOT`, else `~/.canon`,
+  not a new `$CANON_HOME`: the tool already reads that variable and its audit log is there.
+- An id is a positive decimal assigned in order, one past the highest row, bad rows included,
+  so no id is reused. JSON carries it as a string, so a command backend (build step 5b) can
+  name items its own way without changing the shape.
+- The rule takes three forms: `STD-nn@version §Rn`, `STD-nn@version new` (a rule the standard
+  lacks, as the Python `standards.gap` files it) and `new`. A miss names a rule.
+- Each item records its canon, named by the directory's `[canon] name`, or for an adopter by
+  its `canon.lock`, or by `--canon`. The store is per host, not per canon, so `status` and
+  `inbox list` count only the canon they read.
+- `--repo` defaults to DIR's name when DIR is a git checkout's root, its toplevel.
+- `amend --item` refuses an item for another canon than DIR's (`item_other_canon`): the same
+  standard at the same version in two canons would otherwise take the draft silently. Its
+  audit target is the standard, as plain `amend`'s; the kit's audit line has no detail field,
+  so the item's id is in the notice.
+- `amend --item` writes the drafted change through `amend` and leaves the item drafted:
+  writing is not landing, and `resolve --applied STD-nn@version` records the version once the
+  change is reviewed and committed. `draft` checks the change's shape as `amend` does, without
+  reading a canon.
+- A correction's quote is enforced out of every canon file, not left to convention: `draft`
+  and `amend --item` refuse a draft holding the item's quote in any string or key, case and
+  whitespace runs aside (`item_quote_in_draft`). A substring check, not a similarity one:
+  it catches a pasted quote, and a paraphrase is the rule restated, which is the point.
+- A row the contract refuses is a bad row: listed, counted, and refused by id (`item_bad`).
+  Unlike the template's example, a bad row does not refuse every write: items are independent,
+  so one bad row must not stop filing (STD-02 R32).
+- Every command is a tool: `gap`, `inbox_list`, `inbox_show`, `inbox_draft` and
+  `inbox_resolve`.
+
+### Consequences
+
+- A database a 5b backend replaces keeps its ids as strings in every output.
+- A gap filed outside any canon's directory needs `--canon`.
 
 ## Task References
 

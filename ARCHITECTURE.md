@@ -2,7 +2,7 @@
 type: architecture
 summary: The crates, their allowed and forbidden edges, the shared layering rules, the dependency table, and links to each component's architecture page.
 created_date: 2026-09-26
-updated_date: 2026-11-30
+updated_date: 2026-12-05
 ---
 
 # Architecture
@@ -53,7 +53,8 @@ database, so a test can set up a store the public API never writes
 while no crate outside the store names `rusqlite`. The binary names
 `canon-core` and, for its two surfaces, `cw-cli` and `cw-mcp`, which no
 other crate names. The core re-exports the store's record shapes as
-`canon_core::contract` and the kit's error type as
+`canon_core::contract`, its bad-record report as `canon_core::BadRecord`,
+`BadRecordReason` and `RecordLocator`, and the kit's error type as
 `canon_core::Error` and `canon_core::Kind`, and what a surface needs
 of `cw-app` (`Env`, `EnvVar`, `Origin`, `Surface`, `Finished`,
 `AuditWarning`, and the `Runtime` alias), so a surface needs no second

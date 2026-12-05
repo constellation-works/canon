@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon-store library as it is: the data directory, the SQLite database and its schema steps, one repository per record, and the record shapes."
 created_date: 2026-11-25
-updated_date: 2026-12-03
+updated_date: 2026-12-05
 ---
 
 # canon-store
@@ -11,8 +11,8 @@ The library that keeps the data. The [shared rules](../../ARCHITECTURE.md#module
 apply to this component; its module tree is [below](#canon-store-library).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
-It holds no record yet: the template's example `note` record was removed,
-and the inbox is the first record it will hold.
+It holds one record, the inbox item: the template's example `note` record
+was removed, and the inbox took schema step 1.
 
 ## What it owns
 
@@ -21,7 +21,8 @@ and the inbox is the first record it will hold.
 - One repository per record: its SQL and its row mapping.
 - The record shapes (`contract`) and the invariants each type keeps on
   itself.
-- The store's stable code for each of the kit's file and database errors.
+- The store's stable code for each of the kit's file and database errors,
+  and the `BadRecord` report a read carries.
 
 ## Main modules
 
@@ -61,12 +62,17 @@ driver/              Sets up each storage mechanism; imports no sibling modules.
   sqlite/mod.rs      the database: STORE_FILE (store.db), open() -> cw_sqlite::Db; no record query, no schema statement
   sqlite/damage.rs   the one probe: is a main file without its -wal and -shm a damaged database (immutable, read-only)
   sqlite/schema/
-    mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named (empty: no table yet)
+    mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named
+    inbox.rs         CREATE_INBOX (step 1): the inbox table
 repository/          Holds record queries and row mappings; imports contract and error.
-  mod.rs             Snapshot (one reader; path() and format()), Tx (one write transaction)
+  mod.rs             Snapshot (one reader; path(), format(), inbox()), Tx (one write transaction; inbox())
+  inbox.rs           Inbox (all, get), InboxMut (get, last_row, put): each row an Item or the BadRecord it is isolated as
+  tests/             mod.rs and inbox.rs: round trip, an empty store, a bad row beside valid ones
 contract/            Defines persisted record shapes; imports no sibling modules.
-  mod.rs             no record shape yet
-error.rs             Defines store errors; imports no sibling modules.
+  mod.rs             re-exports the inbox shapes
+  inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, Said, Draft, Text, Line, InboxError
+  tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
+error.rs             Defines store errors and bad-record reports; imports contract.
 test_support.rs      Provides raw SQL for tests behind a feature; imports driver, error and store.
 ```
 
@@ -108,6 +114,11 @@ test_support.rs      Provides raw SQL for tests behind a feature; imports driver
   function that decides across records, no `check_*`, no clock, no file and
   no SQLite.
 - Checks a flow wants before the data directory or the database exists run
-  on its own read first. Bad-record isolation returns with the first record,
-  keyed by that record's own id type.
+  on its own read first.
+- **Bad-record isolation** (STD-02 R32). A repository reads each row as raw
+  values and checks it through the contract types: a row they refuse is a
+  `BadRecord` (its id, or the raw row id, and why) returned beside the valid
+  items, never a failed read and never a default. The store refuses no
+  write because of one; whether a command touches a bad item is the app's
+  rule.
 - `Store` is one concrete type.

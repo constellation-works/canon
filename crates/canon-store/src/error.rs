@@ -1,6 +1,6 @@
-//! Defines store errors; imports no sibling modules.
+//! Defines store errors and bad-record reports; imports contract.
 //!
-//! The store's one error type.
+//! The store's one error type, and the bad-record report a read carries.
 //!
 //! Callers branch on the variant (or on [`Error::code`]), never on the message
 //! (STD-02 R10). `Display` carries only this layer's sentence; the underlying
@@ -10,6 +10,60 @@
 //! (STD-02 R12).
 
 use cw_base::Kind;
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::contract::{InboxError, ItemId};
+
+/// Where a bad record sits in the database: its record's id when it is a
+/// valid one, otherwise the row's raw id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordLocator {
+    /// The record had a valid item id.
+    Id(ItemId),
+    /// The row's id is not a valid item id; identified by the raw value.
+    Row(i64),
+}
+
+impl fmt::Display for RecordLocator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Id(id) => write!(f, "item {id}"),
+            Self::Row(row) => write!(f, "row {row}"),
+        }
+    }
+}
+
+/// Why a stored record failed validation.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum BadRecordReason {
+    /// A field held a value that does not decode or parse: invalid UTF-8
+    /// bytes, a timestamp that is not RFC 3339, a draft that is not JSON, or
+    /// a correction's quote without its source.
+    #[error("invalid field '{field}': {detail}")]
+    InvalidField {
+        /// The offending field name.
+        field: &'static str,
+        /// What was wrong with its value.
+        detail: String,
+    },
+    /// A contract type rejected a field value.
+    #[error(transparent)]
+    Validation(#[from] InboxError),
+}
+
+/// One invalid record isolated while reading the store (STD-02 R32).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("bad record at {locator} in {}: {reason}", path.display())]
+pub struct BadRecord {
+    /// The database holding the record.
+    pub path: PathBuf,
+    /// The record's id, or the row's raw id when that is not one.
+    pub locator: RecordLocator,
+    /// Why the record was rejected.
+    pub reason: BadRecordReason,
+}
 
 /// Everything a [`crate::Store`] operation can fail with. Failures of an
 /// app's own rules (an unknown id, an exhausted id space) are the app's

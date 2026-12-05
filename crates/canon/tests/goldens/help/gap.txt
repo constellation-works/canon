@@ -1,0 +1,36 @@
+File an inbox item: a gap, a miss or a correction
+
+Usage: canon gap [OPTIONS] --rule <RULE> --text <TEXT> [DIR]
+
+Arguments:
+  [DIR]  The directory whose canon.toml names the canon [default: .]
+
+Options:
+      --rule <RULE>     The rule: STD-nn@version §Rn, STD-nn@version new (a rule the standard lacks), or new (no standard fits) [default: none; required]
+      --text <TEXT>     What happened: the case no rule covers, or how the rule failed [default: none; required]
+      --miss            File a miss: the rule was violated and the change was not pointed at it [default: a gap]
+      --correction      File a correction: the owner said something that amounts to a rule [default: a gap]
+      --quote <TEXT>    The owner's words, for a correction [default: none]
+      --source <WHERE>  Where the owner said them, for a correction [default: none]
+      --repo <NAME>     The repository it surfaced in [default: none]
+      --at <WHERE>      Where in it: a task, a PR or file:line [default: none]
+      --canon <NAME>    The canon it is for [default: the one DIR names]
+  -h, --help            Print help
+  -V, --version         Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon gap --rule 'STD-02@11 §R32' --text 'one bad row hid the rest'
+  canon gap --rule new --text 'nothing covers retries' --repo orbit --at src/run.rs:40
+  canon gap --miss --rule 'STD-04@2 §R16' --text 'said tested' --at 'PR 53'
+  canon gap --correction --rule new --text 'ask once' --quote 'one ask' --source s-12
+
+It files one item in the inbox of the canon DIR names (its canon.toml, or
+for an adopter its canon.lock), or of --canon. A correction needs the
+owner's words and where they were said. Filing never licenses working
+around a rule: until the item is resolved, follow the rule or record a
+deviation.

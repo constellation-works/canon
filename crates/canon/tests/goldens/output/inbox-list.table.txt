@@ -1,0 +1,3 @@
+ID  KIND        STATE    RULE          TEXT
+1   gap         open     STD-01@1 §R2  says nothing of size
+2   correction  drafted  new           one ask

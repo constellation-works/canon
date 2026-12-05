@@ -1,0 +1,29 @@
+List, show, draft and resolve inbox items
+
+Usage: canon inbox [OPTIONS] <COMMAND>
+
+Commands:
+  list     List inbox items, open and drafted by default
+  show     Show one inbox item
+  draft    Attach an amend input to an open or drafted item
+  resolve  Record an item's outcome: applied, rejected or covered
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon inbox list
+  canon inbox show 1
+  canon inbox draft 1 --input change.json
+  canon inbox resolve 1 --applied STD-01@2
+
+An item is open, then drafted when a change is attached, then applied,
+rejected or covered. canon amend --item writes a drafted change; resolve
+records the outcome once it lands.

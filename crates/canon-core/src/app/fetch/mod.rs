@@ -1,5 +1,5 @@
 //! The `fetch` app: fill or update the mirror of the canon an adopter
-//! declares, under `$CANON_HOME/canons/`. Audited, since it writes; the one
+//! declares, under `canons/` in the data directory. Audited, since it writes; the one
 //! command that touches the network (design §5.2).
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every

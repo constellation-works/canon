@@ -6,3 +6,13 @@
 //! its own invariant, serde and `Display`. No function here decides anything
 //! about two records, reads the clock or touches a file
 //! (`scripts/check-dependency-direction.sh`).
+
+mod inbox;
+
+pub use inbox::{
+    Cite, Draft, InboxError, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, StdId,
+    Text,
+};
+
+#[cfg(test)]
+mod tests;

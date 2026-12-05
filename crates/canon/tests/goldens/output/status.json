@@ -79,6 +79,14 @@
   ],
   "commit": "<commit>",
   "dir": "<canon>",
+  "inbox": {
+    "bad": 0,
+    "correction": 0,
+    "error": null,
+    "gap": 0,
+    "miss": 0,
+    "oldest": null
+  },
   "lint": {
     "error_count": 0,
     "ok": true,

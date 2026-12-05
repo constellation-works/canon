@@ -3,15 +3,17 @@
 //! `Command`, calls `app::amend::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
+use super::change::{input, written};
 use crate::error::usage_error;
-use crate::output::{AmendPayload, Output, Payload};
-use canon_core::app::amend::{self, Input, Outcome};
+use crate::output::Output;
+use canon_core::app::amend::{self, Outcome};
+use canon_core::app::inbox;
+use canon_core::contract::ItemId;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
-use std::io::Read as _;
 use std::path::PathBuf;
 
 pub(super) const AMEND_EXAMPLES: &str = "\
@@ -19,21 +21,35 @@ Examples:
   canon amend --input change.json
   canon amend ../my-canon --input add-rule.json --json
   cat change.json | canon amend --input -
+  canon amend --item 1
 
 The input is one JSON object: op (create, add, change, retire, merge or
 editorial) and the fields the op takes; docs/usage.md lists them. It writes the
 standard's files in the working tree, lints the result first and commits
-nothing; a refusal writes nothing. Review the diff, then commit it.";
+nothing; a refusal writes nothing. Review the diff, then commit it. With
+--item, it writes the change drafted on that inbox item, for this canon; the
+item stays drafted until canon inbox resolve --applied records it.";
 
 /// Arguments to `amend`, and the `amend` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct AmendArgs {
-    /// The change, as a JSON file, or - for standard input [default: none; required]
-    #[arg(long, value_name = "FILE", required = true)]
+    /// The change, as a JSON file, or - for standard input [default: none;
+    /// required unless --item]
+    #[arg(
+        long,
+        value_name = "FILE",
+        required_unless_present = "item",
+        conflicts_with = "item"
+    )]
     #[serde(skip)]
     pub(crate) input: Option<PathBuf>,
+    /// Write the change drafted on this inbox item instead of an input
+    /// [default: none]
+    #[arg(long, value_name = "ID")]
+    #[serde(default)]
+    pub(crate) item: Option<String>,
     /// The change: a JSON object of op and the fields the op takes
     #[arg(skip)]
     #[serde(default)]
@@ -57,6 +73,9 @@ pub(super) fn run<R>(
     origin: &Origin,
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
+    if let Some(item) = args.item.clone() {
+        return from_item(&item, args, runtime, origin, finish);
+    }
     let input = match input(args.input, args.change) {
         Ok(input) => input,
         Err(err) => return (finish(Err(err)), None),
@@ -66,65 +85,29 @@ pub(super) fn run<R>(
         input,
     };
     let (outcome, audit) = amend::exec(runtime, origin, command).into_parts();
-    let rendered = finish(outcome.map(output));
+    let rendered = finish(outcome.map(|Outcome::Amended(amended)| written(&amended, None)));
     (rendered, audit.settle())
 }
 
-/// Where the change comes from: a file, standard input for `-`, or the
-/// tool's inline object.
-fn input(file: Option<PathBuf>, change: Option<Value>) -> Result<Input, Error> {
-    match (file, change) {
-        (_, Some(value)) => Ok(Input::Json(value.to_string().into_bytes())),
-        (Some(path), None) if path.as_os_str() == "-" => {
-            let mut bytes = Vec::new();
-            std::io::stdin().read_to_end(&mut bytes).map_err(|err| {
-                usage_error(&format!(
-                    "cannot read the change from standard input: {err}"
-                ))
-            })?;
-            Ok(Input::Json(bytes))
-        }
-        (Some(path), None) => Ok(Input::File(path)),
-        (None, None) => Err(usage_error(
-            "pass the change: --input <FILE>, or - for standard input",
-        )),
+/// `amend --item`: the item's drafted change, written through the `inbox`
+/// app, which reads the draft and hands it to the `amend` app.
+fn from_item<R>(
+    item: &str,
+    args: AmendArgs,
+    runtime: &Runtime,
+    origin: &Origin,
+    finish: impl FnOnce(Result<Output, Error>) -> R,
+) -> (R, Option<AuditWarning>) {
+    if args.input.is_some() || args.change.is_some() {
+        let err = usage_error("--item writes the item's drafted change: pass no --input");
+        return (finish(Err(err)), None);
     }
-}
-
-/// The app's outcome as the payload every output mode renders: what was
-/// written, with a notice (STD-01 R30) and a warning per budget passed.
-fn output(outcome: Outcome) -> Output {
-    match outcome {
-        Outcome::Amended(amended) => {
-            let payload = AmendPayload::from(&amended);
-            let version = if payload.pending {
-                format!("v{} (joins the uncommitted version)", payload.to_version)
-            } else if payload.from_version == payload.to_version {
-                format!("v{} (unchanged)", payload.to_version)
-            } else {
-                format!("v{} to v{}", payload.from_version, payload.to_version)
-            };
-            let notice = format!(
-                "{}: {} {}, {version}; {} file(s) written, nothing committed",
-                payload.standard,
-                payload.op,
-                payload.rules.join(", "),
-                payload.files.len()
-            );
-            let warnings = payload
-                .warnings
-                .iter()
-                .map(|warning| {
-                    format!(
-                        "{}: {} live rules, past its budget of {} ({})",
-                        payload.standard, warning.live, warning.line, warning.code
-                    )
-                })
-                .collect();
-            let mut output = Output::new(Payload::Amend(payload));
-            output.notice = Some(notice);
-            output.warnings = warnings;
-            output
-        }
-    }
+    let id: ItemId = match item.parse() {
+        Ok(id) => id,
+        Err(err) => return (finish(Err(usage_error(&err.to_string()))), None),
+    };
+    let command = inbox::Command::Write { id, dir: args.dir };
+    let (outcome, audit) = inbox::exec(runtime, origin, command).into_parts();
+    let rendered = finish(outcome.map(super::inbox::output));
+    (rendered, audit.settle())
 }

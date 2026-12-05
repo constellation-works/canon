@@ -4,9 +4,10 @@
 //! payload (STD-02 R2).
 
 use crate::output::{
-    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusIntegrity, StatusLint,
-    StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
+    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusInbox, StatusIntegrity,
+    StatusLint, StatusOldest, StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
 };
+use canon_core::app::inbox::{Unresolved, timestamp};
 use canon_core::app::status::{self, Adopter, Outcome, Reading, Upkeep};
 use canon_core::format::vendor::integrity::State;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -81,6 +82,7 @@ fn output(outcome: Outcome) -> Output {
             standards,
             adopters,
             upkeep,
+            inbox,
         } => {
             let dir = dir.display().to_string();
             let linted = LintPayload::new(dir.clone(), Some(commit.clone()), &report);
@@ -95,10 +97,11 @@ fn output(outcome: Outcome) -> Output {
                 .filter(|adopter| adopter.reason.is_none())
                 .count();
             let notice = format!(
-                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}",
+                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}",
                 linted_phrase(&lint),
                 adopters.len() - read,
-                upkeep_phrase(&upkeep)
+                upkeep_phrase(&upkeep),
+                inbox_phrase(&inbox)
             );
             let payload = StatusPayload {
                 dir,
@@ -120,6 +123,7 @@ fn output(outcome: Outcome) -> Output {
                     since: upkeep.since,
                     unknown: upkeep.unknown,
                 },
+                inbox: status_inbox(inbox),
             };
             let mut output = Output::new(Payload::Status(payload));
             output.notice = Some(notice);
@@ -217,5 +221,52 @@ fn upkeep_phrase(upkeep: &Upkeep) -> String {
         Some(every) if changes >= every => format!("upkeep due ({changes}/{every})"),
         Some(every) => format!("upkeep not due ({changes}/{every})"),
         None => format!("upkeep not configured ({changes} change(s))"),
+    }
+}
+
+/// The inbox section of the payload.
+fn status_inbox(inbox: Result<Unresolved, &'static str>) -> StatusInbox {
+    match inbox {
+        Ok(unresolved) => StatusInbox {
+            gap: Some(unresolved.gap),
+            miss: Some(unresolved.miss),
+            correction: Some(unresolved.correction),
+            oldest: unresolved.oldest.map(|oldest| StatusOldest {
+                id: oldest.id.to_string(),
+                kind: oldest.kind.as_str(),
+                filed: timestamp(oldest.filed),
+            }),
+            bad: Some(unresolved.bad),
+            error: None,
+        },
+        Err(code) => StatusInbox {
+            gap: None,
+            miss: None,
+            correction: None,
+            oldest: None,
+            bad: None,
+            error: Some(code),
+        },
+    }
+}
+
+/// The inbox as the notice says it.
+fn inbox_phrase(inbox: &Result<Unresolved, &'static str>) -> String {
+    match inbox {
+        Err(code) => format!("inbox not read ({code})"),
+        Ok(unresolved) => {
+            let open = unresolved.gap + unresolved.miss + unresolved.correction;
+            let mut phrase = match &unresolved.oldest {
+                None => String::from("inbox: none unresolved"),
+                Some(oldest) => format!(
+                    "inbox: {open} unresolved ({} gap, {} miss, {} correction), oldest {} {}",
+                    unresolved.gap, unresolved.miss, unresolved.correction, oldest.kind, oldest.id
+                ),
+            };
+            if unresolved.bad > 0 {
+                phrase.push_str(&format!(", {} bad row(s)", unresolved.bad));
+            }
+            phrase
+        }
     }
 }

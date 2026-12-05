@@ -17,6 +17,10 @@ Adopter:
   check      Run the vendored check.sh and say how far each pin is from the canon
   resolve    Say which adopted standards bind a change, with their rule indexes
 
+Inbox:
+  gap        File an inbox item: a gap, a miss or a correction
+  inbox      List, show, draft and resolve inbox items
+
 Agents:
   mcp        Serve every command as an MCP tool on stdin and stdout
 

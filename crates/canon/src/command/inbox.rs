@@ -1,0 +1,301 @@
+//! The `inbox` command: list, show, draft and resolve inbox items. Each
+//! handler maps its arguments to the `inbox` app's `Command`, calls
+//! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
+
+use super::change::{input, written};
+use crate::error::usage_error;
+use crate::output::{InboxBad, InboxItem, InboxListPayload, Output, Payload};
+use canon_core::app::inbox::{self, Filter, Listed, Outcome, Resolution};
+use canon_core::contract::{ItemId, Kind, StateName};
+use canon_core::{AuditWarning, Error, Origin, Runtime};
+use clap::{Args, Subcommand};
+use cw_mcp::schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::PathBuf;
+
+pub(super) const INBOX_EXAMPLES: &str = "\
+Examples:
+  canon inbox list
+  canon inbox show 1
+  canon inbox draft 1 --input change.json
+  canon inbox resolve 1 --applied STD-01@2
+
+An item is open, then drafted when a change is attached, then applied,
+rejected or covered. canon amend --item writes a drafted change; resolve
+records the outcome once it lands.";
+
+pub(super) const LIST_EXAMPLES: &str = "\
+Examples:
+  canon inbox list
+  canon inbox list --kind correction --all
+  canon inbox list --canon house --json | jq '.items[].id'
+
+Without --state it lists open and drafted items; --all adds the resolved.
+Without --canon it lists the canon DIR names, or every canon when DIR names
+none. Bad rows are listed whatever the filter.";
+
+pub(super) const SHOW_EXAMPLES: &str = "\
+Examples:
+  canon inbox show 1
+  canon inbox show 1 --json | jq .draft";
+
+pub(super) const DRAFT_EXAMPLES: &str = "\
+Examples:
+  canon inbox draft 2 --input change.json
+  cat change.json | canon inbox draft 2 --input -
+
+The change is an amend input, checked as amend checks it before any canon
+is read. A drafted item can be drafted again until it is resolved.";
+
+pub(super) const RESOLVE_EXAMPLES: &str = "\
+Examples:
+  canon inbox resolve 2 --applied STD-01@2
+  canon inbox resolve 3 --rejected 'the rule already allows it by design'
+  canon inbox resolve 4 --covered 'STD-01 §R1'
+
+Applied needs a drafted change; rejected and covered work from open or
+drafted. A resolved item never changes again.";
+
+/// Arguments to `inbox`.
+#[derive(Debug, Args)]
+#[command(subcommand_required = true, arg_required_else_help = true)]
+pub(crate) struct InboxArgs {
+    /// What to do.
+    #[command(subcommand)]
+    pub(crate) command: InboxCommand,
+}
+
+/// The `inbox` verbs.
+#[derive(Debug, Subcommand)]
+pub(crate) enum InboxCommand {
+    /// List inbox items, open and drafted by default
+    #[command(after_help = LIST_EXAMPLES)]
+    List(InboxListArgs),
+    /// Show one inbox item
+    #[command(after_help = SHOW_EXAMPLES)]
+    Show(InboxShowArgs),
+    /// Attach an amend input to an open or drafted item
+    #[command(after_help = DRAFT_EXAMPLES)]
+    Draft(InboxDraftArgs),
+    /// Record an item's outcome: applied, rejected or covered
+    #[command(after_help = RESOLVE_EXAMPLES)]
+    Resolve(InboxResolveArgs),
+}
+
+/// Arguments to `inbox list`, and the `inbox_list` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct InboxListArgs {
+    /// Only this kind: gap, miss or correction [default: every kind]
+    #[arg(long, value_name = "KIND")]
+    #[serde(default)]
+    pub(crate) kind: Option<String>,
+    /// Only this state: open, drafted, applied, rejected or covered
+    /// [default: open and drafted]
+    #[arg(long, value_name = "STATE")]
+    #[serde(default)]
+    pub(crate) state: Option<String>,
+    /// Resolved items too [default: open and drafted only]
+    #[arg(long)]
+    #[serde(default)]
+    pub(crate) all: bool,
+    /// Only this canon's items [default: the one DIR names, else every canon]
+    #[arg(long, value_name = "NAME")]
+    #[serde(default)]
+    pub(crate) canon: Option<String>,
+    /// The directory whose canon.toml names the canon
+    #[arg(value_name = "DIR", default_value = ".")]
+    #[serde(default = "here")]
+    pub(crate) dir: PathBuf,
+}
+
+/// Arguments to `inbox show`, and the `inbox_show` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct InboxShowArgs {
+    /// The item's id
+    #[arg(value_name = "ID")]
+    pub(crate) id: String,
+}
+
+/// Arguments to `inbox draft`, and the `inbox_draft` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct InboxDraftArgs {
+    /// The item's id
+    #[arg(value_name = "ID")]
+    pub(crate) id: String,
+    /// The change, as a JSON file, or - for standard input [default: none; required]
+    #[arg(long, value_name = "FILE", required = true)]
+    #[serde(skip)]
+    pub(crate) input: Option<PathBuf>,
+    /// The change: an amend input, a JSON object of op and the fields the op takes
+    #[arg(skip)]
+    #[serde(default)]
+    pub(crate) change: Option<Value>,
+}
+
+/// Arguments to `inbox resolve`, and the `inbox_resolve` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+#[command(group(
+    clap::ArgGroup::new("outcome")
+        .required(true)
+        .args(["applied", "rejected", "covered"])
+))]
+pub(crate) struct InboxResolveArgs {
+    /// The item's id
+    #[arg(value_name = "ID")]
+    pub(crate) id: String,
+    /// The drafted change landed as this version: STD-nn@version
+    /// [default: none; one outcome required]
+    #[arg(long, value_name = "STD-nn@v")]
+    #[serde(default)]
+    pub(crate) applied: Option<String>,
+    /// Decided against, for this reason [default: none; one outcome required]
+    #[arg(long, value_name = "REASON")]
+    #[serde(default)]
+    pub(crate) rejected: Option<String>,
+    /// A rule already says it: STD-nn §Rn [default: none; one outcome
+    /// required]
+    #[arg(long, value_name = "RULE")]
+    #[serde(default)]
+    pub(crate) covered: Option<String>,
+}
+
+/// The default directory: the one the command runs in.
+fn here() -> PathBuf {
+    PathBuf::from(".")
+}
+
+/// Run one `inbox` verb through the `inbox` app against `runtime` for
+/// `origin`, pass the payload to `finish`, then settle the audit record.
+pub(super) fn run<R>(
+    args: InboxArgs,
+    runtime: &Runtime,
+    origin: &Origin,
+    finish: impl FnOnce(Result<Output, Error>) -> R,
+) -> (R, Option<AuditWarning>) {
+    let command = match command(args.command) {
+        Ok(command) => command,
+        Err(err) => return (finish(Err(err)), None),
+    };
+    let (outcome, audit) = inbox::exec(runtime, origin, command).into_parts();
+    let rendered = finish(outcome.map(output));
+    (rendered, audit.settle())
+}
+
+/// The app's command for one verb, or a usage error for an argument the
+/// command line's parser would have refused.
+fn command(verb: InboxCommand) -> Result<inbox::Command, Error> {
+    Ok(match verb {
+        InboxCommand::List(args) => inbox::Command::List(Filter {
+            canon: args.canon,
+            dir: args.dir,
+            kind: args
+                .kind
+                .as_deref()
+                .map(str::parse::<Kind>)
+                .transpose()
+                .map_err(usage)?,
+            state: args
+                .state
+                .as_deref()
+                .map(str::parse::<StateName>)
+                .transpose()
+                .map_err(usage)?,
+            all: args.all,
+        }),
+        InboxCommand::Show(args) => inbox::Command::Show(id(&args.id)?),
+        InboxCommand::Draft(args) => inbox::Command::Draft {
+            id: id(&args.id)?,
+            input: input(args.input, args.change)?,
+        },
+        InboxCommand::Resolve(args) => {
+            let resolution = match (args.applied, args.rejected, args.covered) {
+                (Some(pin), None, None) => Resolution::Applied(pin),
+                (None, Some(reason), None) => Resolution::Rejected(reason),
+                (None, None, Some(cite)) => Resolution::Covered(cite),
+                _ => {
+                    return Err(usage_error(
+                        "pass exactly one of --applied, --rejected and --covered",
+                    ));
+                }
+            };
+            inbox::Command::Resolve {
+                id: id(&args.id)?,
+                resolution,
+            }
+        }
+    })
+}
+
+/// An item id as typed.
+fn id(text: &str) -> Result<ItemId, Error> {
+    text.parse().map_err(usage)
+}
+
+/// A refused argument as a usage error.
+fn usage(err: impl std::fmt::Display) -> Error {
+    usage_error(&err.to_string())
+}
+
+/// The app's outcome as the payload every output mode renders, with a
+/// notice for a write (STD-01 R30) or an empty listing (R16).
+pub(super) fn output(outcome: Outcome) -> Output {
+    match outcome {
+        Outcome::Listed(Listed {
+            items,
+            bad,
+            canon,
+            path,
+        }) => {
+            let payload = InboxListPayload {
+                canon,
+                items: items.iter().map(InboxItem::from).collect(),
+                bad: bad.iter().map(InboxBad::from).collect(),
+            };
+            let warnings = payload
+                .bad
+                .iter()
+                .map(|bad| format!("inbox row {} is bad: {}", bad.id, bad.reason))
+                .collect();
+            let notice = payload.items.is_empty().then(|| {
+                let scope = payload.canon.as_ref().map_or_else(
+                    || String::from("every canon"),
+                    |canon| format!("canon {canon}"),
+                );
+                format!("no inbox item matches, for {scope}, in {}", path.display())
+            });
+            let mut output = Output::new(Payload::Inbox(payload));
+            output.warnings = warnings;
+            output.notice = notice;
+            output
+        }
+        Outcome::Shown(item) => Output::new(Payload::Item(InboxItem::from(&item))),
+        Outcome::Changed { item, path } => {
+            let payload = InboxItem::from(&item);
+            let done = match payload.state {
+                "open" => format!(
+                    "filed {} {} for canon {}",
+                    payload.kind, payload.id, payload.canon
+                ),
+                "drafted" => format!("drafted inbox item {}", payload.id),
+                state => format!(
+                    "inbox item {} is {state} ({})",
+                    payload.id,
+                    payload.outcome.clone().unwrap_or_default()
+                ),
+            };
+            let mut output = Output::new(Payload::Item(payload));
+            output.notice = Some(format!("{done}, in {}", path.display()));
+            output
+        }
+        Outcome::Written { id, amended } => written(&amended, Some(id)),
+    }
+}
