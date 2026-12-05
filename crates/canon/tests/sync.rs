@@ -942,6 +942,52 @@ fn check_sh_fails_closed_when_the_file_inventory_cannot_run() {
 }
 
 #[test]
+fn check_sh_scan_leaves_no_file_of_its_own_in_a_writable_tmpdir_inside_the_vendored_tree() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let vendored = dir.join("docs/standards");
+    let mark = dir.join("ran-a-canon-script");
+    let scan_in = |tmpdir: &Path| {
+        fx.command("sh")
+            .arg("docs/standards/check.sh")
+            .env("TMPDIR", tmpdir)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+
+    // The scan must not list a scratch file of its own as tampering.
+    let inside = scan_in(&vendored);
+    let inside_stderr = text(&inside.stderr);
+    let scratch: Vec<String> = files(&vendored)
+        .into_keys()
+        .filter(|name| name.contains("canon-check"))
+        .collect();
+
+    assert_eq!(inside.status.code(), Some(0), "{inside_stderr}");
+    assert!(mark.exists(), "a clean check runs the portable checks");
+    assert!(scratch.is_empty(), "the scan left {scratch:?} behind");
+    std::fs::remove_file(&mark).unwrap();
+
+    // A genuine unlisted file, even one named like a scratch file, still fails.
+    std::fs::write(vendored.join("canon-check.abc123"), "extra\n").unwrap();
+    let extra = scan_in(&vendored);
+    let extra_stderr = text(&extra.stderr);
+
+    assert_eq!(extra.status.code(), Some(1), "{extra_stderr}");
+    assert!(
+        extra_stderr.contains("canon-check.abc123 is not listed in SHA256SUMS"),
+        "{extra_stderr}"
+    );
+    assert!(
+        !mark.exists(),
+        "check.sh ran a portable check after an integrity failure"
+    );
+}
+
+#[test]
 fn sync_review_output_shows_each_note_joined_to_one_version() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
