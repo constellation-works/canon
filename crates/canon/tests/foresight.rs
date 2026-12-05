@@ -151,6 +151,36 @@ fn a_reason_with_carriage_return_fails_listing_and_lint() {
 }
 
 #[test]
+fn an_answer_id_with_a_line_break_is_escaped_in_foresight_and_lint() {
+    let answers = r#"["Q-test\nnext"]
+accepted = false
+"#;
+    let (fx, dir) = canon(Some(answers));
+
+    let listed = run_in(&fx, &dir, &["foresight", "--json"]);
+    assert_eq!(code(&listed), "foresight_invalid");
+    let listing_error: Value = serde_json::from_slice(&listed.stderr).unwrap();
+    let listing_message = listing_error["error"].as_str().unwrap();
+    assert!(
+        listing_message.contains(r"Q-test\nnext"),
+        "{listing_message:?}"
+    );
+    assert!(
+        !listing_message.contains(['\n', '\r']),
+        "{listing_message:?}"
+    );
+
+    let lint = run_in(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(lint.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problem = &report["problems"][0];
+    assert_eq!(problem["code"], "foresight_invalid");
+    let lint_message = problem["message"].as_str().unwrap();
+    assert!(lint_message.contains(r"Q-test\nnext"), "{lint_message:?}");
+    assert!(!lint_message.contains(['\n', '\r']), "{lint_message:?}");
+}
+
+#[test]
 fn the_lint_fails_a_rule_answer_naming_a_rule_the_canon_lacks() {
     let (fx, dir) = canon(Some("[Q-secrets-1]\nrule = \"STD-01 §R9\"\n"));
     let lint = run_in(&fx, &dir, &["lint", "--json"]);
