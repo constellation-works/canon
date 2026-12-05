@@ -15,6 +15,7 @@ pub mod adopt;
 pub mod amend;
 
 pub mod fetch;
+
 pub mod foresight;
 
 pub mod init;
