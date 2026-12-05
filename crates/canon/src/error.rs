@@ -117,11 +117,18 @@ const HINTS: &[(&str, &str)] = &[
 /// The fixes that name a command's own flags, keyed on the command and the
 /// code; they take the place of the code's fix in [`HINTS`] for that
 /// command.
-const COMMAND_HINTS: &[(&str, &str, &str)] = &[(
-    "lint",
-    "canon_not_found",
-    "pass the directory that holds canon.toml; with --rev, the repository's root",
-)];
+const COMMAND_HINTS: &[(&str, &str, &str)] = &[
+    (
+        "lint",
+        "canon_not_found",
+        "pass the directory that holds canon.toml; with --rev, the repository's root",
+    ),
+    (
+        "amend",
+        "canon_invalid",
+        "fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>' with the corrected input",
+    ),
+];
 
 /// The surface's own failures.
 #[derive(Debug, thiserror::Error)]
