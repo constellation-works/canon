@@ -208,6 +208,11 @@ composition.rs       Builds the runtime from the captured environment; imports s
   blob is read, the mapping to `Tree` and canon's error codes.
 - `script/` is the one module of the core that runs a child other than
   `git`, and the only one that names `cw_supervise`
-  (`scripts/check-dependency-direction.sh` enforces it). It runs only the
-  adopter's own generated check script, which verifies the vendored files
-  before it runs any canon script; a sync runs nothing.
+  (`scripts/check-dependency-direction.sh` enforces it). It runs
+  `<path>/check.sh` from the adopter's working tree — expected to be the copy
+  a sync generated, which the launcher does not verify; it refuses only a
+  link at the script or on the way to it. The child's process group,
+  deadline, output cap and allow-listed environment (`VARS`) bound the run
+  without authenticating the script: the integrity checks happen inside the
+  script before it runs any canon check, so the caller must trust that script
+  and the checkout. A sync runs nothing.

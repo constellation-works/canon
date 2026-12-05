@@ -298,7 +298,10 @@ stays, and `check.sh` reports it as unlisted.
 checks integrity first: every file matches `SHA256SUMS`, no file is unlisted (`.DS_Store`
 aside, which a sync never vendors), and the
 instruction file holds the managed block. Only when all of that holds does it run each adopted
-standard's `checks/*.sh` from the repository root, so a changed script never runs. It exits 0
+standard's `checks/*.sh` from the repository root, so a changed inner script never runs.
+That ordering holds when `check.sh` itself is the generated copy: `canon check` runs the
+file in the working tree without verifying it, so the caller must trust that script and
+the checkout (usage.md §Check). It exits 0
 (intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
 or 2 (no SHA-256 tool, or a check that could not run and none that found something).
 
