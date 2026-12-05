@@ -1568,6 +1568,48 @@ fn an_answer_already_broken_does_not_block_an_unrelated_amend() {
     }));
 }
 
+#[test]
+fn a_stale_answer_does_not_block_a_later_merge_in_its_chain() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (middle, first) = two_new_rules(&canon, id);
+    let cluster = canon.cluster_of(id, middle);
+    canon.amend(add(id, cluster.as_deref(), "Final rule MUST hold."));
+    canon.commit("third rule");
+    let last = first + 1;
+    let merge = |keep, fold| {
+        json!({
+            "op": "merge", "standard": id, "rule": format!("R{keep}"),
+            "absorbs": [format!("R{fold}")], "text": "Combined rule MUST hold.",
+            "why": "One rule reads better than two.", "changelog": "merges rules.",
+        })
+    };
+    canon.amend(merge(middle, first));
+    canon.commit("first merge");
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = \"{id} §R{first}\"\n"),
+    )
+    .unwrap();
+    canon.commit("stale answer");
+    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = [\"{id} §R{first}\", \"{id} §R{middle}\"]\n"),
+    )
+    .unwrap();
+    canon.refused("canon_invalid", merge(last, middle));
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = \"{id} §R{first}\"\n"),
+    )
+    .unwrap();
+    canon.amend(merge(last, middle));
+    let lint = canon.run(&["lint"]);
+    assert_eq!(lint.status.code(), Some(1));
+    assert!(text(&lint.stdout).contains(&format!("merged into {id} §R{last}")));
+}
+
 /// The example canon, committed, outside the canon being amended: the
 /// source a `create` with `from` copies from. Returns its root and commit.
 fn seed_source(canon: &Canon) -> (PathBuf, String) {

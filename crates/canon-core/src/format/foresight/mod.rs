@@ -33,6 +33,13 @@ pub enum Answer {
 /// Every answer in the file, by question id.
 pub type Answers = BTreeMap<String, Answer>;
 
+/// A citation error retains its identity independently of its rendered hint.
+pub(crate) struct CitationProblem {
+    pub(crate) question: String,
+    pub(crate) citation: Citation,
+    pub(crate) problem: Problem,
+}
+
 /// Parse `foresight.toml`.
 ///
 /// # Errors
@@ -78,6 +85,9 @@ pub fn parse(text: &str) -> Result<Answers, String> {
 #[must_use]
 pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
     check(text, canon, tree, None)
+        .into_iter()
+        .map(|(_, problem)| problem)
+        .collect()
 }
 
 /// The errors among `lint`'s problems for a `rule` answer that cites a rule
@@ -87,17 +97,44 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
 /// alone.
 #[must_use]
 pub fn citing(text: &str, canon: &Canon, tree: &Tree, standard: &str) -> Vec<Problem> {
+    citation_problems(text, canon, tree, standard)
+        .into_iter()
+        .map(|item| item.problem)
+        .collect()
+}
+
+/// Citation errors with stable identities for comparing two canon states.
+pub(crate) fn citation_problems(
+    text: &str,
+    canon: &Canon,
+    tree: &Tree,
+    standard: &str,
+) -> Vec<CitationProblem> {
     check(text, canon, tree, Some(standard))
+        .into_iter()
+        .filter_map(|(identity, problem)| {
+            identity.map(|(question, citation)| CitationProblem {
+                question,
+                citation,
+                problem,
+            })
+        })
+        .collect()
 }
 
 /// `lint`, or with `only` the citation errors for that standard's rules.
-fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Problem> {
+fn check(
+    text: &str,
+    canon: &Canon,
+    tree: &Tree,
+    only: Option<&str>,
+) -> Vec<(Option<(String, Citation)>, Problem)> {
     let mut problems = Vec::new();
     let answers = match parse(text) {
         Ok(answers) => answers,
         Err(message) => {
             if only.is_none() {
-                problems.push(problem("foresight_invalid", Severity::Error, message));
+                problems.push((None, problem("foresight_invalid", Severity::Error, message)));
             }
             return problems;
         }
@@ -116,10 +153,13 @@ fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Prob
         };
         if let Some(why) = unasked {
             if only.is_none() {
-                problems.push(problem(
-                    "foresight_question_unknown",
-                    Severity::Warning,
-                    format!("{FILE}: [{id}] {why}"),
+                problems.push((
+                    None,
+                    problem(
+                        "foresight_question_unknown",
+                        Severity::Warning,
+                        format!("{FILE}: [{id}] {why}"),
+                    ),
                 ));
             }
             continue;
@@ -133,10 +173,13 @@ fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Prob
             }
             let cited = format!("{} §R{}", citation.id, citation.rule);
             if let Some((code, why)) = resolve(canon, tree, citation) {
-                problems.push(problem(
-                    code,
-                    Severity::Error,
-                    format!("{FILE}: [{id}] {cited} {why}"),
+                problems.push((
+                    Some((id.clone(), citation.clone())),
+                    problem(
+                        code,
+                        Severity::Error,
+                        format!("{FILE}: [{id}] {cited} {why}"),
+                    ),
                 ));
             }
         }
