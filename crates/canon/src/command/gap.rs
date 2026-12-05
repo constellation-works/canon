@@ -56,7 +56,8 @@ pub(crate) struct GapArgs {
     #[arg(long, value_name = "WHERE")]
     #[serde(default)]
     pub(crate) source: Option<String>,
-    /// The repository it surfaced in [default: none]
+    /// The repository it surfaced in [default: DIR's name when DIR is a git
+    /// checkout's root, else unset]
     #[arg(long, value_name = "NAME")]
     #[serde(default)]
     pub(crate) repo: Option<String>,

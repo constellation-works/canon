@@ -511,7 +511,7 @@
         },
         "repo": {
           "default": null,
-          "description": "The repository it surfaced in [default: none]",
+          "description": "The repository it surfaced in [default: DIR's name when DIR is a git\ncheckout's root, else unset]",
           "type": [
             "string",
             "null"
