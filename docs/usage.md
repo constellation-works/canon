@@ -111,8 +111,10 @@ it. Its `op` is one of:
 
 The fields:
 
-- `standard` is `STD-nn`; `rule` is `Rn`; `expect_version` is the version
-  at `HEAD`, refused as `version_conflict` when it is not.
+- `standard` is `STD-nn` (for `create`, the id to take; when omitted the
+  next id never used); `rule` is `Rn`; `expect_version` is the version
+  at `HEAD`, refused as `version_conflict` when it is not (`create` takes
+  none, or `0`; any other value is refused as `invalid_input`).
 - `text` is the rule bullet's text; `why` its `why.md` reason (a new one
   for `add`, an addendum for `change`, a rewording for `editorial`);
   `check` its `checks.md` gate cell; `exemplar` its `exemplars.md` pointer.
@@ -121,15 +123,21 @@ The fields:
   and `refs`. A new rule needs `origin` (`origin_required`) and `kind`
   (`check_required`); `refs` are cited in the changelog entry and in the
   rule's `why.md` entry: in a new reason when the change gives one, else in
-  the entry already there.
+  the entry already there. A `kind`, changed or restated, keeps the compatible
+  field when that field is not repeated (`script` when the kind is `portable`,
+  `partial` when it is `local`) and drops the field the kind cannot hold; a
+  `script` or `partial` given explicitly replaces what is there.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.
 - For `create`: `slug`, `title`, `summary`, and optionally `intro`,
   `applies_to`, `tags`, `related` and `binds`; `rules` is a list of objects
   with `cluster`, `text`, `why`, `topic`, `check`, `kind`, `script`,
-  `partial`, `origin`, `refs` and `exemplar`. The id is the next one never
-  used; `create` takes no `expect_version`.
+  `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is the
+  canonical id to take (a retired id is refused as `standard_retired`, a taken
+  one as `standard_exists`); when omitted the id is the next one never used.
+  `create` takes no `expect_version` (or `0`); a new standard starts at
+  version 1.
 - `absorbs` (`merge`) lists the rules, each `Rn` of the same standard,
   retired into `rule`. Each absorbed bullet reads `*Retired in vN.* Merged
   into Rn.`, its `checks.md` row `merged into Rn in vN`, and its
@@ -138,7 +146,8 @@ The fields:
 - `from` (`create`) is `{"canon", "rev", "standard"}`: the root of another
   canon's git checkout (relative to DIR unless absolute), a commit, branch
   or tag, and `STD-nn` there. `create` reads that standard from git
-  objects at `rev` and copies it under the next free id at version 1:
+  objects at `rev` and copies it under the next free id (or, when given, the
+  change's explicit `standard`) at version 1:
   every rule keeps its number, text and check and becomes `seeded`, its
   one ref `<name>@<commit>` (the source's `[canon] name` and the commit's
   first 12 characters), cited in its `why.md` entry; the changelog is one
