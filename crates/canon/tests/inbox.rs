@@ -736,7 +736,8 @@ fn path_of(path: &std::ffi::OsStr) -> PathBuf {
 
 /// With no `--repo`, the filing directory's name is inferred only when git
 /// accepts it as a checkout's root: an empty or invalid `.git` entry and a
-/// plain directory leave `repo` unset, an ordinary or linked checkout root
+/// plain directory leave `repo` unset, as does a `.git` whose `core.worktree`
+/// redirects git's toplevel elsewhere, an ordinary or linked checkout root
 /// names itself, and an explicit `--repo` wins.
 #[test]
 fn the_repo_is_inferred_only_for_a_real_checkout_root() {
@@ -758,6 +759,20 @@ fn the_repo_is_inferred_only_for_a_real_checkout_root() {
     let plain = fx.elsewhere("plain");
     std::fs::create_dir_all(&plain).unwrap();
     assert_eq!(file(&plain, &[]), Value::Null, "a plain directory");
+    let redirected = fx.elsewhere("redirected");
+    let target = fx.elsewhere("redirect-target");
+    std::fs::create_dir_all(&redirected).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    fx.git(&redirected, &["init", "-q"]);
+    fx.git(
+        &redirected,
+        &["config", "core.worktree", target.to_str().unwrap()],
+    );
+    assert_eq!(
+        file(&redirected, &[]),
+        Value::Null,
+        "a core.worktree that redirects the toplevel"
+    );
     let main = fx.elsewhere("ordinary");
     std::fs::create_dir_all(&main).unwrap();
     fx.git(&main, &["init", "-q"]);

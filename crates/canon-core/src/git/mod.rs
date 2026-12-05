@@ -53,19 +53,31 @@ impl Repository {
         origin(&self.git("config")?)
     }
 
-    /// Whether git itself accepts the root as a checkout: it holds a `.git`
-    /// entry and `git rev-parse --show-toplevel` succeeds there. An empty or
-    /// invalid `.git` entry, a missing `git` and any other failure are
-    /// `false`.
+    /// Whether git itself accepts the root as a checkout's root: it holds a
+    /// `.git` entry and `git rev-parse --show-toplevel` names the root
+    /// itself. An empty or invalid `.git` entry, a `core.worktree` that
+    /// redirects the working tree elsewhere, a missing `git` and any other
+    /// failure are `false`.
     #[must_use]
     pub fn is_checkout(&self) -> bool {
         const CALL: &str = "rev-parse";
-        self.git(CALL)
-            .and_then(|git| {
-                git.run(&Call::new(CALL).flag("--show-toplevel"))
-                    .map_err(|err| translate(err, ""))
-            })
-            .is_ok()
+        let Ok(git) = self.git(CALL) else {
+            return false;
+        };
+        let Ok(reply) = git.run(&Call::new(CALL).flag("--show-toplevel")) else {
+            return false;
+        };
+        let Ok(top) = std::str::from_utf8(&reply.stdout) else {
+            return false;
+        };
+        let top = top.trim_end_matches(['\n', '\r']);
+        match (
+            Worktree::new(PathBuf::from(top)).resolved(),
+            Worktree::new(self.root.clone()).resolved(),
+        ) {
+            (Ok(top), Ok(root)) => top == root,
+            _ => false,
+        }
     }
 
     /// The full commit id `rev` names.
