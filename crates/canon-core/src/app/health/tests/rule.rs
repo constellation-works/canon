@@ -333,3 +333,28 @@ fn a_version_dated_before_filing_is_counted_apart_from_the_waits() {
         (1, 1, Some(3), Some(3))
     );
 }
+
+#[test]
+fn a_date_far_from_today_keeps_its_count_and_the_empty_months_stay_bounded() {
+    let facts = indexes(concat!(
+        "[R1]\nstate = \"live\"\nadded = { version = 1, date = \"0001-01-01\" }\n",
+        "origin = \"seeded\"\ncheck = \"review\"\n",
+        "[R2]\nstate = \"live\"\nadded = { version = 1, date = \"9999-12-31\" }\n",
+        "origin = \"seeded\"\ncheck = \"review\"\n",
+    ));
+
+    let found = changes(&facts, &BTreeMap::new(), day(2026, Month::December, 5));
+
+    assert_eq!(
+        found.months.len(),
+        122,
+        "0001-01, 120 filled months, 9999-12"
+    );
+    let first = &found.months[0];
+    assert_eq!((first.month.as_str(), first.added), ("0001-01", 1));
+    assert_eq!(found.months[1].month, "2017-01");
+    assert_eq!(found.months[120].month, "2026-12");
+    let last = &found.months[121];
+    assert_eq!((last.month.as_str(), last.added), ("9999-12", 1));
+    assert_eq!(found.undated, 0, "every valid date is counted");
+}

@@ -26,6 +26,11 @@ const ORIGINS: [Origin; 5] = [
     Origin::Unrecorded,
 ];
 
+/// The months `rule_changes` zero-fills, the current one included: older
+/// and later months are listed only when they hold an event, so a date
+/// far from today keeps its count without a run of empty months.
+pub(crate) const FILLED: u32 = 120;
+
 /// A rule's normative change: `(STD-nn, n, version)`.
 pub(crate) type Change = (String, u32, u32);
 
@@ -257,7 +262,9 @@ fn median(days: &[i64]) -> Option<i64> {
 /// The rule changes per month through `today`: added, merged and retired
 /// from the rules at the commit, `now`, and each normative change once
 /// from `changed`, every `(rule, version)` the history recorded with its
-/// date. Months run from the earliest dated one, zero-filled. A date that
+/// date. Every month holding an event is listed, and the months from the
+/// earliest event, or [`FILLED`] months back if that is later, through
+/// `today` are zero-filled. A date that
 /// is not a calendar `YYYY-MM-DD` counts in `undated`, never in a month:
 /// the history is not linted, so any text can stand there.
 pub(crate) fn changes(
@@ -294,36 +301,43 @@ pub(crate) fn changes(
         bump(date, |month| &mut month.changed);
     }
     let current = (today.year(), u8::from(today.month()));
-    let (Some(first), Some(latest)) = (
-        months.keys().next().copied(),
-        months.keys().next_back().copied(),
-    ) else {
+    let Some(earliest) = months.keys().next().copied() else {
         return Changes {
             months: Vec::new(),
             unknown_added,
             undated,
         };
     };
-    let last = latest.max(current);
-    let mut filled = Vec::new();
-    let mut key = first;
-    while key <= last {
-        let found = months.remove(&key).unwrap_or_default();
-        filled.push(Month {
-            month: format!("{:04}-{:02}", key.0, key.1),
-            ..found
-        });
+    let start = earliest.max(back(current, FILLED - 1));
+    let mut key = start;
+    while key <= current {
+        months.entry(key).or_default();
         key = if key.1 >= 12 {
             (key.0 + 1, 1)
         } else {
             (key.0, key.1 + 1)
         };
     }
+    let filled = months
+        .into_iter()
+        .map(|((year, month), found)| Month {
+            month: format!("{year:04}-{month:02}"),
+            ..found
+        })
+        .collect();
     Changes {
         months: filled,
         unknown_added,
         undated,
     }
+}
+
+/// The month `count` months before `month`, `(year, month)`.
+fn back(month: (i32, u8), count: u32) -> (i32, u8) {
+    let index = i64::from(month.0) * 12 + i64::from(month.1) - 1 - i64::from(count);
+    let year = i32::try_from(index.div_euclid(12)).unwrap_or(i32::MIN);
+    let number = u8::try_from(index.rem_euclid(12) + 1).unwrap_or(1);
+    (year, number)
 }
 
 /// `text` as a calendar date, `YYYY-MM-DD`; `None` for anything else.

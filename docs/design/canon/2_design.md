@@ -813,7 +813,10 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
 - **Rule changes from the history.** The history of each `rules.toml` is walked, both sides
   of every merge, and each distinct `(rule, changed.version)` counts once, so a rule changed
   twice counts twice. Renames are not followed. The history is not linted, so a date that is
-  not a calendar `YYYY-MM-DD` counts as `undated`, in no month. A shallow clone makes the
+  not a calendar `YYYY-MM-DD` counts as `undated`, in no month. Every valid date is counted,
+  and every month with events is listed. Only the months from max(earliest event, current
+  month − 119) through the current month are zero-filled, so the list stays bounded. A
+  shallow clone makes the
   reading unavailable (`shallow_clone`), and so does a history git cannot read, with git's
   code.
 - **Upkeep and foresight.** The last `UPKEEP.md` line is parsed, `no_pass` without the file.

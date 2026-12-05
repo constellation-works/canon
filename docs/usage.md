@@ -489,8 +489,11 @@ The readings, in order:
   the median or the maximum. For each kind, `answered`, `undated` and
   `early` add up to its `applied` items. The median is the lower middle of an even
   count.
-- `rule_changes`: rules added, changed, merged and retired per month,
-  from the earliest dated change to the current month. A change is each
+- `rule_changes`: rules added, changed, merged and retired per month.
+  Every month that holds an event is listed. The months from the earliest
+  event, or 119 months before the current one if that is later, through
+  the current month are listed even when empty, so a date far from today
+  keeps its count without a run of empty months. A change is each
   distinct version of a rule's `changed` across the history of its
   `rules.toml`, so a rule changed twice counts twice. The history walks
   both sides of every merge. It does not follow renames: a standard's
