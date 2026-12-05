@@ -864,6 +864,76 @@ fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
     assert_eq!(fetched(&fx, &dir)["commit"], commit);
 }
 
+/// The names in `dir`, sorted, hidden ones included.
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_first_fetch_of_a_key_at_the_component_limit_clones_and_publishes_it() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    // `example.invalid-`, the name, `-` and 8 hex digits: a 255-byte key, the
+    // longest one name a filesystem component may hold.
+    let name = "a".repeat(230);
+    let url = served(&fx, &name, &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let canons = fx.root().join("canons");
+    // Default discovery fails while `fail` exists, as in the test above.
+    let script = fx.elsewhere("upload-pack");
+    let fail = fx.elsewhere("upload-fail");
+    std::fs::write(&fail, "").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ -f {fail:?} ]; then\n echo injected >&2\n exit 1\nfi\nexec git-upload-pack \"$@\"\n",
+            fail = fail.display().to_string(),
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "700", &script);
+    let config = fx.home().join(".gitconfig");
+    let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+    gitconfig.push_str(&format!(
+        "[remote \"origin\"]\n\tuploadpack = {}\n",
+        script.display()
+    ));
+    std::fs::write(&config, gitconfig).unwrap();
+
+    // A failed first fetch publishes no mirror and leaves no staging directory.
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed", "{error}");
+    assert!(error.to_string().contains("injected"), "{error}");
+    assert!(entries(&canons).is_empty(), "{:?}", entries(&canons));
+    let refused = run_in(&fx, &dir, &["sync", "--json"]);
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched", "{error}");
+
+    std::fs::remove_file(&fail).unwrap();
+    let payload = fetched(&fx, &dir);
+    assert_eq!(payload["cloned"], true);
+    assert_eq!(payload["commit"], commit);
+    let mirror = PathBuf::from(payload["mirror"].as_str().unwrap());
+    let key = mirror.file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(key.len(), 255, "{key}");
+    assert!(
+        key.starts_with(&format!("example.invalid-{name}-")),
+        "{key}"
+    );
+    assert_eq!(entries(&canons), vec![key], "a staging directory was left");
+    let synced = run_in(&fx, &dir, &["sync", "--json"]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+    assert_eq!(synced["commit"], commit);
+}
+
 #[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();

@@ -124,7 +124,7 @@ impl Mirror {
         // `exists` is false, so a failed discovery leaves no default visible.
         // The staging directory is created exclusively under a name this
         // attempt chose, so a clone another process is making is never touched.
-        let staging = staging_name(&self.key);
+        let staging = staging_name();
         canons
             .create_new_dir(&staging)
             .map_err(|err| failed("clone", &err))?;
@@ -256,13 +256,16 @@ fn run(git: &Git, call: &Call) -> Result<(), Error> {
         .map_err(|err| translate(err, ""))
 }
 
-/// The name of one clone attempt's staging directory, beside the mirror: its
-/// key, the process and the time, so no other attempt chooses it.
-fn staging_name(key: &str) -> String {
+/// The name of one clone attempt's staging directory, beside the mirror: the
+/// process and the time, so no other attempt chooses it. It holds no part of
+/// the key, since a key near the filesystem's component limit would push the
+/// name past that limit; its leading `.` keeps it apart from every key, which
+/// never begins with one.
+fn staging_name() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    format!(".{key}.{}-{nanos}.clone", std::process::id())
+    format!(".{}-{nanos}.clone", std::process::id())
 }
 
 /// A failed `call` that ended in the filesystem.
