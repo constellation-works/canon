@@ -78,6 +78,23 @@ pub(super) fn vendor(
         refusal,
     };
     let worktree = Worktree::new(root.to_path_buf());
+    // Held until this function returns: every read of the adopter that a
+    // write depends on, and every write, happen under it, so a second sync
+    // of the same repository never sees or replaces half of this one's.
+    // Without a `canon.toml` there is nothing to vendor and the declaration
+    // read below refuses.
+    let _hold = if worktree.exists(CONFIG)? {
+        let name = super::lock_name(root)?;
+        Some(
+            ctx.state()
+                .store()
+                .try_hold(&name)
+                .map_err(Error::Store)?
+                .ok_or_else(|| refused(Refusal::Busy))?,
+        )
+    } else {
+        None
+    };
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;

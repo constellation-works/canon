@@ -16,9 +16,10 @@ use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
 use crate::format::vendor::Refusal as VendorRefusal;
 use crate::format::vendor::report::{Changed, Entry, Script};
+use crate::worktree::Worktree;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What the `sync` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +117,8 @@ pub enum Refusal {
         /// Its path, relative to the root.
         path: String,
     },
+    /// Another sync of the same adopter holds its lock.
+    Busy,
 }
 
 impl Refusal {
@@ -133,6 +136,7 @@ impl Refusal {
             Self::Vendor(refusal) => refusal.code(),
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
+            Self::Busy => "concurrent_edit",
         }
     }
 
@@ -155,6 +159,9 @@ impl Refusal {
                 "{path:?} is a link, special file or unsafe name where sync writes or removes; \
                  remove it by hand, then sync again"
             ),
+            Self::Busy => "another sync of this repository is running; nothing was written, \
+                 run sync again once it finishes"
+                .to_owned(),
         }
     }
 
@@ -169,6 +176,7 @@ impl Refusal {
             | Self::Vendor(_)
             | Self::Block { .. }
             | Self::Link { .. } => Kind::Refused,
+            Self::Busy => Kind::Busy,
         }
     }
 }
@@ -191,6 +199,10 @@ pub enum Error {
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
+    /// The repository's lock could not be taken: the data directory or the
+    /// lock file is refused, or cannot be created or locked.
+    #[error(transparent)]
+    Store(cw_base::Error),
 }
 
 impl Error {
@@ -201,6 +213,7 @@ impl Error {
             Self::Refused { refusal, .. } => refusal.code(),
             Self::Git(err) => err.code(),
             Self::Worktree(err) => err.code(),
+            Self::Store(err) => err.code(),
         }
     }
 
@@ -211,6 +224,7 @@ impl Error {
             Self::Refused { refusal, .. } => refusal.kind(),
             Self::Git(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
+            Self::Store(err) => err.kind(),
         }
     }
 }
@@ -222,6 +236,7 @@ impl From<Error> for cw_base::Error {
         match err {
             Error::Git(git) => git.into(),
             Error::Worktree(worktree) => worktree.into(),
+            Error::Store(store) => store,
             Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
         }
     }
@@ -254,6 +269,21 @@ impl App for SyncApp {
     fn target(_outcome: &Outcome) -> Option<String> {
         None
     }
+}
+
+/// The name of the lock a sync of the adopter in `dir` holds in the data
+/// directory from before it reads the vendored files until after it has
+/// written them; a second sync of the same adopter meanwhile is refused as
+/// `concurrent_edit` and writes nothing.
+///
+/// # Errors
+///
+/// The working tree's error when `dir` cannot be resolved.
+pub fn lock_name(dir: &Path) -> Result<String, crate::worktree::Error> {
+    Ok(format!(
+        "sync-{}",
+        Worktree::new(dir.to_path_buf()).lock_key()?
+    ))
 }
 
 /// Run one `sync` command through the kit's chokepoint, for the client
