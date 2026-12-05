@@ -33,13 +33,15 @@ pub struct NewItem {
     pub source: Option<String>,
 }
 
-/// Which items a listing returns.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Which items a listing returns. It has no default: `dir` is always
+/// the caller's, never the process's working directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filter {
     /// The canon, by name; `None` reads it from `dir`, and lists every
     /// canon's items when `dir` names none.
     pub canon: Option<String>,
-    /// Where the canon's name is read from when `canon` is `None`.
+    /// Where the canon's name is read from when `canon` is `None`; not
+    /// read when `canon` names one.
     pub dir: PathBuf,
     /// Only this kind.
     pub kind: Option<Kind>,
@@ -273,8 +275,10 @@ pub(super) fn unresolved(rows: Vec<Stored>, canon: &str) -> Unresolved {
 /// hosts no canon. With `[adopt]` and no `[canon]`, the vendored copy's
 /// directory, where the lock that names the canon is.
 pub(super) fn named(config: &str) -> Result<Named, Error> {
-    let config = crate::format::config::parse(config)
-        .map_err(|refusal| Error::Invalid(format!("canon.toml: {}", refusal.message())))?;
+    let config = crate::format::config::parse(config).map_err(|refusal| Error::Declaration {
+        code: refusal.code(),
+        message: refusal.message(),
+    })?;
     Ok(match (config.canon, config.adopt) {
         (Some(canon), _) => Named::Canon(canon.name),
         (None, Some(adopt)) => Named::Adopter(adopt.path),

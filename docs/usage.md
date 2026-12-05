@@ -179,7 +179,8 @@ in DIR (default `.`), which must be a git checkout's root. With
 inbox item ([Inbox](#inbox)), checked again against the canon, and the item
 stays drafted: once the change lands, `inbox resolve <ID> --applied`
 records it. An item with no draft is refused as `item_not_drafted`, a
-resolved one as `item_closed`. The change is a
+resolved one as `item_closed`, and one for a canon other than DIR's as
+`item_other_canon`. The MCP tool takes the id as `item`. The change is a
 JSON object in FILE, or on standard input for `-`; the MCP tool takes it
 inline as `change`. `amend` writes every file the change touches in the
 working tree in one call and commits nothing: review the diff, then commit
@@ -613,11 +614,16 @@ a miss with `--miss`, a correction with `--correction`, which also needs
 `--quote` (the owner's words) and `--source` (where they were said).
 `--rule` is `STD-nn@version §Rn` (`Rn` without the `§` also reads), `STD-nn@version
 new` for a rule the standard lacks, or `new` when no standard fits; a miss
-names a rule. `--repo` and `--at` (a task, a PR or `file:line`) say where
-it surfaced. The item is for the canon DIR (default `.`) names: the `[canon]
+names a rule; `--miss` and `--correction` together, or a correction
+without its quote and source, are `invalid_input`, on the command line and
+through the tool alike. `--repo` and `--at` (a task, a PR or `file:line`)
+say where it surfaced; `--repo` defaults to DIR's name when DIR is a git
+checkout's root. The item is for the canon DIR (default `.`) names: the `[canon]
 name` of its `canon.toml`, or for an adopter the canon its `canon.lock`
 names; `--canon <NAME>` names it instead, and with neither it is refused as
-`canon_unknown`. Ids are decimal, assigned in order and never reused.
+`canon_unknown`. A `canon.toml` that does not parse gives `lint`'s code
+(`config_invalid`, `format_unsupported`), a `canon.lock` that does not
+`lock_invalid`; `inbox list` reads them the same way and fails closed. Ids are decimal, assigned in order and never reused.
 
 `inbox list [DIR]` lists the open and drafted items of the canon DIR names,
 or of every canon when it names none; `--canon`, `--kind`, `--state` and

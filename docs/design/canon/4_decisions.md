@@ -213,6 +213,11 @@ row is treated.
 - Each item records its canon, named by the directory's `[canon] name`, or for an adopter by
   its `canon.lock`, or by `--canon`. The store is per host, not per canon, so `status` and
   `inbox list` count only the canon they read.
+- `--repo` defaults to DIR's name when DIR is a git checkout's root, its toplevel.
+- `amend --item` refuses an item for another canon than DIR's (`item_other_canon`): the same
+  standard at the same version in two canons would otherwise take the draft silently. Its
+  audit target is the standard, as plain `amend`'s; the kit's audit line has no detail field,
+  so the item's id is in the notice.
 - `amend --item` writes the drafted change through `amend` and leaves the item drafted:
   writing is not landing, and `resolve --applied STD-nn@version` records the version once the
   change is reviewed and committed. `draft` checks the change's shape as `amend` does, without

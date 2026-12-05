@@ -9,6 +9,7 @@ use canon_store::contract::ItemId;
 
 /// The items `filter` selects, lowest id first, with every bad row.
 pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
+    // A named canon reads no directory.
     let canon = match &filter.canon {
         Some(canon) => Some(canon.clone()),
         None => canon_of(&filter.dir)?,

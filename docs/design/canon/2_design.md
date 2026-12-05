@@ -347,7 +347,7 @@ sentences on deviations and review. It accepts today's `constellation-standards`
 replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
-mirror under `$CANON_HOME/canons/`, which `canon fetch` fills. `fetch` is the only command that
+mirror under `canons/` in its data directory, which `canon fetch` fills. `fetch` is the only command that
 touches the network.
 
 Three properties are part of the design:
@@ -362,7 +362,7 @@ Three properties are part of the design:
 
 As built, settled by formation-0-capt:
 
-- **The mirror.** `fetch` clones with no checkout into `$CANON_HOME/canons/<key>`, the key
+- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory, the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
@@ -706,7 +706,8 @@ Both commands read; neither files anything. Both take `--json`.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
 - **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint` and
-  `foresight` as read tools, and `gap` as the one tool that writes.
+  `foresight` as read tools; `gap`, `inbox draft` and `inbox resolve` write, and `inbox list`
+  and `inbox show` read. As every command, each inbox verb is a tool.
 
 The command line:
 
@@ -771,8 +772,8 @@ timer. The host-side scribe relay is unchanged and stays in the umbrella.
   leaves it, crosses a link or names `.git` is refused. A write keeps the file's mode, and
   nothing is written until everything is validated in memory
   ([4_decisions.md](4_decisions.md#a-repositorys-files-are-read-and-written-in-the-core)).
-- **The store** is `$CANON_HOME`, default `~/.canon`: the inbox database and the canon
-  mirrors. Nothing a canon or an adopter needs lives only there.
+- **The store** is the data directory, `--root`, else `$CANON_ROOT`, else `~/.canon`: the
+  inbox database, the audit log and the canon mirrors. Nothing a canon or an adopter needs lives only there.
 - **What ships beside the binary:** the format specification, `_template/`, the foresight
   question lists, a small example canon of two toy standards used by the tests and the
   documentation, the skill and the provider plugins, and the Orbit plugin.

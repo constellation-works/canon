@@ -284,10 +284,11 @@ pub(crate) fn apply(ctx: &Ctx<'_>, dir: PathBuf, input: &Input) -> Result<Amende
 /// `invalid_input` when the change fails a check; the working tree's error
 /// when its file cannot be read.
 pub(crate) fn checked(input: &Input) -> Result<serde_json::Value, Error> {
-    let change = change::read(input)?;
+    let bytes = change::bytes(input)?;
+    let change = change::parse(&bytes)?;
     let op = change.op()?;
     change.check_shape(op)?;
-    change::value(input)
+    change::value(&bytes)
 }
 
 /// The name of the lock an amend of the canon in `dir` holds in the data

@@ -24,6 +24,10 @@ pub(super) fn file(ctx: &Ctx<'_>, new: NewItem) -> Result<Outcome, Error> {
             dir: new.dir.clone(),
         })?,
     };
+    let mut new = new;
+    if new.repo.is_none() {
+        new.repo = repo_of(&new.dir);
+    }
     // Every refusal of the input runs before the store is created
     // (STD-02 R34): the id here is a placeholder, assigned again below.
     rule::item(
@@ -65,11 +69,25 @@ pub(super) fn canon_of(dir: &Path) -> Result<Option<String>, Error> {
             let Some(lock) = text(&worktree, &format!("{path}/{LOCK}"))? else {
                 return Ok(None);
             };
-            let lock = Lock::parse(&lock)
-                .map_err(|err| Error::Invalid(format!("{path}/{LOCK}: {err}")))?;
+            let lock = Lock::parse(&lock).map_err(|err| Error::Declaration {
+                code: "lock_invalid",
+                message: format!("{path}/{LOCK}: {err}"),
+            })?;
             Ok(Some(lock.canon.name))
         }
     }
+}
+
+/// The name of `dir` when it is a git checkout's root, its toplevel:
+/// where an item surfaced when `--repo` names nothing. `None` for a
+/// directory that is not a checkout's root, or has no plain name.
+fn repo_of(dir: &Path) -> Option<String> {
+    let worktree = Worktree::new(dir.to_path_buf());
+    let root = worktree.resolved().ok()?;
+    if !Worktree::new(root.clone()).holds_git() {
+        return None;
+    }
+    root.file_name()?.to_str().map(str::to_owned)
 }
 
 /// The file at `path` as text, or `None` when it or the root is absent.

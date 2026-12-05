@@ -469,6 +469,23 @@ fn documented_examples_run_through_the_binary() {
     fx.git(&work, &["init", "-q"]);
     fx.git(&work, &["add", "-A"]);
     fx.git(&work, &["commit", "-q", "-m", "canon"]);
+    // The amend --item example writes inbox item 1's draft, so the item is
+    // filed and drafted first; the inbox examples' ids follow it.
+    for args in [
+        &["gap", "--rule", "new", "--text", "seed"][..],
+        &["inbox", "draft", "1", "--input", "change.json"][..],
+    ] {
+        let out = fx
+            .cmd(args)
+            .current_dir(&work)
+            .output_with_deadline()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     // The fetch example clones the URL the adopt example declares: the
     // operator's git configuration, which a fetch reads, points it here.
     std::fs::write(

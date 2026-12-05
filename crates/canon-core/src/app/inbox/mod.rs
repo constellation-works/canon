@@ -109,7 +109,9 @@ impl Outcome {
     fn target(&self) -> Option<String> {
         match self {
             Self::Changed { item, .. } | Self::Shown(item) => Some(item.id.to_string()),
-            Self::Written { id, .. } => Some(id.to_string()),
+            // As plain `amend`: the standard written. The kit's audit line
+            // has no detail field, so the item is in the command's notice.
+            Self::Written { amended, .. } => Some(amended.standard.clone()),
             Self::Listed(_) => None,
         }
     }
@@ -171,6 +173,31 @@ pub enum Error {
         /// The item.
         id: ItemId,
     },
+    /// `amend --item` named a canon other than the one the item is for.
+    #[error(
+        "inbox item {id} is for canon {item}, and {} holds canon {dir}; run amend --item in canon {item}'s root",
+        path.display()
+    )]
+    OtherCanon {
+        /// The item.
+        id: ItemId,
+        /// The canon it is for.
+        item: String,
+        /// The canon the directory holds.
+        dir: String,
+        /// The directory.
+        path: PathBuf,
+    },
+    /// The directory's `canon.toml` or `canon.lock` does not parse: the
+    /// code is the one `lint` gives it (`config_invalid`,
+    /// `format_unsupported`) or `lock_invalid`.
+    #[error("{message}")]
+    Declaration {
+        /// The stable code.
+        code: &'static str,
+        /// One line saying why.
+        message: String,
+    },
     /// The store already holds the largest possible id.
     #[error(
         "{} cannot allocate another item id: the maximum ({}) is in use",
@@ -203,6 +230,8 @@ impl Error {
             Self::Bad(_) => "item_bad",
             Self::Closed { .. } => "item_closed",
             Self::NotDrafted { .. } => "item_not_drafted",
+            Self::OtherCanon { .. } => "item_other_canon",
+            Self::Declaration { code, .. } => code,
             Self::IdExhausted { .. } => "item_id_exhausted",
             Self::Amend(err) => err.code(),
             Self::Worktree(err) => err.code(),
@@ -217,9 +246,14 @@ impl Error {
             Self::Invalid(_) => Kind::Usage,
             Self::CanonUnknown { .. } | Self::NotFound { .. } => Kind::NotFound,
             Self::Bad(_) => Kind::Corrupt,
-            Self::Closed { .. } | Self::NotDrafted { .. } | Self::IdExhausted { .. } => {
-                Kind::Refused
-            }
+            Self::Closed { .. }
+            | Self::NotDrafted { .. }
+            | Self::OtherCanon { .. }
+            | Self::IdExhausted { .. } => Kind::Refused,
+            Self::Declaration { code, .. } => match *code {
+                "format_unsupported" => Kind::Incompatible,
+                _ => Kind::Config,
+            },
             Self::Amend(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
             Self::Store(err) => err.kind(),
@@ -241,6 +275,8 @@ impl From<Error> for cw_base::Error {
             | Error::Bad(_)
             | Error::Closed { .. }
             | Error::NotDrafted { .. }
+            | Error::OtherCanon { .. }
+            | Error::Declaration { .. }
             | Error::IdExhausted { .. }) => {
                 let kind = err.kind();
                 let code = err.code();
@@ -284,6 +320,11 @@ impl App for InboxApp {
 
 /// The items `filter` selects, read inside another app's run (upkeep's):
 /// the same read `canon inbox list` makes, with no audit record of its own.
+///
+/// It fails closed: a store or a declaration it cannot read is an error,
+/// where `canon status` fails open and reports the inbox's code beside the
+/// rest of its reading. A caller that must not fail on the inbox decides
+/// that itself.
 ///
 /// # Errors
 ///

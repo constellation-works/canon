@@ -115,43 +115,44 @@ impl<'a> InboxMut<'a> {
     }
 }
 
-/// One row as SQLite holds it, before UTF-8 decoding and the contract types
-/// check it. Text columns are read as raw bytes so malformed UTF-8 in one
-/// row becomes a [`BadRecord`] rather than aborting the query.
+/// One row as SQLite holds it, before decoding and the contract types
+/// check it. Each text column is read as a raw value, so a wrong type or
+/// malformed UTF-8 in one row becomes a [`BadRecord`] rather than aborting
+/// the query (STD-02 R32), whether or not the table is `STRICT`.
 struct StoredRow {
     id: i64,
-    canon: Vec<u8>,
-    kind: Vec<u8>,
-    rule: Vec<u8>,
-    repo: Option<Vec<u8>>,
-    at: Option<Vec<u8>>,
-    text: Vec<u8>,
-    quote: Option<Vec<u8>>,
-    source: Option<Vec<u8>>,
-    draft: Option<Vec<u8>>,
-    state: Vec<u8>,
-    outcome: Option<Vec<u8>>,
-    filed: Vec<u8>,
-    updated: Vec<u8>,
+    canon: Raw,
+    kind: Raw,
+    rule: Raw,
+    repo: Raw,
+    at: Raw,
+    text: Raw,
+    quote: Raw,
+    source: Raw,
+    draft: Raw,
+    state: Raw,
+    outcome: Raw,
+    filed: Raw,
+    updated: Raw,
 }
 
 impl StoredRow {
     fn read(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
-            canon: raw_text(row, 1, "canon")?,
-            kind: raw_text(row, 2, "kind")?,
-            rule: raw_text(row, 3, "rule")?,
-            repo: raw_opt_text(row, 4, "repo")?,
-            at: raw_opt_text(row, 5, "at")?,
-            text: raw_text(row, 6, "text")?,
-            quote: raw_opt_text(row, 7, "quote")?,
-            source: raw_opt_text(row, 8, "source")?,
-            draft: raw_opt_text(row, 9, "draft")?,
-            state: raw_text(row, 10, "state")?,
-            outcome: raw_opt_text(row, 11, "outcome")?,
-            filed: raw_text(row, 12, "filed")?,
-            updated: raw_text(row, 13, "updated")?,
+            canon: raw(row, 1)?,
+            kind: raw(row, 2)?,
+            rule: raw(row, 3)?,
+            repo: raw(row, 4)?,
+            at: raw(row, 5)?,
+            text: raw(row, 6)?,
+            quote: raw(row, 7)?,
+            source: raw(row, 8)?,
+            draft: raw(row, 9)?,
+            state: raw(row, 10)?,
+            outcome: raw(row, 11)?,
+            filed: raw(row, 12)?,
+            updated: raw(row, 13)?,
         })
     }
 
@@ -228,6 +229,16 @@ impl StoredRow {
             updated,
         })
     }
+}
+
+/// A text column's raw value.
+enum Raw {
+    /// `NULL`.
+    Null,
+    /// Text, as bytes.
+    Text(Vec<u8>),
+    /// Any other type, by its name.
+    Other(&'static str),
 }
 
 /// Every row, each an item or the bad record it was isolated as.
@@ -330,49 +341,46 @@ fn sqlite(action: &'static str, path: &Path, err: cw_sqlite::rusqlite::Error) ->
     Error::Sqlite(cw_sqlite::Error::sqlite(action, path, err))
 }
 
-fn raw_text(row: &Row<'_>, index: usize, name: &str) -> cw_sqlite::rusqlite::Result<Vec<u8>> {
-    match row.get_ref(index)? {
-        ValueRef::Text(bytes) => Ok(bytes.to_vec()),
-        other @ (ValueRef::Null | ValueRef::Integer(_) | ValueRef::Real(_) | ValueRef::Blob(_)) => {
-            Err(cw_sqlite::rusqlite::Error::InvalidColumnType(
-                index,
-                name.to_owned(),
-                other.data_type(),
-            ))
-        }
-    }
-}
-
-fn raw_opt_text(
-    row: &Row<'_>,
-    index: usize,
-    name: &str,
-) -> cw_sqlite::rusqlite::Result<Option<Vec<u8>>> {
-    match row.get_ref(index)? {
-        ValueRef::Null => Ok(None),
-        ValueRef::Text(bytes) => Ok(Some(bytes.to_vec())),
-        other @ (ValueRef::Integer(_) | ValueRef::Real(_) | ValueRef::Blob(_)) => {
-            Err(cw_sqlite::rusqlite::Error::InvalidColumnType(
-                index,
-                name.to_owned(),
-                other.data_type(),
-            ))
-        }
-    }
-}
-
-fn utf8(field: &'static str, bytes: Vec<u8>) -> std::result::Result<String, BadRecordReason> {
-    String::from_utf8(bytes).map_err(|err| BadRecordReason::InvalidField {
-        field,
-        detail: format!("invalid UTF-8: {}", err.utf8_error()),
+/// Column `index` as a [`Raw`] value; fails only when the column is not
+/// there.
+fn raw(row: &Row<'_>, index: usize) -> cw_sqlite::rusqlite::Result<Raw> {
+    Ok(match row.get_ref(index)? {
+        ValueRef::Null => Raw::Null,
+        ValueRef::Text(bytes) => Raw::Text(bytes.to_vec()),
+        ValueRef::Integer(_) => Raw::Other("an integer"),
+        ValueRef::Real(_) => Raw::Other("a real"),
+        ValueRef::Blob(_) => Raw::Other("a blob"),
     })
 }
 
+/// A required text column, decoded.
+fn utf8(field: &'static str, value: Raw) -> std::result::Result<String, BadRecordReason> {
+    opt_utf8(field, value)?.ok_or(BadRecordReason::InvalidField {
+        field,
+        detail: String::from("is null"),
+    })
+}
+
+/// An optional text column, decoded.
 fn opt_utf8(
     field: &'static str,
-    bytes: Option<Vec<u8>>,
+    value: Raw,
 ) -> std::result::Result<Option<String>, BadRecordReason> {
-    bytes.map(|bytes| utf8(field, bytes)).transpose()
+    match value {
+        Raw::Null => Ok(None),
+        Raw::Text(bytes) => {
+            String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|err| BadRecordReason::InvalidField {
+                    field,
+                    detail: format!("invalid UTF-8: {}", err.utf8_error()),
+                })
+        }
+        Raw::Other(kind) => Err(BadRecordReason::InvalidField {
+            field,
+            detail: format!("is {kind}, not text"),
+        }),
+    }
 }
 
 fn timestamp(

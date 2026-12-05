@@ -21,7 +21,10 @@ fn a_bad_row_is_listed_and_refused_by_id() {
         &origin,
         Command::List(Filter {
             canon: Some(String::from("house")),
-            ..Filter::default()
+            dir: std::path::PathBuf::from("unread"),
+            kind: None,
+            state: None,
+            all: false,
         }),
     )
     .into_parts()

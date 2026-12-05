@@ -40,20 +40,20 @@ pub(crate) struct GapArgs {
     pub(crate) text: String,
     /// File a miss: the rule was violated and the change was not pointed at
     /// it [default: a gap]
-    #[arg(long, conflicts_with = "correction")]
+    #[arg(long)]
     #[serde(default)]
     pub(crate) miss: bool,
     /// File a correction: the owner said something that amounts to a rule
     /// [default: a gap]
-    #[arg(long, requires_all = ["quote", "source"])]
+    #[arg(long)]
     #[serde(default)]
     pub(crate) correction: bool,
     /// The owner's words, for a correction [default: none]
-    #[arg(long, value_name = "TEXT", requires = "correction")]
+    #[arg(long, value_name = "TEXT")]
     #[serde(default)]
     pub(crate) quote: Option<String>,
     /// Where the owner said them, for a correction [default: none]
-    #[arg(long, value_name = "WHERE", requires = "correction")]
+    #[arg(long, value_name = "WHERE")]
     #[serde(default)]
     pub(crate) source: Option<String>,
     /// The repository it surfaced in [default: none]
@@ -87,8 +87,17 @@ pub(super) fn run<R>(
     origin: &Origin,
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
+    // The app checks the rest of the item; the one choice it cannot see is
+    // two kinds at once. Refused here with the app's own code, so the
+    // command line and the tool answer alike.
     let kind = match (args.miss, args.correction) {
-        (true, _) => Kind::Miss,
+        (true, true) => {
+            let err = inbox::Error::Invalid(String::from(
+                "an item is one kind: pass --miss or --correction, not both",
+            ));
+            return (finish(Err(err.into())), None);
+        }
+        (true, false) => Kind::Miss,
         (false, true) => Kind::Correction,
         (false, false) => Kind::Gap,
     };

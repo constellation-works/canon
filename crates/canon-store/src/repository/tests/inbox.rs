@@ -91,3 +91,33 @@ fn a_bad_row_is_isolated_beside_the_valid_items() {
     let last = store.write(|tx| tx.inbox().last_row()).unwrap();
     assert_eq!(last, Some(5), "a bad row's id is never reused");
 }
+
+#[test]
+fn a_column_of_the_wrong_type_is_a_bad_row_not_a_failed_read() {
+    let (_temp, store) = store();
+    store
+        .write(|tx| tx.inbox().put(&item(1, Kind::Gap)))
+        .unwrap();
+    // A table another tool rebuilt without STRICT, holding a number where
+    // text belongs.
+    raw_sql(
+        &store,
+        "CREATE TABLE loose (id INTEGER PRIMARY KEY, canon, kind, rule, repo, at, text, \
+         quote, source, draft, state, outcome, filed, updated); \
+         INSERT INTO loose SELECT * FROM inbox; DROP TABLE inbox; \
+         ALTER TABLE loose RENAME TO inbox; \
+         INSERT INTO inbox VALUES (2, 7, 'gap', 'new', NULL, NULL, 't', NULL, NULL, NULL, \
+         'open', NULL, '2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z');",
+    );
+    let snapshot = store.read().unwrap();
+    let all = snapshot.inbox().all().unwrap();
+    assert!(all[0].is_ok());
+    let bad = all[1].as_ref().unwrap_err();
+    assert_eq!(
+        bad.reason,
+        BadRecordReason::InvalidField {
+            field: "canon",
+            detail: String::from("is an integer, not text"),
+        }
+    );
+}

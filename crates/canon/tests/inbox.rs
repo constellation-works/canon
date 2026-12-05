@@ -14,7 +14,8 @@
 )]
 #![expect(
     clippy::disallowed_methods,
-    reason = "a test builds a canon on disk, runs the binary and reads what it wrote"
+    clippy::disallowed_types,
+    reason = "a test builds a canon on disk, opens the data directory to others and runs the binary"
 )]
 #![cfg(unix)]
 
@@ -167,6 +168,35 @@ fn illegal_transitions_and_bad_input_are_refused_with_stable_codes() {
         ),
         (
             vec!["gap", "--rule", "STD-1", "--text", "x"],
+            "invalid_input",
+        ),
+        (
+            vec![
+                "gap",
+                "--miss",
+                "--correction",
+                "--rule",
+                "STD-01@1 §R1",
+                "--text",
+                "x",
+            ],
+            "invalid_input",
+        ),
+        (
+            vec![
+                "gap",
+                "--correction",
+                "--rule",
+                "new",
+                "--text",
+                "x",
+                "--quote",
+                "q",
+            ],
+            "invalid_input",
+        ),
+        (
+            vec!["gap", "--rule", "new", "--text", "x", "--quote", "q"],
             "invalid_input",
         ),
         (vec!["gap", "--rule", "new", "--text", "x"], "ok"),
@@ -352,4 +382,123 @@ fn an_item_and_a_listing_match_their_goldens() {
         );
         goldens().assert(golden, &fixed_times(&text(&out.stdout)));
     }
+}
+
+#[test]
+fn amend_item_refuses_a_canon_other_than_the_items() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let change = fx.elsewhere("change.json");
+    json(
+        &fx,
+        &dir,
+        &["gap", "--rule", "new", "--text", "for example"],
+    );
+    json(
+        &fx,
+        &dir,
+        &["inbox", "draft", "1", "--input", change.to_str().unwrap()],
+    );
+    // The same standard at the same version, in a canon of another name.
+    let other = fx.canon("work");
+    std::fs::write(
+        other.join("canon.toml"),
+        "[canon]\nformat = 1\nname = \"work\"\npath = \"standards\"\n",
+    )
+    .unwrap();
+    fx.git(&other, &["init", "-q"]);
+    fx.git(&other, &["add", "-A"]);
+    fx.git(&other, &["commit", "-q", "-m", "canon"]);
+    let (code, value) = json(&fx, &other, &["amend", "--item", "1"]);
+    assert_eq!(
+        (code, &value["code"]),
+        (1, &"item_other_canon".into()),
+        "{value}"
+    );
+    let status = fx
+        .command("git")
+        .arg("-C")
+        .arg(&other)
+        .args(["status", "--porcelain"])
+        .output()
+        .unwrap();
+    assert!(status.stdout.is_empty(), "nothing was written");
+}
+
+#[test]
+fn an_adopter_files_for_the_canon_its_lock_names_and_the_repo_defaults_to_its_name() {
+    let fx = Fixture::new();
+    let adopter = fx.elsewhere("orbit");
+    std::fs::create_dir_all(adopter.join("docs/standards")).unwrap();
+    std::fs::write(
+        adopter.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        adopter.join("docs/standards/canon.lock"),
+        "format = 1\ntool = \"canon\"\n\n[canon]\nurl = \"https://example.invalid/canon\"\n\
+         name = \"house\"\ncommit = \"0000000000000000000000000000000000000000\"\n",
+    )
+    .unwrap();
+    fx.git(&adopter, &["init", "-q"]);
+    let (code, item) = json(&fx, &adopter, &["gap", "--rule", "new", "--text", "x"]);
+    assert_eq!(code, 0, "{item}");
+    assert_eq!(
+        (&item["canon"], &item["repo"]),
+        (&"house".into(), &"orbit".into())
+    );
+    std::fs::write(adopter.join("docs/standards/canon.lock"), "format = [").unwrap();
+    let (_, value) = json(&fx, &adopter, &["gap", "--rule", "new", "--text", "x"]);
+    assert_eq!(value["code"], "lock_invalid");
+}
+
+#[test]
+fn concurrent_gaps_each_get_their_own_id_in_an_owner_only_directory() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let children: Vec<_> = (0..4)
+        .map(|index| {
+            fx.cmd(&[
+                "gap",
+                "--rule",
+                "new",
+                "--text",
+                &format!("gap {index}"),
+                "--json",
+            ])
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+        })
+        .collect();
+    let mut ids: Vec<String> = children
+        .into_iter()
+        .map(|child| {
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            let item: Value = serde_json::from_slice(&out.stdout).unwrap();
+            item["id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["1", "2", "3", "4"]);
+    let mode = std::fs::metadata(fx.root()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "the data directory is owner-only");
+}
+
+#[test]
+fn status_reports_an_unreadable_inbox_by_its_code_and_still_exits_0() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    json(&fx, &dir, &["gap", "--rule", "new", "--text", "x"]);
+    std::fs::set_permissions(fx.root(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, value) = json(&fx, &dir, &["status"]);
+    std::fs::set_permissions(fx.root(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["inbox"]["error"], "store_permissions", "{value}");
+    assert!(value["inbox"]["gap"].is_null());
+    assert_eq!(value["lint"]["ok"], true, "the rest of the reading stands");
 }

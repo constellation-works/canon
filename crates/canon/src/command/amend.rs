@@ -21,18 +21,22 @@ Examples:
   canon amend --input change.json
   canon amend ../my-canon --input add-rule.json --json
   cat change.json | canon amend --input -
+  canon amend --item 1
 
 The input is one JSON object: op (create, add, change, retire, merge or
 editorial) and the fields the op takes; docs/usage.md lists them. It writes the
 standard's files in the working tree, lints the result first and commits
-nothing; a refusal writes nothing. Review the diff, then commit it.";
+nothing; a refusal writes nothing. Review the diff, then commit it. With
+--item, it writes the change drafted on that inbox item, for this canon; the
+item stays drafted until canon inbox resolve --applied records it.";
 
 /// Arguments to `amend`, and the `amend` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct AmendArgs {
-    /// The change, as a JSON file, or - for standard input [default: none; required]
+    /// The change, as a JSON file, or - for standard input [default: none;
+    /// required unless --item]
     #[arg(
         long,
         value_name = "FILE",

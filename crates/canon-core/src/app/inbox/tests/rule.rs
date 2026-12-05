@@ -123,19 +123,25 @@ fn a_listing_without_a_state_hides_end_states_unless_all() {
         now,
     )
     .unwrap();
-    let filter = Filter::default();
+    let filter = Filter {
+        canon: None,
+        dir: PathBuf::from("unread"),
+        kind: None,
+        state: None,
+        all: false,
+    };
     assert!(rule::selects(&filter, Some("c"), &open));
     assert!(!rule::selects(&filter, Some("c"), &closed));
     assert!(!rule::selects(&filter, Some("other"), &open));
     let all = Filter {
         all: true,
-        ..Filter::default()
+        ..filter.clone()
     };
     assert!(rule::selects(&all, None, &closed));
     let rejected = Filter {
         kind: Some(Kind::Miss),
         state: Some(StateName::Rejected),
-        ..Filter::default()
+        ..filter.clone()
     };
     assert!(rule::selects(&rejected, None, &closed));
     assert!(!rule::selects(&rejected, None, &open));
