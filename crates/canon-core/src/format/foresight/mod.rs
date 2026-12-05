@@ -58,7 +58,7 @@ pub fn parse(text: &str) -> Result<Answers, String> {
     Ok(answers)
 }
 
-/// Each table of `text` by question id, in file order, as the answer it holds
+/// Each table of `text` by question id, in id order, as the answer it holds
 /// or the one line saying why it is malformed. Only a file that is not TOML
 /// fails as a whole.
 fn read(text: &str) -> Result<Vec<Read>, String> {
@@ -104,10 +104,10 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
 }
 
 /// The errors among `lint`'s problems for a `rule` answer that cites a rule
-/// of `standard`: the rule is gone, unknown or retired. A malformed file, a
-/// question this release does not ship and every other standard's citations
-/// are not looked at, so an amend of `standard` answers for its own rules
-/// alone.
+/// of `standard`: the rule is gone, unknown or retired. A file that is not
+/// TOML, a malformed answer table, a question this release does not ship and
+/// every other standard's citations are not looked at, so an amend of
+/// `standard` answers for its own rules alone.
 #[must_use]
 pub fn citing(text: &str, canon: &Canon, tree: &Tree, standard: &str) -> Vec<Problem> {
     citation_problems(text, canon, tree, standard)

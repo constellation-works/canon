@@ -1559,16 +1559,23 @@ fn a_malformed_unrelated_answer_does_not_hide_a_broken_citation_or_block_an_amen
     let lint = canon.run(&["lint"]);
     assert_eq!(lint.status.code(), Some(1));
     assert!(text(&lint.stdout).contains("[Q-unshipped]"));
+    let merge = json!({
+        "op": "merge", "standard": id, "rule": format!("R{keep}"), "absorbs": [format!("R{fold}")],
+        "text": "Merged MUST hold.", "why": "One rule reads better than two.",
+        "changelog": "merges two rules.",
+    });
     let retire = json!({
         "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
         "changelog": "retires it.",
     });
-    let error = canon.refused("canon_invalid", retire);
-    let message = error["error"].as_str().unwrap();
-    assert!(
-        message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
-        "{message}"
-    );
+    for change in [merge, retire] {
+        let error = canon.refused("canon_invalid", change);
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
+            "{message}"
+        );
+    }
     // An amend that leaves the valid citation intact is written.
     canon.amend(json!({
         "op": "change", "standard": id, "rule": format!("R{keep}"),
