@@ -405,12 +405,16 @@ fn add(source: &str, spans: &Spans, ids: &[String]) -> String {
 
 /// The text with the elements naming `ids` removed. An element before
 /// the last survivor goes with the comma and space up to the next element;
-/// one after it goes with the comma that follows the last survivor. With
-/// no survivor the array becomes `[]`.
+/// one after it goes with the comma that follows the last survivor. When
+/// a cut contains a comment, remove only elements and unneeded commas.
 fn remove(source: &str, spans: &Spans, standards: &[String], ids: &[String]) -> String {
     let doomed = |index: usize| ids.contains(&standards[index]);
     let Some(last) = (0..standards.len()).rev().find(|&index| !doomed(index)) else {
-        return splice(source, &spans.array, "[]");
+        return if source[spans.array.clone()].contains('#') {
+            remove_preserving_comments(source, spans, standards, ids)
+        } else {
+            splice(source, &spans.array, "[]")
+        };
     };
     let mut cuts: Vec<Range<usize>> = Vec::new();
     for index in (0..standards.len()).filter(|&index| doomed(index)) {
@@ -422,6 +426,50 @@ fn remove(source: &str, spans: &Spans, standards: &[String], ids: &[String]) -> 
         match cuts.last_mut() {
             Some(previous) if previous.end >= cut.start => previous.end = previous.end.max(cut.end),
             Some(_) | None => cuts.push(cut),
+        }
+    }
+    if cuts.iter().any(|cut| source[cut.clone()].contains('#')) {
+        return remove_preserving_comments(source, spans, standards, ids);
+    }
+    let mut text = String::with_capacity(source.len());
+    let mut at = 0;
+    for cut in cuts {
+        text.push_str(&source[at..cut.start]);
+        at = cut.end;
+    }
+    text.push_str(&source[at..]);
+    text
+}
+
+/// Remove only element tokens and separators, leaving comment text intact.
+fn remove_preserving_comments(
+    source: &str,
+    spans: &Spans,
+    standards: &[String],
+    ids: &[String],
+) -> String {
+    let mut cuts = Vec::new();
+    for (index, element) in spans.elements.iter().enumerate() {
+        let doomed = ids.contains(&standards[index]);
+        if doomed {
+            cuts.push(element.clone());
+        }
+        let end = spans
+            .elements
+            .get(index + 1)
+            .map_or(spans.array.end - 1, |next| next.start);
+        let gap = &source[element.end..end];
+        let mut offset = element.end;
+        for line in gap.split_inclusive('\n') {
+            let before_comment = line.split('#').next().unwrap_or("");
+            if let Some(comma) = before_comment.find(',') {
+                let later_survivor = standards[index + 1..].iter().any(|id| !ids.contains(id));
+                let trailing = index + 1 == standards.len();
+                if doomed || (!later_survivor && !trailing) {
+                    cuts.push(offset + comma..offset + comma + 1);
+                }
+            }
+            offset += line.len();
         }
     }
     let mut text = String::with_capacity(source.len());
