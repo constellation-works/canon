@@ -204,7 +204,7 @@ Dates are `YYYY-MM-DD`. A version in `added`, `changed` or `retired` is at most 
 
 `amend` writes the table of the rule it changes: `add` a new one with `added` and the facts given;
 `change` sets `changed`, unless the rule was added in the same version; `retire` sets `state` and
-`retired`; `merge` sets `changed` on the surviving rule and `state`, `retired` and `merged_into` on
+`retired`; `merge` sets `changed` on the surviving rule, unless the survivor was added in the same version, and `state`, `retired` and `merged_into` on
 each rule it absorbs; `create` with `from` writes every rule `seeded`, its one ref the source canon
 and commit; any op sets the facts it is given, `refs` adding to those already there; a `check`,
 changed or restated, drops only the field its kind cannot hold (`script` unless the kind is
