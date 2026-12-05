@@ -27,7 +27,6 @@ struct Scalar {
     is_string: bool,
 }
 
-/// The top-level fields of `text`'s first `---` block; empty when the text
 /// The version a `version` field spells (format §3.1): a positive integer
 /// with no sign or leading zero, so neither `0` nor `03` is a version. `lint`, `sync`, `check` and
 /// `status` all read a version through this.
@@ -38,6 +37,7 @@ pub fn positive(raw: &str) -> Option<u32> {
     valid.then(|| raw.parse().ok()).flatten()
 }
 
+/// The top-level fields of `text`'s first `---` block; empty when the text
 /// does not open with one.
 #[must_use]
 pub fn fields(text: &str) -> Fields {
