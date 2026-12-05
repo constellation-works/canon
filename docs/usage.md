@@ -271,7 +271,9 @@ once; `source_not_found` for a `from` canon, revision or standard that is
 not there (a `canon` that is not a repository's root included), or a source
 standard that is not format 1 (a file missing, an unreadable `rules.toml`),
 while any other failure reading the source keeps its own code
-(`file_too_large`, `git_failed`, …); `cluster_required`,
+(`file_too_large`, `git_failed`, …); `file_too_large` also for a created or
+seeded file, wrapper included, past the per-file read cap, or one that takes the
+standards directory past the tree cap; `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
 result would not lint clean (with each problem), or when it would leave a
