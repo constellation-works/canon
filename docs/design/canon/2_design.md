@@ -423,6 +423,31 @@ installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working 
 It exits 0 (intact and clean), 1 (tampered or findings) or 2 (cannot run). `canon check` runs
 the same script and adds the pin's distance from the canon when the canon is reachable.
 
+As built, settled by formation-0-capt:
+
+- **Running the script.** The core's `script/` module runs `sh <path>/check.sh` from the
+  adopter's root under the kit's supervisor (`cw-supervise`): its own process group, swept
+  when it ends, a 600-second deadline, stdout and stderr merged and capped at 1 MiB. It is
+  the one module of the core that runs a child other than `git`.
+- **The environment.** The script gets only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR`
+  from the captured environment (STD-05). `TERM` is left out: the output is captured, never a
+  terminal, and terminal variables belong to the output layer.
+- **Distance never fetches.** The pins in `canon.lock` are measured against the mirror's
+  `origin/HEAD`, `HEAD` of `--canon <dir>`, or `--to <rev>` in either, read from git objects.
+  With no mirror the distance is left out with a notice to run `canon fetch`; with `--to` and
+  no mirror the check is refused (`canon_not_fetched`). Distance is reported even when the
+  script fails.
+
+The owner settled the exit codes and the JSON shape in formation request req-g-11-6f1000e1,
+and the `ahead` distance in req-g-11-107312d8 (option a: reported, never refused). Exit 1 is
+`check_failed`, and anything else that is not 0 (an exit of 2 or more, a signal, the deadline,
+or no `check.sh`) is `check_cannot_run`, exit 2, each raised after the payload is printed. The payload is `{root, path, exit, lines,
+canon, standards}`: `exit` is `null` when the script did not exit on its own, `canon` is
+`{url, commit}` or `null`, and each standard is `{id, pinned, current, distance}`, with
+`distance` one of `current`, `behind`, `editorial` (same version, other tree hash), `ahead`
+(the canon commit has an earlier version, as a `--to` into the canon's history gives) or
+`missing`. A pin that is not `current` is also a warning, and none of them fails the check.
+
 ## 6. Applying
 
 ### 6.1 Finding the rules for a change
@@ -645,7 +670,7 @@ The command line:
 | `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
 | `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |
-| `canon check` | Runs integrity and the portable checks |
+| `canon check` | Runs integrity and the portable checks, and each pin's distance from the canon: `--to <rev>`, `--canon <dir>` (section 5.3) |
 | `canon resolve` | Says which rules bind a change |
 | `canon gap`, `canon inbox` | File, list, draft and resolve inbox items |
 | `canon upkeep` | Computes candidates, records `kept`, closes a pass |

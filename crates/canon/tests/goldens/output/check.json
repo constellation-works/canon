@@ -1,0 +1,20 @@
+{
+  "canon": {
+    "commit": "<commit>",
+    "url": "https://example.invalid/canon"
+  },
+  "exit": 0,
+  "lines": [
+    "canon check: OK (docs/standards intact, block present, checks clean)"
+  ],
+  "path": "docs/standards",
+  "root": ".",
+  "standards": [
+    {
+      "current": 1,
+      "distance": "current",
+      "id": "STD-01",
+      "pinned": 1
+    }
+  ]
+}

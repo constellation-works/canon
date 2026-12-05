@@ -33,6 +33,8 @@ For the template's own example, start with
 
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `adopt` edits the standards an adopter declares in `canon.toml`;
+  `check` runs an adopter's `check.sh` and measures each pin against the
+  canon;
   `fetch` clones or updates the mirror of the declared canon, and holds the
   reading of the declaration `sync` shares;
   `init` starts a canon (its `canon.toml` and the shipped template);
@@ -42,7 +44,8 @@ For the template's own example, start with
   `amend` writes one change (create, add, change, retire, merge or editorial) to
   a standard's files in the working tree, linted first, under a lock in the
   data directory; its pure `text/` writers edit the prose;
-  `sync` vendors the declared standards at one canon commit;
+  `sync` vendors the declared standards at one canon commit, and holds
+  the reading of a canon commit `check` shares;
   `foresight` lists each shipped foresight question with the canon's
   answer from its foresight.toml.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
@@ -62,6 +65,11 @@ For the template's own example, start with
   adapter over the kit's sealed `cw_git::Git`, keeping canon's names, size
   caps and error codes; and `mirror::Mirror`, a canon's clone under the data
   directory, the one `git` that runs with the operator's profile.
+- [script/](../../crates/canon-core/src/script/): `Script`, an adopter's
+  `check.sh` run under the kit's supervisor `cw_supervise::Run`: from the
+  root, in its own process group, with a deadline, capped output and the
+  allow-listed environment `VARS`; the one child of the core that is not
+  `git`.
 - [composition.rs](../../crates/canon-core/src/composition.rs): `start`,
   the `Runtime`, and the data-directory resolution.
 - [environment.rs](../../crates/canon-core/src/environment.rs):
@@ -70,8 +78,8 @@ For the template's own example, start with
 ## Dependencies
 
 `canon-store`, and the kit's `cw-base` (the one error type), `cw-app`
-(the chokepoint, the environment and the audit log) and `cw-git` (running
-`git`); `serde` and `toml` for the format, and `sha2` for the
+(the chokepoint, the environment and the audit log), `cw-git` (running
+`git`) and `cw-supervise` (running an adopter's `check.sh`); `serde` and `toml` for the format, and `sha2` for the
 `SHA256SUMS` a sync writes. It parses no argument
 and touches no terminal; the full list is the table in
 [ARCHITECTURE.md](../../ARCHITECTURE.md#crates).
@@ -92,10 +100,13 @@ and touches no terminal; the full list is the table in
 
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
-app/                 Defines one app per subject; imports composition, foresight, format, git and worktree.
+app/                 Defines one app per subject; imports composition, foresight, format, git, script and worktree.
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
+  check/
+    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); Distance
+    run.rs           one flow: declaration, each pin measured against the canon when reachable, then check.sh
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
     update.rs        one flow: the declared URL, then its mirror cloned or updated
@@ -116,7 +127,7 @@ app/                 Defines one app per subject; imports composition, foresight
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
-    vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block
+    vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block; locate and head, shared with check
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
@@ -135,9 +146,10 @@ foresight/           Holds the foresight questions the tool ships; imports no si
   questions.toml     the shipped question lists, one [[question]] per question
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
+script/              Runs an adopter's vendored check.sh under the kit's supervisor; imports no sibling modules.
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.
-composition.rs       Builds the runtime from the captured environment; imports no sibling modules.
+composition.rs       Builds the runtime from the captured environment; imports script.
 ```
 
 - An app's public surface is `Command`, `Outcome`, its typed `Error` and
@@ -187,3 +199,8 @@ composition.rs       Builds the runtime from the captured environment; imports n
   the root and the search path from its caller and keeps canon's rules: the
   working tree's names, `.DS_Store` skipped, the size caps checked before any
   blob is read, the mapping to `Tree` and canon's error codes.
+- `script/` is the one module of the core that runs a child other than
+  `git`, and the only one that names `cw_supervise`
+  (`scripts/check-dependency-direction.sh` enforces it). It runs only the
+  adopter's own generated check script, which verifies the vendored files
+  before it runs any canon script; a sync runs nothing.

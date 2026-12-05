@@ -28,7 +28,8 @@ repository = "https://github.com/constellation-works/canon"
 # mechanism (cw-cli: the terminal decision, the output sink, error
 # rendering, logging and grouped help) and the MCP surface (cw-mcp: a stdio
 # server over typed tools that run through the same entry point) and git
-# (cw-git: bounded git calls and typed reads of a commit's objects). No
+# (cw-git: bounded git calls and typed reads of a commit's objects) and
+# running a child within bounds (cw-supervise, for an adopter's check.sh). No
 # release is published yet, so the workspace pins one commit of the
 # satellites `agent-main` for every kit crate; moving the pin is a change of
 # its own.
@@ -39,6 +40,7 @@ cw-base = { git = "https://github.com/constellation-works/satellites", rev = "99
 cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "99619ff5476e2ac78d5519eb5ac7bba3ca2375c7" }
 cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "99619ff5476e2ac78d5519eb5ac7bba3ca2375c7" }
 cw-git = { git = "https://github.com/constellation-works/satellites", rev = "99619ff5476e2ac78d5519eb5ac7bba3ca2375c7" }
+cw-supervise = { git = "https://github.com/constellation-works/satellites", rev = "99619ff5476e2ac78d5519eb5ac7bba3ca2375c7" }
 # Test isolation (a private temp root, an isolated child, goldens): a
 # dev-dependency only (scripts/check-dependency-direction.sh).
 cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "99619ff5476e2ac78d5519eb5ac7bba3ca2375c7" }

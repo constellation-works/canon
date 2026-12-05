@@ -89,8 +89,9 @@ policy() {
       # The one error type (cw-base) and the command path (cw-app: the
       # chokepoint, the captured environment and the audit log). The apps
       # reach the records through the store. cw-git runs `git` for the
-      # core's git module.
-      KIT="cw-base cw-app cw-git"
+      # core's git module; cw-supervise runs an adopter's check.sh for its
+      # script module.
+      KIT="cw-base cw-app cw-git cw-supervise"
       # Test isolation, for its tests' private temp roots, and cw-fs for the
       # capacity the kit's audit reader takes (cw-app does not re-export it).
       KIT_DEV="cw-testkit cw-fs"
@@ -278,6 +279,11 @@ compgen -G "$CORE/app/*/rules" >/dev/null && err "core/app/<app>/rules/: an app'
 # rusqlite is named only through the kit's re-export (cw_sqlite::rusqlite),
 # never as a crate of its own.
 ban "$STORE"         '(^|[^:[:alnum:]_])rusqlite::|extern crate rusqlite'  "the store names rusqlite only through cw_sqlite's re-export"
+# cw-supervise is named only in the core's script/ module, the one module
+# that runs a child other than git.
+hits=$(grep -rnHE --include='*.rs' --exclude-dir=tests '\bcw_supervise::' "$CORE" 2>/dev/null \
+  | grep -v "^$CORE/script/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
+[[ -n "$hits" ]] && { echo "$hits" >&2; err "cw_supervise is named only in the core's script/ module"; }
 # Example, not enforced: "this dependency only in this module". When a crate
 # may name a dependency in one module alone (say an HTTP client only in the
 # store's driver/http/), Cargo cannot state it, because the edge is the

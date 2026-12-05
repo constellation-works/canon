@@ -221,6 +221,10 @@ is named by the `script` of at least one rule. A script:
 - prints one line per finding on stdout, as `STD-nn §Rn <path>: <what>`;
 - exits `0` when clean, `1` with findings and `2` when it cannot run.
 
+`check.sh` (7) runs the scripts of each adopted standard, and `canon check` runs `check.sh`
+with only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` in its environment and a
+600-second deadline, so a script relies on nothing else.
+
 ## 6. Other files at the canon root
 
 The canon's root is the directory `path` names. Beside the standards it holds:

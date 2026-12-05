@@ -51,6 +51,8 @@ pub mod format;
 
 pub mod git;
 
+pub mod script;
+
 pub mod worktree;
 
 mod composition;

@@ -6,7 +6,7 @@
 
 use super::{Error, Outcome, Pinned, Refusal};
 use crate::app::fetch::{CONFIG, declared};
-use crate::composition::Ctx;
+use crate::composition::{Ctx, State};
 use crate::format::vendor::{
     self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, report,
 };
@@ -29,9 +29,33 @@ struct Read {
     trees: BTreeMap<String, String>,
 }
 
+/// A canon commit's `[canon]` table and files.
+pub(crate) struct Head {
+    /// The full commit id.
+    pub(crate) commit: String,
+    /// The canon's name.
+    pub(crate) name: String,
+    /// The directory its standards are in.
+    pub(crate) path: String,
+    /// The files under that directory.
+    pub(crate) tree: Tree,
+}
+
+/// Where a canon is read from.
+pub(crate) enum Located {
+    /// A repository, and the revision read when none is given.
+    Found(Repository, &'static str),
+    /// The canon has no mirror yet.
+    NotFetched,
+    /// No data directory holds mirrors.
+    NoDataDir,
+}
+
 /// Why reading the canon failed.
-enum Failure {
+pub(crate) enum Failure {
+    /// The canon at the commit is not one a sync reads.
     Refused(Refusal),
+    /// Reading it from git failed.
     Git(GitError),
 }
 
@@ -57,21 +81,17 @@ pub(super) fn vendor(
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;
-    let state = ctx.state();
-    let search_path = state.search_path().cloned();
-    let (repository, default) = match canon {
-        Some(dir) => (Repository::new(dir.to_path_buf(), search_path), "HEAD"),
-        None => {
-            let canons = state.canons().cloned().ok_or_else(|| {
-                refused(Refusal::Declaration(crate::app::fetch::Refusal::NoDataDir))
-            })?;
-            let mirror = Mirror::new(&adopt.canon, canons, Vec::new())?;
-            if !mirror.exists() {
-                return Err(refused(Refusal::NotFetched {
-                    url: adopt.canon.clone(),
-                }));
-            }
-            (mirror.repository(search_path)?, DEFAULT_REV)
+    let (repository, default) = match locate(ctx.state(), &adopt.canon, canon)? {
+        Located::Found(repository, default) => (repository, default),
+        Located::NotFetched => {
+            return Err(refused(Refusal::NotFetched {
+                url: adopt.canon.clone(),
+            }));
+        }
+        Located::NoDataDir => {
+            return Err(refused(Refusal::Declaration(
+                crate::app::fetch::Refusal::NoDataDir,
+            )));
         }
     };
     let read =
@@ -195,6 +215,58 @@ pub(super) fn vendor(
 /// Read the canon at `rev`: its commit, its `[canon]` table, the files
 /// under its path, and the directory and tree id of each of `ids`.
 fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Failure> {
+    let Head {
+        commit,
+        name,
+        path,
+        tree,
+    } = head(repository, rev)?;
+    let selected =
+        vendor::select(&tree, ids).map_err(|refusal| Failure::Refused(Refusal::Vendor(refusal)))?;
+    let mut trees = BTreeMap::new();
+    for chosen in &selected {
+        let directory = format!("{path}/{}", chosen.directory);
+        trees.insert(
+            chosen.directory.clone(),
+            repository.tree_id(&commit, &directory)?,
+        );
+    }
+    Ok(Read {
+        commit,
+        name,
+        tree,
+        selected,
+        trees,
+    })
+}
+
+/// Where the canon an adopter declares at `url` is read from, with `state`:
+/// the local clone `canon` at `HEAD`, or the mirror at its `origin/HEAD`.
+///
+/// # Errors
+///
+/// [`GitError::UrlInvalid`] when no mirror can be made from `url`.
+pub(crate) fn locate(state: &State, url: &str, canon: Option<&Path>) -> Result<Located, GitError> {
+    let search_path = state.search_path().cloned();
+    if let Some(dir) = canon {
+        return Ok(Located::Found(
+            Repository::new(dir.to_path_buf(), search_path),
+            "HEAD",
+        ));
+    }
+    let Some(canons) = state.canons().cloned() else {
+        return Ok(Located::NoDataDir);
+    };
+    let mirror = Mirror::new(url, canons, Vec::new())?;
+    if !mirror.exists() {
+        return Ok(Located::NotFetched);
+    }
+    Ok(Located::Found(mirror.repository(search_path)?, DEFAULT_REV))
+}
+
+/// The canon at `rev`: its commit, its `[canon]` table's name and path,
+/// and the files under the path.
+pub(crate) fn head(repository: &Repository, rev: &str) -> Result<Head, Failure> {
     let commit = repository.commit(rev)?;
     let canon_invalid = |reason: String| Failure::Refused(Refusal::Canon(reason));
     let bytes = match repository.read(&commit, CONFIG) {
@@ -221,22 +293,11 @@ fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Fail
         }
         Err(err) => return Err(err.into()),
     };
-    let selected =
-        vendor::select(&tree, ids).map_err(|refusal| Failure::Refused(Refusal::Vendor(refusal)))?;
-    let mut trees = BTreeMap::new();
-    for chosen in &selected {
-        let path = format!("{}/{}", canon.path, chosen.directory);
-        trees.insert(
-            chosen.directory.clone(),
-            repository.tree_id(&commit, &path)?,
-        );
-    }
-    Ok(Read {
+    Ok(Head {
         commit,
         name: canon.name,
+        path: canon.path,
         tree,
-        selected,
-        trees,
     })
 }
 

@@ -22,6 +22,7 @@ canon  ->  canon-core  ->  canon-store
    |            |                      +--> cw-sqlite -> cw-fs, cw-base
    |            +--> cw-app -> cw-fs, cw-base
    |            +--> cw-git -> cw-supervise, cw-base
+   |            +--> cw-supervise
    +--> cw-cli -> cw-app, cw-base
    +--> cw-mcp -> cw-app, cw-base
 ```
@@ -36,7 +37,7 @@ pin is a change of its own). Every kit crate is pinned to that one rev.
 | Crate | Kind | Owns | Internal and kit dependencies | Banned |
 |-------|------|------|-------------------------------|--------|
 | `canon` | binary `canon` | CLI and MCP surfaces | `canon-core`, `cw-cli`, `cw-mcp`; `cw-testkit`, `cw-mcp` (its `test-support`) and `canon-store` (its `test-support`) as dev-dependencies only | `canon-store` as a normal dependency, every other kit crate, `rusqlite`, `tracing-subscriber`, any terminal crate, `rustix` |
-| `canon-core` | library | apps and composition | `canon-store`, `cw-base`, `cw-app`, `cw-git` (running `git`); `cw-testkit`, `cw-fs` (the capacity the kit's audit reader takes) and the store's `test-support` as dev-dependencies only | `cw-fs` as a normal dependency, `cw-sqlite`, `cw-supervise`, `cw-cli`, `cw-mcp`, `rusqlite`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix` |
+| `canon-core` | library | apps and composition | `canon-store`, `cw-base`, `cw-app`, `cw-git` (running `git`), `cw-supervise` (running an adopter's `check.sh`); `cw-testkit`, `cw-fs` (the capacity the kit's audit reader takes) and the store's `test-support` as dev-dependencies only | `cw-fs` as a normal dependency, `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix` |
 | `canon-store` | library | storage and record shapes | `cw-base`, `cw-fs`, `cw-sqlite`; `cw-testkit` as a dev-dependency only | `cw-cli`, `cw-mcp`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, `rusqlite` as a dependency of its own |
 
 `scripts/check-dependency-direction.sh` reads these edges from Cargo's own

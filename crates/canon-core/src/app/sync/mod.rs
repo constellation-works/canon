@@ -9,6 +9,8 @@
 
 mod vendor;
 
+pub(crate) use vendor::{Failure, Head, Located, head, locate};
+
 use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;

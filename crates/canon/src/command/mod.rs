@@ -12,6 +12,8 @@ mod adopt;
 
 mod amend;
 
+mod check;
+
 mod fetch;
 
 mod foresight;
@@ -30,6 +32,7 @@ use clap::Subcommand;
 
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
+pub(crate) use check::CheckArgs;
 pub(crate) use fetch::FetchArgs;
 pub(crate) use foresight::ForesightArgs;
 pub(crate) use init::InitArgs;
@@ -64,6 +67,9 @@ pub(crate) enum Command {
     /// List the foresight questions and the canon's answer to each
     #[command(after_help = foresight::FORESIGHT_EXAMPLES)]
     Foresight(ForesightArgs),
+    /// Run the vendored check.sh and say how far each pin is from the canon
+    #[command(after_help = check::CHECK_EXAMPLES)]
+    Check(CheckArgs),
 }
 
 impl Command {
@@ -78,6 +84,7 @@ impl Command {
             Self::Fetch(_) => "fetch",
             Self::Sync(_) => "sync",
             Self::Foresight(_) => "foresight",
+            Self::Check(_) => "check",
         }
     }
 }
@@ -100,5 +107,6 @@ pub(crate) fn run<R>(
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),
         Command::Sync(args) => sync::run(args, runtime, origin, finish),
         Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
+        Command::Check(args) => check::run(args, runtime, origin, finish),
     }
 }

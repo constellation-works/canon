@@ -334,6 +334,38 @@ not plain, such as one holding a control character (`path_outside_root`),
 and a `canon.toml` changed while it ran (`concurrent_edit`). Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 
+## Check
+
+```sh
+canon check
+canon check --canon . --to HEAD --json
+```
+
+`check` runs `sh <path>/check.sh` from the repository's root, where
+`[adopt] path` names the vendored directory: integrity of the vendored
+files and the managed block first, then each adopted standard's portable
+checks (format.md §5 and §7). The script runs in its own process group with
+a 600-second deadline, its output capped at 1 MiB, and an environment of
+only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR`. The command
+exits as the script does: 0 when intact and clean, 1 for a changed, added
+or removed file, a missing block or a check's findings (`check_failed`), and
+2 when the script cannot run (`check_cannot_run`): no SHA-256 tool, a check
+that exits 2, a signal, the deadline, or no `check.sh` yet (run `canon sync`).
+What the script printed comes first, on stdout, in every case.
+
+With a canon to read, the mirror `canon fetch` fills or a local clone
+`--canon <dir>`, at its default commit or `--to <rev>`, it also says how far
+each pin in `canon.lock` is from that commit: `current`, `behind` (a later
+version), `editorial` (the same version with other bytes, by the directory's
+tree hash), `ahead` (an earlier version) or `missing`. A pin that is not
+current is also a warning. It never fetches: with no mirror it leaves the
+distance out and says so, and with `--to` it fails with
+`canon_not_fetched`. With `--json`, the result is `{"root", "path", "exit",
+"lines", "canon", "standards"}`: `exit` is `null` when the script did not
+exit on its own, `canon` is `{"url", "commit"}` or `null`, and each standard
+is `{"id", "pinned", "current", "distance"}`. A check writes nothing and is
+not audited.
+
 ## MCP server
 
 `canon mcp` serves every command as a Model Context Protocol tool on
