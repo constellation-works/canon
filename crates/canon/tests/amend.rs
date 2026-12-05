@@ -1555,10 +1555,13 @@ fn a_malformed_unrelated_answer_does_not_hide_a_broken_citation_or_block_an_amen
     )
     .unwrap();
     canon.commit("answers");
-    // The full lint still reports the malformed table.
-    let lint = canon.run(&["lint"]);
+    // The full lint reports only the malformed table.
+    let lint = canon.run(&["lint", "--json"]);
     assert_eq!(lint.status.code(), Some(1));
-    assert!(text(&lint.stdout).contains("[Q-unshipped]"));
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0]["code"], "foresight_invalid");
     let merge = json!({
         "op": "merge", "standard": id, "rule": format!("R{keep}"), "absorbs": [format!("R{fold}")],
         "text": "Merged MUST hold.", "why": "One rule reads better than two.",
