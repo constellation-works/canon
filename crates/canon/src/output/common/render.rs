@@ -6,6 +6,7 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
+use crate::output::check;
 use crate::output::fetch;
 use crate::output::foresight;
 use crate::output::init;
@@ -39,6 +40,12 @@ pub(crate) fn finish<O: Write, E: Write>(
         Some(Failure::Migrate { dir, errors }) => {
             report(sink, &error::migrate_unclean(dir, *errors))
         }
+        Some(Failure::Check { path, finding }) => {
+            report(sink, &error::check_failed(path, finding.as_deref()))
+        }
+        Some(Failure::CheckCannotRun { path, why }) => {
+            report(sink, &error::check_cannot_run(path, why))
+        }
     }
 }
 
@@ -70,6 +77,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Fetch(fetched) => sink.emit(&json, |_| fetch::to_table(fetched)),
         Payload::Sync(synced) => sink.emit(&json, |_| sync::to_table(synced)),
         Payload::Foresight(listed) => sink.emit(&json, |_| foresight::to_table(listed)),
+        Payload::Check(checked) => sink.emit_text(&json, |_| check::to_text(checked)),
     };
 
     emitted

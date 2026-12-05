@@ -1,4 +1,4 @@
-//! Builds the runtime from the captured environment; imports no sibling modules.
+//! Builds the runtime from the captured environment; imports script.
 //!
 //! Composition (STD-02 R2): what every command runs against, built once
 //! from the environment the binary's `main` captured.
@@ -54,7 +54,8 @@ const FETCH_VARS: [&str; 18] = [
 pub type Runtime = cw_app::Runtime<State>;
 
 /// What the runtime holds: the store, the search path a `git` child is
-/// found on, and where canon mirrors live with what a fetch's `git` gets.
+/// found on, where canon mirrors live with what a fetch's `git` gets, and
+/// what an adopter's `check.sh` gets.
 /// A surface names it only as the runtime's state, where a kit type asks
 /// for it.
 #[derive(Clone, Debug)]
@@ -63,6 +64,7 @@ pub struct State {
     search_path: Option<OsString>,
     canons: Option<PathBuf>,
     fetch_vars: Vec<(OsString, OsString)>,
+    check_vars: Vec<(OsString, OsString)>,
 }
 
 impl State {
@@ -75,6 +77,7 @@ impl State {
             search_path: None,
             canons: None,
             fetch_vars: Vec::new(),
+            check_vars: Vec::new(),
         }
     }
 
@@ -98,6 +101,15 @@ impl State {
         }
     }
 
+    /// The same state, with an adopter's `check.sh` given `vars`.
+    #[must_use]
+    pub fn with_check_vars(self, vars: Vec<(OsString, OsString)>) -> Self {
+        Self {
+            check_vars: vars,
+            ..self
+        }
+    }
+
     /// The store.
     #[must_use]
     pub fn store(&self) -> &Store {
@@ -117,6 +129,11 @@ impl State {
     /// The variables a fetch's `git` gets.
     pub(crate) fn fetch_vars(&self) -> &[(OsString, OsString)] {
         &self.fetch_vars
+    }
+
+    /// The variables an adopter's `check.sh` gets.
+    pub(crate) fn check_vars(&self) -> &[(OsString, OsString)] {
+        &self.check_vars
     }
 }
 
@@ -172,13 +189,16 @@ pub fn start(env: &Env, root: Option<&Path>) -> Result<Runtime, cw_base::Error> 
     let root = data_dir(env, root)?;
     tracing::debug!(root = ?root, "resolved data directory");
     let search_path = env.var("PATH").map(ToOwned::to_owned);
-    let vars = FETCH_VARS
-        .iter()
-        .filter_map(|name| Some((OsString::from(name), env.var(name)?.to_owned())))
-        .collect();
+    let captured = |names: &[&str]| -> Vec<(OsString, OsString)> {
+        names
+            .iter()
+            .filter_map(|name| Some((OsString::from(name), env.var(name)?.to_owned())))
+            .collect()
+    };
     let state = State::new(Store::open(&root))
         .with_search_path(search_path)
-        .with_mirrors(root.join("canons"), vars);
+        .with_mirrors(root.join("canons"), captured(&FETCH_VARS))
+        .with_check_vars(captured(&crate::script::VARS));
     Ok(Runtime::new(&root, state))
 }
 

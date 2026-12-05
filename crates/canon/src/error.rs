@@ -53,6 +53,14 @@ const HINTS: &[(&str, &str)] = &[
         "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>'",
     ),
     (
+        "check_cannot_run",
+        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum), then run 'canon check' again",
+    ),
+    (
+        "check_failed",
+        "fix each finding check.sh printed, or run 'canon sync' to restore a vendored file changed by hand, then run 'canon check' again",
+    ),
+    (
         "concurrent_edit",
         "another edit changed the file since it was read; run the command again",
     ),
@@ -137,6 +145,23 @@ enum SurfaceError {
         /// How many errors the lint of the migrated canon found.
         errors: usize,
     },
+    /// An adopter's `check.sh` found something; its payload, already
+    /// printed, holds what it printed.
+    #[error("{path}/check.sh failed{finding}")]
+    CheckFailed {
+        /// The vendored directory.
+        path: String,
+        /// `: ` and the first failure it printed, or nothing.
+        finding: String,
+    },
+    /// An adopter's `check.sh` could not run.
+    #[error("{path}/check.sh could not run ({why})")]
+    CheckCannotRun {
+        /// The vendored directory.
+        path: String,
+        /// How it ended.
+        why: String,
+    },
     /// A lint found errors; its payload, already printed, lists them.
     #[error("{dir}: the canon has {errors} lint error(s)")]
     LintFailed {
@@ -162,6 +187,8 @@ impl SurfaceError {
             Self::Mcp(cw_mcp::Error::Panicked { .. }) => TOOL_PANICKED,
             Self::Mcp(cw_mcp::Error::Runtime(_)) => "mcp_runtime",
             Self::Mcp(cw_mcp::Error::Connection(_)) => "mcp_connection",
+            Self::CheckFailed { .. } => "check_failed",
+            Self::CheckCannotRun { .. } => "check_cannot_run",
             Self::LintFailed { .. } => "lint_failed",
             Self::MigrateUnclean { .. } => "migrate_unclean",
         }
@@ -174,7 +201,10 @@ impl SurfaceError {
             Self::Usage(_) => Kind::Usage,
             Self::Encode(_) => Kind::Internal,
             Self::Mcp(err) => err.kind(),
-            Self::LintFailed { .. } | Self::MigrateUnclean { .. } => Kind::Refused,
+            Self::CheckFailed { .. } | Self::LintFailed { .. } | Self::MigrateUnclean { .. } => {
+                Kind::Refused
+            }
+            Self::CheckCannotRun { .. } => Kind::Usage,
         }
     }
 }
@@ -221,6 +251,28 @@ pub(crate) fn migrate_unclean(dir: &str, errors: usize) -> Error {
     SurfaceError::MigrateUnclean {
         dir: dir.to_owned(),
         errors,
+    }
+    .into()
+}
+
+/// An adopter's `check.sh` under `path` that exited 1, with the first
+/// failure it printed, as the workspace's error type: the command printed
+/// its payload and exits 1 (STD-01 R20).
+pub(crate) fn check_failed(path: &str, finding: Option<&str>) -> Error {
+    SurfaceError::CheckFailed {
+        path: path.to_owned(),
+        finding: finding.map(|line| format!(": {line}")).unwrap_or_default(),
+    }
+    .into()
+}
+
+/// An adopter's `check.sh` under `path` that could not run, as the
+/// workspace's error type: the command printed its payload and exits 2,
+/// the script's own code for it.
+pub(crate) fn check_cannot_run(path: &str, why: &str) -> Error {
+    SurfaceError::CheckCannotRun {
+        path: path.to_owned(),
+        why: why.to_owned(),
     }
     .into()
 }

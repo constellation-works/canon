@@ -19,6 +19,8 @@ cw-app = { workspace = true }
 cw-base = { workspace = true }
 # The kit's git runner, which the git module adapts to canon's rules.
 cw-git = { workspace = true }
+# The kit's supervisor, which the script module runs an adopter's check.sh under.
+cw-supervise = { workspace = true }
 canon-store = { workspace = true }
 serde = { workspace = true }
 # The change `amend` reads, as JSON.

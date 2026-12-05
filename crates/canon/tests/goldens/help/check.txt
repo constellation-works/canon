@@ -1,0 +1,30 @@
+Run the vendored check.sh and say how far each pin is from the canon
+
+Usage: canon check [OPTIONS]
+
+Options:
+      --to <REV>     The canon commit to measure the pins against [default: the mirror's origin/HEAD, or HEAD of --canon]
+      --canon <DIR>  A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
+      --dir <DIR>    The repository's root, where canon.toml is [default: .]
+  -h, --help         Print help
+  -V, --version      Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon check
+  canon check --canon . --to HEAD
+  canon check --json
+
+It runs 'sh <path>/check.sh' from the repository's root: integrity of the
+vendored files and the managed block first, then each adopted standard's
+portable checks. Exit 0 = intact and clean, 1 = tampered or findings,
+2 = cannot run (no check.sh included). A refusal before the script runs
+(a declaration lint rejects, a canon --to or --canon names that cannot be
+read) also exits 1, with no payload. With a mirror or
+--canon it also says how far each pin is from the canon: current, behind,
+editorial, ahead, missing or unreadable. A mirror that cannot be read is
+a notice, not a failure. It never fetches.

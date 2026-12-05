@@ -8,6 +8,7 @@
 
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
+use crate::output::check::CheckPayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
 use crate::output::init::InitPayload;
@@ -64,6 +65,21 @@ pub(crate) enum Failure {
         /// How many errors the lint of the migrated canon found.
         errors: usize,
     },
+    /// The adopter's `check.sh` under `path` found something: it exited 1.
+    Check {
+        /// The vendored directory.
+        path: String,
+        /// The first failure it printed.
+        finding: Option<String>,
+    },
+    /// The adopter's `check.sh` under `path` could not run: any exit but
+    /// 0 and 1, a signal, or its deadline.
+    CheckCannotRun {
+        /// The vendored directory.
+        path: String,
+        /// How it ended.
+        why: String,
+    },
 }
 
 /// The payload a command produced.
@@ -85,6 +101,8 @@ pub(crate) enum Payload {
     Sync(SyncPayload),
     /// The foresight questions and the canon's answers.
     Foresight(ForesightPayload),
+    /// An adopter's check.
+    Check(CheckPayload),
 }
 
 impl Payload {
@@ -100,6 +118,7 @@ impl Payload {
             Self::Fetch(fetch) => Json::Fetch(fetch),
             Self::Sync(sync) => Json::Sync(sync),
             Self::Foresight(foresight) => Json::Foresight(foresight),
+            Self::Check(check) => Json::Check(check),
         }
     }
 }
@@ -124,4 +143,6 @@ pub(crate) enum Json<'a> {
     Sync(&'a SyncPayload),
     /// The questions and their answers.
     Foresight(&'a ForesightPayload),
+    /// What a check printed and each pin's distance.
+    Check(&'a CheckPayload),
 }

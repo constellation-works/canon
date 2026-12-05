@@ -1,0 +1,334 @@
+//! `canon check` through the built binary (design §5.3 and §15, Check):
+//! it runs the vendored check.sh end to end after a sync, on the example
+//! canon's portable check, and exits as the script does: 0 intact and
+//! clean, 1 for a tampered file or a portable check's findings, 2 for a
+//! script that cannot run. With a canon to read it says how far each pin
+//! is from it, by version or by tree hash, and it never fetches.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test builds a canon and an adopter with files and git, and runs the binary"
+)]
+#![cfg(unix)]
+
+mod support;
+
+use cw_testkit::Goldens;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use support::Fixture;
+
+/// The goldens folder.
+fn goldens() -> Goldens {
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+}
+
+/// The example canon as a repository with one commit. Returns the
+/// directory and the commit.
+fn canon(fx: &Fixture) -> (PathBuf, String) {
+    let dir = fx.canon("canon");
+    fx.git(&dir, &["init", "-q"]);
+    let commit = commit(fx, &dir, "canon v1");
+    (dir, commit)
+}
+
+/// Commit everything in `dir` and return the commit.
+fn commit(fx: &Fixture, dir: &Path, message: &str) -> String {
+    fx.git(dir, &["add", "-A"]);
+    fx.git(dir, &["commit", "-q", "-m", message]);
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    text(&out.stdout).trim().to_owned()
+}
+
+/// An adopter of STD-01 from `https://example.invalid/canon`, synced from
+/// the local clone `canon`, with no mirror.
+fn adopter(fx: &Fixture, canon: &Path) -> PathBuf {
+    let dir = fx.elsewhere("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    let canon = canon.display().to_string();
+    let out = run_in(fx, &dir, &["sync", "--canon", &canon]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    dir
+}
+
+/// The binary with `args`, run in `dir`.
+fn run_in(fx: &Fixture, dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = fx.cmd(args);
+    cmd.current_dir(dir);
+    cmd.output().unwrap()
+}
+
+/// `canon check --json` with `args` in `dir`: its exit code, its payload
+/// and the error line on stderr, when there is one.
+fn check(
+    fx: &Fixture,
+    dir: &Path,
+    args: &[&str],
+) -> (Option<i32>, serde_json::Value, serde_json::Value) {
+    let mut all = vec!["check", "--json"];
+    all.extend(args);
+    let out = run_in(fx, dir, &all);
+    let payload = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let error = text(&out.stderr)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    (out.status.code(), payload, error)
+}
+
+/// `chmod <mode> <path>`, which must succeed.
+fn chmod(fx: &Fixture, mode: &str, path: &Path) {
+    let out = fx.command("chmod").arg(mode).arg(path).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+/// Text of a stream.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[test]
+fn check_passes_a_clean_adopter_and_measures_each_pin_against_the_canon() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let at = canon.display().to_string();
+
+    let (code, clean, _) = check(&fx, &dir, &["--canon", &at]);
+    let one = canon.join("standards/STD-01-todo-comments");
+    std::fs::write(one.join("why.md"), "# Why\n\nReworded.\n").unwrap();
+    commit(&fx, &canon, "editorial");
+    let (_, editorial, _) = check(&fx, &dir, &["--canon", &at]);
+    let rules = std::fs::read_to_string(one.join("STD-01.md")).unwrap();
+    std::fs::write(
+        one.join("STD-01.md"),
+        rules.replace("version: 1", "version: 2"),
+    )
+    .unwrap();
+    commit(&fx, &canon, "STD-01 v2");
+    let (_, behind, _) = check(&fx, &dir, &["--canon", &at]);
+    let (_, pinned, _) = check(&fx, &dir, &["--canon", &at, "--to", &first]);
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let (_, ahead, _) = check(&fx, &dir, &["--canon", &at, "--to", &first]);
+
+    assert_eq!(code, Some(0), "{clean}");
+    let shown = serde_json::to_string_pretty(&clean)
+        .unwrap()
+        .replace(&at, "<canon>")
+        .replace(&dir.display().to_string(), "<repo>")
+        .replace(&first, "<commit>");
+    goldens().assert("output/check.json", &format!("{shown}\n"));
+    let distance = |value: &serde_json::Value| value["standards"][0]["distance"].clone();
+    assert_eq!(distance(&editorial), "editorial");
+    assert_eq!(distance(&behind), "behind");
+    assert_eq!(behind["standards"][0]["current"], 2);
+    assert_eq!(distance(&pinned), "current");
+    assert_eq!(distance(&ahead), "ahead");
+}
+
+#[test]
+fn check_fails_findings_and_tampering_with_1_and_a_check_that_cannot_run_with_2() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.rs"), "// TODO tidy\n").unwrap();
+
+    let (found, finding, found_error) = check(&fx, &dir, &[]);
+    std::fs::write(dir.join("src/main.rs"), "// done\n").unwrap();
+    let locked = dir.join("src/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    chmod(&fx, "000", &locked);
+    let (broken, _, broken_error) = check(&fx, &dir, &[]);
+    chmod(&fx, "755", &locked);
+    let rules = dir.join("docs/standards/STD-01-todo-comments/STD-01.md");
+    let text_before = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, format!("{text_before}\nEdited.\n")).unwrap();
+    let (tampered, _, tampered_error) = check(&fx, &dir, &[]);
+
+    assert_eq!(found, Some(1), "{finding}");
+    assert_eq!(finding["exit"], 1);
+    let lines = finding["lines"].to_string();
+    assert!(
+        lines.contains("STD-01 §R1 src/main.rs:1: TODO names no tracked item"),
+        "{lines}"
+    );
+    assert_eq!(found_error["code"], "check_failed");
+    assert_eq!(broken, Some(2), "{broken_error}");
+    assert_eq!(broken_error["code"], "check_cannot_run");
+    assert_eq!(tampered, Some(1), "{tampered_error}");
+    assert_eq!(tampered_error["code"], "check_failed");
+}
+
+#[test]
+fn check_without_a_canon_omits_the_distance_and_never_fetches() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let unsynced = fx.elsewhere("bare");
+    std::fs::create_dir_all(&unsynced).unwrap();
+    std::fs::write(
+        unsynced.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+
+    let (code, payload, _) = check(&fx, &dir, &[]);
+    let (pinned, _, pinned_error) = check(&fx, &dir, &["--to", "HEAD"]);
+    let (missing, _, missing_error) = check(&fx, &unsynced, &[]);
+
+    assert_eq!(code, Some(0), "{payload}");
+    assert_eq!(payload["canon"], serde_json::Value::Null);
+    assert_eq!(payload["standards"], serde_json::json!([]));
+    assert!(!fx.root().join("canons").exists(), "a check never fetches");
+    assert_eq!(pinned, Some(1), "{pinned_error}");
+    assert_eq!(pinned_error["code"], "canon_not_fetched");
+    assert_eq!(missing, Some(2), "{missing_error}");
+    assert_eq!(missing_error["code"], "check_cannot_run");
+}
+
+#[test]
+fn a_pin_the_canon_lacks_is_missing_and_one_it_cannot_read_is_unreadable() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let at = canon.display().to_string();
+    let one = canon.join("standards/STD-01-todo-comments");
+    let rules = std::fs::read_to_string(one.join("STD-01.md")).unwrap();
+    std::fs::write(
+        one.join("STD-01.md"),
+        rules.replace("version: 1", "version: one"),
+    )
+    .unwrap();
+    commit(&fx, &canon, "STD-01 with no version");
+    let (_, unreadable, _) = check(&fx, &dir, &["--canon", &at]);
+    std::fs::rename(&one, canon.join("standards/STD-03-other")).unwrap();
+    commit(&fx, &canon, "STD-01 gone, another standard left");
+    let (code, missing, _) = check(&fx, &dir, &["--canon", &at]);
+
+    assert_eq!(unreadable["standards"][0]["distance"], "unreadable");
+    assert_eq!(
+        unreadable["standards"][0]["current"],
+        serde_json::Value::Null
+    );
+    assert_eq!(code, Some(0), "a distance never fails the check: {missing}");
+    assert_eq!(missing["standards"][0]["distance"], "missing");
+}
+
+#[test]
+fn a_canon_that_cannot_be_read_is_a_notice_unless_it_was_asked_for() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"/a/local/path\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(fx.root().join("canons")).unwrap();
+    let out = run_in(&fx, &dir, &["check", "--json"]);
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let broken = fx.elsewhere("broken");
+    support::copy_dir(&canon, &broken);
+    std::fs::write(broken.join("canon.toml"), "[canon\n").unwrap();
+    commit(&fx, &broken, "broken canon.toml");
+    let at = broken.display().to_string();
+    let (asked, _, asked_error) = check(&fx, &dir, &["--canon", &at]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(payload["canon"], serde_json::Value::Null);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("could not be read") && stderr.contains("canon_url_unsupported"),
+        "{stderr}"
+    );
+    assert_eq!(asked, Some(1), "{asked_error}");
+    assert_ne!(asked_error["code"], serde_json::Value::Null);
+}
+
+#[test]
+fn the_script_gets_only_the_allow_listed_environment() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/checks/env.sh"),
+        "#!/bin/sh\n[ -n \"$CANON_TEST_PARENT\" ] && { echo leaked; exit 1; }\n\
+         [ -n \"$PATH\" ] || { echo no-path; exit 1; }\nexit 0\n",
+    )
+    .unwrap();
+    commit(&fx, &canon, "env check");
+    let dir = adopter(&fx, &canon);
+    let mut cmd = fx.cmd(&["check", "--json"]);
+    cmd.current_dir(&dir).env("CANON_TEST_PARENT", "set");
+    let out = cmd.output().unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{payload}");
+    assert!(
+        !payload["lines"].to_string().contains("leaked"),
+        "{payload}"
+    );
+}
+
+#[test]
+fn a_symlinked_check_sh_is_refused_and_never_run() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let outside = fx.elsewhere("outside.sh");
+    let mark = fx.elsewhere("ran-outside");
+    std::fs::write(
+        &outside,
+        format!("#!/bin/sh\n: > '{}'\nexit 0\n", mark.display()),
+    )
+    .unwrap();
+    let script = dir.join("docs/standards/check.sh");
+    std::fs::remove_file(&script).unwrap();
+    std::os::unix::fs::symlink(&outside, &script).unwrap();
+    let (code, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "path_link");
+    assert!(!mark.exists(), "the link's target never runs");
+}
+
+#[test]
+fn a_vendored_path_that_starts_with_a_dash_is_a_path_not_an_option() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = fx.elsewhere("dash");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n\
+         path = \"-x\"\n",
+    )
+    .unwrap();
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let (code, payload, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(code, Some(0), "{payload} {error}");
+    assert_eq!(payload["exit"], 0);
+}

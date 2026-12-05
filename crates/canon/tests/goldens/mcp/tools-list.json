@@ -231,5 +231,40 @@
       "type": "object"
     },
     "name": "foresight"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Run the vendored check.sh and say how far each pin is from the canon",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "canon": {
+          "default": null,
+          "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "to": {
+          "default": null,
+          "description": "The canon commit to measure the pins against [default: the mirror's\norigin/HEAD, or HEAD of --canon]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "check"
   }
 ]
