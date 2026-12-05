@@ -597,10 +597,11 @@ an unsafe name where it writes or removes (`vendored_link`), a canon URL
 that is not https, ssh or git (`canon_url_unsupported`), a mirror cloned
 from another URL (`mirror_mismatch`), a canon file name that is
 not plain, such as one holding a control character (`path_outside_root`),
-a `canon.toml` changed while it ran, and another `sync` of the same repository
-running (`concurrent_edit`: a sync holds an advisory lock on the repository
+a `canon.toml` changed while it ran, and another `sync` or a `check` of the same repository
+running (`concurrent_edit`: a sync holds an exclusive advisory lock on the repository
 directory from before it reads the declaration until after it writes the files,
 even across different data directories, so overlapping syncs never mix pins;
+a check holds it shared while `check.sh` runs, so checks overlap but a sync waits for them;
 the refused one writes nothing, run it again once the other
 finishes). On Linux the error includes the holder process ID when the kernel
 exposes it; the identity is diagnostic and can be unavailable or change as

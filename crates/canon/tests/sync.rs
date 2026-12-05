@@ -1003,7 +1003,7 @@ fn busy_sync_reports_holder_and_retry_hint() {
     let stderr = text(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("another sync of this repository is running"),
+        stderr.contains("another sync or check of this repository is running"),
         "{stderr}"
     );
     assert!(

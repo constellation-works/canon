@@ -98,9 +98,11 @@ pub(super) fn check(
             Some(format!("the canon could not be read: {}", err.message())),
         ),
     };
-    // Serialize the script with sync, and ensure its pin distances still
-    // describe the lock observed before measuring the canon.
-    let _hold = worktree.hold_root()?;
+    // Share the worktree with other checks, which only read it, and
+    // exclude sync while the script verifies the vendor generation; then
+    // ensure the pin distances still describe the lock observed before
+    // measuring the canon.
+    let _hold = worktree.hold_root_shared()?;
     if pin_error.is_none() && pins != self::pins(&worktree, &adopt.path)? {
         return Err(refused(Refusal::Changed));
     }

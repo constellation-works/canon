@@ -10,22 +10,22 @@ impl Worktree {
     ///
     /// # Errors
     ///
-    /// [`Error::Busy`] when another writer holds the lock, or [`Error`]
-    /// when the directory cannot be opened or locked.
+    /// [`Error::Busy`] when a writer or a reader holds the lock, or
+    /// [`Error`] when the directory cannot be opened or locked.
     pub(crate) fn hold_root(&self) -> Result<RootLock, Error> {
-        let path = self.root.display().to_string();
-        // The trailing component requires a directory even when the
-        // supplied root is a regular file or a special file.
-        let dir =
-            std::fs::File::open(self.root.join(".")).map_err(|source| classify(&path, source))?;
-        match dir.try_lock() {
-            Ok(()) => Ok(RootLock { _dir: dir }),
-            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy {
-                path,
-                holder: lock_holder(&dir),
-            }),
-            Err(std::fs::TryLockError::Error(source)) => Err(Error::Io { path, source }),
-        }
+        self.lock_root(false)
+    }
+
+    /// Take the worktree's shared advisory lock without waiting: any
+    /// number of readers hold it together, and a writer's exclusive lock
+    /// is refused while one does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Busy`] when a writer holds the lock, or [`Error`] when
+    /// the directory cannot be opened or locked.
+    pub(crate) fn hold_root_shared(&self) -> Result<RootLock, Error> {
+        self.lock_root(true)
     }
 
     /// A stable name for the root's resolved path: 16 hex digits of its
@@ -48,6 +48,27 @@ impl Worktree {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             });
         Ok(format!("{hash:016x}"))
+    }
+
+    fn lock_root(&self, shared: bool) -> Result<RootLock, Error> {
+        let path = self.root.display().to_string();
+        // The trailing component requires a directory even when the
+        // supplied root is a regular file or a special file.
+        let dir =
+            std::fs::File::open(self.root.join(".")).map_err(|source| classify(&path, source))?;
+        let locked = if shared {
+            dir.try_lock_shared()
+        } else {
+            dir.try_lock()
+        };
+        match locked {
+            Ok(()) => Ok(RootLock { _dir: dir }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy {
+                path,
+                holder: lock_holder(&dir),
+            }),
+            Err(std::fs::TryLockError::Error(source)) => Err(Error::Io { path, source }),
+        }
     }
 }
 
