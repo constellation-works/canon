@@ -50,13 +50,10 @@ canon-core = { path = "crates/canon-core" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tempfile = "3"
 thiserror = "2"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tracing = "0.1"
-# No `ansi`: log lines go to stderr as plain text in every mode.
-tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter"] }
 
 [profile.release]
 strip = true
