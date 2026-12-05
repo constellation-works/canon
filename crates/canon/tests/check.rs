@@ -24,7 +24,27 @@ mod support;
 use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::Fixture;
+use std::time::Duration;
+use support::{ChildGuard, Fixture};
+
+/// How long a test waits for the paused check to reach or leave a FIFO.
+const WAIT: Duration = Duration::from_secs(120);
+
+/// Run `step` on its own thread and fail unless it finishes within [`WAIT`].
+/// A FIFO open blocks until its peer arrives, so a check that never reaches
+/// the paused read would otherwise hang the test (STD-03 R17). A step that
+/// panics ends its thread and fails the wait the same way.
+fn within_wait(step: impl FnOnce() + Send + 'static) {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        step();
+        let _ = done.send(());
+    });
+    assert!(
+        finished.recv_timeout(WAIT).is_ok(),
+        "the check did not reach or release its paused canon read within {WAIT:?}"
+    );
+}
 
 /// The goldens folder.
 fn goldens() -> Goldens {
@@ -462,25 +482,32 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
     path.push(":");
     path.push(inherited);
     let at = canon.display().to_string();
-    let child = fx
-        .cmd(&["check", "--json", "--canon", &at])
-        .current_dir(&dir)
-        .env("PATH", path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut signal = [0];
-    std::fs::File::open(&ready)
-        .unwrap()
-        .read_exact(&mut signal)
-        .unwrap();
+    let child = ChildGuard::new(
+        fx.cmd(&["check", "--json", "--canon", &at])
+            .current_dir(&dir)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let ready_path = ready.clone();
+    within_wait(move || {
+        let mut signal = [0];
+        std::fs::File::open(&ready_path)
+            .unwrap()
+            .read_exact(&mut signal)
+            .unwrap();
+    });
     let synced = run_in(&fx, &dir, &["sync", "--canon", &at]);
-    std::fs::File::create(&release)
-        .unwrap()
-        .write_all(b"go\n")
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
+    let release_path = release.clone();
+    within_wait(move || {
+        std::fs::File::create(&release_path)
+            .unwrap()
+            .write_all(b"go\n")
+            .unwrap();
+    });
+    let out = child.finish();
     assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
     let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "concurrent_edit", "{}", text(&out.stdout));
