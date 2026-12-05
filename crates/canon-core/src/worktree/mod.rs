@@ -18,6 +18,8 @@
 
 use crate::format::{File, FileKind, Tree};
 use cw_base::Kind;
+#[cfg(test)]
+use std::cell::Cell;
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +32,14 @@ pub const TREE_CAP: u64 = 64 << 20;
 
 /// Distinguishes the temporary files of concurrent writes in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+// A unit test on this thread replaces the linked target after the link and
+// before rollback unlinks it. Production builds omit it. It is thread-local
+// so another test cannot observe it (STD-04 R6).
+#[cfg(test)]
+thread_local! {
+    static AFTER_LINK: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+}
 
 /// A repository's working tree, beneath an absolute root.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -414,21 +424,32 @@ impl Worktree {
     ///
     /// [`Error::Exists`] when anything is at `path`; otherwise [`Error`]
     /// when the path leaves the root, crosses a link, or the write fails. If
-    /// syncing the new link fails, the link is removed before the error is
-    /// returned.
+    /// a step after the link fails, that link is removed only while the path
+    /// still names the file this call linked; a replacement is left in place.
     pub fn create(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
         let full = self.contained(path)?;
         let (parent, temp) = staged(&full, path, new_permissions(mode), bytes)?;
-        // A hard link, unlike a rename, refuses a target that exists.
+        let identity = match file_identity(&temp) {
+            Ok(identity) => identity,
+            Err(source) => {
+                let _ignored = std::fs::remove_file(&temp);
+                return Err(Error::Io {
+                    path: path.to_owned(),
+                    source,
+                });
+            }
+        };
+        // A hard link, unlike a rename, refuses a target that exists. The
+        // link and the temp share `identity` until the name is replaced.
         let linked = std::fs::hard_link(&temp, &full);
         match linked {
             Ok(()) => {
                 if let Err(source) = std::fs::remove_file(&temp) {
-                    return Err(undo_create(path, &full, &temp, parent, source));
+                    return Err(undo_create(path, &full, &temp, parent, identity, source));
                 }
                 match sync_dir(parent) {
                     Ok(()) => Ok(()),
-                    Err(source) => Err(undo_create(path, &full, &temp, parent, source)),
+                    Err(source) => Err(undo_create(path, &full, &temp, parent, identity, source)),
                 }
             }
             Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -611,6 +632,18 @@ impl From<Error> for cw_base::Error {
     }
 }
 
+/// Device and inode of the file [`Worktree::create`] linked.
+///
+/// On a platform with no stable file identity the struct is empty, and
+/// rollback still unlinks the target by name.
+#[derive(Clone, Copy)]
+struct FileIdentity {
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
 /// A synced temporary file beside `full` holding `bytes`, with
 /// `permissions` when given, and its parent directory. A failure removes
 /// the temporary file.
@@ -677,24 +710,28 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 
 /// Remove a newly linked target and its staged name after a post-link
 /// failure, syncing the directory again so the undo is durable when possible.
+///
+/// The target is removed only while it is still `identity`. A missing,
+/// replaced or unreadable name is kept (STD-03 R29). The staged name is
+/// always removed; it is a unique name this call created. The original
+/// `cause` is returned unless cleanup itself fails.
 fn undo_create(
     path: &str,
     full: &Path,
     temp: &Path,
     parent: &Path,
+    identity: FileIdentity,
     cause: std::io::Error,
 ) -> Error {
+    before_rollback(full);
     let mut cleanup_error = None;
-    for entry in [full, temp] {
-        match std::fs::remove_file(entry) {
-            Ok(()) => {}
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => {
-                if cleanup_error.is_none() {
-                    cleanup_error = Some(source);
-                }
-            }
-        }
+    if let Err(source) = remove_if_owned(full, identity) {
+        cleanup_error = Some(source);
+    }
+    if let Err(source) = remove_ignoring_missing(temp)
+        && cleanup_error.is_none()
+    {
+        cleanup_error = Some(source);
     }
     match sync_dir(parent) {
         Err(source) if cleanup_error.is_none() => cleanup_error = Some(source),
@@ -704,6 +741,75 @@ fn undo_create(
         path: path.to_owned(),
         source: cleanup_error.map_or(cause, |source| source),
     }
+}
+
+/// Run this thread's test probe, if one was installed. Empty in production.
+#[cfg(test)]
+fn before_rollback(full: &Path) {
+    AFTER_LINK.with(|slot| {
+        if let Some(probe) = slot.get() {
+            probe(full);
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn before_rollback(_full: &Path) {}
+
+/// Install `probe` for the next failed-create rollback on this thread.
+/// `None` clears it. Only a unit test calls this.
+#[cfg(test)]
+fn install_after_link(probe: Option<fn(&Path)>) {
+    AFTER_LINK.with(|slot| slot.set(probe));
+}
+
+/// Unlink `path` only when it still names `identity`.
+///
+/// The comparison and the unlink are two calls. A replacement that arrives
+/// between them can still be removed: this platform has no unlink-if-inode.
+/// A name that cannot be identified is kept and the error is returned.
+fn remove_if_owned(path: &Path, identity: FileIdentity) -> std::io::Result<()> {
+    if !still_owned(path, identity)? {
+        return Ok(());
+    }
+    remove_ignoring_missing(path)
+}
+
+fn remove_ignoring_missing(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(unix)]
+fn still_owned(path: &Path, identity: FileIdentity) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.dev() == identity.device && meta.ino() == identity.inode),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(source),
+    }
+}
+
+#[cfg(not(unix))]
+fn still_owned(_path: &Path, _identity: FileIdentity) -> std::io::Result<bool> {
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok(FileIdentity {
+        device: meta.dev(),
+        inode: meta.ino(),
+    })
+}
+
+#[cfg(not(unix))]
+fn file_identity(_path: &Path) -> std::io::Result<FileIdentity> {
+    Ok(FileIdentity {})
 }
 
 /// `base/name`, or `name` when `base` is empty.
@@ -757,3 +863,6 @@ fn is_executable(path: &Path) -> bool {
 fn is_executable(_path: &Path) -> bool {
     false
 }
+
+#[cfg(test)]
+mod tests;
