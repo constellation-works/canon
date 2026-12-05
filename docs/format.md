@@ -279,7 +279,9 @@ a typo) or for a merged question is reported and otherwise ignored. A canon with
 ## 7. An adopter's vendored copy
 
 `canon sync` writes the directory `[adopt] path` names, from one canon commit read from git
-objects. Nothing else writes there, and an edit there fails `check.sh`. A sync removes only
+objects. When the generated `check.sh` runs, it checks the vendored contents against
+`SHA256SUMS` and verifies the managed block before running adopted checks; `canon check`
+does not authenticate the `check.sh` entrypoint itself (see below). A sync removes only
 what it owns: the directory of a standard no longer adopted, a file gone from an adopted
 standard or from `instructions/`, and the layout vendored before format 1 (single-file
 `STD-nn-<slug>.md` standards and the root `task-*.md` instructions). Any other file there
