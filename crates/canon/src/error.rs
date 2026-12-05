@@ -33,6 +33,10 @@ const HINTS: &[(&str, &str)] = &[
         "pass the directory that holds canon.toml; with --rev, the repository's root",
     ),
     (
+        "concurrent_edit",
+        "another edit changed the file since it was read; run the command again",
+    ),
+    (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",
     ),

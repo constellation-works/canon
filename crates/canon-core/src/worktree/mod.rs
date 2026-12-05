@@ -46,6 +46,7 @@ thread_local! {
     static AFTER_LINK: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
     static POST_LINK_ERROR: Cell<Option<std::io::Error>> = const { Cell::new(None) };
     static UNDO_CLEANUP_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
+    static BEFORE_COMPARE: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
 }
 
 /// A repository's working tree, beneath an absolute root.
@@ -423,6 +424,55 @@ impl Worktree {
         result.map_err(io)
     }
 
+    /// Replace the regular file `path` with `bytes`, keeping its mode, only
+    /// while it still holds `expected`, the bytes the caller read and
+    /// changed. The new file is staged first; the current bytes are read
+    /// again just before the rename, so an edit made since the caller's
+    /// read is refused, not lost (STD-03 R5). The compare and the rename are
+    /// two calls, so a write landing between them can still be replaced.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] when the file no longer holds `expected`;
+    /// otherwise [`Error`] as for [`Worktree::write`], or when the file is
+    /// gone.
+    pub fn replace_unchanged(
+        &self,
+        path: &str,
+        expected: &[u8],
+        bytes: &[u8],
+    ) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        let io = |source| Error::Io {
+            path: path.to_owned(),
+            source,
+        };
+        let meta = std::fs::symlink_metadata(&full).map_err(|source| classify(path, source))?;
+        if !meta.file_type().is_file() {
+            return Err(Error::NotRegular {
+                path: path.to_owned(),
+            });
+        }
+        let (parent, temp, _file) = staged(&full, path, Some(kept_permissions(&meta)), bytes)?;
+        before_compare(&full);
+        let current = self.read(path);
+        let unchanged = matches!(&current, Ok(now) if now.as_slice() == expected);
+        if !unchanged {
+            let _ignored = std::fs::remove_file(&temp);
+            return match current {
+                Ok(_) | Err(Error::NotFound { .. }) => Err(Error::Changed {
+                    path: path.to_owned(),
+                }),
+                Err(other) => Err(other),
+            };
+        }
+        let result = std::fs::rename(&temp, &full).and_then(|()| sync_dir(parent));
+        if result.is_err() {
+            let _ignored = std::fs::remove_file(&temp);
+        }
+        result.map_err(io)
+    }
+
     /// Write `bytes` to the new file `path`, with `mode`, never replacing
     /// anything: the file appears whole, or not at all when something is
     /// already there. The parent directory must exist.
@@ -605,6 +655,12 @@ pub enum Error {
         /// The underlying error.
         source: std::io::Error,
     },
+    /// The file changed since the caller read it, so the write was refused.
+    #[error("{path}: changed since it was read; nothing was written, so run the command again")]
+    Changed {
+        /// The path as given.
+        path: String,
+    },
     /// A new file was linked, a later step failed, and undoing that link
     /// also failed. `cause` is the later step. `cleanup` names every failed
     /// undo step by the path it touched. `remaining` lists paths that may
@@ -639,6 +695,7 @@ impl Error {
             Self::NameInvalid { .. } => "path_name_invalid",
             Self::Io { .. } => "io_failed",
             Self::Undo { .. } => "create_undo_failed",
+            Self::Changed { .. } => "concurrent_edit",
         }
     }
 
@@ -654,6 +711,7 @@ impl Error {
             | Self::TooLarge { .. }
             | Self::NameInvalid { .. } => Kind::Refused,
             Self::NotFound { .. } => Kind::NotFound,
+            Self::Changed { .. } => Kind::Busy,
             Self::Io { .. } | Self::Undo { .. } => Kind::Io,
         }
     }
@@ -672,6 +730,7 @@ impl Error {
             | Self::Exists { .. }
             | Self::NotFound { .. }
             | Self::NameInvalid { .. }
+            | Self::Changed { .. }
             | Self::Undo { .. } => None,
         }
     }
@@ -695,6 +754,7 @@ impl Error {
             | Self::Exists { .. }
             | Self::NotFound { .. }
             | Self::NameInvalid { .. }
+            | Self::Changed { .. }
             | Self::Io { .. }) => (other, Vec::new(), Vec::new()),
         }
     }
@@ -900,6 +960,28 @@ fn before_rollback(full: &Path) {
 
 #[cfg(not(test))]
 fn before_rollback(_full: &Path) {}
+
+/// Run this thread's compare probe, if one was installed: a test edits the
+/// file here, after the replacement is staged and before it is compared.
+/// Empty in production.
+#[cfg(test)]
+fn before_compare(full: &Path) {
+    BEFORE_COMPARE.with(|slot| {
+        if let Some(probe) = slot.get() {
+            probe(full);
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn before_compare(_full: &Path) {}
+
+/// Install `probe` to run before [`Worktree::replace_unchanged`] compares
+/// on this thread. `None` clears it. Only a test calls this.
+#[cfg(test)]
+pub(crate) fn install_before_compare(probe: Option<fn(&Path)>) {
+    BEFORE_COMPARE.with(|slot| slot.set(probe));
+}
 
 /// The post-link failure a test injected for the next link, if any.
 fn take_post_link_error() -> Option<std::io::Error> {

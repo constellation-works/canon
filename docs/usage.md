@@ -131,7 +131,10 @@ the ids change or none do. Only the list's bytes change: an id is appended
 after the last element, and a removed one goes with its comma, so comments,
 order and layout everywhere else are kept, comments inside the list
 included. The new text is read back before it is written, and replaces
-`canon.toml` whole (staged and renamed, keeping its mode).
+`canon.toml` whole (staged and renamed, keeping its mode). The file is read
+again just before the rename: if another edit changed it since `adopt` read
+it, `adopt` writes nothing and fails with `concurrent_edit`, so neither edit
+is lost; run it again.
 
 When `canon.toml` has no `[adopt]` table, or there is no `canon.toml`,
 `--canon-url <URL>` starts one at the end of the file with the canon's

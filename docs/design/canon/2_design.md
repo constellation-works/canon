@@ -258,7 +258,8 @@ comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, 
 `sync`. Until `fetch` exists, an id is checked for its form, not against the canon. Refusals,
 each writing nothing: `adopt_not_declared` (no table and no `--canon-url`), `standard_invalid`
 (not `STD-nn`, a usage error), `standard_duplicate` (already declared, or named twice) and
-`standard_not_adopted` (`--remove` of an id not declared). Decided in formation request
+`standard_not_adopted` (`--remove` of an id not declared), and `concurrent_edit` when
+`canon.toml` changed between the read and the write. Decided in formation request
 req-g-11-991e6853.
 
 `canon lint` checks the declaration, alone or beside `[canon]` in one report, under the
