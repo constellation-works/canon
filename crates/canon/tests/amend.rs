@@ -1582,6 +1582,22 @@ fn a_malformed_unrelated_answer_does_not_hide_a_broken_citation_or_block_an_amen
         "text": "Keeps one MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
     }));
     assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
+
+    // Syntactically invalid TOML has no usable citations, so it does not
+    // block an amend even though the full lint still rejects the file.
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        "not toml [",
+    )
+    .unwrap();
+    canon.commit("invalid answers");
+    let lint = canon.run(&["lint"]);
+    assert_eq!(lint.status.code(), Some(1));
+    assert!(text(&lint.stdout).contains("foresight.toml: is not TOML"));
+    canon.amend(json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    }));
 }
 
 #[test]
