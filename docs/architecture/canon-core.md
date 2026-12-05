@@ -195,6 +195,16 @@ git/                 Reads a repository's files at a commit from git objects; im
 script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
   call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
+  mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
+  error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
+  read.rs            read, tree, exists, exists_unlinked, is_dir, exists_at and is_executable
+  dir.rs             make and remove the root; create, rename, remove and prune a directory
+  write.rs           write, replace_unchanged, create and remove_file: staged temporaries, the rollback of a failed create, permissions
+  lock.rs            the root's advisory lock, its key and its holder
+  probe.rs           test-only failure injection for the write path, with its no-op production twins
+  tests/mod.rs       the test modules, one per source file
+  tests/worktree.rs  the test of follow: a link at the last component is followed within the root
+  tests/write.rs     the four tests of create and replace_unchanged, with their fixtures
 environment.rs       Captures the process environment once; imports no sibling modules.
 composition.rs       Builds the runtime from the captured environment; imports script.
 ```
