@@ -436,6 +436,52 @@ fn a_canon_that_cannot_be_read_is_a_notice_unless_it_was_asked_for() {
 }
 
 #[test]
+fn a_to_naming_a_canon_url_it_cannot_read_exits_2_with_no_payload() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let at = canon.display().to_string();
+    std::fs::create_dir_all(fx.root().join("canons")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"ftp://example.invalid/example\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+
+    let out = run_in(&fx, &dir, &["check", "--json", "--to", "HEAD"]);
+    let error: serde_json::Value = text(&out.stderr)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert_eq!(error["code"], "canon_url_unsupported");
+
+    // With --canon the declared URL is never read, so the script runs.
+    let (code, _, by_canon_error) = check(&fx, &dir, &["--canon", &at, "--to", "HEAD"]);
+    assert_eq!(code, Some(0), "{by_canon_error}");
+}
+
+#[test]
+fn a_missing_mirror_or_revision_under_an_explicit_selection_exits_1() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let at = canon.display().to_string();
+    std::fs::create_dir_all(fx.root().join("canons")).unwrap();
+
+    let (no_mirror, _, no_mirror_error) = check(&fx, &dir, &["--to", "HEAD"]);
+    let (no_rev, _, no_rev_error) = check(&fx, &dir, &["--canon", &at, "--to", "no-such-rev"]);
+
+    assert_eq!(no_mirror, Some(1), "{no_mirror_error}");
+    assert_eq!(no_mirror_error["code"], "canon_not_fetched");
+    assert_eq!(no_rev, Some(1), "{no_rev_error}");
+    assert_eq!(no_rev_error["code"], "rev_unknown");
+}
+
+#[test]
 fn the_script_gets_only_the_allow_listed_environment() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
@@ -627,7 +673,7 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
     let (code, _, error) = check(&fx, &dir, &[]);
     held.unlock().unwrap();
 
-    assert_ne!(code, Some(0));
+    assert_eq!(code, Some(1), "{error}");
     assert_eq!(error["code"], "concurrent_edit");
 }
 

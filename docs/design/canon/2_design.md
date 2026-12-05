@@ -458,8 +458,10 @@ and the `ahead` distance in req-g-11-107312d8 (option a: reported, never refused
 or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is raised after
 the payload is printed; refusals before it runs (no `check.sh`, a declaration lint rejects,
 an explicit canon selection cannot be read, or `concurrent_edit`) print none. A missing
-`check.sh` exits 2; the other refusals exit 1, the code findings use. Without `--to` or
-`--canon`, an unreadable canon only produces a notice; check continues toward the script
+`check.sh` exits 2, as does an explicit `--to` with no `--canon` whose canon URL names no
+mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). The
+other refusals exit 1, the code findings use. Without `--to` or `--canon`, an unreadable
+canon only produces a notice; check continues toward the script
 unless the later lock and pin recheck refuses with `concurrent_edit`. The payload is
 `{root, path, exit, lines,
 canon, standards}`: `exit` is `null` when the script did not exit on its own, `canon` is
