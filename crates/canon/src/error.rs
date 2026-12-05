@@ -52,10 +52,7 @@ const HINTS: &[(&str, &str)] = &[
         "canon_url_unsupported",
         "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>'",
     ),
-    (
-        "concurrent_edit",
-        "another edit changed the file since it was read; run the command again",
-    ),
+    ("concurrent_edit", "run the command again"),
     (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",

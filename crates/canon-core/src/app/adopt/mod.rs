@@ -8,6 +8,9 @@
 
 mod declare;
 
+#[cfg(test)]
+mod tests;
+
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::adopt::Refusal;
 use cw_app::{App, AuditMeta, Finished, Origin};

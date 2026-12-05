@@ -309,9 +309,12 @@ comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, 
 `sync`. Until `fetch` exists, an id is checked for its form, not against the canon. Refusals,
 each writing nothing: `adopt_not_declared` (no table and no `--canon-url`), `standard_invalid`
 (not `STD-nn`, a usage error), `standard_duplicate` (already declared, or named twice) and
-`standard_not_adopted` (`--remove` of an id not declared), and `concurrent_edit` when
-`canon.toml` changed between the read and the write. Decided in formation request
-req-g-11-991e6853.
+`standard_not_adopted` (`--remove` of an id not declared). `adopt` takes an advisory
+lock on the repository directory before reading `canon.toml` and holds it through
+the durable write. The lock follows the directory inode, so path aliases and
+separate data directories coordinate without adding a file. `concurrent_edit`
+is retryable and means another writer holds the lock or the final byte check
+detected an edit. The command grammar was decided in formation request req-g-11-991e6853.
 
 `canon lint` checks the declaration, alone or beside `[canon]` in one report, under the
 standard `adopt`: `standard_invalid` (an id in `standards` or a `binds` key not `STD-nn`),
