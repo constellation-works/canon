@@ -230,11 +230,7 @@ pub(super) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
 /// `amend-` and a hash of the root's resolved path, so every spelling of
 /// the root names one lock.
 pub(super) fn lock_name(worktree: &Worktree) -> Result<String, Error> {
-    let resolved = worktree.resolved()?;
-    Ok(format!(
-        "amend-{:016x}",
-        fnv(resolved.to_string_lossy().as_bytes())
-    ))
+    Ok(format!("amend-{}", worktree.lock_key()?))
 }
 
 /// The `concurrent_edit` refusal.
@@ -252,12 +248,4 @@ fn directories(tree: &Tree) -> BTreeMap<String, String> {
         .filter_map(|path| path.split_once('/'))
         .filter_map(|(directory, _)| Some((standard_id(directory)?, directory.to_owned())))
         .collect()
-}
-
-/// The 64-bit FNV-1a hash of `bytes`: stable across builds, so every
-/// version of the tool names one canon's lock alike.
-fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-    })
 }

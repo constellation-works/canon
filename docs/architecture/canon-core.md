@@ -44,7 +44,8 @@ For the template's own example, start with
   `amend` writes one change (create, add, change, retire, merge or editorial) to
   a standard's files in the working tree, linted first, under a lock in the
   data directory; its pure `text/` writers edit the prose;
-  `sync` vendors the declared standards at one canon commit, and holds
+  `sync` vendors the declared standards at one canon commit, under a lock
+  in the data directory per repository, and holds
   the reading of a canon commit `check` shares;
   `foresight` lists each shipped foresight question with the canon's
   answer from its foresight.toml;
@@ -130,7 +131,7 @@ app/                 Defines one app per subject; imports composition, foresight
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
-    vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block; locate and head, shared with check
+    vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block, all under the repository's lock; locate and head, shared with check
   resolve/
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes

@@ -108,6 +108,24 @@ impl Worktree {
         inside.to_str().map(ToOwned::to_owned)
     }
 
+    /// A stable name for the root's resolved path: 16 hex digits of its
+    /// 64-bit FNV-1a hash, the same across builds and across every spelling
+    /// of the root, for naming the data-directory lock of work on it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the root does not exist or cannot be resolved.
+    pub fn lock_key(&self) -> Result<String, Error> {
+        let resolved = self.resolved()?;
+        let hash = resolved
+            .to_string_lossy()
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        Ok(format!("{hash:016x}"))
+    }
+
     /// Whether the root holds a `.git` entry of its own (a directory, or a
     /// linked worktree's file), so git need not search for a repository.
     #[must_use]
