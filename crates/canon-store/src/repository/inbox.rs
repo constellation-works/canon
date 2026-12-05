@@ -342,9 +342,7 @@ fn format_time(at: OffsetDateTime) -> Result<String> {
         .map_err(|source| Error::Timestamp { source })
 }
 
-/// An item id as SQLite's integer. [`ItemId`] never exceeds `i64::MAX`, so
-/// this conversion always succeeds.
-/// The row id of a numeric id; the store issues no other kind.
+/// Convert a numeric item id to SQLite's integer row id; token ids are errors.
 fn sql_id(id: &ItemId) -> cw_sqlite::rusqlite::Result<i64> {
     let number = id.number().ok_or_else(|| {
         cw_sqlite::rusqlite::Error::ToSqlConversionFailure(
