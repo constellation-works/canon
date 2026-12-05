@@ -237,6 +237,46 @@ row is treated.
 - A database a 5b backend replaces keeps its ids as strings in every output.
 - A gap filed outside any canon's directory needs `--canon`.
 
+## The MCP surface
+
+**Recorded:** 2026-12-05 · build step 7a · settled with the build's review: every command is a
+tool.
+
+### Context
+
+Every command that runs is served as a tool by `canon mcp`. The tool list is derived from
+the command tree, so a new command is a new tool. The kit's annotation is one bit: a tool
+reads, or it may write.
+
+### Decision
+
+- One tool per leaf command, and `upkeep`, which runs on its own as well as through `keep`
+  and `close`. `canon mcp` is not a tool.
+- A tool's parameters are its command's arguments, with three exceptions, each because a
+  client must not reach past the tool's input:
+  - `amend` and `inbox_draft` take the change itself as `change`, not `--input FILE`: a tool
+    has no standard input and reads no file of the client's.
+  - `inbox_import` takes no `--scribe-program`: a client never names a program canon runs.
+  - `inbox_import` takes no `--scribe-root`: a client could point it at a store it wrote,
+    and its entries would be filed as the owner's words.
+- `check` is annotated as one that may write although it writes nothing: it runs the
+  adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would promise
+  more than canon can keep.
+- No destructive, idempotent or open-world hint is set. The kit offers only the read-only
+  one, and the kit is not changed for one tool (see "A repository's files are read and
+  written in the core").
+- Parity is tested, not assumed. Each tool is run against its command on twin fixtures:
+  the payload must match after paths and times are normalized, and a refusal must have the
+  same code. A test fails when a listed tool has no case. The usage table of tools is checked
+  against `tools/list`.
+
+### Consequences
+
+- A command added later is a tool at once. Its parity cases are added beside the others, or
+  the coverage test fails.
+- A new exception to the parameter rule is recorded here and in the test that derives the
+  tool list.
+
 ## Task References
 
 No task is filed yet.
