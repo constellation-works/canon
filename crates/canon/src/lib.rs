@@ -78,7 +78,7 @@ pub fn run(args: &[OsString], env: &Env) -> ExitCode {
 
     let runtime = match canon_core::start(env, cli.global.root.as_deref()) {
         Ok(runtime) => runtime,
-        Err(err) => return output::finish(&mut sink, Err(err)),
+        Err(err) => return output::finish(&mut sink, Err(err), None),
     };
 
     // The actor is the user the environment claims; the audit line records
@@ -96,8 +96,9 @@ pub fn run(args: &[OsString], env: &Env) -> ExitCode {
         }
     };
 
+    let name = command.name();
     let (code, warning) = command::run(command, &runtime, &origin, |outcome| {
-        output::finish(&mut sink, outcome)
+        output::finish(&mut sink, outcome, Some(name))
     });
 
     if let Some(warning) = warning {
