@@ -356,10 +356,12 @@ the ids change or none do. Only the list's bytes change: an id is appended
 after the last element, and a removed one goes with its comma, so comments,
 order and layout everywhere else are kept, comments inside the list
 included. The new text is read back before it is written, and replaces
-`canon.toml` whole (staged and renamed, keeping its mode). The file is read
-again just before the rename: if another edit changed it since `adopt` read
-it, `adopt` writes nothing and fails with `concurrent_edit`, so neither edit
-is lost; run it again.
+`canon.toml` whole (staged and renamed, keeping its mode). Each `adopt`
+holds a lock on the repository directory from before it reads `canon.toml`
+through the write. A second `adopt` at the same directory fails immediately
+with `concurrent_edit`, even when it uses a different Canon data directory.
+A final byte check before rename also returns `concurrent_edit` if it
+detects an outside edit. Run the command again after the edit completes.
 
 When `canon.toml` has no `[adopt]` table, or there is no `canon.toml`,
 `--canon-url <URL>` starts one at the end of the file with the canon's

@@ -47,6 +47,7 @@ thread_local! {
     static POST_LINK_ERROR: Cell<Option<std::io::Error>> = const { Cell::new(None) };
     static UNDO_CLEANUP_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
     static BEFORE_COMPARE: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+    static AFTER_COMPARE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     static SYNC_FAILS_AT: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
@@ -67,6 +68,27 @@ impl Worktree {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Take the worktree's exclusive advisory lock without waiting.
+    /// The directory inode stays the same when a file beneath it is
+    /// created or replaced, and aliases of the root share the lock.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Busy`] when another writer holds the lock, or [`Error`]
+    /// when the directory cannot be opened or locked.
+    pub(crate) fn hold_root(&self) -> Result<RootLock, Error> {
+        let path = self.root.display().to_string();
+        // The trailing component requires a directory even when the
+        // supplied root is a regular file or a special file.
+        let dir =
+            std::fs::File::open(self.root.join(".")).map_err(|source| classify(&path, source))?;
+        match dir.try_lock() {
+            Ok(()) => Ok(RootLock { _dir: dir }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy { path }),
+            Err(std::fs::TryLockError::Error(source)) => Err(Error::Io { path, source }),
+        }
     }
 
     /// The root as an absolute path with every link resolved, for a tool
@@ -604,9 +626,9 @@ impl Worktree {
     /// Replace the regular file `path` with `bytes`, keeping its mode, only
     /// while it still holds `expected`, the bytes the caller read and
     /// changed. The new file is staged first; the current bytes are read
-    /// again just before the rename, so an edit made since the caller's
-    /// read is refused, not lost (STD-03 R5). The compare and the rename are
-    /// two calls, so a write landing between them can still be replaced.
+    /// again just before the rename to detect changes since the caller's
+    /// read. The compare and rename are separate calls. Cooperating
+    /// callers hold their owning lock through the read and write.
     ///
     /// # Errors
     ///
@@ -642,6 +664,10 @@ impl Worktree {
                 }),
                 Err(other) => Err(other),
             };
+        }
+        #[cfg(test)]
+        if let Some(probe) = AFTER_COMPARE.with(Cell::take) {
+            probe();
         }
         let result = std::fs::rename(&temp, &full).and_then(|()| sync_dir(parent));
         if result.is_err() {
@@ -760,6 +786,13 @@ impl Worktree {
     }
 }
 
+/// Holds the worktree lock until dropped, even across replacement renames.
+#[derive(Debug)]
+#[must_use = "the lock is released as soon as it is dropped"]
+pub(crate) struct RootLock {
+    _dir: std::fs::File,
+}
+
 /// The mode a new file takes; a replaced file keeps its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -838,6 +871,12 @@ pub enum Error {
         /// The path as given.
         path: String,
     },
+    /// Another writer holds the worktree lock.
+    #[error("{path}: another writer holds the worktree lock; run the command again")]
+    Busy {
+        /// The worktree root as given.
+        path: String,
+    },
     /// A new file was linked, a later step failed, and undoing that link
     /// also failed. `cause` is the later step. `cleanup` names every failed
     /// undo step by the path it touched. `remaining` lists paths that may
@@ -872,7 +911,7 @@ impl Error {
             Self::NameInvalid { .. } => "path_name_invalid",
             Self::Io { .. } => "io_failed",
             Self::Undo { .. } => "create_undo_failed",
-            Self::Changed { .. } => "concurrent_edit",
+            Self::Changed { .. } | Self::Busy { .. } => "concurrent_edit",
         }
     }
 
@@ -888,7 +927,7 @@ impl Error {
             | Self::TooLarge { .. }
             | Self::NameInvalid { .. } => Kind::Refused,
             Self::NotFound { .. } => Kind::NotFound,
-            Self::Changed { .. } => Kind::Busy,
+            Self::Changed { .. } | Self::Busy { .. } => Kind::Busy,
             Self::Io { .. } | Self::Undo { .. } => Kind::Io,
         }
     }
@@ -908,6 +947,7 @@ impl Error {
             | Self::NotFound { .. }
             | Self::NameInvalid { .. }
             | Self::Changed { .. }
+            | Self::Busy { .. }
             | Self::Undo { .. } => None,
         }
     }
@@ -932,6 +972,7 @@ impl Error {
             | Self::NotFound { .. }
             | Self::NameInvalid { .. }
             | Self::Changed { .. }
+            | Self::Busy { .. }
             | Self::Io { .. }) => (other, Vec::new(), Vec::new()),
         }
     }
@@ -1184,6 +1225,13 @@ fn before_compare(_full: &Path) {}
 #[cfg(test)]
 pub(crate) fn install_before_compare(probe: Option<fn(&Path)>) {
     BEFORE_COMPARE.with(|slot| slot.set(probe));
+}
+
+/// Run `probe` once after this thread's next successful replacement
+/// comparison and before its rename.
+#[cfg(test)]
+pub(crate) fn install_after_compare(probe: impl FnOnce() + 'static) {
+    AFTER_COMPARE.with(|slot| slot.set(Some(Box::new(probe))));
 }
 
 /// The post-link failure a test injected for the next link, if any.
