@@ -391,3 +391,37 @@ fn items_left_in_the_store_are_counted_not_read() {
     let unresolved = inbox::unresolved(fake.runtime.state(), "house").unwrap();
     assert_eq!((unresolved.gap, unresolved.shadowed), (0, 1));
 }
+
+#[test]
+fn a_listing_is_lowest_id_first_whatever_order_the_command_answers() {
+    let fake = Fake::new(30);
+    // Out of order, and numbers compared as numbers: "10" after "2".
+    // A token id sorts after every number, as the store's ids do.
+    fake.answer(
+        "list",
+        &json!({
+            "items": [
+                item("alpha", "open", None),
+                item("10", "open", None),
+                item("2", "open", None),
+                item("7", "open", None)
+            ]
+        }),
+    );
+    let filter = Filter {
+        canon: Some(String::from("house")),
+        dir: PathBuf::from("."),
+        kind: None,
+        state: None,
+        all: false,
+    };
+    let Outcome::Listed(listed) = fake.run(Command::List(filter)).unwrap() else {
+        panic!("not a listing");
+    };
+    let ids: Vec<String> = listed
+        .items
+        .iter()
+        .map(|item| item.id.to_string())
+        .collect();
+    assert_eq!(ids, ["2", "7", "10", "alpha"]);
+}

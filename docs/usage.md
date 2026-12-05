@@ -870,7 +870,7 @@ stdout, exit 0:
 | Request | Answer |
 |---|---|
 | `{"protocol": 1, "op": "add", "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
-| `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item; `bad` may be left out |
+| `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item, in any order (canon lists them lowest id first); `bad` may be left out |
 | `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
 | `{"protocol": 1, "op": "draft", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 | `{"protocol": 1, "op": "resolve", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |

@@ -25,6 +25,9 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
             Err(record) => bad.push(record),
         }
     }
+    // A command backend answers in any order; the store's rows already come
+    // in id order, so this sorts only what a command gave out of order.
+    items.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(Listed {
         items,
         bad,
