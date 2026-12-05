@@ -487,10 +487,16 @@ or a mirror or canon it cannot read (a URL that names no mirror, no
 `origin/HEAD`, a `canon.toml` the format rejects), it leaves the distance
 out and says why in a notice, and the script still runs; with `--to` or
 `--canon`, the same failure refuses the check (`canon_not_fetched` with no
-mirror). When `canon.lock` cannot be read for pin measurement, it reports
-that the pins are not measured and still runs the integrity script, including
-when `--canon` or `--to` is supplied. Output past the cap, output whose tail
-may be missing, and processes the script left that could not be stopped are each a warning. With `--json`, the result is `{"root", "path", "exit",
+mirror). An unreadable `canon.lock` (larger than 4 MiB, not a regular file, or
+otherwise unreadable) is a notice that the pins are not measured, with or
+without a canon, and the integrity script still runs. With a canon available, a
+missing or malformed `canon.lock` adds no notice: no pin is measured, so
+`standards` is `[]`, and the script's integrity check fails it, since the lock
+is one of the vendored files `SHA256SUMS` lists. With unreadable pin data, an
+explicit `--canon` or `--to` still has to resolve for the integrity run to
+happen: one that cannot be read refuses the check before the script runs (exit
+1, no payload), as it does without an unreadable lock. Output past the cap,
+output whose tail may be missing, and processes the script left that could not be stopped are each a warning. With `--json`, the result is `{"root", "path", "exit",
 "lines", "canon", "standards"}`: `exit` is `null` when the script did not
 exit on its own, `canon` is `{"url", "commit"}` or `null`, and each standard
 is `{"id", "pinned", "current", "distance"}`. A check writes nothing and is
