@@ -57,17 +57,21 @@ impl Canon {
         let Some(text) = after.text(FORESIGHT) else {
             return Vec::new();
         };
-        let before: Vec<String> = self
+        let before = self
             .tree
             .text(FORESIGHT)
-            .map(|text| foresight::citing(&text, &self.declaration, &self.tree, standard))
-            .unwrap_or_default()
+            .map(|text| {
+                foresight::citation_problems(&text, &self.declaration, &self.tree, standard)
+            })
+            .unwrap_or_default();
+        foresight::citation_problems(&text, &self.declaration, after, standard)
             .into_iter()
-            .map(|problem| problem.message)
-            .collect();
-        foresight::citing(&text, &self.declaration, after, standard)
-            .into_iter()
-            .filter(|problem| !before.contains(&problem.message))
+            .filter(|problem| {
+                !before.iter().any(|prior| {
+                    prior.question == problem.question && prior.citation == problem.citation
+                })
+            })
+            .map(|problem| problem.problem)
             .collect()
     }
 
