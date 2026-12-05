@@ -16,6 +16,7 @@ use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The ref a mirror's default commit is read from.
@@ -26,6 +27,9 @@ const DEADLINE: Duration = Duration::from_secs(300);
 
 /// The most `ls-remote` output read: a remote may hold many branches.
 const LISTING: usize = 16 << 20;
+
+/// Distinguishes staging directories created by concurrent fetches in one process.
+static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A canon's mirror.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +128,7 @@ impl Mirror {
         // `exists` is false, so a failed discovery leaves no default visible.
         // The staging directory is created exclusively under a name this
         // attempt chose, so a clone another process is making is never touched.
-        let staging = staging_name(&self.key);
+        let staging = staging_name();
         canons
             .create_new_dir(&staging)
             .map_err(|err| failed("clone", &err))?;
@@ -256,13 +260,17 @@ fn run(git: &Git, call: &Call) -> Result<(), Error> {
         .map_err(|err| translate(err, ""))
 }
 
-/// The name of one clone attempt's staging directory, beside the mirror: its
-/// key, the process and the time, so no other attempt chooses it.
-fn staging_name(key: &str) -> String {
+/// The name of one clone attempt's staging directory, beside the mirror. The
+/// process, time and sequence distinguish attempts. It holds no part of the
+/// key, since a key near the filesystem's component limit would push the name
+/// past that limit; its leading `.` keeps it apart from every key, which never
+/// begins with one.
+fn staging_name() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    format!(".{key}.{}-{nanos}.clone", std::process::id())
+    let sequence = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!(".{}-{nanos}-{sequence}.clone", std::process::id())
 }
 
 /// A failed `call` that ended in the filesystem.
