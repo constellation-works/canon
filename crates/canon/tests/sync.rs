@@ -825,3 +825,53 @@ fn check_sh_fails_closed_when_the_file_inventory_cannot_run() {
         "a restored check runs the portable checks again"
     );
 }
+
+#[test]
+fn sync_review_output_shows_each_note_joined_to_one_version() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let dir_json = adopter(&fx, "repo-json", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    sync(&fx, &dir_json, &canon);
+    let one = canon.join("standards/STD-01-todo-comments");
+    let rules = std::fs::read_to_string(one.join("STD-01.md")).unwrap();
+    std::fs::write(
+        one.join("STD-01.md"),
+        rules.replace("version: 1", "version: 2"),
+    )
+    .unwrap();
+    std::fs::write(
+        one.join("CHANGELOG.md"),
+        "- v2 (2026-03-01): R1 names the tracker.\n  - R1 also names the tool.\n  - R2 gains an example.\n- v1 (2026-02-15): initial, R1 and R2.\n",
+    )
+    .unwrap();
+    commit(&fx, &canon, "STD-01 v2 with three notes");
+    let canon_arg = canon.display().to_string();
+
+    let out = run_in(&fx, &dir, &["sync", "--canon", &canon_arg]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let review = text(&out.stderr);
+    for note in [
+        "R1 names the tracker",
+        "R1 also names the tool",
+        "R2 gains an example",
+    ] {
+        assert!(review.contains(note), "{note} missing from {review}");
+    }
+
+    let synced = sync(&fx, &dir_json, &canon);
+    let entry = &synced["changelog"][0];
+    assert_eq!(entry["version"], 2);
+    let entry_text = entry["text"].as_str().unwrap();
+    for note in [
+        "R1 names the tracker",
+        "R1 also names the tool",
+        "R2 gains an example",
+    ] {
+        assert!(
+            entry_text.contains(note),
+            "{note} missing from {entry_text}"
+        );
+    }
+}
