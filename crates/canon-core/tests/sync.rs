@@ -2,10 +2,12 @@
 //! lock in the data directory, a second, whatever commit it selects, is
 //! refused as `concurrent_edit` and writes nothing; once the lock is
 //! released, a sync at another commit leaves the adopter at that one pin,
-//! its lock, checksums, rule files and instruction block in agreement. The
-//! test holds the lock itself, as a running sync would, so the overlap is
-//! deterministic (STD-04 R6). It builds real repositories in its own
-//! temporary root (STD-03 R20).
+//! its lock, checksums, rule files and instruction block in agreement. Two
+//! adopters never share a lock, even when their names differ only in bytes
+//! that are not UTF-8, and every spelling of one adopter selects its lock.
+//! The tests hold the lock themselves, as a running sync would, so each
+//! overlap is deterministic (STD-04 R6). They build real repositories in
+//! their own temporary root (STD-03 R20).
 #![cfg_attr(
     test,
     allow(
@@ -25,8 +27,10 @@ use canon_core::{Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+use std::thread::JoinHandle;
 
 /// The system's program directories, where the tests find `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
@@ -85,31 +89,72 @@ fn git(temp: &TempRoot, dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-#[test]
-fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
-    let temp = TempRoot::new("CANON").unwrap();
+/// A canon of two commits, the second changing one file: the canon's path,
+/// then the first and the second commit.
+fn two_commit_canon(temp: &TempRoot) -> (PathBuf, String, String) {
     let canon = temp.path().join("canon");
     copy(Path::new(CANON), &canon);
-    git(&temp, &canon, &["init", "-q"]);
-    git(&temp, &canon, &["add", "-A"]);
-    git(&temp, &canon, &["commit", "-qm", "one"]);
-    let first = git(&temp, &canon, &["rev-parse", "HEAD"]);
+    git(temp, &canon, &["init", "-q"]);
+    git(temp, &canon, &["add", "-A"]);
+    git(temp, &canon, &["commit", "-qm", "one"]);
+    let first = git(temp, &canon, &["rev-parse", "HEAD"]);
     let why = canon.join("standards/STD-01-commit-messages/why.md");
     let mut text = std::fs::read_to_string(&why).unwrap();
     text.push_str("\nMore reasons.\n");
     std::fs::write(&why, text).unwrap();
-    git(&temp, &canon, &["commit", "-qam", "two"]);
-    let second = git(&temp, &canon, &["rev-parse", "HEAD"]);
+    git(temp, &canon, &["commit", "-qam", "two"]);
+    let second = git(temp, &canon, &["rev-parse", "HEAD"]);
     assert_ne!(first, second);
+    (canon, first, second)
+}
 
-    let adopter = temp.path().join("adopter");
-    std::fs::create_dir_all(&adopter).unwrap();
+/// Write the declaration and the instruction file of an adopter into `dir`.
+fn write_adopter(dir: &Path) {
     std::fs::write(
-        adopter.join("canon.toml"),
+        dir.join("canon.toml"),
         "[adopt]\ncanon = \"https://example.invalid/example\"\nstandards = [\"STD-01\"]\n",
     )
     .unwrap();
-    std::fs::write(adopter.join("AGENTS.md"), "# Agents\n").unwrap();
+    std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();
+}
+
+/// A new adopter named `adopter-` and then `byte`. Bytes `0xfe` and `0xff`
+/// are never UTF-8, so two such adopters differ only in a byte that a lossy
+/// decode would replace.
+fn non_utf8_adopter(temp: &TempRoot, byte: u8) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut name = b"adopter-".to_vec();
+    name.push(byte);
+    let dir = temp.path().join(OsStr::from_bytes(&name));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_adopter(&dir);
+    dir
+}
+
+/// Take the lock `name` on a thread of its own, as a running sync's thread
+/// does, and return once it is held. The lock stays held until a unit is
+/// sent on the returned channel; joining the thread then ends it.
+fn hold(store: &Store, name: String) -> (Sender<()>, JoinHandle<()>) {
+    let (taken_tx, taken) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel::<()>();
+    let store = store.clone();
+    let holder = std::thread::spawn(move || {
+        let held = store.try_hold(&name).unwrap().expect("the lock is free");
+        taken_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        drop(held);
+    });
+    taken.recv().unwrap();
+    (release, holder)
+}
+
+#[test]
+fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (canon, first, second) = two_commit_canon(&temp);
+    let adopter = temp.path().join("adopter");
+    std::fs::create_dir_all(&adopter).unwrap();
+    write_adopter(&adopter);
 
     let data = temp.path().join("data");
     let store = Store::open(&data);
@@ -128,21 +173,7 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
     assert_eq!(commit, first);
     let pinned = files(&adopter);
 
-    // The lock belongs to the thread that took it, as a running sync's
-    // does, so another thread holds it until told to let go.
-    let name = sync::lock_name(&adopter).unwrap();
-    let (taken_tx, taken) = std::sync::mpsc::channel();
-    let (release, release_rx) = std::sync::mpsc::channel::<()>();
-    let holder = {
-        let store = store.clone();
-        std::thread::spawn(move || {
-            let held = store.try_hold(&name).unwrap().expect("the lock is free");
-            taken_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-            drop(held);
-        })
-    };
-    taken.recv().unwrap();
+    let (release, holder) = hold(&store, sync::lock_name(&adopter).unwrap());
     for to in [&second, &first] {
         let (refused, _) = sync::exec(&runtime, &origin, command(to)).into_parts();
         let err = refused.expect_err("an overlapping sync is refused");
@@ -162,4 +193,89 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
     assert!(!lock.contains(&first), "{lock}");
     let block = std::fs::read_to_string(adopter.join("AGENTS.md")).unwrap();
     assert!(block.contains("STD-01"), "{block}");
+}
+
+#[test]
+fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (canon, first, _second) = two_commit_canon(&temp);
+    let one = non_utf8_adopter(&temp, 0xfe);
+    let other = non_utf8_adopter(&temp, 0xff);
+    assert_ne!(
+        sync::lock_name(&one).unwrap(),
+        sync::lock_name(&other).unwrap(),
+    );
+
+    let data = temp.path().join("data");
+    let store = Store::open(&data);
+    let state = State::new(store.clone()).with_search_path(Some(OsString::from(SEARCH_PATH)));
+    let runtime = Runtime::new(&data, state);
+    let origin = Origin::new(Surface::CLI, None);
+    let command = |root: &Path| Command::Vendor {
+        root: root.to_path_buf(),
+        to: Some(first.clone()),
+        canon: Some(canon.clone()),
+    };
+
+    // While `one` holds its lock, a sync of `other` under the same data
+    // directory runs to completion rather than contending for it.
+    let (release, holder) = hold(&store, sync::lock_name(&one).unwrap());
+    let (done, _) = sync::exec(&runtime, &origin, command(&other)).into_parts();
+    let Outcome::Synced { commit, .. } = done.expect("a sync of another adopter runs");
+    assert_eq!(commit, first);
+    release.send(()).unwrap();
+    holder.join().unwrap();
+
+    let (done, _) = sync::exec(&runtime, &origin, command(&one)).into_parts();
+    let Outcome::Synced { commit, .. } = done.expect("the first adopter syncs too");
+    assert_eq!(commit, first);
+}
+
+#[test]
+fn alternate_spellings_of_one_non_utf8_adopter_share_one_sync_scope() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (canon, first, _second) = two_commit_canon(&temp);
+    let dir = non_utf8_adopter(&temp, 0xfe);
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let mut slashed = dir.clone().into_os_string();
+    slashed.push("/");
+    let spellings = [
+        PathBuf::from(slashed),
+        dir.join("."),
+        temp.path().join(".").join(dir.file_name().unwrap()),
+        link,
+    ];
+    let name = sync::lock_name(&dir).unwrap();
+    for spelling in &spellings {
+        assert_eq!(
+            sync::lock_name(spelling).unwrap(),
+            name,
+            "{}",
+            spelling.display(),
+        );
+    }
+
+    // A sync holding the lock under one spelling refuses a sync under each
+    // other spelling, and writes nothing.
+    let data = temp.path().join("data");
+    let store = Store::open(&data);
+    let state = State::new(store.clone()).with_search_path(Some(OsString::from(SEARCH_PATH)));
+    let runtime = Runtime::new(&data, state);
+    let origin = Origin::new(Surface::CLI, None);
+    let (release, holder) = hold(&store, name);
+    let before = files(&dir);
+    for spelling in &spellings {
+        let command = Command::Vendor {
+            root: spelling.clone(),
+            to: Some(first.clone()),
+            canon: Some(canon.clone()),
+        };
+        let (refused, _) = sync::exec(&runtime, &origin, command).into_parts();
+        let err = refused.expect_err("a sync under another spelling is refused");
+        assert_eq!(err.code(), "concurrent_edit", "{err}");
+        assert_eq!(files(&dir), before, "the refused sync wrote");
+    }
+    release.send(()).unwrap();
+    holder.join().unwrap();
 }
