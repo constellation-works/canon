@@ -913,7 +913,9 @@ state sent; one that does not is `inbox_backend_failed`.
 A refusal is `{"error": {"code", "message"}}`, exit 0: `item_not_found`,
 `item_closed`, `item_not_drafted` and `item_changed` (another writer
 overtook `expect_state` or `expect_updated`) keep their meaning, and any other code is
-`inbox_backend_refused`. A listed item the contract refuses is a bad row.
+`inbox_backend_refused`. A listed item the contract refuses is a bad row,
+including a `drafted` or `applied` item whose `draft` is `null`; `show` and
+`resolve` refuse the same item as `item_bad`, and no `resolve` call is sent.
 A command that cannot start, exits other than 0, is stopped at its
 deadline or answers what canon cannot read is `inbox_backend_failed` or
 `inbox_backend_timeout`, naming the command.

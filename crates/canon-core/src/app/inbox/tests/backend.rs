@@ -425,3 +425,73 @@ fn a_listing_is_lowest_id_first_whatever_order_the_command_answers() {
         .collect();
     assert_eq!(ids, ["2", "7", "10", "alpha"]);
 }
+
+/// `item` with no draft, as a backend that skips the change would answer.
+fn draftless(id: &str, state: &str, outcome: Option<&str>) -> Value {
+    let mut value = item(id, state, outcome);
+    value["draft"] = Value::Null;
+    value
+}
+
+#[test]
+fn a_drafted_or_applied_item_without_a_draft_is_bad_and_never_resolved() {
+    let fake = Fake::new(30);
+    fake.answer(
+        "list",
+        &json!({
+            "items": [
+                item("1", "drafted", None),
+                draftless("2", "drafted", None),
+                draftless("3", "applied", Some("STD-02@2")),
+                draftless("4", "open", None)
+            ]
+        }),
+    );
+    let filter = Filter {
+        canon: Some(String::from("house")),
+        dir: PathBuf::from("."),
+        kind: None,
+        state: None,
+        all: true,
+    };
+    let Outcome::Listed(listed) = fake.run(Command::List(filter)).unwrap() else {
+        panic!("not a listing");
+    };
+    let ids: Vec<String> = listed
+        .items
+        .iter()
+        .map(|item| item.id.to_string())
+        .collect();
+    assert_eq!(ids, ["1", "4"], "a valid drafted item and an open one stay");
+    let bad: Vec<_> = listed
+        .bad
+        .iter()
+        .map(|bad| bad.locator.to_string())
+        .collect();
+    assert_eq!(bad, ["item 2", "item 3"]);
+
+    // The read before a write refuses it, so no resolve request is sent.
+    fake.answer("show", &json!({"item": draftless("2", "drafted", None)}));
+    let id: ItemId = "2".parse().unwrap();
+    assert_eq!(
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
+        "item_bad"
+    );
+    let resolve = fake.run(Command::Resolve {
+        id,
+        resolution: Resolution::Applied(String::from("STD-02@12")),
+    });
+    assert_eq!(resolve.unwrap_err().code(), "item_bad");
+    let sent: Vec<Value> = (0..3)
+        .map(|number| fake.request(number)["op"].clone())
+        .collect();
+    assert_eq!(sent, [json!("list"), json!("show"), json!("show")]);
+    assert!(!fake.dir().join("req.3").exists(), "no resolve call");
+
+    fake.answer(
+        "show",
+        &json!({"item": draftless("3", "applied", Some("STD-02@2"))}),
+    );
+    let id: ItemId = "3".parse().unwrap();
+    assert_eq!(fake.run(Command::Show(id)).unwrap_err().code(), "item_bad");
+}
