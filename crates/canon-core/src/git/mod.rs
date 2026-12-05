@@ -256,6 +256,25 @@ impl Repository {
             .ok_or(Error::Unreadable { call: CALL })
     }
 
+    /// Whether the repository is a shallow clone, whose history stops at
+    /// a graft, so a walk back may miss older commits.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails or prints neither `true` nor `false`.
+    pub fn is_shallow(&self) -> Result<bool, Error> {
+        const CALL: &str = "rev-parse";
+        let git = self.git(CALL)?;
+        let reply = git
+            .run(&Call::new(CALL).flag("--is-shallow-repository"))
+            .map_err(|err| translate(err, ""))?;
+        match reply.stdout.trim_ascii() {
+            b"true" => Ok(true),
+            b"false" => Ok(false),
+            _ => Err(Error::Unreadable { call: CALL }),
+        }
+    }
+
     /// The git tree id of the directory `path` at `commit`, which pins a
     /// standard's every byte in `canon.lock`.
     ///

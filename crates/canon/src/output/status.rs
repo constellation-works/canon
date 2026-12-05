@@ -62,9 +62,11 @@ pub(crate) struct StatusAdopter {
     pub(crate) commit: Option<String>,
     /// `read` or `unread`.
     pub(crate) state: &'static str,
-    /// Why it is unread: `no_clones`, `not_cloned`, `ref_unavailable` or
-    /// `not_adopting`; `null` when read.
+    /// Why it is unread: `no_clones`, `not_cloned`, `ref_unavailable`,
+    /// `not_adopting` or `unreadable`; `null` when read.
     pub(crate) reason: Option<&'static str>,
+    /// The error code of an `unreadable` adopter; `null` otherwise.
+    pub(crate) error: Option<&'static str>,
     /// Whether the copy has a `canon.lock`; `null` when unread.
     pub(crate) lock: Option<bool>,
     /// Each pin, in id order; empty when unread.
@@ -110,12 +112,16 @@ pub(crate) struct StatusIntegrity {
 pub(crate) struct StatusUpkeep {
     /// The normative changes between passes; `null` when not configured.
     pub(crate) every: Option<u32>,
-    /// The normative changes since the last pass.
-    pub(crate) changes: u32,
-    /// Whether a pass is due; `null` when not configured.
+    /// The normative changes since the last pass; `null` when they cannot
+    /// be counted.
+    pub(crate) changes: Option<u32>,
+    /// Whether a pass is due; `null` when not configured or not counted.
     pub(crate) due: Option<bool>,
     /// The commit of the last pass; `null` when there was none.
     pub(crate) since: Option<String>,
+    /// Why the changes cannot be counted: `shallow_clone`; `null` when
+    /// they are.
+    pub(crate) unknown: Option<&'static str>,
 }
 
 /// One row per adopter and pin, `ADOPTER  STANDARD  PINNED  CANON

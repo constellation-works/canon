@@ -1,9 +1,14 @@
 //! Whether a vendored copy is intact, judged as its `check.sh` judges it,
 //! from the files alone: every file matches `SHA256SUMS`, none is
 //! unlisted, `check.sh` is there, and the instruction file holds the block.
+//!
+//! Read from git objects, a link or a submodule has no bytes to hash, so
+//! one in the copy always fails here, where `check.sh` would follow the
+//! link: the judgement is stricter than the script's for such a copy,
+//! which `sync` never writes.
 
 use super::{CHECK, SUMS, checksum};
-use crate::format::{Tree, standard_id};
+use crate::format::{FileKind, Tree, standard_id};
 use std::collections::BTreeSet;
 
 /// What the check found.
@@ -41,23 +46,26 @@ pub fn check(vendored: &Tree, path: &str, instruction_file: &str, block: bool) -
         };
     }
     let mut failing: BTreeSet<String> = BTreeSet::new();
-    let listed = vendored.text(SUMS).map(|text| checksum::parse(&text));
-    match &listed {
+    match vendored.text(SUMS).map(|text| checksum::parse(&text)) {
         None => {
             failing.insert(SUMS.to_owned());
         }
-        Some(listed) => {
-            for (name, digest) in listed {
-                let matches = vendored
-                    .files
-                    .get(name)
-                    .is_some_and(|file| checksum::digest(&file.bytes) == *digest);
+        Some(lines) => {
+            let listed: BTreeSet<&str> = lines.iter().map(|line| line.path.as_str()).collect();
+            for line in &lines {
+                let Some(digest) = &line.digest else {
+                    continue;
+                };
+                let matches = vendored.files.get(&line.path).is_some_and(|file| {
+                    file.kind != FileKind::Other && checksum::digest(&file.bytes) == *digest
+                });
                 if !matches {
-                    failing.insert(name.clone());
+                    failing.insert(line.path.clone());
                 }
             }
-            for name in vendored.files.keys() {
-                if name != SUMS && !listed.contains_key(name) {
+            for (name, file) in &vendored.files {
+                let unlisted = name != SUMS && !listed.contains(name.as_str());
+                if unlisted || file.kind == FileKind::Other {
                     failing.insert(name.clone());
                 }
             }

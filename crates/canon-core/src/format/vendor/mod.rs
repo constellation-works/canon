@@ -278,7 +278,7 @@ fn copy(tree: &Tree, chosen: &Selected, files: &mut Tree) -> Result<Standard, Re
     let fields = frontmatter::fields(&text);
     let version = fields
         .get("version")
-        .and_then(|raw| positive(raw))
+        .and_then(|raw| frontmatter::positive(raw))
         .ok_or_else(|| {
             Refusal::Invalid(format!(
                 "{rules} in the canon has no positive integer version"
@@ -311,15 +311,6 @@ fn number(id: &str) -> u32 {
     id.get(4..)
         .and_then(|digits| digits.parse().ok())
         .unwrap_or(u32::MAX)
-}
-
-/// A positive integer with no leading zero: the version a standard's
-/// frontmatter must hold (format §3.1), read the same way by sync and check.
-pub(crate) fn positive(raw: &str) -> Option<u32> {
-    if raw.starts_with('0') || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    raw.parse().ok().filter(|value| *value > 0)
 }
 
 #[cfg(test)]

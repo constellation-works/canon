@@ -1,4 +1,4 @@
 kept	STD-01	1	1	current	ok	yes
-edited	STD-01	1	1	current	ok	yes
+second	STD-01	1	1	current	ok	yes
 absent	-	-	-	not_cloned	-	-
 plain	-	-	-	ref_unavailable	-	-

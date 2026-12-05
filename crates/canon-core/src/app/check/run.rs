@@ -185,7 +185,7 @@ fn measure(repository: &Repository, head: &Head, pins: &[Pin]) -> Result<Vec<Sta
             .tree
             .text(&rules)
             .and_then(|text| frontmatter::fields(&text).get("version").cloned())
-            .and_then(|raw| vendor::positive(&raw));
+            .and_then(|raw| frontmatter::positive(&raw));
         let found = current.map_or(Found::Unreadable, Found::Version);
         let same_tree = if current == Some(pin.version) {
             let directory = format!("{}/{}", head.path, chosen.directory);

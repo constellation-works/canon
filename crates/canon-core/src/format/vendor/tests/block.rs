@@ -1,4 +1,6 @@
-use crate::format::vendor::block::{BEGIN, END, Malformed, present, splice};
+use crate::format::vendor::block::{
+    BEGIN, END, LEGACY_BEGIN, LEGACY_END, Malformed, held, present, splice,
+};
 
 const BLOCK: &str = "<!-- canon:begin -->\nnew\n<!-- canon:end -->\n";
 
@@ -45,4 +47,29 @@ fn present_needs_the_current_markers() {
     assert!(!present(
         "<!-- constellation-standards:begin -->\n<!-- constellation-standards:end -->\n"
     ));
+}
+
+#[test]
+fn held_takes_the_markers_the_vendored_script_names() {
+    let current = format!("x\n  {BEGIN}\r\nbody\n{END}\t\n").into_bytes();
+    let legacy = format!("{LEGACY_BEGIN}\n{LEGACY_END}\n").into_bytes();
+    let format_one = format!("begin_marker='{BEGIN}'").into_bytes();
+    let umbrella = format!("begin='{LEGACY_BEGIN}'").into_bytes();
+    assert!(held(&current, Some(&format_one)));
+    assert!(!held(&legacy, Some(&format_one)));
+    assert!(held(&legacy, Some(&umbrella)));
+    assert!(!held(&current, Some(&umbrella)));
+    assert!(held(&legacy, None) && held(&current, None));
+}
+
+#[test]
+fn held_wants_the_first_begin_then_an_end_after_it() {
+    assert!(!held(format!("{END}\n{BEGIN}\n").as_bytes(), None));
+    assert!(held(
+        format!("{BEGIN}\n{BEGIN}\n{END}\n{END}\n").as_bytes(),
+        None
+    ));
+    let mut bytes = vec![0xff, b'\n'];
+    bytes.extend_from_slice(format!("{BEGIN}\n{END}\n").as_bytes());
+    assert!(held(&bytes, None));
 }

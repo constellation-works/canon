@@ -388,7 +388,9 @@ fn lint_frontmatter(
             format!("{id}: the first tag is {first:?}, not standard"),
         );
     }
-    let version = fields.get("version").and_then(|raw| positive(raw));
+    let version = fields
+        .get("version")
+        .and_then(|raw| frontmatter::positive(raw));
     if version.is_none() {
         findings.error(
             "version_invalid",
@@ -685,11 +687,4 @@ fn merge_chain(parsed: &Index, start: u32, first: &str) -> Result<(), String> {
             }
         }
     }
-}
-
-/// The positive integer `raw` spells, with no sign or leading zero.
-fn positive(raw: &str) -> Option<u32> {
-    let valid =
-        !raw.is_empty() && !raw.starts_with('0') && raw.bytes().all(|byte| byte.is_ascii_digit());
-    valid.then(|| raw.parse().ok()).flatten()
 }

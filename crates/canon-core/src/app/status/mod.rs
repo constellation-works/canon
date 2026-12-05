@@ -66,8 +66,16 @@ pub enum Unread {
     NotCloned,
     /// The clone has no commit at the ref.
     RefUnavailable,
-    /// Its `canon.toml` at the ref declares no `[adopt]` table.
+    /// Its `canon.toml` at the ref is missing, does not parse, or declares
+    /// no `[adopt]` table.
     NotAdopting,
+    /// Reading it failed, with the reader's error code: a name that is no
+    /// plain path segment, an `[adopt] path` outside the repository, a
+    /// `canon.toml` past the size cap, or `git` failing.
+    Unreadable {
+        /// The stable error code.
+        code: &'static str,
+    },
 }
 
 impl Unread {
@@ -79,6 +87,16 @@ impl Unread {
             Self::NotCloned => "not_cloned",
             Self::RefUnavailable => "ref_unavailable",
             Self::NotAdopting => "not_adopting",
+            Self::Unreadable { .. } => "unreadable",
+        }
+    }
+
+    /// The error code of an unreadable adopter.
+    #[must_use]
+    pub fn code(self) -> Option<&'static str> {
+        match self {
+            Self::Unreadable { code } => Some(code),
+            Self::NoClones | Self::NotCloned | Self::RefUnavailable | Self::NotAdopting => None,
         }
     }
 }
@@ -141,17 +159,24 @@ pub struct Upkeep {
     /// The normative changes between passes; `None` when no
     /// `[canon.upkeep]` is declared.
     pub every: Option<u32>,
-    /// The normative changes since the last pass.
-    pub changes: u32,
+    /// The normative changes since the last pass; `None` when they cannot
+    /// be counted.
+    pub changes: Option<u32>,
     /// The last commit that changed `UPKEEP.md`, the last pass.
     pub since: Option<String>,
+    /// Why the changes cannot be counted: `shallow_clone`, a history that
+    /// stops at a graft.
+    pub unknown: Option<&'static str>,
 }
 
 impl Upkeep {
-    /// Whether a pass is due; `None` when none is configured.
+    /// Whether a pass is due; `None` when none is configured or the
+    /// changes cannot be counted.
     #[must_use]
     pub fn due(&self) -> Option<bool> {
-        self.every.map(|every| self.changes >= every)
+        self.every
+            .zip(self.changes)
+            .map(|(every, changes)| changes >= every)
     }
 }
 

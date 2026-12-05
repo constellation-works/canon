@@ -118,6 +118,7 @@ fn output(outcome: Outcome) -> Output {
                     changes: upkeep.changes,
                     due: upkeep.due(),
                     since: upkeep.since,
+                    unknown: upkeep.unknown,
                 },
             };
             let mut output = Output::new(Payload::Status(payload));
@@ -145,6 +146,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             commit,
             state: "unread",
             reason: Some(reason.as_str()),
+            error: reason.code(),
             lock: None,
             pins: Vec::new(),
             integrity: None,
@@ -167,6 +169,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                 commit,
                 state: "read",
                 reason: None,
+                error: None,
                 lock: Some(vendored.lock),
                 pins: vendored
                     .pins
@@ -206,7 +209,10 @@ fn linted_phrase(lint: &StatusLint) -> String {
 
 /// The upkeep as the notice says it.
 fn upkeep_phrase(upkeep: &Upkeep) -> String {
-    let changes = upkeep.changes;
+    let Some(changes) = upkeep.changes else {
+        let why = upkeep.unknown.unwrap_or("not counted");
+        return format!("upkeep unknown ({why})");
+    };
     match upkeep.every {
         Some(every) if changes >= every => format!("upkeep due ({changes}/{every})"),
         Some(every) => format!("upkeep not due ({changes}/{every})"),

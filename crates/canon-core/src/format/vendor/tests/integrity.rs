@@ -1,6 +1,6 @@
-use crate::format::Tree;
 use crate::format::vendor::checksum;
 use crate::format::vendor::integrity::{Integrity, State, check};
+use crate::format::{File, FileKind, Tree};
 
 /// A vendored copy of one standard with its check script, summed.
 fn intact() -> Tree {
@@ -84,8 +84,51 @@ fn sums_lines_in_binary_mode_and_upper_case_are_read() {
         digest.to_ascii_uppercase(),
         digest
     );
-    let listed = checksum::parse(&text);
-    assert_eq!(listed.len(), 2);
-    assert_eq!(listed["a"], digest);
-    assert_eq!(listed["b"], digest);
+    let lines = checksum::parse(&text);
+    let read: Vec<(&str, Option<&str>)> = lines
+        .iter()
+        .map(|line| (line.path.as_str(), line.digest.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("a", Some(digest.as_str())),
+            ("b", Some(digest.as_str())),
+            ("not a line", None)
+        ]
+    );
+}
+
+#[test]
+fn every_line_of_a_duplicated_path_is_verified() {
+    let tree = intact();
+    let mut sums = tree.text("SHA256SUMS").unwrap();
+    sums.push_str(&format!("{}  canon.lock\n", checksum::digest(b"other")));
+    let tree = tree.with("SHA256SUMS", sums.as_bytes());
+    assert_eq!(judged(&tree, true).paths, ["docs/standards/canon.lock"]);
+}
+
+#[test]
+fn a_malformed_line_lists_its_file_without_verifying_it() {
+    let tree = intact().with("notes.md", b"mine\n");
+    let mut sums = tree.text("SHA256SUMS").unwrap();
+    sums.push_str("abc  notes.md\n");
+    let tree = tree.with("SHA256SUMS", sums.as_bytes());
+    assert_eq!(judged(&tree, true).state, State::Ok);
+}
+
+#[test]
+fn a_link_in_the_copy_fails_even_when_listed() {
+    let mut tree = intact();
+    tree.files.insert(
+        "link.md".to_owned(),
+        File {
+            kind: FileKind::Other,
+            bytes: Vec::new(),
+        },
+    );
+    let mut sums = tree.text("SHA256SUMS").unwrap();
+    sums.push_str(&format!("{}  link.md\n", checksum::digest(b"")));
+    let tree = tree.with("SHA256SUMS", sums.as_bytes());
+    assert_eq!(judged(&tree, true).paths, ["docs/standards/link.md"]);
 }

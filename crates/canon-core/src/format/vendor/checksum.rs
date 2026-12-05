@@ -3,8 +3,20 @@
 
 use crate::format::Tree;
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+/// One line of a `SHA256SUMS`, as `check.sh` reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Line {
+    /// The path it lists: what follows a leading run of hex digits, a
+    /// space, then a space or `*`, or the whole line without that prefix,
+    /// as the script's `awk` takes it.
+    pub(super) path: String,
+    /// The lowercase digest `sha256sum -c` verifies; `None` for a line it
+    /// skips as improperly formatted (not 64 hex digits), which lists the
+    /// path without verifying it.
+    pub(super) digest: Option<String>,
+}
 
 /// The lines for every file in `files`, `<hex>  <path>`.
 pub(super) fn text(files: &Tree) -> String {
@@ -27,22 +39,37 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     out
 }
 
-/// The path and lowercase digest of each well-formed line of a
-/// `SHA256SUMS`: 64 hex digits, a space, then a space or `*` (binary mode),
-/// then the path. A line of another shape lists nothing.
-pub(super) fn parse(text: &str) -> BTreeMap<String, String> {
-    let mut listed = BTreeMap::new();
+/// Every non-empty line of a `SHA256SUMS`, in order, duplicates kept, so
+/// each is verified as `sha256sum -c` does. A trailing `\r` is dropped,
+/// which the script's `awk` does not do: a copy with CRLF line endings
+/// fails `check.sh` as unlisted files but reads as listed here.
+pub(super) fn parse(text: &str) -> Vec<Line> {
+    let mut lines = Vec::new();
     for line in text.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        let (Some(hex), Some(rest)) = (line.get(..64), line.get(64..)) else {
+        if line.is_empty() {
+            continue;
+        }
+        let hex_len = line.bytes().take_while(u8::is_ascii_hexdigit).count();
+        let rest = line
+            .get(hex_len..)
+            .filter(|_| hex_len > 0)
+            .and_then(|rest| rest.strip_prefix("  ").or_else(|| rest.strip_prefix(" *")));
+        let Some(path) = rest else {
+            lines.push(Line {
+                path: line.to_owned(),
+                digest: None,
+            });
             continue;
         };
-        let path = rest.strip_prefix("  ").or_else(|| rest.strip_prefix(" *"));
-        if let Some(path) = path.filter(|path| !path.is_empty())
-            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            listed.insert(path.to_owned(), hex.to_ascii_lowercase());
-        }
+        let digest = line
+            .get(..hex_len)
+            .filter(|hex| hex.len() == 64 && !path.is_empty())
+            .map(str::to_ascii_lowercase);
+        lines.push(Line {
+            path: path.to_owned(),
+            digest,
+        });
     }
-    listed
+    lines
 }

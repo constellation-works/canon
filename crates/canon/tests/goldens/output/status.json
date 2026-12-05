@@ -4,6 +4,7 @@
       "block": true,
       "clone": "<clones>/kept",
       "commit": "<commit>",
+      "error": null,
       "integrity": {
         "paths": [],
         "paths_omitted": 0,
@@ -26,15 +27,16 @@
     },
     {
       "block": true,
-      "clone": "<clones>/edited",
+      "clone": "<clones>/second",
       "commit": "<commit>",
+      "error": null,
       "integrity": {
         "paths": [],
         "paths_omitted": 0,
         "state": "ok"
       },
       "lock": true,
-      "name": "edited",
+      "name": "second",
       "pins": [
         {
           "behind": 0,
@@ -52,6 +54,7 @@
       "block": null,
       "clone": "<clones>/absent",
       "commit": null,
+      "error": null,
       "integrity": null,
       "lock": null,
       "name": "absent",
@@ -64,6 +67,7 @@
       "block": null,
       "clone": "<clones>/plain",
       "commit": null,
+      "error": null,
       "integrity": null,
       "lock": null,
       "name": "plain",
@@ -91,6 +95,7 @@
     "changes": 1,
     "due": true,
     "every": 1,
-    "since": null
+    "since": null,
+    "unknown": null
   }
 }

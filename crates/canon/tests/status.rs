@@ -37,8 +37,8 @@ url = "https://example.invalid/kept"
 branch = "main"
 
 [[canon.adopter]]
-name = "edited"
-url = "https://example.invalid/edited"
+name = "second"
+url = "https://example.invalid/second"
 branch = "main"
 
 [[canon.adopter]]
@@ -57,7 +57,7 @@ fn goldens() -> Goldens {
 }
 
 /// A canon declaring [`ADOPTERS`], committed, and beside it `clones/`,
-/// with `kept` and `edited` synced from the canon and committed on `main`,
+/// with `kept` and `second` synced from the canon and committed on `main`,
 /// `origin/main` pointing there, and `plain` a repository with no `dev`
 /// ref. Returns the canon and the clones directory.
 fn canon(fx: &Fixture) -> (PathBuf, PathBuf) {
@@ -67,7 +67,7 @@ fn canon(fx: &Fixture) -> (PathBuf, PathBuf) {
     std::fs::write(dir.join("canon.toml"), format!("{config}{ADOPTERS}")).unwrap();
     fx.git(&dir, &["init", "-q"]);
     commit(fx, &dir, "canon v1");
-    for name in ["kept", "edited"] {
+    for name in ["kept", "second"] {
         let clone = clones.join(name);
         std::fs::create_dir_all(&clone).unwrap();
         std::fs::write(
@@ -157,7 +157,7 @@ fn status_reads_each_adopter_at_its_ref_and_says_why_one_is_unread() {
     for commit in [
         read["commit"].as_str().unwrap(),
         named(&read, "kept")["commit"].as_str().unwrap(),
-        named(&read, "edited")["commit"].as_str().unwrap(),
+        named(&read, "second")["commit"].as_str().unwrap(),
     ] {
         shown = shown.replace(commit, "<commit>");
     }
@@ -177,7 +177,7 @@ fn status_reads_each_adopter_at_its_ref_and_says_why_one_is_unread() {
         states,
         [
             ("kept", "read"),
-            ("edited", "read"),
+            ("second", "read"),
             ("absent", "not_cloned"),
             ("plain", "ref_unavailable"),
         ]
@@ -241,14 +241,14 @@ fn an_editorial_change_then_a_version_bump_move_the_pin() {
 fn a_changed_vendored_file_or_a_missing_block_reads_as_tampered() {
     let fx = Fixture::new();
     let (dir, clones) = canon(&fx);
-    let clone = clones.join("edited");
+    let clone = clones.join("second");
     std::fs::write(clone.join("docs/standards/README.md"), "edited\n").unwrap();
     std::fs::write(clone.join("AGENTS.md"), "# Agents\n").unwrap();
     publish(&fx, &clone, "edit");
 
     let read = status(&fx, &dir, &clones);
 
-    let edited = named(&read, "edited");
+    let edited = named(&read, "second");
     assert_eq!(edited["integrity"]["state"], "tampered");
     assert_eq!(
         edited["integrity"]["paths"],
@@ -354,4 +354,81 @@ fn a_directory_with_no_canon_or_an_unknown_rev_fails() {
         text(&adopter.stderr).contains("canon_not_found"),
         "{adopter:?}"
     );
+}
+
+#[test]
+fn one_adopter_that_cannot_be_read_never_fails_the_command() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // A vendored file past the size cap is the copy's problem: tampered.
+    let second = clones.join("second");
+    std::fs::write(second.join("docs/standards/huge.md"), vec![b'x'; 5 << 20]).unwrap();
+    publish(&fx, &second, "huge");
+    // An [adopt] path outside the repository is the adopter's: unreadable.
+    let kept = clones.join("kept");
+    let config = std::fs::read_to_string(kept.join("canon.toml")).unwrap();
+    std::fs::write(
+        kept.join("canon.toml"),
+        config.replace("[adopt]\n", "[adopt]\npath = \"../outside\"\n"),
+    )
+    .unwrap();
+    publish(&fx, &kept, "outside");
+
+    let read = status(&fx, &dir, &clones);
+
+    let second = named(&read, "second");
+    assert_eq!(second["integrity"]["state"], "tampered");
+    assert_eq!(
+        second["integrity"]["paths"],
+        serde_json::json!(["docs/standards/huge.md"])
+    );
+    assert_eq!(second["pins"][0]["distance"], "current");
+    let kept = named(&read, "kept");
+    assert_eq!(
+        (kept["reason"].as_str(), kept["error"].as_str()),
+        (Some("unreadable"), Some("path_outside_root"))
+    );
+}
+
+#[test]
+fn a_name_that_is_not_one_plain_segment_names_no_clone() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        config.replace("name = \"absent\"", "name = \"c:absent\""),
+    )
+    .unwrap();
+    commit(&fx, &dir, "rename");
+
+    let read = status(&fx, &dir, &clones);
+
+    let odd = named(&read, "c:absent");
+    assert_eq!(
+        (odd["reason"].as_str(), odd["error"].as_str()),
+        (Some("unreadable"), Some("adopter_name_invalid"))
+    );
+    assert!(odd["clone"].is_null());
+}
+
+#[test]
+fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let shallow = fx.elsewhere("shallow");
+    let source = format!("file://{}", dir.display());
+    let parent = shallow.parent().unwrap().to_path_buf();
+    let target = shallow.display().to_string();
+    fx.git(&parent, &["clone", "-q", "--depth", "1", &source, &target]);
+
+    let read = status(&fx, &shallow, &clones);
+
+    let upkeep = &read["upkeep"];
+    assert!(
+        upkeep["changes"].is_null() && upkeep["due"].is_null(),
+        "{upkeep}"
+    );
+    assert_eq!(upkeep["unknown"], "shallow_clone");
+    assert_eq!(named(&read, "kept")["state"], "read");
 }
