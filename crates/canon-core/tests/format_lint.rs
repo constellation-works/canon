@@ -632,3 +632,67 @@ fn an_overflowing_standard_number_is_reported_as_layout_extra() {
         "{problems:?}"
     );
 }
+
+/// The messages of a report's `rule_gap` problems, in the order found.
+fn rule_gap_messages(report: &lint::Report) -> Vec<&str> {
+    report
+        .problems
+        .iter()
+        .filter(|problem| problem.code == "rule_gap")
+        .map(|problem| problem.message.as_str())
+        .collect()
+}
+
+#[test]
+fn a_small_rule_gap_names_its_one_number() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "- **R3.** A commit",
+        "- **R5.** A commit",
+    );
+    let report = lint::canon(&config, &tree);
+    assert_eq!(
+        rule_gap_messages(&report),
+        vec!["STD-01: R3 is not defined; a number is retired in place, never removed"]
+    );
+}
+
+#[test]
+fn a_rule_gap_below_the_lowest_rule_names_its_one_number() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "- **R1.** The subject line",
+        "- **R5.** The subject line",
+    );
+    let report = lint::canon(&config, &tree);
+    assert_eq!(
+        rule_gap_messages(&report),
+        vec!["STD-01: R1 is not defined; a number is retired in place, never removed"]
+    );
+}
+
+#[test]
+fn a_sparse_rule_gap_is_one_bounded_diagnostic_and_the_lint_fails() {
+    let (config, mut tree) = example();
+    let rules01 = format!("{STD01}/STD-01.md");
+    edit(
+        &mut tree,
+        &rules01,
+        "- **R4.** The subject",
+        "- **R100000.** The subject",
+    );
+    let report = lint::canon(&config, &tree);
+    assert!(report.failed());
+    let gaps = rule_gap_messages(&report);
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(
+        gaps,
+        vec!["STD-01: R4 to R99999 are not defined; a number is retired in place, never removed"]
+    );
+}

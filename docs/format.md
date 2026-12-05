@@ -272,7 +272,7 @@ lint.
 | `binds_invalid` | error | `binds` is not a mapping of `tags` and `globs` lists |
 | `rules_missing` | error | `## Rules` defines no rule |
 | `rule_reused` | error | A number is defined twice |
-| `rule_gap` | error | A number below the highest is not defined |
+| `rule_gap` | error | A number below the highest is not defined; one problem per run of undefined numbers, below the lowest rule or between two rules |
 | `why_missing` | error | A rule has no `why.md` entry |
 | `check_missing` | error | A rule has no `checks.md` row |
 | `changelog_missing` | error | The current version has no `CHANGELOG.md` entry |

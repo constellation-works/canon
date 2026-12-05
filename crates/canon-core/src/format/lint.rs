@@ -411,13 +411,8 @@ fn lint_rule_numbers(
             );
         }
     }
-    if let Some(highest) = seen.last().copied() {
-        for gap in (1..highest).filter(|number| !seen.contains(number)) {
-            findings.error(
-                "rule_gap",
-                format!("{id}: R{gap} is not defined; a number is retired in place, never removed"),
-            );
-        }
+    if !seen.is_empty() {
+        lint_rule_gaps(findings, id, &seen);
     } else if !main.is_empty() {
         findings.error(
             "rules_missing",
@@ -425,6 +420,29 @@ fn lint_rule_numbers(
         );
     }
     seen
+}
+
+/// Report each run of numbers that no rule defines: below the lowest rule,
+/// or between two defined rules. One problem per run, so the work and the
+/// report follow the defined rules, not the size of the gaps: a typo such as
+/// `R100000000` yields one problem naming the run it opens.
+fn lint_rule_gaps(findings: &mut Findings<'_>, id: &str, seen: &BTreeSet<u32>) {
+    let mut below = 0;
+    for &number in seen {
+        if number - below > 1 {
+            let (first, last) = (below + 1, number - 1);
+            let missing = if first == last {
+                format!("R{first} is")
+            } else {
+                format!("R{first} to R{last} are")
+            };
+            findings.error(
+                "rule_gap",
+                format!("{id}: {missing} not defined; a number is retired in place, never removed"),
+            );
+        }
+        below = number;
+    }
 }
 
 /// Check that every numbered rule has its prose entries.
