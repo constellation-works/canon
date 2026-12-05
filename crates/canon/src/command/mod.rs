@@ -12,11 +12,17 @@ mod adopt;
 
 mod amend;
 
+mod change;
+
 mod check;
 
 mod fetch;
 
 mod foresight;
+
+mod gap;
+
+mod inbox;
 
 mod init;
 
@@ -39,6 +45,10 @@ pub(crate) use amend::AmendArgs;
 pub(crate) use check::CheckArgs;
 pub(crate) use fetch::FetchArgs;
 pub(crate) use foresight::ForesightArgs;
+pub(crate) use gap::GapArgs;
+pub(crate) use inbox::{
+    InboxArgs, InboxCommand, InboxDraftArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs,
+};
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
@@ -82,6 +92,12 @@ pub(crate) enum Command {
     /// Say which adopted standards bind a change, with their rule indexes
     #[command(after_help = resolve::RESOLVE_EXAMPLES)]
     Resolve(ResolveArgs),
+    /// File an inbox item: a gap, a miss or a correction
+    #[command(after_help = gap::GAP_EXAMPLES)]
+    Gap(GapArgs),
+    /// List, show, draft and resolve inbox items
+    #[command(after_help = inbox::INBOX_EXAMPLES)]
+    Inbox(InboxArgs),
 }
 
 impl Command {
@@ -99,6 +115,8 @@ impl Command {
             Self::Foresight(_) => "foresight",
             Self::Check(_) => "check",
             Self::Resolve(_) => "resolve",
+            Self::Gap(_) => "gap",
+            Self::Inbox(_) => "inbox",
         }
     }
 }
@@ -124,5 +142,7 @@ pub(crate) fn run<R>(
         Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
         Command::Check(args) => check::run(args, runtime, origin, finish),
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
+        Command::Gap(args) => gap::run(args, runtime, origin, finish),
+        Command::Inbox(args) => inbox::run(args, runtime, origin, finish),
     }
 }

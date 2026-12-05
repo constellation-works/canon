@@ -1,0 +1,23 @@
+Attach an amend input to an open or drafted item
+
+Usage: canon inbox draft [OPTIONS] --input <FILE> <ID>
+
+Arguments:
+  <ID>  The item's id
+
+Options:
+      --input <FILE>  The change, as a JSON file, or - for standard input [default: none; required]
+  -h, --help          Print help
+  -V, --version       Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon inbox draft 2 --input change.json
+  cat change.json | canon inbox draft 2 --input -
+
+The change is an amend input, checked as amend checks it before any canon
+is read. A drafted item can be drafted again until it is resolved.

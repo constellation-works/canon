@@ -530,9 +530,10 @@ exists without Orbit or scribe. The inbox is the one record of all three.
 | `miss` | A rule was violated and the change had not been pointed at it | A reviewer |
 | `correction` | The owner said something that amounts to a rule or a change to one | The agent in the session, with the owner's words and where they were said |
 
-An item holds the kind, the rule (`STD-nn@version §Rn`, or `new`), where it surfaced (the
-repository and a task, PR or `file:line`), the text, for a correction the quote and its
-source, optionally a drafted change (an `amend` input), and its state:
+An item holds the canon it is for, the kind, the rule (`STD-nn@version §Rn`, `STD-nn@version
+new` for a rule the standard lacks, or `new`), where it surfaced (the repository and a task,
+PR or `file:line`), the text, for a correction the quote and its source, optionally a drafted
+change (an `amend` input), and its state:
 
 ```
 open ─► drafted ─► applied (STD-nn@version)
@@ -540,13 +541,18 @@ open ─► drafted ─► applied (STD-nn@version)
 ```
 
 Commands: `canon gap` files an item (with `--miss` or `--correction` for the other kinds);
-`canon inbox` lists and shows; `canon inbox draft <id> --input change.json` attaches a change;
-`canon amend --item <id>` writes the attached change; `canon inbox resolve <id>` records the
-outcome. Filing a gap never licenses working around a rule: until the item is resolved the
+`canon inbox list` and `canon inbox show <id>` read; `canon inbox draft <id> --input
+change.json` attaches a change, checked as `amend` checks it; `canon amend --item <id>` writes
+the attached change and leaves the item drafted; `canon inbox resolve <id>` records the
+outcome (`--applied STD-nn@version`, which needs a draft, `--rejected <reason>` or `--covered
+'STD-nn §Rn'`), after which the item never changes. Each item is for one canon, named by the
+directory's `canon.toml` or lock, or by `--canon`, and `status` counts only that canon's. Filing a gap never licenses working around a rule: until the item is resolved the
 adopter follows the rule or records a deviation, as the README says today.
 
-**Where items live.** By default in the tool's own store under `$CANON_HOME` (default
-`~/.canon`), one SQLite file with owner-only access. A deployment can instead name a command
+**Where items live.** By default in the tool's own store in its data directory (`--root`,
+else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the
+store's checks refuse is isolated as a bad row: listed, counted, and refused by every command
+that names it, while the other items work. A deployment can instead name a command
 as the inbox backend. The command speaks a small JSON protocol (`add`, `list`, `show`,
 `resolve`), and the Orbit adapter ships one that keeps items as frictions and tasks. There is
 one backend per deployment, so an item is never recorded twice. The built-in store is local
@@ -667,7 +673,9 @@ UTF-8 or does not parse.
   there, or that cannot be read is `unread`, with that reason, and never fails the command.
   Where the clones are is a flag, not a `canon.toml` key: a path in the file would break when
   the canon moves and would put one machine's layout in a public file;
-- the inbox: open items by kind and the oldest, once the inbox (section 7) is built;
+- the inbox: the canon's unresolved (open and drafted) items by kind, the oldest, and the
+  store's bad rows; a store that cannot be read is reported by its code and never fails the
+  command;
 - whether an upkeep pass is due: the normative changes since the last pass are the standards'
   version bumps since the last commit that changed `UPKEEP.md`, a standard added since
   counting its whole version; in a shallow clone, whose history stops at the graft, the count

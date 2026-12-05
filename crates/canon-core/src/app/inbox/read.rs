@@ -13,7 +13,8 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Outcome, Error> {
         Some(canon) => Some(canon.clone()),
         None => canon_of(&filter.dir)?,
     };
-    let snapshot = ctx.state().store().read()?;
+    let store = ctx.state().store();
+    let snapshot = store.read()?;
     let mut items = Vec::new();
     let mut bad = Vec::new();
     for row in snapshot.inbox().all()? {
@@ -23,7 +24,12 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Outcome, Error> {
             Err(record) => bad.push(record),
         }
     }
-    Ok(Outcome::Listed { items, bad, canon })
+    Ok(Outcome::Listed {
+        items,
+        bad,
+        canon,
+        path: store.path(),
+    })
 }
 
 /// The item with this id, whatever its canon.

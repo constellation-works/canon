@@ -60,6 +60,7 @@ mod composition;
 mod environment;
 
 pub use canon_store::contract;
+pub use canon_store::{BadRecord, BadRecordReason, RecordLocator};
 pub use composition::{APP, Runtime, State, start};
 pub use cw_app::env;
 pub use cw_app::{AuditWarning, Env, EnvVar, Finished, Origin, Surface};

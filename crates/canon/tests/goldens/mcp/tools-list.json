@@ -188,6 +188,14 @@
           "default": ".",
           "description": "The canon's root, which holds canon.toml and is a git checkout",
           "type": "string"
+        },
+        "item": {
+          "default": null,
+          "description": "Write the change drafted on this inbox item instead of an input\n[default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -352,5 +360,225 @@
       "type": "object"
     },
     "name": "resolve"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "File an inbox item: a gap, a miss or a correction",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "default": null,
+          "description": "Where in it: a task, a PR or file:line [default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "canon": {
+          "default": null,
+          "description": "The canon it is for [default: the one DIR names]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "correction": {
+          "default": false,
+          "description": "File a correction: the owner said something that amounts to a rule\n[default: a gap]",
+          "type": "boolean"
+        },
+        "dir": {
+          "default": ".",
+          "description": "The directory whose canon.toml names the canon",
+          "type": "string"
+        },
+        "miss": {
+          "default": false,
+          "description": "File a miss: the rule was violated and the change was not pointed at\nit [default: a gap]",
+          "type": "boolean"
+        },
+        "quote": {
+          "default": null,
+          "description": "The owner's words, for a correction [default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "default": null,
+          "description": "The repository it surfaced in [default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "The rule: STD-nn@version §Rn, STD-nn@version new (a rule the\nstandard lacks), or new (no standard fits) [default: none; required]",
+          "type": "string"
+        },
+        "source": {
+          "default": null,
+          "description": "Where the owner said them, for a correction [default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "What happened: the case no rule covers, or how the rule failed\n[default: none; required]",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "gap"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "List inbox items, open and drafted by default",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "default": false,
+          "description": "Resolved items too [default: open and drafted only]",
+          "type": "boolean"
+        },
+        "canon": {
+          "default": null,
+          "description": "Only this canon's items [default: the one DIR names, else every canon]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The directory whose canon.toml names the canon",
+          "type": "string"
+        },
+        "kind": {
+          "default": null,
+          "description": "Only this kind: gap, miss or correction [default: every kind]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": null,
+          "description": "Only this state: open, drafted, applied, rejected or covered\n[default: open and drafted]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "inbox_list"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Show one inbox item",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The item's id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "inbox_show"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Attach an amend input to an open or drafted item",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "default": null,
+          "description": "The change: an amend input, a JSON object of op and the fields the op takes"
+        },
+        "id": {
+          "description": "The item's id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "inbox_draft"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Record an item's outcome: applied, rejected or covered",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "applied": {
+          "default": null,
+          "description": "The drafted change landed as this version: STD-nn@version\n[default: none; one outcome required]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "covered": {
+          "default": null,
+          "description": "A rule already says it: STD-nn §Rn [default: none; one outcome\nrequired]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The item's id",
+          "type": "string"
+        },
+        "rejected": {
+          "default": null,
+          "description": "Decided against, for this reason [default: none; one outcome required]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "inbox_resolve"
   }
 ]

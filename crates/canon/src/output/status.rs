@@ -24,6 +24,8 @@ pub(crate) struct StatusPayload {
     pub(crate) adopters: Vec<StatusAdopter>,
     /// Whether an upkeep pass is due.
     pub(crate) upkeep: StatusUpkeep,
+    /// The canon's unresolved inbox items.
+    pub(crate) inbox: StatusInbox,
 }
 
 /// The canon's lint, counted; `canon lint --rev` lists the problems.
@@ -122,6 +124,36 @@ pub(crate) struct StatusUpkeep {
     /// Why the changes cannot be counted: `shallow_clone`; `null` when
     /// they are.
     pub(crate) unknown: Option<&'static str>,
+}
+
+/// The canon's unresolved inbox items (open and drafted), by kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusInbox {
+    /// Unresolved gaps; `null` when the inbox could not be read.
+    pub(crate) gap: Option<usize>,
+    /// Unresolved misses; `null` when the inbox could not be read.
+    pub(crate) miss: Option<usize>,
+    /// Unresolved corrections; `null` when the inbox could not be read.
+    pub(crate) correction: Option<usize>,
+    /// The unresolved item filed first; `null` when there is none.
+    pub(crate) oldest: Option<StatusOldest>,
+    /// Stored rows isolated as bad, of any canon; `null` when the inbox
+    /// could not be read.
+    pub(crate) bad: Option<usize>,
+    /// The store's error code when the inbox could not be read; else
+    /// `null`.
+    pub(crate) error: Option<&'static str>,
+}
+
+/// The unresolved item filed first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusOldest {
+    /// Its id.
+    pub(crate) id: String,
+    /// Its kind.
+    pub(crate) kind: &'static str,
+    /// When it was filed, RFC 3339 UTC.
+    pub(crate) filed: String,
 }
 
 /// One row per adopter and pin, `ADOPTER  STANDARD  PINNED  CANON

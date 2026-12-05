@@ -195,6 +195,39 @@ has no release, so that step only ever reached development databases.
 - Until the inbox lands, no command reads or writes the store, and `Tx` holds a transaction
   nothing uses yet.
 
+## The inbox's surface: its data directory, its ids and where an item belongs
+
+Section 7 left the inbox's surface open: the variable naming its directory, the id form, the
+flags, which canon an item belongs to, what `amend --item` does to the item, and how a bad
+row is treated.
+
+### Decision
+
+- The store is in the existing data directory, `--root`, else `CANON_ROOT`, else `~/.canon`,
+  not a new `$CANON_HOME`: the tool already reads that variable and its audit log is there.
+- An id is a positive decimal assigned in order, one past the highest row, bad rows included,
+  so no id is reused. JSON carries it as a string, so a command backend (build step 5b) can
+  name items its own way without changing the shape.
+- The rule takes three forms: `STD-nn@version §Rn`, `STD-nn@version new` (a rule the standard
+  lacks, as the Python `standards.gap` files it) and `new`. A miss names a rule.
+- Each item records its canon, named by the directory's `[canon] name`, or for an adopter by
+  its `canon.lock`, or by `--canon`. The store is per host, not per canon, so `status` and
+  `inbox list` count only the canon they read.
+- `amend --item` writes the drafted change through `amend` and leaves the item drafted:
+  writing is not landing, and `resolve --applied STD-nn@version` records the version once the
+  change is reviewed and committed. `draft` checks the change's shape as `amend` does, without
+  reading a canon.
+- A row the contract refuses is a bad row: listed, counted, and refused by id (`item_bad`).
+  Unlike the template's example, a bad row does not refuse every write: items are independent,
+  so one bad row must not stop filing (STD-02 R32).
+- Every command is a tool: `gap`, `inbox_list`, `inbox_show`, `inbox_draft` and
+  `inbox_resolve`.
+
+### Consequences
+
+- A database a 5b backend replaces keeps its ids as strings in every output.
+- A gap filed outside any canon's directory needs `--canon`.
+
 ## Task References
 
 No task is filed yet.

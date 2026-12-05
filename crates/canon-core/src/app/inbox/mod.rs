@@ -21,7 +21,7 @@ mod rule;
 
 mod write;
 
-pub use rule::{Filter, NewItem, Resolution, Unresolved};
+pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
 
 use crate::app::amend::{Amended, Input};
 use crate::composition::{Ctx, Runtime, State};
@@ -98,6 +98,9 @@ pub enum Outcome {
         bad: Vec<BadRecord>,
         /// The canon the listing was limited to, if any.
         canon: Option<String>,
+        /// The database read, so a surface can say what was searched
+        /// (STD-01 R16).
+        path: PathBuf,
     },
     /// One item.
     Shown(Item),
@@ -284,6 +287,15 @@ impl App for InboxApp {
 pub fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_base::Error> {
     let snapshot = state.store().read()?;
     Ok(rule::unresolved(snapshot.inbox().all()?, canon))
+}
+
+/// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows
+/// it.
+#[must_use]
+pub fn timestamp(at: time::OffsetDateTime) -> String {
+    at.to_offset(time::UtcOffset::UTC)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| at.unix_timestamp().to_string())
 }
 
 /// Run one `inbox` command through the kit's chokepoint, for the client

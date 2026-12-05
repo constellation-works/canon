@@ -23,6 +23,8 @@ mod fetch;
 
 mod foresight;
 
+mod inbox;
+
 mod init;
 
 mod lint;
@@ -44,6 +46,7 @@ pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
 pub(crate) use fetch::FetchPayload;
 pub(crate) use foresight::ForesightPayload;
+pub(crate) use inbox::{InboxBad, InboxItem, InboxListPayload};
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
 pub(crate) use migrate::MigratePayload;
@@ -52,7 +55,7 @@ pub(crate) use resolve::{
     ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
 };
 pub(crate) use status::{
-    PATHS_SHOWN, StatusAdopter, StatusIntegrity, StatusLint, StatusPayload, StatusPin,
-    StatusStandard, StatusUpkeep,
+    PATHS_SHOWN, StatusAdopter, StatusInbox, StatusIntegrity, StatusLint, StatusOldest,
+    StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
 };
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};

@@ -1,0 +1,19 @@
+Show one inbox item
+
+Usage: canon inbox show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The item's id
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon inbox show 1
+  canon inbox show 1 --json | jq .draft

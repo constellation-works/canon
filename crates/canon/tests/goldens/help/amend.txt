@@ -1,12 +1,13 @@
 Write one change to a standard in the working tree; commits nothing
 
-Usage: canon amend [OPTIONS] --input <FILE> [DIR]
+Usage: canon amend [OPTIONS] [DIR]
 
 Arguments:
   [DIR]  The canon's root, which holds canon.toml and is a git checkout [default: .]
 
 Options:
       --input <FILE>  The change, as a JSON file, or - for standard input [default: none; required]
+      --item <ID>     Write the change drafted on this inbox item instead of an input [default: none]
   -h, --help          Print help
   -V, --version       Print version
 

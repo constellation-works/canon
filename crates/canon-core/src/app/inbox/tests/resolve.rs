@@ -11,7 +11,7 @@ use cw_testkit::TempRoot;
 use std::path::PathBuf;
 
 /// A change of STD-02 §R1: an amend input of the right shape.
-const CHANGE: &str = concat!(
+pub(super) const CHANGE: &str = concat!(
     r#"{"op":"change","standard":"STD-02","expect_version":1,"rule":"R1","#,
     r#""text":"A TODO MUST name its item.","why":"Narrower.","changelog":"R1 narrowed."}"#,
 );

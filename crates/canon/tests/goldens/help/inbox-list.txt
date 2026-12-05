@@ -1,0 +1,28 @@
+List inbox items, open and drafted by default
+
+Usage: canon inbox list [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The directory whose canon.toml names the canon [default: .]
+
+Options:
+      --kind <KIND>    Only this kind: gap, miss or correction [default: every kind]
+      --state <STATE>  Only this state: open, drafted, applied, rejected or covered [default: open and drafted]
+      --all            Resolved items too [default: open and drafted only]
+      --canon <NAME>   Only this canon's items [default: the one DIR names, else every canon]
+  -h, --help           Print help
+  -V, --version        Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon inbox list
+  canon inbox list --kind correction --all
+  canon inbox list --canon house --json | jq '.items[].id'
+
+Without --state it lists open and drafted items; --all adds the resolved.
+Without --canon it lists the canon DIR names, or every canon when DIR names
+none. Bad rows are listed whatever the filter.

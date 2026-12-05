@@ -1,0 +1,26 @@
+Record an item's outcome: applied, rejected or covered
+
+Usage: canon inbox resolve [OPTIONS] <--applied <STD-nn@v>|--rejected <REASON>|--covered <RULE>> <ID>
+
+Arguments:
+  <ID>  The item's id
+
+Options:
+      --applied <STD-nn@v>  The drafted change landed as this version: STD-nn@version [default: none; one outcome required]
+      --rejected <REASON>   Decided against, for this reason [default: none; one outcome required]
+      --covered <RULE>      A rule already says it: STD-nn §Rn [default: none; one outcome required]
+  -h, --help                Print help
+  -V, --version             Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon inbox resolve 2 --applied STD-01@2
+  canon inbox resolve 3 --rejected 'the rule already allows it by design'
+  canon inbox resolve 4 --covered 'STD-01 §R1'
+
+Applied needs a drafted change; rejected and covered work from open or
+drafted. A resolved item never changes again.

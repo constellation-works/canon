@@ -105,9 +105,9 @@ rejects (its code), or an unknown `--rev` (`rev_unknown`).
 
 The table has one row per adopter and pin: `ADOPTER STANDARD PINNED
 CANON DISTANCE INTEGRITY BLOCK`. The notice gives the commit, the lint's
-counts, how many adopters were read, and whether an upkeep pass is due.
-With `--json`, the result is `{"dir", "commit", "lint", "standards",
-"adopters", "upkeep"}`:
+counts, how many adopters were read, whether an upkeep pass is due, and the
+canon's unresolved inbox items. With `--json`, the result is `{"dir",
+"commit", "lint", "standards", "adopters", "upkeep", "inbox"}`:
 
 - `lint` is `{"ok", "error_count", "warning_count"}`; `canon lint --rev`
   lists the problems. Each standard is `{"id", "version", "tree"}`.
@@ -157,6 +157,13 @@ With `--json`, the result is `{"dir", "commit", "lint", "standards",
   `every` and `due` are `null`. In a shallow clone the history stops at
   the graft, so `changes` and `due` are `null` and `unknown` is
   `shallow_clone`.
+- `inbox` is `{"gap", "miss", "correction", "oldest", "bad", "error"}`:
+  the canon's unresolved items ([Inbox](#inbox): open and drafted) by
+  kind, the one filed first as `{"id", "kind", "filed"}` (`null` when
+  none), and the store's bad rows of any canon. A store that does not
+  exist reads as empty and is not created. A store that cannot be read
+  leaves the counts `null` with its code in `error`, and the rest of the
+  reading stands.
 
 ## Amend
 
@@ -167,7 +174,12 @@ cat change.json | canon amend --input -
 ```
 
 `amend [DIR] --input <FILE>` writes one change to one standard of the canon
-in DIR (default `.`), which must be a git checkout's root. The change is a
+in DIR (default `.`), which must be a git checkout's root. With
+`--item <ID>` instead of `--input`, it writes the change drafted on that
+inbox item ([Inbox](#inbox)), checked again against the canon, and the item
+stays drafted: once the change lands, `inbox resolve <ID> --applied`
+records it. An item with no draft is refused as `item_not_drafted`, a
+resolved one as `item_closed`. The change is a
 JSON object in FILE, or on standard input for `-`; the MCP tool takes it
 inline as `change`. `amend` writes every file the change touches in the
 working tree in one call and commits nothing: review the diff, then commit
@@ -580,6 +592,65 @@ citation `{"standard", "rule", "version", "source", "retired",
 `resolve` refuses a declaration `canon lint` rejects (its code) and an
 adopter with nothing vendored at `[adopt] path` (`not_synced`).
 
+## Inbox
+
+```sh
+canon gap --rule 'STD-01@1 §R2' --text 'the rule says nothing of size' --at src/lib.rs:7
+canon inbox list --all
+canon inbox draft 5 --input change.json
+canon inbox resolve 5 --rejected 'review covers it'
+```
+
+The inbox is the one record of what the canon should learn: a `gap` (no
+rule covers a case, or a rule proved wrong, ambiguous or impractical), a
+`miss` (a rule was violated and the change had not been pointed at it) or
+a `correction` (the owner said something that amounts to a rule). Filing
+one never licenses working around a rule: until it is resolved, follow the
+rule or record a deviation.
+
+`gap [DIR] --rule <RULE> --text <TEXT>` files an item, a gap by default,
+a miss with `--miss`, a correction with `--correction`, which also needs
+`--quote` (the owner's words) and `--source` (where they were said).
+`--rule` is `STD-nn@version §Rn` (`Rn` without the `§` also reads), `STD-nn@version
+new` for a rule the standard lacks, or `new` when no standard fits; a miss
+names a rule. `--repo` and `--at` (a task, a PR or `file:line`) say where
+it surfaced. The item is for the canon DIR (default `.`) names: the `[canon]
+name` of its `canon.toml`, or for an adopter the canon its `canon.lock`
+names; `--canon <NAME>` names it instead, and with neither it is refused as
+`canon_unknown`. Ids are decimal, assigned in order and never reused.
+
+`inbox list [DIR]` lists the open and drafted items of the canon DIR names,
+or of every canon when it names none; `--canon`, `--kind`, `--state` and
+`--all` (resolved items too) select. `inbox show <ID>` shows one. `inbox
+draft <ID> --input <FILE>` attaches a change, an [amend](#amend) input
+checked as `amend` checks it before any canon is read; a drafted item can
+be drafted again. `inbox resolve <ID>` records the outcome, exactly one of
+`--applied STD-nn@version` (the drafted change landed), `--rejected
+<REASON>` and `--covered 'STD-nn §Rn'` (a rule already says it).
+
+```
+open ─► drafted ─► applied (STD-nn@version)
+   └──────────────► rejected (reason) | covered (STD-nn §Rn)
+```
+
+Applied needs a draft (`item_not_drafted`); rejected and covered work from
+open or drafted; a resolved item never changes again (`item_closed`). An
+unknown id is `item_not_found`.
+
+Items live in the data directory's SQLite store, `store.db`, local to the
+host. With `--json`, an item is `{"id", "canon", "kind", "rule", "repo",
+"at", "text", "quote", "source", "state", "outcome", "draft", "filed",
+"updated"}`: `id` is a string, `outcome` is an end state's `STD-nn@version`,
+reason or `STD-nn §Rn`, `draft` the change, and the times RFC 3339 UTC. A
+listing is `{"canon", "items", "bad"}`. A stored row the store's checks
+refuse (written by hand or by another tool) is a bad row: listed in `bad`
+as `{"id", "reason"}` and as a warning, whatever the filter, and refused by
+every command that names it (`item_bad`); the other items work as before.
+`gap`, `inbox draft`, `inbox resolve` and `amend --item` are audited; `list`
+and `show` write nothing. The MCP tools are `gap`, `inbox_list`,
+`inbox_show`, `inbox_draft` (the change inline as `change`) and
+`inbox_resolve`.
+
 ## MCP server
 
 `canon mcp` serves every command as a Model Context Protocol tool on
@@ -632,10 +703,10 @@ The environment is read once at start. An empty variable counts as unset
 The data directory holds the audit log, `audit.jsonl`; a mutating command
 appends a `started` line before it runs and an `outcome` line after it
 finishes. `.audit.lock` is its lock file. Every file is `0600` and the
-directory `0700` on Unix. Reading commands (`lint`, and its MCP tool) create
-and change no file there
-(STD-01 R31). No command keeps records in the directory's SQLite store,
-`store.db`, yet; the inbox will be its first record.
+directory `0700` on Unix. Reading commands (`lint`, `status`, `inbox list`
+and `inbox show`, and their MCP tools) create and change no file there
+(STD-01 R31). The directory's SQLite store, `store.db`, with its `-wal`
+and `-shm`, holds the [inbox](#inbox).
 
 ## Audit log
 

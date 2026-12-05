@@ -40,6 +40,10 @@ const GROUPS: &[Group<'_>] = &[
         commands: &["adopt", "fetch", "sync", "check", "resolve"],
     },
     Group {
+        heading: "Inbox",
+        commands: &["gap", "inbox"],
+    },
+    Group {
         heading: "Agents",
         commands: &["mcp"],
     },

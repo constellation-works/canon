@@ -1,0 +1,355 @@
+//! The inbox through the built binary (design §7, §10, §15): `canon gap`
+//! files each kind into one SQLite file with owner-only access, `canon
+//! inbox` lists, shows, drafts and resolves, `canon amend --item` writes a
+//! drafted change into the canon and leaves the item drafted, illegal
+//! transitions are refused with stable codes, and `canon status` counts the
+//! canon's unresolved items.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test builds a canon on disk, runs the binary and reads what it wrote"
+)]
+#![cfg(unix)]
+
+mod support;
+
+use cw_testkit::Goldens;
+use serde_json::Value;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+use support::{Fixture, text};
+
+/// An editorial change of the fixture's STD-01 §R2.
+const CHANGE: &str = concat!(
+    r#"{"op":"editorial","standard":"STD-01","expect_version":1,"rule":"R2","#,
+    r#""text":"A TODO SHOULD say, in one sentence, what is left.","#,
+    r#""changelog":"reworded R2."}"#,
+);
+
+/// The fixture's canon, committed, with the change written beside it.
+fn canon(fx: &Fixture) -> PathBuf {
+    let dir = fx.canon("example");
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+    std::fs::write(fx.elsewhere("change.json"), CHANGE).unwrap();
+    dir
+}
+
+/// Run in `dir` with `--json`; the exit code and the JSON on stdout, or on
+/// stderr for a refusal.
+fn json(fx: &Fixture, dir: &PathBuf, args: &[&str]) -> (i32, Value) {
+    let mut args = args.to_vec();
+    args.push("--json");
+    let out = fx.cmd(&args).current_dir(dir).output().unwrap();
+    let code = out.status.code().unwrap();
+    let stream = if out.stdout.is_empty() {
+        &out.stderr
+    } else {
+        &out.stdout
+    };
+    let value = serde_json::from_slice(stream)
+        .unwrap_or_else(|_| panic!("{args:?}: {}", text(&out.stderr)));
+    (code, value)
+}
+
+#[test]
+fn each_kind_is_filed_listed_drafted_written_and_resolved() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let change = fx.elsewhere("change.json");
+    let change = change.to_str().unwrap();
+    let (code, gap) = json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--rule",
+            "STD-01@1 §R2",
+            "--text",
+            "says nothing of size",
+            "--at",
+            "a.rs:3",
+        ],
+    );
+    assert_eq!(
+        (code, &gap["id"], &gap["canon"]),
+        (0, &"1".into(), &"example".into())
+    );
+    assert_eq!(
+        (&gap["kind"], &gap["state"]),
+        (&"gap".into(), &"open".into())
+    );
+    let (_, miss) = json(
+        &fx,
+        &dir,
+        &["gap", "--miss", "--rule", "STD-01@1 R1", "--text", "x"],
+    );
+    assert_eq!(miss["rule"], "STD-01@1 §R1");
+    let (_, correction) = json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--correction",
+            "--rule",
+            "new",
+            "--text",
+            "one ask",
+            "--quote",
+            "ask once",
+            "--source",
+            "s-1",
+        ],
+    );
+    assert_eq!(
+        (&correction["quote"], &correction["source"]),
+        (&"ask once".into(), &"s-1".into())
+    );
+
+    let store = fx.root().join("store.db");
+    let mode = std::fs::metadata(&store).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the store is owner-only");
+
+    let (_, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(listed["items"].as_array().unwrap().len(), 3);
+    assert_eq!(listed["canon"], "example");
+
+    let (code, drafted) = json(&fx, &dir, &["inbox", "draft", "1", "--input", change]);
+    assert_eq!((code, &drafted["state"]), (0, &"drafted".into()));
+    assert_eq!(drafted["draft"]["op"], "editorial");
+
+    let (code, written) = json(&fx, &dir, &["amend", "--item", "1"]);
+    assert_eq!(
+        (code, &written["standard"]),
+        (0, &"STD-01".into()),
+        "{written}"
+    );
+    let (_, shown) = json(&fx, &dir, &["inbox", "show", "1"]);
+    assert_eq!(
+        shown["state"], "drafted",
+        "amend --item leaves the item drafted"
+    );
+
+    for (id, args, state) in [
+        ("1", ["--applied", "STD-01@1"], "applied"),
+        ("2", ["--rejected", "by design"], "rejected"),
+        ("3", ["--covered", "STD-01 §R1"], "covered"),
+    ] {
+        let mut resolve = vec!["inbox", "resolve", id];
+        resolve.extend(args);
+        let (code, resolved) = json(&fx, &dir, &resolve);
+        assert_eq!((code, &resolved["state"]), (0, &state.into()), "{resolved}");
+    }
+    let (_, open) = json(&fx, &dir, &["inbox", "list"]);
+    assert!(open["items"].as_array().unwrap().is_empty());
+    let (_, all) = json(&fx, &dir, &["inbox", "list", "--all"]);
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn illegal_transitions_and_bad_input_are_refused_with_stable_codes() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let change = fx.elsewhere("change.json");
+    let change = change.to_str().unwrap();
+    for (args, expected) in [
+        (
+            vec!["gap", "--miss", "--rule", "new", "--text", "x"],
+            "invalid_input",
+        ),
+        (
+            vec!["gap", "--rule", "STD-1", "--text", "x"],
+            "invalid_input",
+        ),
+        (vec!["gap", "--rule", "new", "--text", "x"], "ok"),
+        (
+            vec!["inbox", "resolve", "1", "--applied", "STD-01@2"],
+            "item_not_drafted",
+        ),
+        (vec!["amend", "--item", "1"], "item_not_drafted"),
+        (vec!["inbox", "show", "9"], "item_not_found"),
+        (vec!["inbox", "show", "x"], "usage_error"),
+        (vec!["inbox", "resolve", "1", "--rejected", "no"], "ok"),
+        (
+            vec!["inbox", "resolve", "1", "--rejected", "no"],
+            "item_closed",
+        ),
+        (
+            vec!["inbox", "draft", "1", "--input", change],
+            "item_closed",
+        ),
+        (vec!["amend", "--item", "1"], "item_closed"),
+    ] {
+        let (code, value) = json(&fx, &dir, &args);
+        let got = if code == 0 {
+            "ok"
+        } else {
+            value["code"].as_str().unwrap()
+        };
+        assert_eq!(got, expected, "{args:?}: {value}");
+    }
+    let elsewhere = fx.elsewhere("nowhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let (_, value) = json(&fx, &elsewhere, &["gap", "--rule", "new", "--text", "x"]);
+    assert_eq!(value["code"], "canon_unknown");
+}
+
+#[test]
+fn status_counts_the_canons_unresolved_items_and_the_oldest() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let (_, before) = json(&fx, &dir, &["status"]);
+    assert_eq!(before["inbox"]["gap"], 0);
+    assert!(before["inbox"]["oldest"].is_null());
+    assert!(
+        !fx.root().join("store.db").exists(),
+        "status creates no store"
+    );
+    json(&fx, &dir, &["gap", "--rule", "new", "--text", "first"]);
+    json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--correction",
+            "--rule",
+            "new",
+            "--text",
+            "t",
+            "--quote",
+            "q",
+            "--source",
+            "s",
+        ],
+    );
+    json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--canon",
+            "other",
+            "--rule",
+            "new",
+            "--text",
+            "elsewhere",
+        ],
+    );
+    json(&fx, &dir, &["gap", "--rule", "new", "--text", "closed"]);
+    json(&fx, &dir, &["inbox", "resolve", "4", "--rejected", "no"]);
+    let (code, after) = json(&fx, &dir, &["status"]);
+    assert_eq!(code, 0);
+    let inbox = &after["inbox"];
+    assert_eq!(
+        (&inbox["gap"], &inbox["miss"], &inbox["correction"]),
+        (&1.into(), &0.into(), &1.into())
+    );
+    assert_eq!(
+        (&inbox["oldest"]["id"], &inbox["oldest"]["kind"]),
+        (&"1".into(), &"gap".into())
+    );
+}
+
+/// The output goldens.
+fn goldens() -> Goldens {
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+}
+
+/// `text` with every RFC 3339 time the inbox prints replaced by one fixed
+/// time, so the golden does not depend on the clock.
+fn fixed_times(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("20") {
+        let candidate = rest.get(at..at + 20).unwrap_or_default();
+        let bytes = candidate.as_bytes();
+        let time = bytes.len() == 20
+            && bytes[4] == b'-'
+            && bytes[10] == b'T'
+            && bytes[19] == b'Z'
+            && candidate.chars().enumerate().all(|(index, char)| {
+                [4, 7, 10, 13, 16, 19].contains(&index) || char.is_ascii_digit()
+            });
+        out.push_str(&rest[..at]);
+        if time {
+            out.push_str("2026-01-01T00:00:00Z");
+            rest = &rest[at + 20..];
+        } else {
+            out.push_str("20");
+            rest = &rest[at + 2..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn an_item_and_a_listing_match_their_goldens() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let change = fx.elsewhere("change.json");
+    let change = change.to_str().unwrap();
+    for args in [
+        vec![
+            "gap",
+            "--rule",
+            "STD-01@1 §R2",
+            "--text",
+            "says nothing of size",
+            "--repo",
+            "web",
+            "--at",
+            "a.rs:3",
+        ],
+        vec![
+            "gap",
+            "--correction",
+            "--rule",
+            "new",
+            "--text",
+            "one ask",
+            "--quote",
+            "ask once",
+            "--source",
+            "s-1",
+        ],
+        vec!["inbox", "draft", "2", "--input", change],
+    ] {
+        let out = fx.cmd(&args).current_dir(&dir).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+    for (args, golden) in [
+        (
+            vec!["inbox", "show", "2", "--json"],
+            "output/inbox-show.json",
+        ),
+        (vec!["inbox", "show", "2"], "output/inbox-show.txt"),
+        (vec!["inbox", "list", "--json"], "output/inbox-list.json"),
+        (
+            vec!["inbox", "list", "--format", "table"],
+            "output/inbox-list.table.txt",
+        ),
+    ] {
+        let out = fx.cmd(&args).current_dir(&dir).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        goldens().assert(golden, &fixed_times(&text(&out.stdout)));
+    }
+}
