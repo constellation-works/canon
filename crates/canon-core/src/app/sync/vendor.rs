@@ -84,14 +84,13 @@ pub(super) fn vendor(
     // Without a `canon.toml` there is nothing to vendor and the declaration
     // read below refuses.
     let _hold = if worktree.exists(CONFIG)? {
-        let name = super::lock_name(root)?;
-        Some(
-            ctx.state()
-                .store()
-                .try_hold(&name)
-                .map_err(Error::Store)?
-                .ok_or_else(|| refused(Refusal::Busy))?,
-        )
+        Some(worktree.hold_root().map_err(|err| {
+            if matches!(err, WorktreeError::Busy { .. }) {
+                refused(Refusal::Busy)
+            } else {
+                Error::Worktree(err)
+            }
+        })?)
     } else {
         None
     };

@@ -271,10 +271,8 @@ impl App for SyncApp {
     }
 }
 
-/// The name of the lock a sync of the adopter in `dir` holds in the data
-/// directory from before it reads the vendored files until after it has
-/// written them; a second sync of the same adopter meanwhile is refused as
-/// `concurrent_edit` and writes nothing.
+/// The legacy data-directory lock name for an adopter in `dir`.
+/// Sync now locks the adopter directory itself, independently of this name.
 ///
 /// # Errors
 ///

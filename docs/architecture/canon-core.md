@@ -52,8 +52,8 @@ For the template's own example, start with
   `amend` writes one change (create, add, change, retire, merge or editorial) to
   a standard's files in the working tree, linted first, under a lock in the
   data directory; its pure `text/` writers edit the prose;
-  `sync` vendors the declared standards at one canon commit, under a lock
-  in the data directory per repository, and holds
+  `sync` vendors the declared standards at one canon commit, under an advisory
+  lock on the repository directory shared across data directories, and holds
   the reading of a canon commit `check` shares;
   `foresight` lists each shipped foresight question with the canon's
   answer from its foresight.toml;

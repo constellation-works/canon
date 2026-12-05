@@ -1,5 +1,5 @@
 //! Two syncs of one adopter cannot overlap: while one holds the adopter's
-//! lock in the data directory, a second, whatever commit it selects, is
+//! directory lock, a second, whatever commit or data root it selects, is
 //! refused as `concurrent_edit` and writes nothing; once the lock is
 //! released, a sync at another commit leaves the adopter at that one pin,
 //! its lock, checksums, rule files and instruction block in agreement. Two
@@ -18,6 +18,7 @@
 )]
 #![expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "a test sets up repositories with files and git; production code may not"
 )]
 #![cfg(unix)]
@@ -145,17 +146,19 @@ fn libc_eilseq() -> i32 {
     }
 }
 
-/// Take the lock `name` on a thread of its own, as a running sync's thread
+/// Take the directory lock on a thread of its own, as a running sync's thread
 /// does, and return once it is held. The lock stays held until a unit is
 /// sent on the returned channel; joining the thread then ends it.
-fn hold(store: &Store, name: String) -> (Sender<()>, JoinHandle<()>) {
+fn hold(root: &Path) -> (Sender<()>, JoinHandle<()>) {
     let (taken_tx, taken) = mpsc::channel();
     let (release, release_rx) = mpsc::channel::<()>();
-    let store = store.clone();
+    let root = root.to_path_buf();
     let holder = std::thread::spawn(move || {
-        let held = store.try_hold(&name).unwrap().expect("the lock is free");
+        let held = std::fs::File::open(root).unwrap();
+        held.try_lock().unwrap();
         taken_tx.send(()).unwrap();
         release_rx.recv().unwrap();
+        held.unlock().unwrap();
         drop(held);
     });
     taken.recv().unwrap();
@@ -187,7 +190,7 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
     assert_eq!(commit, first);
     let pinned = files(&adopter);
 
-    let (release, holder) = hold(&store, sync::lock_name(&adopter).unwrap());
+    let (release, holder) = hold(&adopter);
     for to in [&second, &first] {
         let (refused, _) = sync::exec(&runtime, &origin, command(to)).into_parts();
         let err = refused.expect_err("an overlapping sync is refused");
@@ -207,6 +210,44 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
     assert!(!lock.contains(&first), "{lock}");
     let block = std::fs::read_to_string(adopter.join("AGENTS.md")).unwrap();
     assert!(block.contains("STD-01"), "{block}");
+}
+
+#[test]
+fn different_data_roots_cannot_sync_the_same_adopter_at_once() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (canon, first, second) = two_commit_canon(&temp);
+    let adopter = temp.path().join("adopter");
+    std::fs::create_dir_all(&adopter).unwrap();
+    write_adopter(&adopter);
+    let data_a = temp.path().join("data-a");
+    let data_b = temp.path().join("data-b");
+    let runtime = |data: &Path| {
+        let state =
+            State::new(Store::open(data)).with_search_path(Some(OsString::from(SEARCH_PATH)));
+        Runtime::new(data, state)
+    };
+    let origin = Origin::new(Surface::CLI, None);
+    let command = |to: &str| Command::Vendor {
+        root: adopter.clone(),
+        to: Some(to.to_owned()),
+        canon: Some(canon.clone()),
+    };
+    let (done, _) = sync::exec(&runtime(&data_a), &origin, command(&first)).into_parts();
+    done.expect("initial sync");
+    let pinned = files(&adopter);
+
+    // Hold the same directory lock as the production sync, without timing races.
+    let held = std::fs::File::open(&adopter).unwrap();
+    held.try_lock().unwrap();
+    let (refused, _) = sync::exec(&runtime(&data_b), &origin, command(&second)).into_parts();
+    let err = refused.expect_err("a different data root must still contend");
+    assert_eq!(err.code(), "concurrent_edit", "{err}");
+    assert_eq!(files(&adopter), pinned);
+    held.unlock().unwrap();
+    drop(held);
+    let (done, _) = sync::exec(&runtime(&data_b), &origin, command(&second)).into_parts();
+    done.expect("sync proceeds after release");
+    assert_ne!(files(&adopter), pinned);
 }
 
 #[test]
@@ -235,7 +276,7 @@ fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
 
     // While `one` holds its lock, a sync of `other` under the same data
     // directory runs to completion rather than contending for it.
-    let (release, holder) = hold(&store, sync::lock_name(&one).unwrap());
+    let (release, holder) = hold(&one);
     let (done, _) = sync::exec(&runtime, &origin, command(&other)).into_parts();
     let Outcome::Synced { commit, .. } = done.expect("a sync of another adopter runs");
     assert_eq!(commit, first);
@@ -281,7 +322,7 @@ fn alternate_spellings_of_one_non_utf8_adopter_share_one_sync_scope() {
     let state = State::new(store.clone()).with_search_path(Some(OsString::from(SEARCH_PATH)));
     let runtime = Runtime::new(&data, state);
     let origin = Origin::new(Surface::CLI, None);
-    let (release, holder) = hold(&store, name);
+    let (release, holder) = hold(&dir);
     let before = files(&dir);
     for spelling in &spellings {
         let command = Command::Vendor {
