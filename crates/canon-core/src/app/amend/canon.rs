@@ -91,6 +91,21 @@ impl Canon {
     /// every file this call wrote, the failed one included when its rename
     /// happened before the failure.
     pub(crate) fn write(&self, files: &[Write]) -> Result<(), Error> {
+        // Citation validation depends on this file even though amend never
+        // writes it. Compare its raw snapshot, including absence, before any
+        // of the standard's files are published.
+        let answers = self.at(FORESIGHT);
+        let now = match self.worktree.read(&answers) {
+            Ok(bytes) => Some(bytes),
+            Err(WorktreeError::NotFound { .. }) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let before = self.tree.files.get(FORESIGHT).map(|file| &file.bytes);
+        if now.as_ref() != before {
+            return Err(concurrent(&format!(
+                "{answers} changed while the change was prepared; nothing was written, retry"
+            )));
+        }
         for (file, before, _) in files {
             let at = self.at(file);
             let now = match self.worktree.read(&at) {
