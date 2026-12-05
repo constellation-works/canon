@@ -161,10 +161,10 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
 - `inbox` is `{"gap", "miss", "correction", "oldest", "bad", "error"}`:
   the canon's unresolved items ([Inbox](#inbox): open and drafted) by
   kind, the one filed first as `{"id", "kind", "filed"}` (`null` when
-  none), and the store's bad rows of any canon. A store that does not
-  exist reads as empty and is not created. A store that cannot be read
-  leaves the counts `null` with its code in `error`, and the rest of the
-  reading stands.
+  none), and the bad rows of any canon, from the built-in store or the
+  command. With the built-in store, a store that does not exist reads as
+  empty and is not created. An inbox that cannot be read leaves the counts
+  `null` with its code in `error`, and the rest of the reading stands.
 
 ## Amend
 
@@ -347,9 +347,10 @@ Each kind is listed in order:
 A kind is computed only when every source it reads is present: the inbox
 for `missed`, and the inbox and the adopters for `unused`, `unproven` and
 `contested`. Otherwise the kind is `not computed`, never empty. The inbox
-is the canon's items in the local store, read as `inbox list --all` reads
-them, so it is always present; an inbox that cannot be read fails the pass
-with `inbox list`'s code. The adopters are absent without `--clones`.
+is read as `inbox list --all` reads it: from the built-in store by default,
+or from the command named in `config.toml`; a failed read fails the pass with
+the same code as `inbox list`, such as `inbox_backend_failed`. The adopters
+are absent without `--clones`.
 
 A signal is evidence that a rule was used:
 
@@ -772,7 +773,9 @@ name` of its `canon.toml`, or for an adopter the canon its `canon.lock`
 names; `--canon <NAME>` names it instead, and with neither it is refused as
 `canon_unknown`. A `canon.toml` that does not parse gives `lint`'s code
 (`config_invalid`, `format_unsupported`), a `canon.lock` that does not
-`lock_invalid`; `inbox list` reads them the same way and fails closed. Ids are decimal, assigned in order and never reused.
+`lock_invalid`; `inbox list` reads them the same way and fails closed. The
+built-in store assigns decimal ids in order and never reuses them; a command
+backend assigns its own ids, which may be decimal or tokens.
 
 `inbox list [DIR]` lists the open and drafted items of the canon DIR names,
 or of every canon when it names none; `--canon`, `--kind`, `--state` and
@@ -783,9 +786,11 @@ be drafted again. `inbox resolve <ID>` records the outcome, exactly one of
 `--applied STD-nn@version` (the drafted change landed), `--rejected
 <REASON>` and `--covered 'STD-nn §Rn'` (a rule already says it).
 
-A correction's quote stays in the local store and never reaches a canon
-file: `inbox draft` and `amend --item` refuse a draft any of whose strings
-holds the item's quote, case and spacing aside, as `item_quote_in_draft`.
+A correction's quote stays in the built-in store and never reaches a canon
+file. With a command backend, canon sends the quote in the item on `add`,
+`draft` and `resolve`, but it still never reaches a canon file. `inbox draft`
+and `amend --item` refuse a draft any of whose strings holds the item's quote,
+case and spacing aside, as `item_quote_in_draft`.
 Restate the rule in the draft in your own words.
 
 ```
@@ -797,8 +802,10 @@ Applied needs a draft (`item_not_drafted`); rejected and covered work from
 open or drafted; a resolved item never changes again (`item_closed`). An
 unknown id is `item_not_found`.
 
-Items live in the data directory's SQLite store, `store.db`, local to the
-host. With `--json`, an item is `{"id", "canon", "kind", "rule", "repo",
+Without a configured command backend, items live in the built-in data
+directory SQLite store, `store.db`, local to the host. With `[inbox]` set,
+canon reads and writes items through that command instead of `store.db`. With
+`--json`, an item is `{"id", "canon", "kind", "rule", "repo",
 "at", "text", "quote", "source", "state", "outcome", "draft", "filed",
 "updated"}`: `id` is a string, `outcome` is an end state's `STD-nn@version`,
 reason or `STD-nn §Rn`, `draft` the change, and the times RFC 3339 UTC. A
@@ -843,8 +850,10 @@ environment. A scribe that fails, stalls or answers a cut or malformed
 list is `scribe_failed` or `scribe_timeout`, and nothing is imported.
 With `--json` the import is `{"canon", "filed": [{"entry", "item",
 "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped":
-[{"entry", "reason"}], "deferred": [{"entry", "until"}]}`. A correction's quote stays local here too: a
-draft holding it is refused (`item_quote_in_draft`).
+[{"entry", "reason"}], "deferred": [{"entry", "until"}]}`. With the
+built-in store, an imported correction's quote stays in the store; with a
+command backend, canon sends it in the item's `add` request. In either case,
+a draft holding it is refused (`item_quote_in_draft`).
 
 ### A command backend
 
@@ -956,10 +965,10 @@ appends a `started` line before it runs and an `outcome` line after it
 finishes. `.audit.lock` is its lock file. Every file is `0600` and the
 directory `0700` on Unix. Reading commands (`lint`, `status`, `inbox list`
 and `inbox show`, and their MCP tools) create and change no file there
-(STD-01 R31). The directory's SQLite store, `store.db`, with its `-wal`
-and `-shm`, holds the [inbox](#inbox). Its `config.toml`, the operator's own and
-never written by canon, can name a [command backend](#a-command-backend)
-for the inbox instead.
+(STD-01 R31). The directory's built-in SQLite inbox store, `store.db`, with
+its `-wal` and `-shm`, holds the [inbox](#inbox). The operator's own
+`config.toml` is never written by canon and can name a
+[command backend](#a-command-backend) for the inbox instead.
 
 ## Audit log
 
