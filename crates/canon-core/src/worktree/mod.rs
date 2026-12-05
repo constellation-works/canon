@@ -415,6 +415,28 @@ impl Worktree {
         Ok(created)
     }
 
+    /// Create the directory `path`, whose parent must already exist, and
+    /// fail when anything is already at `path`. Unlike
+    /// [`Worktree::create_dir`], an existing directory is never kept, so the
+    /// caller owns what it created and nothing already there is touched.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Exists`] when anything is at `path`; otherwise [`Error`]
+    /// when the path leaves the root, crosses a link, or the creation fails.
+    pub(crate) fn create_new_dir(&self, path: &str) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        match std::fs::create_dir(&full) {
+            Ok(()) => Ok(()),
+            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Error::Exists {
+                    path: path.to_owned(),
+                })
+            }
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
     /// Rename the directory `from` to `to`, which must not exist, and make
     /// the rename durable.
     ///
