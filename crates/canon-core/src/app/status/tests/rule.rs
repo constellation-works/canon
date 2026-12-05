@@ -60,3 +60,22 @@ fn a_pin_compares_its_tree_only_when_it_records_one() {
     );
     assert_eq!(found[4].canon, None);
 }
+
+#[test]
+fn a_canon_standard_with_no_version_is_unreadable() {
+    let standards = vec![Standard {
+        id: "STD-01".to_owned(),
+        version: None,
+        tree: "aaa".to_owned(),
+    }];
+    let found = pins(
+        vec![Recorded {
+            id: "STD-01".to_owned(),
+            version: 1,
+            tree: Some("aaa".to_owned()),
+        }],
+        &standards,
+    );
+    assert_eq!(found[0].distance, Distance::Unreadable);
+    assert_eq!(found[0].canon, None);
+}

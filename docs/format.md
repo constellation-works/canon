@@ -52,9 +52,7 @@ error (`config_invalid`), so a misspelt key never passes silently.
 `[canon.upkeep]` holds `every = <n>`, the number of normative changes between upkeep passes.
 
 `[[canon.adopter]]` lists the repositories that adopt the canon, each with `name` (required),
-`url` (required), `branch` (optional) and `path` (optional): where the adopter's clone is,
-relative to the canon repository's root, under the rule `[canon] path` follows. `status` reads
-each clone at `path`; nothing else depends on the list.
+`url` (required) and `branch` (optional). `status` reads them; nothing else depends on the list.
 
 ### 2.2 `[adopt]`
 

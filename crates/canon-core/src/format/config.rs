@@ -77,8 +77,6 @@ pub struct Adopter {
     pub url: String,
     /// The branch it integrates on.
     pub branch: Option<String>,
-    /// Where its clone is, beneath the canon repository's root.
-    pub path: Option<String>,
 }
 
 /// `[adopt]`.
@@ -175,14 +173,6 @@ pub fn parse(text: &str) -> Result<Config, Refusal> {
         }
         if !beneath(&canon.path) {
             return Err(Refusal::Invalid(path_rule(&canon.path)));
-        }
-        for adopter in &canon.adopter {
-            if let Some(path) = adopter.path.as_deref().filter(|path| !beneath(path)) {
-                return Err(Refusal::Invalid(format!(
-                    "adopter {:?}: path {path:?} must name a directory beneath the canon root",
-                    adopter.name
-                )));
-            }
         }
     }
     Ok(config)

@@ -53,9 +53,8 @@ pub(crate) struct StatusStandard {
 pub(crate) struct StatusAdopter {
     /// Its name, as declared.
     pub(crate) name: String,
-    /// Its clone's path beneath the canon root; `null` when none is
-    /// declared.
-    pub(crate) path: Option<String>,
+    /// Its clone, `<clones>/<name>`; `null` without `--clones`.
+    pub(crate) clone: Option<String>,
     /// The ref read in the clone.
     #[serde(rename = "ref")]
     pub(crate) reference: String,
@@ -63,7 +62,7 @@ pub(crate) struct StatusAdopter {
     pub(crate) commit: Option<String>,
     /// `read` or `unread`.
     pub(crate) state: &'static str,
-    /// Why it is unread: `no_path`, `not_cloned`, `ref_unavailable` or
+    /// Why it is unread: `no_clones`, `not_cloned`, `ref_unavailable` or
     /// `not_adopting`; `null` when read.
     pub(crate) reason: Option<&'static str>,
     /// Whether the copy has a `canon.lock`; `null` when unread.
@@ -84,12 +83,14 @@ pub(crate) struct StatusPin {
     pub(crate) id: String,
     /// The version pinned.
     pub(crate) pinned: u32,
-    /// The canon's version; `null` when the canon lacks it.
-    pub(crate) canon: Option<u32>,
+    /// The canon's version, as `check` names it; `null` when the canon
+    /// lacks the standard or its version cannot be read.
+    pub(crate) current: Option<u32>,
     /// The canon's version less the pinned one, negative when ahead;
     /// `null` when the canon lacks it.
     pub(crate) behind: Option<i64>,
-    /// `current`, `behind`, `editorial`, `ahead` or `missing`.
+    /// `current`, `behind`, `editorial`, `ahead`, `missing` or
+    /// `unreadable`.
     pub(crate) distance: &'static str,
 }
 
@@ -171,7 +172,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                 Cell::new(adopter.name.clone()),
                 Cell::new(pin.id.clone()),
                 Cell::new(pin.pinned.to_string()),
-                pin.canon
+                pin.current
                     .map_or_else(dash, |canon| Cell::new(canon.to_string())),
                 Cell::new(pin.distance).role(role),
                 integrity.clone(),

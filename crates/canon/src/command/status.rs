@@ -17,14 +17,14 @@ use std::path::PathBuf;
 
 pub(super) const STATUS_EXAMPLES: &str = "\
 Examples:
-  canon status
+  canon status --clones ..
   canon status ../my-canon --rev HEAD
-  canon status --json | jq '.adopters[] | select(.state == \"unread\")'
+  canon status --clones .. --json | jq '.adopters[] | select(.state == \"unread\")'
 
-It reads the canon at one commit, and each [[canon.adopter]] clone at
-origin/<branch>, from git objects: nothing is fetched, written or run. An
-adopter with no path, no clone or no such ref is listed as unread. Exits 0
-whatever is out of step.";
+It reads the canon at one commit, and each [[canon.adopter]] from its clone
+<clones>/<name> at origin/<branch>, from git objects: nothing is fetched,
+written or run. An adopter with no clone or no such ref is listed as
+unread, with the reason. Exits 0 whatever is out of step.";
 
 /// Arguments to `status`, and the `status` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -40,6 +40,11 @@ pub(crate) struct StatusArgs {
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,
+    /// The directory holding the adopters' clones, each at <DIR>/<name>
+    /// [default: none; every adopter is unread]
+    #[arg(long, value_name = "DIR")]
+    #[serde(default)]
+    pub(crate) clones: Option<PathBuf>,
 }
 
 /// The default directory: the one the command runs in.
@@ -58,6 +63,7 @@ pub(super) fn run<R>(
     let command = status::Command::Read {
         dir: args.dir,
         rev: args.rev,
+        clones: args.clones,
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -125,15 +131,16 @@ fn output(outcome: Outcome) -> Output {
 fn adopter(adopter: Adopter) -> StatusAdopter {
     let Adopter {
         name,
-        path,
+        clone,
         reference,
         commit,
         reading,
     } = adopter;
+    let clone = clone.map(|clone| clone.display().to_string());
     match reading {
         Reading::Unread(reason) => StatusAdopter {
             name,
-            path,
+            clone,
             reference,
             commit,
             state: "unread",
@@ -155,7 +162,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             paths.truncate(PATHS_SHOWN);
             StatusAdopter {
                 name,
-                path,
+                clone,
                 reference,
                 commit,
                 state: "read",
@@ -167,7 +174,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                     .map(|pin| StatusPin {
                         id: pin.id,
                         pinned: pin.pinned,
-                        canon: pin.canon,
+                        current: pin.canon,
                         behind: pin
                             .canon
                             .map(|canon| i64::from(canon) - i64::from(pin.pinned)),

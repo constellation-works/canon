@@ -112,7 +112,7 @@ app/                 Defines one app per subject; imports composition, foresight
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
   check/
-    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); Distance
+    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited)
     run.rs           one flow: declaration, each pin measured against the canon when reachable, then check.sh
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading

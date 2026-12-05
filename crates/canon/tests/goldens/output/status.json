@@ -2,6 +2,7 @@
   "adopters": [
     {
       "block": true,
+      "clone": "<clones>/kept",
       "commit": "<commit>",
       "integrity": {
         "paths": [],
@@ -10,11 +11,10 @@
       },
       "lock": true,
       "name": "kept",
-      "path": "codebases/kept",
       "pins": [
         {
           "behind": 0,
-          "canon": 1,
+          "current": 1,
           "distance": "current",
           "id": "STD-01",
           "pinned": 1
@@ -26,6 +26,7 @@
     },
     {
       "block": true,
+      "clone": "<clones>/edited",
       "commit": "<commit>",
       "integrity": {
         "paths": [],
@@ -34,11 +35,10 @@
       },
       "lock": true,
       "name": "edited",
-      "path": "codebases/edited",
       "pins": [
         {
           "behind": 0,
-          "canon": 1,
+          "current": 1,
           "distance": "current",
           "id": "STD-01",
           "pinned": 1
@@ -50,23 +50,11 @@
     },
     {
       "block": null,
-      "commit": null,
-      "integrity": null,
-      "lock": null,
-      "name": "elsewhere",
-      "path": null,
-      "pins": [],
-      "reason": "no_path",
-      "ref": "origin/HEAD",
-      "state": "unread"
-    },
-    {
-      "block": null,
+      "clone": "<clones>/absent",
       "commit": null,
       "integrity": null,
       "lock": null,
       "name": "absent",
-      "path": "codebases/absent",
       "pins": [],
       "reason": "not_cloned",
       "ref": "origin/HEAD",
@@ -74,11 +62,11 @@
     },
     {
       "block": null,
+      "clone": "<clones>/plain",
       "commit": null,
       "integrity": null,
       "lock": null,
       "name": "plain",
-      "path": "codebases/plain",
       "pins": [],
       "reason": "ref_unavailable",
       "ref": "origin/dev",

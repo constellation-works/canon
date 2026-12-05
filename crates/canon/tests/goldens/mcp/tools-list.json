@@ -103,6 +103,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "clones": {
+          "default": null,
+          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; every adopter is unread]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dir": {
           "default": ".",
           "description": "The canon repository's root",

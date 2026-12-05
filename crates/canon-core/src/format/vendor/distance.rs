@@ -16,6 +16,8 @@ pub enum Distance {
     Ahead,
     /// The canon has no such standard.
     Missing,
+    /// The canon has the standard, but its version cannot be read.
+    Unreadable,
 }
 
 impl Distance {
@@ -28,21 +30,45 @@ impl Distance {
             Self::Editorial => "editorial",
             Self::Ahead => "ahead",
             Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
         }
     }
 }
 
-/// The distance of a pin at `pinned` from the canon's `current` version,
-/// `None` when the canon lacks the standard. `same_tree` says whether the
-/// pinned tree id equals the canon's; it matters only when the versions are
-/// equal, and `None` (no tree was pinned) reads as current.
+/// What the canon holds for a pinned standard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// No such standard.
+    Missing,
+    /// The standard, with a version that cannot be read.
+    Unreadable,
+    /// The standard at this version.
+    Version(u32),
+}
+
+impl Found {
+    /// The version, when there is one.
+    #[must_use]
+    pub fn version(self) -> Option<u32> {
+        match self {
+            Self::Version(version) => Some(version),
+            Self::Missing | Self::Unreadable => None,
+        }
+    }
+}
+
+/// The distance of a pin at `pinned` from what the canon holds, `found`.
+/// `same_tree` says whether the pinned tree id equals the canon's; it
+/// matters only when the versions are equal, and `None` (no tree was
+/// pinned, or it was not compared) reads as current.
 #[must_use]
-pub fn measure(pinned: u32, current: Option<u32>, same_tree: Option<bool>) -> Distance {
-    match current {
-        None => Distance::Missing,
-        Some(version) if version > pinned => Distance::Behind,
-        Some(version) if version < pinned => Distance::Ahead,
-        Some(_) => match same_tree {
+pub fn measure(pinned: u32, found: Found, same_tree: Option<bool>) -> Distance {
+    match found {
+        Found::Missing => Distance::Missing,
+        Found::Unreadable => Distance::Unreadable,
+        Found::Version(version) if version > pinned => Distance::Behind,
+        Found::Version(version) if version < pinned => Distance::Ahead,
+        Found::Version(_) => match same_tree {
             Some(false) => Distance::Editorial,
             Some(true) | None => Distance::Current,
         },

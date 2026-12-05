@@ -88,14 +88,15 @@ server's working directory, with the access of the user running it.
 ## Status
 
 ```sh
-canon status
-canon status --json | jq '.adopters[] | select(.state == "unread")'
+canon status --clones ..
+canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 ```
 
 `status` reads the canon at one commit (`--rev`, default `HEAD`) and each
-`[[canon.adopter]]` that names a `path`, from git objects: the clone at
-`<path>` beneath the canon repository's root, at `origin/<branch>`, or
-`origin/HEAD` with no branch. It fetches nothing, writes nothing and runs
+`[[canon.adopter]]` from its clone `<clones>/<name>`, from git objects, at
+`origin/<branch>`, or `origin/HEAD` with no branch. Where the clones are is
+the machine's, not the canon's, so it is a flag and not a key in
+`canon.toml`; without `--clones` no adopter is read. It fetches nothing, writes nothing and runs
 nothing, and exits 0 whatever it finds; `--json` and `jq` select what to
 act on. It fails only when the canon cannot be read: no `canon.toml` or
 no `[canon]` at the commit (`canon_not_found`), a declaration `lint`
@@ -109,17 +110,20 @@ With `--json`, the result is `{"dir", "commit", "lint", "standards",
 
 - `lint` is `{"ok", "error_count", "warning_count"}`; `canon lint --rev`
   lists the problems. Each standard is `{"id", "version", "tree"}`.
-- Each adopter is `{"name", "path", "ref", "commit", "state", "reason",
+- Each adopter is `{"name", "clone", "ref", "commit", "state", "reason",
   "lock", "pins", "integrity", "block"}`. `state` is `read` or `unread`;
-  `reason` says why one is unread: `no_path`, `not_cloned`,
+  `reason` says why one is unread: `no_clones` (no `--clones`),
+  `not_cloned` (no repository at `<clones>/<name>`),
   `ref_unavailable` (no commit at the ref) or `not_adopting` (no `[adopt]`
   at the ref). `lock` says whether the copy has a `canon.lock`.
-- Each pin is `{"id", "pinned", "canon", "behind", "distance"}`.
-  `behind` is the canon's version less the pinned one. `distance` is
-  `current`, `behind`, `editorial` (the same version with other bytes: the
-  lock's tree id differs from the canon's), `ahead` or `missing` (no
-  such standard in the canon). Without a lock, the pins come from each
-  standard's frontmatter, and an equal version reads `current`.
+- Each pin is `{"id", "pinned", "current", "behind", "distance"}`:
+  `current` is the canon's version, and `behind` that less the pinned
+  one. `distance` is the measure `check` reports: `current`, `behind`,
+  `editorial` (the same version with other bytes: the lock's tree id
+  differs from the canon's), `ahead`, `missing` (no such standard in the
+  canon) or `unreadable` (no version this tool reads). Without a lock,
+  the pins come from each standard's frontmatter, and an equal version
+  reads `current`.
 - `integrity` is what the copy's `check.sh` would say, from git objects:
   `{"state", "paths", "paths_omitted"}`, `state` being `ok`, `tampered`
   (a file differs from `SHA256SUMS`, is unlisted or is missing, or the

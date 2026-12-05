@@ -651,12 +651,14 @@ UTF-8 or does not parse.
 `canon status` answers "is anything out of step right now?":
 
 - the canon: its commit, the lint result, each standard's version;
-- each adopter in `[[canon.adopter]]` with a local clone at its `path`, beneath the canon
-  repository's root, read at `origin/<branch>`: its pins, how far each is from the canon
-  (`current`, `behind` by version, `editorial`, `ahead` or `missing`, the measure `check`
-  shares), the integrity of its vendored copy read from git objects, and whether its
-  instruction file holds the block; an adopter with no `path`, no clone, no commit at the ref
-  or no `[adopt]` there is `unread`, with that reason;
+- each adopter in `[[canon.adopter]]` with a local clone at `<clones>/<name>`, the directory
+  `--clones` names, read at `origin/<branch>`: its pins, how far each is from the canon
+  (`current`, `behind` by version, `editorial`, `ahead`, `missing` or `unreadable`, the one
+  measure `check` shares), the integrity of its vendored copy read from git objects, and
+  whether its instruction file holds the block; an adopter with no `--clones`, no clone, no
+  commit at the ref or no `[adopt]` there is `unread`, with that reason. Where the clones are
+  is a flag, not a `canon.toml` key: a path in the file would break when the canon moves and
+  would put one machine's layout in a public file;
 - the inbox: open items by kind and the oldest, once the inbox (section 7) is built;
 - whether an upkeep pass is due: the normative changes since the last pass are the standards'
   version bumps since the last commit that changed `UPKEEP.md`, a standard added since

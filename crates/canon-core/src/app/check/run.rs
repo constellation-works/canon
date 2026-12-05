@@ -3,12 +3,13 @@
 //! is measured first, so a `--to` that names no commit is refused before
 //! anything runs; it is read from git objects and never fetched.
 
-use super::{Canon, Distance, Error, Outcome, Refusal, Standard};
+use super::{Canon, Error, Outcome, Refusal, Standard};
 use crate::app::fetch::declared;
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, head, locate};
 use crate::composition::Ctx;
 use crate::format::config::Adopt;
 use crate::format::frontmatter;
+use crate::format::vendor::distance::{self, Distance, Found};
 use crate::format::vendor::lock::{Lock, Pin};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
 use crate::git::{Error as GitError, Repository};
@@ -185,19 +186,14 @@ fn measure(repository: &Repository, head: &Head, pins: &[Pin]) -> Result<Vec<Sta
             .text(&rules)
             .and_then(|text| frontmatter::fields(&text).get("version").cloned())
             .and_then(|raw| vendor::positive(&raw));
-        let distance = match current {
-            None => Distance::Unreadable,
-            Some(version) if version > pin.version => Distance::Behind,
-            Some(version) if version < pin.version => Distance::Ahead,
-            Some(_) => {
-                let directory = format!("{}/{}", head.path, chosen.directory);
-                if repository.tree_id(&head.commit, &directory)? == pin.tree {
-                    Distance::Current
-                } else {
-                    Distance::Editorial
-                }
-            }
+        let found = current.map_or(Found::Unreadable, Found::Version);
+        let same_tree = if current == Some(pin.version) {
+            let directory = format!("{}/{}", head.path, chosen.directory);
+            Some(repository.tree_id(&head.commit, &directory)? == pin.tree)
+        } else {
+            None
         };
+        let distance = distance::measure(pin.version, found, same_tree);
         standards.push(Standard {
             id: pin.id.clone(),
             pinned: pin.version,

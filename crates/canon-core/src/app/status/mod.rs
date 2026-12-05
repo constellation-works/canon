@@ -23,12 +23,15 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Read the canon whose repository root is `dir` at `rev`, and each
-    /// adopter it declares.
+    /// adopter it declares from its clone `<clones>/<name>`.
     Read {
         /// The canon repository's root.
         dir: PathBuf,
         /// The revision to read the canon at; `None` for `HEAD`.
         rev: Option<String>,
+        /// The directory holding the adopters' clones, one per name; `None`
+        /// reads no adopter.
+        clones: Option<PathBuf>,
     },
 }
 
@@ -57,9 +60,9 @@ pub struct Standard {
 /// Why an adopter was not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unread {
-    /// Its declaration names no `path`.
-    NoPath,
-    /// No git repository is at its `path`.
+    /// No directory of clones was given.
+    NoClones,
+    /// No git repository is at `<clones>/<name>`.
     NotCloned,
     /// The clone has no commit at the ref.
     RefUnavailable,
@@ -72,7 +75,7 @@ impl Unread {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::NoPath => "no_path",
+            Self::NoClones => "no_clones",
             Self::NotCloned => "not_cloned",
             Self::RefUnavailable => "ref_unavailable",
             Self::NotAdopting => "not_adopting",
@@ -121,8 +124,9 @@ pub enum Reading {
 pub struct Adopter {
     /// Its name, as declared.
     pub name: String,
-    /// Its clone's path beneath the canon root, as declared.
-    pub path: Option<String>,
+    /// Its clone, `<clones>/<name>`; `None` without a directory of clones,
+    /// or for a name that is not one plain path segment.
+    pub clone: Option<PathBuf>,
     /// The ref read in the clone.
     pub reference: String,
     /// The commit at the ref, when there is one.
@@ -243,7 +247,9 @@ impl App for StatusApp {
     /// Dispatch only: the error translation is the chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Read { dir, rev } => read::read(ctx, dir, rev.as_deref()),
+            Command::Read { dir, rev, clones } => {
+                read::read(ctx, dir, rev.as_deref(), clones.as_deref())
+            }
         }
     }
 

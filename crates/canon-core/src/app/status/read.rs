@@ -25,8 +25,13 @@ use std::path::{Path, PathBuf};
 const UPKEEP: &str = "UPKEEP.md";
 
 /// Read the canon at `rev` (default `HEAD`) in the repository at `dir`,
-/// and each adopter it declares.
-pub(super) fn read(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<&str>) -> Result<Outcome, Error> {
+/// and each adopter it declares from its clone in `clones`.
+pub(super) fn read(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    rev: Option<&str>,
+    clones: Option<&Path>,
+) -> Result<Outcome, Error> {
     let search_path = ctx.state().search_path().cloned();
     let repository = Repository::new(dir.clone(), search_path.clone());
     let commit = repository.commit(rev.unwrap_or("HEAD"))?;
@@ -46,7 +51,7 @@ pub(super) fn read(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<&str>) -> Result<Out
     let upkeep = upkeep(&repository, &commit, &canon, &report)?;
     let mut adopters = Vec::with_capacity(canon.adopter.len());
     for declared in &canon.adopter {
-        adopters.push(adopter(&dir, search_path.clone(), declared, &standards)?);
+        adopters.push(adopter(clones, search_path.clone(), declared, &standards)?);
     }
     Ok(Outcome::Read {
         dir,
@@ -143,10 +148,10 @@ fn versions_at(
     }
 }
 
-/// Read the adopter `declared` from its clone beneath `root`, at
+/// Read the adopter `declared` from its clone `<clones>/<name>`, at
 /// `origin/<branch>` or, with no branch, `origin/HEAD`.
 fn adopter(
-    root: &Path,
+    clones: Option<&Path>,
     search_path: Option<OsString>,
     declared: &config::Adopter,
     standards: &[Standard],
@@ -155,17 +160,24 @@ fn adopter(
         || "origin/HEAD".to_owned(),
         |branch| format!("origin/{branch}"),
     );
+    // A name that is not one plain segment names no clone in `clones`.
+    let plain = config::beneath(&declared.name) && !declared.name.contains('/');
+    let clone = clones
+        .filter(|_| plain)
+        .map(|clones| clones.join(&declared.name));
     let entry = |commit: Option<String>, reading: Reading| Adopter {
         name: declared.name.clone(),
-        path: declared.path.clone(),
+        clone: clone.clone(),
         reference: reference.clone(),
         commit,
         reading,
     };
-    let Some(path) = &declared.path else {
-        return Ok(entry(None, Reading::Unread(Unread::NoPath)));
+    if clones.is_none() {
+        return Ok(entry(None, Reading::Unread(Unread::NoClones)));
+    }
+    let Some(clone) = clone.clone() else {
+        return Ok(entry(None, Reading::Unread(Unread::NotCloned)));
     };
-    let clone = root.join(path);
     if !Worktree::new(clone.clone()).holds_git() {
         return Ok(entry(None, Reading::Unread(Unread::NotCloned)));
     }

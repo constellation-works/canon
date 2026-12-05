@@ -2,7 +2,7 @@
 //! canon, and the normative changes since the last upkeep pass.
 
 use super::{Pin, Standard};
-use crate::format::vendor::distance;
+use crate::format::vendor::distance::{self, Found};
 use std::collections::BTreeMap;
 
 /// One pin as the adopter's copy records it.
@@ -22,13 +22,16 @@ pub(super) fn pins(recorded: Vec<Recorded>, standards: &[Standard]) -> Vec<Pin> 
         .into_iter()
         .map(|pin| {
             let found = standards.iter().find(|standard| standard.id == pin.id);
-            let canon = found.and_then(|standard| standard.version);
+            let held = found.map_or(Found::Missing, |standard| {
+                standard.version.map_or(Found::Unreadable, Found::Version)
+            });
+            let canon = held.version();
             let same_tree = pin
                 .tree
                 .as_deref()
                 .zip(found)
                 .map(|(tree, standard)| tree == standard.tree);
-            let distance = distance::measure(pin.version, canon, same_tree);
+            let distance = distance::measure(pin.version, held, same_tree);
             Pin {
                 id: pin.id,
                 pinned: pin.version,
