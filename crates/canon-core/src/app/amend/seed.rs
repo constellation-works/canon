@@ -302,9 +302,14 @@ fn rename_heading(text: &str, from: &str, to: &str) -> String {
                 for prefix in [
                     "# ",
                     "# Why: ",
+                    "# Why — ",
                     "# Checks: ",
+                    "# Checks — ",
+                    "# Machine checks — ",
                     "# Exemplars: ",
+                    "# Exemplars — ",
                     "# Changelog: ",
+                    "# Changelog — ",
                 ] {
                     if let Some(after) = line
                         .strip_prefix(prefix)

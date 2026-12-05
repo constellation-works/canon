@@ -1564,11 +1564,39 @@ fn create_from_preserves_rule_literals_and_historical_citations() {
     let words = "The literal `STD-01` MUST remain; see `STD-01@1 §R1` and `STD-01 §R2`.";
     let updated = original
         .replace("version: 1\n", "version: 2\n")
+        .replace("# TODO comments\n", "# STD-01 — TODO comments\n")
         .replace("A TODO SHOULD say what is left in one sentence.", words);
     std::fs::write(&standard, updated).unwrap();
+    let why = source.join("standards/STD-01-todo-comments/why.md");
+    let why_text = std::fs::read_to_string(&why).unwrap();
+    std::fs::write(
+        &why,
+        why_text.replace("# Why: TODO comments", "# Why — STD-01 TODO comments"),
+    )
+    .unwrap();
+    let checks = source.join("standards/STD-01-todo-comments/checks.md");
+    let checks_text = std::fs::read_to_string(&checks).unwrap();
+    std::fs::write(
+        &checks,
+        checks_text.replace(
+            "# Checks: TODO comments",
+            "# Machine checks — STD-01 TODO comments",
+        ),
+    )
+    .unwrap();
     let exemplars = source.join("standards/STD-01-todo-comments/exemplars.md");
     let example = "An example cites `STD-01@1 §R1` and uses `STD-01` literally.";
-    std::fs::write(&exemplars, format!("# Exemplars: STD-01\n\n{example}\n")).unwrap();
+    std::fs::write(
+        &exemplars,
+        format!("# Exemplars — STD-01 TODO comments\n\n{example}\n"),
+    )
+    .unwrap();
+    let changelog = source.join("standards/STD-01-todo-comments/CHANGELOG.md");
+    std::fs::write(
+        &changelog,
+        "# Changelog — STD-01 TODO comments\n\n- **v2:** Source history.\n",
+    )
+    .unwrap();
     canon.fx.git(&source, &["add", "-A"]);
     canon
         .fx
@@ -1578,10 +1606,20 @@ fn create_from_preserves_rule_literals_and_historical_citations() {
     assert_ne!(id, "STD-01");
     let main = canon.read(id, "main");
     assert_eq!(field(&main, "id"), format!("{id}-todo-comments"));
+    assert!(
+        main.contains(&format!("# {id} — TODO comments\n")),
+        "{main}"
+    );
     assert!(main.contains(words), "rule text changed: {main}");
+    let copied_why = canon.read(id, "why.md");
+    assert!(copied_why.starts_with(&format!("# Why — {id} TODO comments\n")));
+    let copied_checks = canon.read(id, "checks.md");
+    assert!(copied_checks.starts_with(&format!("# Machine checks — {id} TODO comments\n")));
     let copied_examples = canon.read(id, "exemplars.md");
-    assert!(copied_examples.starts_with(&format!("# Exemplars: {id}\n")));
+    assert!(copied_examples.starts_with(&format!("# Exemplars — {id} TODO comments\n")));
     assert!(copied_examples.contains(example), "{copied_examples}");
+    let copied_changelog = canon.read(id, "CHANGELOG.md");
+    assert!(copied_changelog.starts_with(&format!("# Changelog — {id} TODO comments\n")));
     canon.assert_lints();
 }
 
