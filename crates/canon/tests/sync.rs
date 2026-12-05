@@ -478,6 +478,32 @@ fn sync_refuses_writing_nothing() {
 }
 
 #[test]
+fn sync_invalid_source_hint_keeps_a_sync_remedy() {
+    let fx = Fixture::new();
+    let (source, _) = canon(&fx);
+    std::fs::remove_file(source.join("canon.toml")).unwrap();
+    commit(&fx, &source, "remove canon config");
+    let dir = adopter(&fx, "repo", &source, &["STD-01"]);
+    let source = source.display().to_string();
+
+    let out = run_in(
+        &fx,
+        &dir,
+        &["sync", "--canon", &source, "--to", "HEAD", "--json"],
+    );
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "canon_invalid");
+    let hint = error["hint"]
+        .as_str()
+        .expect("canon_invalid carries a hint");
+    assert!(hint.contains("--to"), "{hint}");
+    assert!(hint.contains("canon lint"), "{hint}");
+    assert!(!hint.contains("canon amend"), "{hint}");
+}
+
+#[test]
 fn sync_repairs_a_file_that_became_a_directory_and_back() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);

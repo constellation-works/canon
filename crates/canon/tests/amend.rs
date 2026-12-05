@@ -748,7 +748,18 @@ fn refusals_write_nothing() {
     canon.refused("unknown_cluster", add(id, Some("Nope"), "New."));
     let mut gap = add(id, Some(&cluster), "New.");
     gap["rule"] = json!(format!("R{}", canon.max_rule(id) + 2));
-    canon.refused("canon_invalid", gap);
+    let error = canon.refused("canon_invalid", gap);
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("would fail the canon lint")),
+        "{error}"
+    );
+    let hint = error["hint"]
+        .as_str()
+        .expect("canon_invalid carries a hint");
+    assert!(hint.contains("canon amend --input <FILE>"), "{hint}");
+    assert!(!hint.contains("--to"), "{hint}");
     canon.refused(
         "unknown_rule",
         json!({"op": "change", "standard": id, "rule": "R999", "text": "X.", "changelog": "x."}),
