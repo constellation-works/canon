@@ -1,0 +1,42 @@
+{
+  "changelog": [],
+  "commit": "<commit>",
+  "deviations": [],
+  "instruction_file": "AGENTS.md",
+  "name": "example",
+  "path": "docs/standards",
+  "removed": [],
+  "root": ".",
+  "scripts": [
+    {
+      "change": "added",
+      "path": "STD-01-todo-comments/checks/broken.sh"
+    },
+    {
+      "change": "added",
+      "path": "STD-01-todo-comments/checks/ran.sh"
+    },
+    {
+      "change": "added",
+      "path": "STD-01-todo-comments/checks/todo-item.sh"
+    },
+    {
+      "change": "added",
+      "path": "STD-02-copy/checks/todo-item.sh"
+    }
+  ],
+  "standards": [
+    {
+      "from": null,
+      "id": "STD-01",
+      "version": 1
+    },
+    {
+      "from": null,
+      "id": "STD-02",
+      "version": 1
+    }
+  ],
+  "url": "<canon>",
+  "written": 22
+}

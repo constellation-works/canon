@@ -88,6 +88,12 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                 None => Read::Nothing,
                 Some(path) => match repository.tree(&commit, &path) {
                     Ok(tree) => Read::Tree(tree),
+                    // A name inside the directory that is not plain (a
+                    // control character, say) is that file's error, not
+                    // a missing directory.
+                    Err(GitError::OutsideRoot { path: bad }) if bad != path => {
+                        return Err(GitError::OutsideRoot { path: bad }.into());
+                    }
                     Err(
                         GitError::OutsideRoot { .. }
                         | GitError::NotFound { .. }

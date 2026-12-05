@@ -12,10 +12,12 @@
 //! search path are handed in by composition; this module reads no
 //! environment and discovers no root (STD-02 R3).
 
+pub mod mirror;
+
 use crate::format::{File, FileKind, Tree};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
-use cw_git::{Entry, EntryKind, Git, ObjectId, Rev};
+use cw_git::{Call, Entry, EntryKind, Git, ObjectId, Rev};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -36,6 +38,15 @@ impl Repository {
     #[must_use]
     pub fn new(root: PathBuf, search_path: Option<OsString>) -> Self {
         Self { root, search_path }
+    }
+
+    /// The repository's `remote.origin.url`, when it has one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails.
+    pub fn origin(&self) -> Result<Option<String>, Error> {
+        origin(&self.git("config")?)
     }
 
     /// The full commit id `rev` names.
@@ -152,6 +163,49 @@ impl Repository {
         blobs.next().ok_or(Error::Unreadable { call: "cat-file" })
     }
 
+    /// The git tree id of the directory `path` at `commit`, which pins a
+    /// standard's every byte in `canon.lock`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` is not plain segments, names no directory at
+    /// the commit, the commit is unknown, or `git` fails.
+    pub fn tree_id(&self, commit: &str, path: &str) -> Result<String, Error> {
+        const CALL: &str = "ls-tree";
+        let git = self.git(CALL)?;
+        let commit = object(&git, commit)?;
+        let path = plain(path)?;
+        if path.is_empty() {
+            return Err(Error::NotDirectory { path });
+        }
+        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("-z")
+                    .flag("--full-tree")
+                    .rev(&rev)
+                    .path(path.as_str()),
+            )
+            .map_err(|err| translate(err, &path))?;
+        if reply.stdout.is_empty() {
+            return Err(Error::NotFound { path });
+        }
+        let record = std::str::from_utf8(&reply.stdout)
+            .ok()
+            .and_then(|text| text.strip_suffix('\0'))
+            .and_then(|text| text.split_once('\t'))
+            .map(|(meta, _)| meta.split(' ').collect::<Vec<_>>())
+            .ok_or(Error::Unreadable { call: CALL })?;
+        match record.as_slice() {
+            ["040000", "tree", id] => {
+                hex_id(format!("{id}\n").as_bytes()).ok_or(Error::Unreadable { call: CALL })
+            }
+            [_, _, _] => Err(Error::NotDirectory { path }),
+            _ => Err(Error::Unreadable { call: CALL }),
+        }
+    }
+
     /// The commit `rev` names, as the kit's id.
     fn object(&self, rev: &str) -> Result<ObjectId, Error> {
         object(&self.git("rev-parse")?, rev)
@@ -209,7 +263,7 @@ pub enum Error {
         rev: String,
     },
     /// The directory is not plain segments beneath the root.
-    #[error("{path}: not a plain path beneath the root")]
+    #[error("{path:?}: not a plain path beneath the root")]
     OutsideRoot {
         /// The path as given.
         path: String,
@@ -268,6 +322,29 @@ pub enum Error {
         /// The first line of its stderr, or why it stopped.
         detail: String,
     },
+    /// A canon URL a mirror cannot be made from.
+    #[error("{url:?} is not a canon URL")]
+    UrlInvalid {
+        /// The URL as given.
+        url: String,
+    },
+    /// A canon URL in a transport a fetch does not use: only `https://`,
+    /// `ssh://`, `git://` and the ssh form `host:path`.
+    #[error("{url:?}: a canon is fetched only over https, ssh or git")]
+    UrlUnsupported {
+        /// The URL as given.
+        url: String,
+    },
+    /// The mirror at the URL's directory was cloned from another URL.
+    #[error("the mirror {mirror} for {url} was cloned from {origin}")]
+    MirrorMismatch {
+        /// The mirror's directory.
+        mirror: String,
+        /// The declared URL.
+        url: String,
+        /// The mirror's `remote.origin.url`, or `none`.
+        origin: String,
+    },
     /// `git` printed something this module cannot read.
     #[error("git {call} printed output that could not be read")]
     Unreadable {
@@ -293,6 +370,9 @@ impl Error {
             Self::Unavailable { .. } => "git_unavailable",
             Self::Failed { .. } => "git_failed",
             Self::Unreadable { .. } => "git_output_unreadable",
+            Self::UrlInvalid { .. } => "canon_url_invalid",
+            Self::UrlUnsupported { .. } => "canon_url_unsupported",
+            Self::MirrorMismatch { .. } => "mirror_mismatch",
         }
     }
 
@@ -305,7 +385,9 @@ impl Error {
             | Self::NotDirectory { .. }
             | Self::NotRegular { .. }
             | Self::TooLarge { .. }
-            | Self::NameInvalid { .. } => Kind::Refused,
+            | Self::NameInvalid { .. }
+            | Self::MirrorMismatch { .. } => Kind::Refused,
+            Self::UrlInvalid { .. } | Self::UrlUnsupported { .. } => Kind::Usage,
             Self::RevUnknown { .. } | Self::NotFound { .. } | Self::ObjectMissing { .. } => {
                 Kind::NotFound
             }
@@ -320,6 +402,24 @@ impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
     }
+}
+
+/// The `remote.origin.url` of the repository `git` runs in, when it has one.
+fn origin(git: &Git) -> Result<Option<String>, Error> {
+    let reply = git
+        .run(
+            &Call::new("config")
+                .flag("--get")
+                .flag("remote.origin.url")
+                .exits(&[0, 1]),
+        )
+        .map_err(|err| translate(err, ""))?;
+    if reply.code != 0 {
+        return Ok(None);
+    }
+    String::from_utf8(reply.stdout)
+        .map(|text| Some(text.trim_end_matches('\n').to_owned()))
+        .map_err(|_| Error::Unreadable { call: "config" })
 }
 
 /// The commit `rev` names. Canon refuses a revision that could be read as
@@ -446,7 +546,7 @@ fn plain(path: &str) -> Result<String, Error> {
     let outside = || Error::OutsideRoot {
         path: path.to_owned(),
     };
-    if path.contains(['\\', '\0']) {
+    if path.contains('\\') || path.chars().any(char::is_control) {
         return Err(outside());
     }
     for part in path.split('/') {
@@ -465,3 +565,16 @@ fn join(base: &str, name: &str) -> String {
         format!("{base}/{name}")
     }
 }
+
+/// A full object id printed on one line: 40 or 64 lowercase hex digits.
+fn hex_id(stdout: &[u8]) -> Option<String> {
+    let id = std::str::from_utf8(stdout).ok()?.strip_suffix('\n')?;
+    let valid = matches!(id.len(), 40 | 64)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    valid.then(|| id.to_owned())
+}
+
+#[cfg(test)]
+mod tests;

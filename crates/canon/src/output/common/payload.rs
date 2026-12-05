@@ -8,9 +8,11 @@
 
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
+use crate::output::fetch::FetchPayload;
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
+use crate::output::sync::SyncPayload;
 use serde::Serialize;
 
 /// What a command produced, before rendering: the payload for stdout and
@@ -76,6 +78,10 @@ pub(crate) enum Payload {
     Adopt(AdoptPayload),
     /// A change written to a standard.
     Amend(AmendPayload),
+    /// A fetched canon mirror.
+    Fetch(FetchPayload),
+    /// A sync of the vendored standards.
+    Sync(SyncPayload),
 }
 
 impl Payload {
@@ -88,6 +94,8 @@ impl Payload {
             Self::Migrate(migrate) => Json::Migrate(migrate),
             Self::Adopt(adopt) => Json::Adopt(adopt),
             Self::Amend(amend) => Json::Amend(amend),
+            Self::Fetch(fetch) => Json::Fetch(fetch),
+            Self::Sync(sync) => Json::Sync(sync),
         }
     }
 }
@@ -106,4 +114,8 @@ pub(crate) enum Json<'a> {
     Adopt(&'a AdoptPayload),
     /// The files a change wrote.
     Amend(&'a AmendPayload),
+    /// The mirror a fetch cloned or updated.
+    Fetch(&'a FetchPayload),
+    /// What a sync vendored and changed.
+    Sync(&'a SyncPayload),
 }

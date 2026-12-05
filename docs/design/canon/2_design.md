@@ -348,6 +348,58 @@ Three properties are part of the design:
   agents follow, and check scripts are code that CI runs, so adopting a new pin is a
   supply-chain step and gets a PR like any dependency bump.
 
+As built, settled by formation-0-capt:
+
+- **The mirror.** `fetch` clones with no checkout into `$CANON_HOME/canons/<key>`, the key
+  being the URL made one directory name (scheme and user dropped, other characters folded to
+  `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
+  that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
+  any clone. A later `fetch` runs `git fetch --prune` and `git remote set-head origin --auto`.
+  `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
+  (`mirror_mismatch`).
+- **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
+  `[user@]host:path`, checked before any `git` runs; a local path, `file://` or a remote helper
+  (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
+  `--canon <dir>`, which never fetches.
+- **Names.** A canon file name holding a control character is refused, as one that leaves the
+  root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
+- **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
+  know (`format_unsupported`, section 3.7), and takes `[canon] path` and `name` from it.
+- **What a sync prints.** The old pin is read from the old `canon.lock`, else from each
+  vendored `STD-nn.md` in either layout. The changelog entries between the pins come from the
+  new `CHANGELOG.md`; a check script counts as added or changed by its bytes against the old
+  copy; a deviation is listed when its rule's `added`, `changed` or `retired` version in the
+  new `rules.toml` is later than the version it cites.
+- **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
+  no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
+  any finding exits 1, else any other non-zero exit is 2, else 0.
+- **Concurrency.** `canon.toml` and the instruction file are re-read just before they are
+  relied on or replaced; a change in between is refused with `concurrent_edit`, as `adopt`
+  does. Vendored files are staged and renamed one at a time, so a sync stopped part way
+  leaves a tree `check.sh` fails, and the next sync repairs it.
+- **Repair.** A sync removes what it owns and no longer vendors before it writes, including a
+  directory on disk where a vendored file now goes (empty or not) and a file where a vendored
+  directory goes (a stray `instructions` file, say), so a path that turned from a file into a
+  directory, or back, is replaced. It prunes the directories its removals leave empty. A file
+  whose bytes are unchanged but whose mode changed is removed and written anew, so an
+  incremental sync equals a fresh one. A link, a special file or a name with a control
+  character where a sync writes or removes is refused before anything is written
+  (`vendored_link`).
+- **SHA-256** comes from the RustCrypto `sha2` crate, already in the tree through the kit.
+
+Four choices set new surface; the owner settled them in formation request
+req-g-11-9b22c144 (option a). The default commit is the mirror's
+`origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
+(`canon_not_fetched`): a sync never fetches. A fetch's `git` runs in the operator's profile
+with an allow-listed environment (`PATH`, `HOME`, `USER`, `LOGNAME`, the ssh agent and
+`GIT_SSH*`, the askpass helpers, the proxies and the certificate variables), so credential
+helpers apply; every other `git` call stays sealed. A sync removes only what it owns,
+listing each removal: the directory of a standard no longer adopted, a file gone from an
+adopted standard or from `instructions/`, and the layout vendored before format 1
+(single-file standards, the root `task-*.md`). It keeps any other file, which `check.sh`
+then fails as unlisted. `canon.lock` is the
+TOML in format.md §7, with no date.
+
 ### 5.3 `check.sh`
 
 Generated, POSIX `sh`, with no dependency on the tool, so an adopter's CI needs nothing
@@ -356,6 +408,8 @@ installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working 
 1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
    file holds the managed block.
 2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
+
+`.DS_Store`, which macOS writes and a sync's tree read skips, is never reported as unlisted.
 
 It exits 0 (intact and clean), 1 (tampered or findings) or 2 (cannot run). `canon check` runs
 the same script and adds the pin's distance from the canon when the canon is reachable.
@@ -561,8 +615,8 @@ The command line:
 | `canon lint` | Validates a canon, or an adopter's vendored copy and declaration; the declaration's codes are in section 5.1 |
 | `canon amend` | Writes one rule change into the canon's working tree |
 | `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
-| `canon fetch` | Updates the local mirror of a canon |
-| `canon sync` | Vendors the declared set at one canon commit |
+| `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
+| `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |
 | `canon check` | Runs integrity and the portable checks |
 | `canon resolve` | Says which rules bind a change |
 | `canon gap`, `canon inbox` | File, list, draft and resolve inbox items |

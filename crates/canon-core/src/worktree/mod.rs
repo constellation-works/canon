@@ -89,6 +89,66 @@ impl Worktree {
         std::fs::symlink_metadata(self.root.join(".git")).is_ok()
     }
 
+    /// The path `path` names once a symbolic link at its last component is
+    /// followed, link after link, so a caller writes through a link and
+    /// keeps it (design §5.1: a symlinked instruction file is followed and
+    /// kept). The path itself when it is no link or names nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideRoot`] when a link's target is absolute or leaves
+    /// the root; [`Error::Link`] when a directory on the way is a link or
+    /// the chain is longer than 40 links; [`Error`] when a check fails.
+    pub fn follow(&self, path: &str) -> Result<String, Error> {
+        let mut current = path.to_owned();
+        for _ in 0..40 {
+            let parent = current
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_owned());
+            if let Some(parent) = &parent {
+                self.contained(parent)?;
+            }
+            let full = self.root.join(&current);
+            let is_link = match std::fs::symlink_metadata(&full) {
+                Ok(meta) => meta.file_type().is_symlink(),
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => false,
+                Err(source) => return Err(classify(&current, source)),
+            };
+            if !is_link {
+                self.contained(&current)?;
+                return Ok(current);
+            }
+            let target = std::fs::read_link(&full).map_err(|source| classify(&current, source))?;
+            let outside = || Error::OutsideRoot {
+                path: format!("{current} -> {}", target.display()),
+            };
+            let target = target.to_str().ok_or_else(outside)?;
+            if target.starts_with('/') {
+                return Err(outside());
+            }
+            let mut parts: Vec<&str> = parent
+                .as_deref()
+                .map_or_else(Vec::new, |parent| parent.split('/').collect());
+            for part in target.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop().ok_or_else(outside)?;
+                    }
+                    part => parts.push(part),
+                }
+            }
+            if parts.is_empty() {
+                return Err(outside());
+            }
+            current = parts.join("/");
+        }
+        Err(Error::Link {
+            path: path.to_owned(),
+            component: "a chain of more than 40 links".to_owned(),
+        })
+    }
+
     /// The bytes of the regular file at `path`.
     ///
     /// # Errors
@@ -140,7 +200,8 @@ impl Worktree {
 
     /// Every file beneath the directory `path` (`""` for the root), keyed
     /// relative to it. A link is listed as [`FileKind::Other`] and never
-    /// followed, and so is a name holding a backslash; `.git` and
+    /// followed, and so is a name holding a backslash or a control
+    /// character; `.git` and
     /// `.DS_Store` are skipped.
     ///
     /// # Errors
@@ -182,7 +243,7 @@ impl Worktree {
                     path: join(path, &child),
                     source,
                 })?;
-                let plain = !name.contains('\\');
+                let plain = !name.contains('\\') && !name.chars().any(char::is_control);
                 if kind.is_dir() && plain {
                     pending.push(child);
                 } else if kind.is_file() && plain {
@@ -374,6 +435,55 @@ impl Worktree {
         }
     }
 
+    /// Whether `path` is a directory, not following a link at its end;
+    /// `false` when nothing is there or a component above it is a file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, or the
+    /// check fails.
+    pub fn is_dir(&self, path: &str) -> Result<bool, Error> {
+        let full = self.contained(path)?;
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) => Ok(meta.is_dir()),
+            Err(source)
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
+    /// Remove the directory `path` if it is empty, and return whether it
+    /// was removed; a directory that holds anything, or nothing there, is
+    /// left as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, or the
+    /// removal fails for another reason.
+    pub fn prune_dir(&self, path: &str) -> Result<bool, Error> {
+        let full = self.contained(path)?;
+        match std::fs::remove_dir(&full) {
+            Ok(()) => Ok(true),
+            Err(source)
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
     /// Remove the regular file `path`; nothing there is not a failure.
     ///
     /// # Errors
@@ -546,7 +656,7 @@ impl Worktree {
         let outside = || Error::OutsideRoot {
             path: path.to_owned(),
         };
-        if path.is_empty() || path.contains(['\\', '\0']) {
+        if path.is_empty() || path.contains('\\') || path.chars().any(char::is_control) {
             return Err(outside());
         }
         let mut parts = Vec::new();
@@ -598,7 +708,7 @@ pub enum Mode {
 #[non_exhaustive]
 pub enum Error {
     /// The path is empty, absolute, or holds `.`, `..` or a root.
-    #[error("{path}: not a plain path beneath the root")]
+    #[error("{path:?}: not a plain path beneath the root")]
     OutsideRoot {
         /// The path as given.
         path: String,

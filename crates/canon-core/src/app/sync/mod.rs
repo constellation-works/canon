@@ -1,0 +1,262 @@
+//! The `sync` app: make an adopter's vendored directory equal to its
+//! declaration at one canon commit (design §5.2). Audited, since it
+//! writes. It reads the canon from git objects, never a working tree, and
+//! runs nothing from it.
+//!
+//! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
+//! app's. The one flow is `vendor.rs`; what it writes is
+//! `format::vendor`, pure functions over the commit's files.
+
+mod vendor;
+
+use crate::app::fetch::Refusal as Declaration;
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::config;
+use crate::format::vendor::Refusal as VendorRefusal;
+use crate::format::vendor::report::{Changed, Entry, Script};
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
+
+/// What the `sync` app can be asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Vendor what `canon.toml` at `root` declares.
+    Vendor {
+        /// The adopting repository's root.
+        root: PathBuf,
+        /// The canon commit to vendor; `None` for the mirror's
+        /// `origin/HEAD`, or the local clone's `HEAD`.
+        to: Option<String>,
+        /// A local clone of the canon to read instead of the mirror.
+        canon: Option<PathBuf>,
+    },
+}
+
+impl Command {
+    /// What the audit log records: the command, never its arguments.
+    /// Exhaustive, so a new command decides (STD-02 R27).
+    pub(crate) fn audit(&self) -> Option<AuditMeta> {
+        match self {
+            Self::Vendor { .. } => Some(AuditMeta::new("sync")),
+        }
+    }
+}
+
+/// One standard as a sync left it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    /// `STD-nn`.
+    pub id: String,
+    /// Its version now.
+    pub version: u32,
+    /// Its version before, when it was vendored.
+    pub from: Option<u32>,
+}
+
+/// What a `sync` command produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The vendored directory equals the declaration at `commit`.
+    Synced {
+        /// The root, as given.
+        root: PathBuf,
+        /// The canon's URL.
+        url: String,
+        /// The canon's name.
+        name: String,
+        /// The commit vendored.
+        commit: String,
+        /// The vendored directory, relative to the root.
+        path: String,
+        /// The file the managed block is in, links followed.
+        instruction_file: String,
+        /// Each vendored standard.
+        standards: Vec<Pinned>,
+        /// Each file and directory removed, relative to the root.
+        removed: Vec<String>,
+        /// How many files were written.
+        written: usize,
+        /// The changelog entries between the old pins and the new.
+        changelog: Vec<Entry>,
+        /// The check scripts added or changed.
+        scripts: Vec<Script>,
+        /// The deviations whose rule changed since they were decided.
+        deviations: Vec<Changed>,
+    },
+}
+
+/// Why a sync wrote nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The declaration cannot be read.
+    Declaration(Declaration),
+    /// The canon has no mirror yet.
+    NotFetched {
+        /// The canon's URL.
+        url: String,
+    },
+    /// The canon at the commit is not one the format reads.
+    Canon(String),
+    /// The canon's `canon.toml` at the commit names a format this tool
+    /// does not read.
+    Format(config::Refusal),
+    /// A declared standard cannot be vendored.
+    Vendor(VendorRefusal),
+    /// The instruction file's managed block is malformed.
+    Block {
+        /// The file, links followed.
+        file: String,
+    },
+    /// A link, anything but a file or a directory, or a name with a
+    /// control character is where sync writes or removes.
+    Link {
+        /// Its path, relative to the root.
+        path: String,
+    },
+}
+
+impl Refusal {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Declaration(refusal) => refusal.code(),
+            Self::NotFetched { .. } => "canon_not_fetched",
+            Self::Canon(_) => "canon_invalid",
+            Self::Format(refusal) => match refusal {
+                config::Refusal::FormatUnsupported(_) => refusal.code(),
+                config::Refusal::Invalid(_) => "canon_invalid",
+            },
+            Self::Vendor(refusal) => refusal.code(),
+            Self::Block { .. } => "block_malformed",
+            Self::Link { .. } => "vendored_link",
+        }
+    }
+
+    /// A one-line message.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Declaration(refusal) => refusal.message(),
+            Self::NotFetched { url } => {
+                format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
+            }
+            Self::Canon(reason) => format!("the canon: {reason}"),
+            Self::Format(refusal) => format!("the canon's {}", refusal.message()),
+            Self::Vendor(refusal) => refusal.message(),
+            Self::Block { file } => format!(
+                "{file} has a malformed managed block (need one opening and one closing \
+                 marker line, in order, of one kind); fix it by hand, then sync again"
+            ),
+            Self::Link { path } => format!(
+                "{path:?} is a link, special file or unsafe name where sync writes or removes; \
+                 remove it by hand, then sync again"
+            ),
+        }
+    }
+
+    /// How the refusal is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Declaration(refusal) => refusal.kind(),
+            Self::NotFetched { .. } => Kind::NotFound,
+            Self::Canon(_)
+            | Self::Format(_)
+            | Self::Vendor(_)
+            | Self::Block { .. }
+            | Self::Link { .. } => Kind::Refused,
+        }
+    }
+}
+
+/// Why a `sync` command failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The sync is refused; nothing was written.
+    #[error("{root}: {message}", root = root.display(), message = refusal.message())]
+    Refused {
+        /// The root, as given.
+        root: PathBuf,
+        /// Why.
+        refusal: Refusal,
+    },
+    /// Reading the canon from git failed.
+    #[error(transparent)]
+    Git(#[from] crate::git::Error),
+    /// The working tree could not be read or written.
+    #[error(transparent)]
+    Worktree(#[from] crate::worktree::Error),
+}
+
+impl Error {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused { refusal, .. } => refusal.code(),
+            Self::Git(err) => err.code(),
+            Self::Worktree(err) => err.code(),
+        }
+    }
+
+    /// How this failure is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Refused { refusal, .. } => refusal.kind(),
+            Self::Git(err) => err.kind(),
+            Self::Worktree(err) => err.kind(),
+        }
+    }
+}
+
+/// The `sync` app's one translator into the workspace's error type
+/// (STD-02 R12): a git or working-tree failure crosses as its own error.
+impl From<Error> for cw_base::Error {
+    fn from(err: Error) -> Self {
+        match err {
+            Error::Git(git) => git.into(),
+            Error::Worktree(worktree) => worktree.into(),
+            Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
+        }
+    }
+}
+
+/// The `sync` app as the kit's chokepoint sees it.
+#[derive(Debug)]
+pub(crate) struct SyncApp;
+
+impl App for SyncApp {
+    type State = State;
+    type Command = Command;
+    type Outcome = Outcome;
+    type Error = Error;
+
+    fn audit(command: &Command) -> Option<AuditMeta> {
+        command.audit()
+    }
+
+    /// Dispatch only: the audit record and the error translation are the
+    /// chokepoint's.
+    fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
+        match command {
+            Command::Vendor { root, to, canon } => {
+                vendor::vendor(ctx, &root, to.as_deref(), canon.as_deref())
+            }
+        }
+    }
+
+    fn target(_outcome: &Outcome) -> Option<String> {
+        None
+    }
+}
+
+/// Run one `sync` command through the kit's chokepoint, for the client
+/// `origin`. Its audit record starts before it runs, as a failure, and is
+/// settled by the caller once the outcome is shown.
+pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
+    cw_app::exec::<SyncApp>(runtime, origin, command)
+}

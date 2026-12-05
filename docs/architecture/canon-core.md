@@ -33,17 +33,21 @@ For the template's own example, start with
 
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `adopt` edits the standards an adopter declares in `canon.toml`;
+  `fetch` clones or updates the mirror of the declared canon, and holds the
+  reading of the declaration `sync` shares;
   `init` starts a canon (its `canon.toml` and the shipped template);
   `lint` reads a canon from its working tree or a commit and lints it;
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
   `amend` writes one change (create, add, change, retire or editorial) to
   a standard's files in the working tree, linted first, under a lock in the
-  data directory; its pure `text/` writers edit the prose.
+  data directory; its pure `text/` writers edit the prose;
+  `sync` vendors the declared standards at one canon commit.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
-  (`date`, a leaf the others share), the one-line-per-block rule, and
-  `lint::canon`, which reports every problem as a stable code.
+  (`date`, a leaf the others share), the one-line-per-block rule,
+  `lint::canon`, which reports every problem as a stable code, and
+  `vendor`, every byte a sync writes.
 - [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
   module that touches a file (STD-02 R47): reads, mode-keeping writes and
   `tree`, refusing a path that leaves the root, crosses a link or names
@@ -51,7 +55,8 @@ For the template's own example, start with
 - [git/](../../crates/canon-core/src/git/): `Repository`, the full id of a
   commit, one file at it and the files under a directory at it: canon's
   adapter over the kit's sealed `cw_git::Git`, keeping canon's names, size
-  caps and error codes.
+  caps and error codes; and `mirror::Mirror`, a canon's clone under the data
+  directory, the one `git` that runs with the operator's profile.
 - [composition.rs](../../crates/canon-core/src/composition.rs): `start`,
   the `Runtime`, and the data-directory resolution.
 - [environment.rs](../../crates/canon-core/src/environment.rs):
@@ -61,7 +66,8 @@ For the template's own example, start with
 
 `canon-store`, and the kit's `cw-base` (the one error type), `cw-app`
 (the chokepoint, the environment and the audit log) and `cw-git` (running
-`git`); `serde` and `toml` for the format. It parses no argument
+`git`); `serde` and `toml` for the format, and `sha2` for the
+`SHA256SUMS` a sync writes. It parses no argument
 and touches no terminal; the full list is the table in
 [ARCHITECTURE.md](../../ARCHITECTURE.md#crates).
 
@@ -83,6 +89,9 @@ app/                 Defines one app per subject; imports composition, format, g
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
+  fetch/
+    mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
+    update.rs        one flow: the declared URL, then its mirror cloned or updated
   init/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
     create.rs        one flow: canon.toml and the template, validated in memory, then written
@@ -97,6 +106,9 @@ app/                 Defines one app per subject; imports composition, format, g
     edit.rs          one flow: add, change, retire or editorial on one standard, linted, then written
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
+  sync/
+    mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
+    vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block
 format/              Defines the canon format 1 and its lint; imports nothing from the apps.
   config.rs          canon.toml: [canon] and [adopt]
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
@@ -105,7 +117,9 @@ format/              Defines the canon format 1 and its lint; imports nothing fr
   index.rs           rules.toml, the facts of each rule
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint.rs            the lint of a canon: every problem as a stable code and one line
+  vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
+  mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.
 composition.rs       Builds the runtime from the captured environment; imports no sibling modules.

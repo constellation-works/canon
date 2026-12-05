@@ -1,0 +1,402 @@
+//! `sync`: read the declaration, read the canon at one commit from git
+//! objects, compute every file in memory, then write: the vendored files
+//! that changed, the removal of what sync owns and no longer vendors, and
+//! the managed block. Unchanged files are left alone, so a second run
+//! changes nothing.
+
+use super::{Error, Outcome, Pinned, Refusal};
+use crate::app::fetch::{CONFIG, declared};
+use crate::composition::Ctx;
+use crate::format::vendor::{
+    self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, report,
+};
+use crate::format::{FileKind, Tree, config, standard_id};
+use crate::git::mirror::{DEFAULT_REV, Mirror};
+use crate::git::{Error as GitError, Repository};
+use crate::worktree::{Error as WorktreeError, Mode, Worktree};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The tool that writes a lock.
+const TOOL: &str = concat!("canon ", env!("CARGO_PKG_VERSION"));
+
+/// The canon commit read, with its name and files.
+struct Read {
+    commit: String,
+    name: String,
+    tree: Tree,
+    selected: Vec<Selected>,
+    trees: BTreeMap<String, String>,
+}
+
+/// Why reading the canon failed.
+enum Failure {
+    Refused(Refusal),
+    Git(GitError),
+}
+
+impl From<GitError> for Failure {
+    fn from(err: GitError) -> Self {
+        Self::Git(err)
+    }
+}
+
+/// Vendor what `canon.toml` at `root` declares, at `to` or the default
+/// commit, from the local clone `canon` or the mirror.
+pub(super) fn vendor(
+    ctx: &Ctx<'_>,
+    root: &Path,
+    to: Option<&str>,
+    canon: Option<&Path>,
+) -> Result<Outcome, Error> {
+    let refused = |refusal| Error::Refused {
+        root: root.to_path_buf(),
+        refusal,
+    };
+    let worktree = Worktree::new(root.to_path_buf());
+    let declared =
+        declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
+    let adopt = &declared.adopt;
+    let state = ctx.state();
+    let search_path = state.search_path().cloned();
+    let (repository, default) = match canon {
+        Some(dir) => (Repository::new(dir.to_path_buf(), search_path), "HEAD"),
+        None => {
+            let canons = state.canons().cloned().ok_or_else(|| {
+                refused(Refusal::Declaration(crate::app::fetch::Refusal::NoDataDir))
+            })?;
+            let mirror = Mirror::new(&adopt.canon, canons, Vec::new())?;
+            if !mirror.exists() {
+                return Err(refused(Refusal::NotFetched {
+                    url: adopt.canon.clone(),
+                }));
+            }
+            (mirror.repository(search_path)?, DEFAULT_REV)
+        }
+    };
+    let read =
+        read(&repository, to.unwrap_or(default), &adopt.standards).map_err(
+            |failure| match failure {
+                Failure::Refused(refusal) => refused(refusal),
+                Failure::Git(err) => Error::Git(err),
+            },
+        )?;
+    let source = Source {
+        url: &adopt.canon,
+        name: &read.name,
+        commit: &read.commit,
+        tree: &read.tree,
+    };
+    let vendored = vendor::vendor(&source, &read.selected, &read.trees, adopt, TOOL)
+        .map_err(|refusal| refused(Refusal::Vendor(refusal)))?;
+    let old = match worktree.tree(&adopt.path) {
+        Ok(tree) => tree,
+        Err(WorktreeError::NotFound { .. }) => Tree::default(),
+        Err(err) => return Err(err.into()),
+    };
+    let instruction = worktree.follow(&adopt.instruction_file)?;
+    let current = match worktree.read(&instruction) {
+        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
+            refused(Refusal::Block {
+                file: instruction.clone(),
+            })
+        })?),
+        Err(WorktreeError::NotFound { .. }) => None,
+        Err(err) => return Err(err.into()),
+    };
+    let spliced = block::splice(current.as_deref(), &vendored.block).map_err(|_| {
+        refused(Refusal::Block {
+            file: instruction.clone(),
+        })
+    })?;
+    let before = report::pins(&old);
+    let changelog = report::changelog(&before, &vendored.standards, &vendored.files);
+    let scripts = report::scripts(&old, &vendored.files);
+    let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);
+    if let Some(path) = linked(&old, &vendored) {
+        return Err(refused(Refusal::Link {
+            path: format!("{}/{path}", adopt.path),
+        }));
+    }
+    let shadowing = shadowing(&old, &vendored);
+    let mut on_disk = BTreeSet::new();
+    for rel in vendored.files.files.keys() {
+        let below_a_file = shadowing
+            .iter()
+            .any(|file| rel.starts_with(&format!("{file}/")));
+        if !below_a_file && worktree.is_dir(&format!("{}/{rel}", adopt.path))? {
+            on_disk.insert(rel.clone());
+        }
+    }
+    let stale = stale(&old, &vendored, &read.selected, &shadowing, &on_disk);
+
+    // Written only while canon.toml still holds what was read, so a
+    // concurrent edit of the declaration is refused, never vendored past.
+    if worktree.read(CONFIG)? != declared.bytes {
+        return Err(WorktreeError::Changed {
+            path: CONFIG.to_owned(),
+        }
+        .into());
+    }
+    // Removed first, so a path that turned from a file into a directory,
+    // or back, is free before the new files are written.
+    let mut removed = Vec::with_capacity(stale.len());
+    for (path, directory) in stale {
+        let full = format!("{}/{path}", adopt.path);
+        if directory {
+            worktree.remove_dir(&full)?;
+        } else {
+            worktree.remove_file(&full)?;
+        }
+        prune(&worktree, &adopt.path, &full)?;
+        removed.push(full);
+    }
+    let written = write(&worktree, &adopt.path, &old, &vendored)?;
+    match &current {
+        None => worktree
+            .create(&instruction, spliced.as_bytes(), Mode::Plain)
+            .map_err(|err| {
+                if let WorktreeError::Exists { path } = err {
+                    WorktreeError::Changed { path }
+                } else {
+                    err
+                }
+            })?,
+        Some(text) if *text == spliced => {}
+        Some(text) => {
+            worktree.replace_unchanged(&instruction, text.as_bytes(), spliced.as_bytes())?;
+        }
+    }
+    let standards = vendored
+        .standards
+        .iter()
+        .map(|standard| Pinned {
+            id: standard.id.clone(),
+            version: standard.version,
+            from: before.get(&standard.id).copied(),
+        })
+        .collect();
+    Ok(Outcome::Synced {
+        root: root.to_path_buf(),
+        url: adopt.canon.clone(),
+        name: read.name,
+        commit: read.commit,
+        path: adopt.path.clone(),
+        instruction_file: instruction,
+        standards,
+        removed,
+        written,
+        changelog,
+        scripts,
+        deviations,
+    })
+}
+
+/// Read the canon at `rev`: its commit, its `[canon]` table, the files
+/// under its path, and the directory and tree id of each of `ids`.
+fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Failure> {
+    let commit = repository.commit(rev)?;
+    let canon_invalid = |reason: String| Failure::Refused(Refusal::Canon(reason));
+    let bytes = match repository.read(&commit, CONFIG) {
+        Ok(bytes) => bytes,
+        Err(GitError::NotFound { .. }) => {
+            return Err(canon_invalid(format!("commit {commit} has no {CONFIG}")));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let text = String::from_utf8(bytes)
+        .map_err(|_| canon_invalid(format!("{CONFIG} at {commit} is not valid UTF-8")))?;
+    let parsed =
+        config::parse(&text).map_err(|refusal| Failure::Refused(Refusal::Format(refusal)))?;
+    let canon = parsed
+        .canon
+        .ok_or_else(|| canon_invalid(format!("{CONFIG} at {commit} has no [canon] table")))?;
+    let tree = match repository.tree(&commit, &canon.path) {
+        Ok(tree) => tree,
+        Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => {
+            return Err(canon_invalid(format!(
+                "commit {commit} has no {} directory",
+                canon.path
+            )));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let selected =
+        vendor::select(&tree, ids).map_err(|refusal| Failure::Refused(Refusal::Vendor(refusal)))?;
+    let mut trees = BTreeMap::new();
+    for chosen in &selected {
+        let path = format!("{}/{}", canon.path, chosen.directory);
+        trees.insert(
+            chosen.directory.clone(),
+            repository.tree_id(&commit, &path)?,
+        );
+    }
+    Ok(Read {
+        commit,
+        name: canon.name,
+        tree,
+        selected,
+        trees,
+    })
+}
+
+/// What sync owns in `old` and no longer vendors, relative to the
+/// vendored directory, with whether each is a directory: a standard's
+/// directory not adopted, a file gone from an adopted standard or from
+/// `instructions/`, the layout the umbrella vendored before format 1
+/// (single-file standards, root task instructions), each file in
+/// `shadowing` (where a vendored directory now goes), and each path in
+/// `on_disk` (a directory, found on disk, where a vendored file now goes,
+/// empty or not). Anything else stays, and `check.sh` reports it.
+fn stale(
+    old: &Tree,
+    vendored: &Vendored,
+    selected: &[Selected],
+    shadowing: &BTreeSet<String>,
+    on_disk: &BTreeSet<String>,
+) -> Vec<(String, bool)> {
+    let kept: BTreeSet<&str> = selected
+        .iter()
+        .map(|chosen| chosen.directory.as_str())
+        .collect();
+    let mut directories = BTreeSet::new();
+    let mut files = Vec::new();
+    for path in old.files.keys() {
+        let Some((top, _)) = path.split_once('/') else {
+            let legacy_standard = path.strip_suffix(".md").and_then(standard_id).is_some();
+            if legacy_standard || LEGACY_ROOT_FILES.contains(&path.as_str()) {
+                files.push((path.clone(), false));
+            }
+            continue;
+        };
+        let owned = top == INSTRUCTIONS || kept.contains(top);
+        if standard_id(top).is_some() && !kept.contains(top) {
+            directories.insert(top.to_owned());
+        } else if owned && !vendored.files.files.contains_key(path) {
+            files.push((path.clone(), false));
+        }
+    }
+    directories.extend(on_disk.iter().cloned());
+    for file in shadowing {
+        if !files.iter().any(|(known, _)| known == file) {
+            files.push((file.clone(), false));
+        }
+    }
+    files.retain(|(path, _)| {
+        !directories
+            .iter()
+            .any(|directory| path.starts_with(&format!("{directory}/")))
+    });
+    let mut stale: Vec<(String, bool)> = directories
+        .into_iter()
+        .map(|directory| (directory, true))
+        .collect();
+    stale.extend(files);
+    stale
+}
+
+/// Write each vendored file whose bytes differ from `old`'s, creating its
+/// directories, with `SHA256SUMS` last. Returns how many were written.
+fn write(
+    worktree: &Worktree,
+    path: &str,
+    old: &Tree,
+    vendored: &Vendored,
+) -> Result<usize, WorktreeError> {
+    worktree.create_dir(path)?;
+    let mut ordered: Vec<_> = vendored
+        .files
+        .files
+        .iter()
+        .filter(|(rel, _)| rel.as_str() != SUMS)
+        .collect();
+    ordered.extend(vendored.files.files.get_key_value(SUMS));
+    let mut written = 0;
+    for (rel, file) in ordered {
+        let full = format!("{path}/{rel}");
+        if let Some(before) = old.files.get(rel) {
+            if before.bytes == file.bytes && before.kind == file.kind {
+                continue;
+            }
+            // A replaced file keeps its mode, so one whose mode changes is
+            // removed first and written new.
+            if before.kind != file.kind {
+                worktree.remove_file(&full)?;
+            }
+        }
+        if let Some((parent, _)) = full.rsplit_once('/') {
+            worktree.create_dir(parent)?;
+        }
+        let mode = if file.kind == FileKind::Executable {
+            Mode::Executable
+        } else {
+            Mode::Plain
+        };
+        worktree.write(&full, &file.bytes, mode)?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// The first entry of `old` that is a link or a special file
+/// ([`FileKind::Other`]) where sync writes or removes: under `instructions/`
+/// or a standard's directory, a generated or legacy root file, or above a
+/// vendored file. Checked before anything is written, so sync never stops
+/// part way on one.
+fn linked<'a>(old: &'a Tree, vendored: &Vendored) -> Option<&'a str> {
+    old.files
+        .iter()
+        .filter(|(_, file)| file.kind == FileKind::Other)
+        .map(|(path, _)| path.as_str())
+        .find(|path| {
+            let top = path.split('/').next().unwrap_or(path);
+            let prefix = format!("{path}/");
+            top == INSTRUCTIONS
+                || standard_id(top).is_some()
+                || path.strip_suffix(".md").and_then(standard_id).is_some()
+                || LEGACY_ROOT_FILES.contains(path)
+                || vendored.files.files.contains_key(*path)
+                || vendored
+                    .files
+                    .files
+                    .keys()
+                    .any(|known| known.starts_with(&prefix))
+        })
+}
+
+/// Each regular file in `old` where a vendored file needs a directory: an
+/// ancestor of a vendored path, such as a stray file named `instructions`
+/// or after a standard's directory.
+fn shadowing(old: &Tree, vendored: &Vendored) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for rel in vendored.files.files.keys() {
+        let mut ancestor = rel.as_str();
+        while let Some((parent, _)) = ancestor.rsplit_once('/') {
+            if old
+                .files
+                .get(parent)
+                .is_some_and(|file| file.kind != FileKind::Other)
+            {
+                found.insert(parent.to_owned());
+            }
+            ancestor = parent;
+        }
+    }
+    found
+}
+
+/// Remove each directory above `removed` that it left empty, up to the
+/// vendored directory `path`, which stays.
+fn prune(worktree: &Worktree, path: &str, removed: &str) -> Result<(), WorktreeError> {
+    let mut current = removed;
+    while let Some((parent, _)) = current.rsplit_once('/') {
+        if parent == path || !parent.starts_with(&format!("{path}/")) {
+            break;
+        }
+        if !worktree.prune_dir(parent)? {
+            break;
+        }
+        current = parent;
+    }
+    Ok(())
+}

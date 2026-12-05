@@ -10,6 +10,8 @@ Canon:
 
 Adopter:
   adopt    Add standards to, or remove them from, this repository's declared set
+  fetch    Clone or update the mirror of the canon this repository declares
+  sync     Vendor the declared standards at one canon commit
 
 Agents:
   mcp      Serve every command as an MCP tool on stdin and stdout

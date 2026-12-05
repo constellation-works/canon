@@ -18,7 +18,7 @@ Global options:
       --json             Shorthand for --format json [default: false]
 
 Examples:
-  canon adopt STD-01 STD-02 --canon-url https://example.invalid/canon
+  canon adopt STD-01 --canon-url https://example.invalid/canon
   canon adopt STD-05
   canon adopt --remove STD-05 --json
 

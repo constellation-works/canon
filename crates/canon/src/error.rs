@@ -25,12 +25,32 @@ const HINTS: &[(&str, &str)] = &[
         "pass --canon-url <url> with the canon's repository URL to start [adopt]",
     ),
     (
+        "block_malformed",
+        "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
+    ),
+    (
         "canon_exists",
         "pass another directory, or move the entry it names out of the way",
     ),
     (
+        "canon_invalid",
+        "pass --to a canon commit whose canon.toml has a [canon] table and whose standards 'canon lint' passes",
+    ),
+    (
+        "canon_not_fetched",
+        "run 'canon fetch' first, or pass --canon <dir> with a local clone of the canon",
+    ),
+    (
         "canon_not_found",
         "pass the directory that holds canon.toml; with --rev, the repository's root",
+    ),
+    (
+        "canon_url_invalid",
+        "set [adopt] canon in canon.toml to the canon's repository URL",
+    ),
+    (
+        "canon_url_unsupported",
+        "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>'",
     ),
     (
         "concurrent_edit",
@@ -45,8 +65,16 @@ const HINTS: &[(&str, &str)] = &[
         "fix each error listed on stdout in the standards' prose, then run 'canon migrate' again",
     ),
     (
+        "mirror_mismatch",
+        "move the mirror directory the error names out of the way, then run 'canon fetch' again",
+    ),
+    (
         "rev_unknown",
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
+    ),
+    (
+        "standard_ambiguous",
+        "the canon has two directories for one id; fix the canon, then run 'canon sync' again",
     ),
     (
         "standard_duplicate",
@@ -61,8 +89,16 @@ const HINTS: &[(&str, &str)] = &[
         "pass only ids listed in [adopt] standards in canon.toml",
     ),
     (
+        "standard_unknown",
+        "drop the id with 'canon adopt --remove <STD-nn>', or pass --to a canon commit that has it",
+    ),
+    (
         "store_wal_unavailable",
         "the next write creates the missing files: run a command that writes to this store, with the same --root, then read again",
+    ),
+    (
+        "vendored_link",
+        "replace the link with nothing (sync writes the file), then run 'canon sync' again",
     ),
 ];
 

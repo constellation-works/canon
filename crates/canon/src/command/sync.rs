@@ -1,0 +1,171 @@
+//! The `sync` command: make the vendored directory equal to the
+//! declaration at one canon commit. The handler maps the arguments to the
+//! `sync` app's `Command`, calls `app::sync::exec`, and turns the `Outcome`
+//! into a payload (STD-02 R2).
+
+use crate::output::{
+    Output, Payload, SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard,
+};
+use canon_core::app::sync::{self, Outcome};
+use canon_core::{AuditWarning, Error, Origin, Runtime};
+use clap::Args;
+use cw_mcp::schemars::JsonSchema;
+use serde::Deserialize;
+use std::path::PathBuf;
+
+pub(super) const SYNC_EXAMPLES: &str = "\
+Examples:
+  canon sync
+  canon sync --canon . --to HEAD
+  canon sync --json
+
+It writes the standards canon.toml declares, read from git objects at one
+commit, with README.md, canon.lock, check.sh and SHA256SUMS, and rewrites
+the managed block in the instruction file. Nothing from the canon runs.
+Review the diff like a dependency bump, then run 'sh <path>/check.sh'.";
+
+/// Arguments to `sync`, and the `sync` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct SyncArgs {
+    /// The canon commit to vendor [default: the mirror's origin/HEAD, or
+    /// HEAD of --canon]
+    #[arg(long, value_name = "REV")]
+    #[serde(default)]
+    pub(crate) to: Option<String>,
+    /// A local clone of the canon to read instead of the mirror [default:
+    /// none; the mirror 'canon fetch' fills]
+    #[arg(long, value_name = "DIR")]
+    #[serde(default)]
+    pub(crate) canon: Option<PathBuf>,
+    /// The repository's root, where canon.toml is [default: .]
+    #[arg(
+        long,
+        value_name = "DIR",
+        default_value = ".",
+        hide_default_value = true
+    )]
+    #[serde(default = "here")]
+    pub(crate) dir: PathBuf,
+}
+
+/// The default root: the directory the command runs in.
+fn here() -> PathBuf {
+    PathBuf::from(".")
+}
+
+/// Run `sync` through the `sync` app against `runtime` for `origin`, pass
+/// the payload to `finish`, then settle the audit record.
+pub(super) fn run<R>(
+    args: SyncArgs,
+    runtime: &Runtime,
+    origin: &Origin,
+    finish: impl FnOnce(Result<Output, Error>) -> R,
+) -> (R, Option<AuditWarning>) {
+    let command = sync::Command::Vendor {
+        root: args.dir,
+        to: args.to,
+        canon: args.canon,
+    };
+    let (outcome, audit) = sync::exec(runtime, origin, command).into_parts();
+    let rendered = finish(outcome.map(output));
+    (rendered, audit.settle())
+}
+
+/// The app's outcome as the payload every output mode renders. The notice
+/// names what was changed (STD-01 R30); each changelog entry, added or
+/// changed check script and deviation to re-read is a warning, so the
+/// reader of the sync's PR sees them.
+fn output(outcome: Outcome) -> Output {
+    match outcome {
+        Outcome::Synced {
+            root,
+            url,
+            name,
+            commit,
+            path,
+            instruction_file,
+            standards,
+            removed,
+            written,
+            changelog,
+            scripts,
+            deviations,
+        } => {
+            let root = root.display().to_string();
+            let notice = format!(
+                "{root}: vendored {} standard(s) from the {name} canon at {commit} into {path}; \
+                 {written} file(s) written, {} removed, block in {instruction_file}",
+                standards.len(),
+                removed.len()
+            );
+            let mut warnings = Vec::new();
+            for entry in &changelog {
+                let first = entry.text.lines().next().unwrap_or_default().trim();
+                warnings.push(format!(
+                    "{} changelog v{}: {first}",
+                    entry.id, entry.version
+                ));
+            }
+            for script in &scripts {
+                let change = if script.added { "added" } else { "changed" };
+                warnings.push(format!(
+                    "check script {change}: {path}/{}; review it before CI runs it",
+                    script.path
+                ));
+            }
+            for deviation in &deviations {
+                warnings.push(format!(
+                    "deviation from {} changed in v{}: re-read {}",
+                    deviation.rule, deviation.version, deviation.decision
+                ));
+            }
+            let payload = SyncPayload {
+                root,
+                url,
+                name,
+                commit,
+                path,
+                instruction_file,
+                standards: standards
+                    .into_iter()
+                    .map(|standard| SyncStandard {
+                        id: standard.id,
+                        version: standard.version,
+                        from: standard.from,
+                    })
+                    .collect(),
+                removed,
+                written,
+                changelog: changelog
+                    .into_iter()
+                    .map(|entry| SyncChangelog {
+                        id: entry.id,
+                        version: entry.version,
+                        text: entry.text,
+                    })
+                    .collect(),
+                scripts: scripts
+                    .into_iter()
+                    .map(|script| SyncScript {
+                        path: script.path,
+                        change: if script.added { "added" } else { "changed" }.to_owned(),
+                    })
+                    .collect(),
+                deviations: deviations
+                    .into_iter()
+                    .map(|deviation| SyncDeviation {
+                        rule: deviation.rule,
+                        decision: deviation.decision,
+                        version: deviation.version,
+                    })
+                    .collect(),
+            };
+            let mut output = Output::new(Payload::Sync(payload));
+            output.notice = Some(notice);
+            output.warnings = warnings;
+            output
+        }
+    }
+}

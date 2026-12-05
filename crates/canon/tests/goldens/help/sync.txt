@@ -1,0 +1,25 @@
+Vendor the declared standards at one canon commit
+
+Usage: canon sync [OPTIONS]
+
+Options:
+      --to <REV>     The canon commit to vendor [default: the mirror's origin/HEAD, or HEAD of --canon]
+      --canon <DIR>  A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
+      --dir <DIR>    The repository's root, where canon.toml is [default: .]
+  -h, --help         Print help
+  -V, --version      Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon sync
+  canon sync --canon . --to HEAD
+  canon sync --json
+
+It writes the standards canon.toml declares, read from git objects at one
+commit, with README.md, canon.lock, check.sh and SHA256SUMS, and rewrites
+the managed block in the instruction file. Nothing from the canon runs.
+Review the diff like a dependency bump, then run 'sh <path>/check.sh'.
