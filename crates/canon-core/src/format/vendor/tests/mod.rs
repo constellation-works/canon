@@ -4,6 +4,8 @@ mod block;
 
 mod check;
 
+mod distance;
+
 mod integrity;
 
 mod lock;
