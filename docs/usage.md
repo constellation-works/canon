@@ -648,9 +648,9 @@ Whenever the script runs, what it printed comes first, on stdout, and the
 failure after it. A refusal before the script runs prints no payload: no `check.sh`
 (exit 2), and a declaration `canon lint` rejects, or a canon that `--to` or
 `--canon` names and that cannot be read (exit 1, the same code as findings;
-the error's code tells them apart). The one usage error among those refusals
-is a `--to` with no `--canon` whose canon URL names no mirror
-(`canon_url_unsupported`, `canon_url_invalid`): it exits 2, as a missing
+the error's code tells them apart). Apart from the missing `check.sh`, the one
+usage error among those refusals is a `--to` with no `--canon` whose canon URL
+names no mirror (`canon_url_unsupported`, `canon_url_invalid`): it exits 2, as a missing
 `check.sh` does, and prints no payload. The MCP `check` tool runs the same
 script with the server's access, so the same trust applies.
 
