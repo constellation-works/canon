@@ -374,7 +374,13 @@ As built, settled by formation-0-capt:
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
-  any clone. A later `fetch` runs `git fetch --prune` and `git remote set-head origin --auto`.
+  any clone. A later `fetch` runs `git fetch --prune`, then discovers the remote's
+  default: when Git can infer one from the remote's symbolic `HEAD` or a
+  detached `HEAD` at exactly one branch tip, it sets `origin/HEAD` with
+  `git remote set-head origin --auto`. If the remote is reachable but has no
+  inferable default (empty, unborn, dangling, or detached at no branch tip or
+  at several), it clears `origin/HEAD` instead of keeping an earlier default.
+  Transport failures still fail the fetch.
   `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
 - **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
