@@ -188,10 +188,11 @@ pub struct Citation {
 pub struct Problem {
     /// A stable `snake_case` code.
     pub code: &'static str,
-    /// `STD-nn`.
-    pub standard: String,
-    /// The cited rule, for a citation.
-    pub rule: Option<u32>,
+    /// `STD-nn`, unless the problem is a path or an id that names none.
+    pub standard: Option<String>,
+    /// The cited rule's digits, for a citation; kept as text, since a
+    /// number too large to be a rule is still reported.
+    pub rule: Option<String>,
     /// The vendored version, when there is one.
     pub pin: Option<u32>,
     /// A one-line message.

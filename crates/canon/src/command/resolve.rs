@@ -24,7 +24,8 @@ Examples:
 A standard binds when a tag of its binds is one of --tags (ignoring case),
 a glob of its binds or of [adopt.binds] matches a path, or --text cites it.
 It reads only canon.toml and the vendored copy. Over 60 rules, each index
-is its cluster headings; --standard lists one standard's rules whole.";
+is its cluster headings; --standard lists one standard's rules whole. It
+prints text in the table and auto modes, and JSON with --json.";
 
 /// Arguments to `resolve`, and the `resolve` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -32,11 +33,14 @@ is its cluster headings; --standard lists one standard's rules whole.";
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct ResolveArgs {
     /// Paths the change touches, from the repository's root: a bare path
-    /// or file:<path>, dir:<path>, symbol:<path>#<name> [default: none]
+    /// (a directory when it ends in /), file:<path>, dir:<path> or
+    /// symbol:<path>#<name>; on the command line a comma separates them, and
+    /// in an MCP tool's array each element is one path [default: none]
     #[arg(long, value_name = "PATHS", value_delimiter = ',', num_args = 1..)]
     #[serde(default)]
     pub(crate) paths: Vec<String>,
-    /// The change's tags [default: none]
+    /// The change's tags; on the command line a comma separates them, and
+    /// in an MCP tool's array each element is one tag [default: none]
     #[arg(long, value_name = "TAGS", value_delimiter = ',', num_args = 1..)]
     #[serde(default)]
     pub(crate) tags: Vec<String>,
@@ -45,8 +49,8 @@ pub(crate) struct ResolveArgs {
     #[arg(long, value_name = "WORDS")]
     #[serde(default)]
     pub(crate) text: Option<String>,
-    /// Only this standard, with its whole index [default: every binding
-    /// standard]
+    /// Only this standard, with its whole index; std-2 reads as STD-02
+    /// [default: every binding standard]
     #[arg(long, value_name = "STD-nn")]
     #[serde(default)]
     pub(crate) standard: Option<String>,
@@ -193,7 +197,7 @@ fn problem(problem: Problem) -> ResolveError {
     ResolveError {
         code: problem.code,
         standard: problem.standard,
-        rule: problem.rule.map(|rule| format!("R{rule}")),
+        rule: problem.rule.map(|digits| format!("R{digits}")),
         pin: problem.pin,
         message: problem.message,
     }

@@ -417,9 +417,13 @@ binds when:
 - a tag in its `binds` is one of `--tags`, matched ignoring case (the
   reason keeps your spelling);
 - a glob in its `binds`, or in `[adopt.binds]` for it, matches one of
-  `--paths`. A path is a bare path from the repository's root, or
-  `file:<path>`, `dir:<path>` (binds when the glob could match a file
-  under it; `dir:.` is the root) or `symbol:<path>#<name>` (its file).
+  `--paths`. A path is a bare path from the repository's root (a
+  directory when it ends in `/`), or `file:<path>`, `dir:<path>` (binds
+  when the glob could match a file under it; `dir:.` is the root) or
+  `symbol:<path>#<name>` (its file). An absolute path beneath the root is
+  read relative to it. A path outside the root, one holding a `..`
+  segment, and an empty `file:` or `dir:` are error entries
+  (`path_invalid`), never read as the root.
   Globs are anchored at the root: `*` and `?` stay in one segment, `[...]`
   is a class, and a whole segment `**` spans any number of segments.
   `[adopt.binds]` only adds globs;
@@ -428,18 +432,28 @@ binds when:
 
 Each index lists the standard's live rules by cluster: the number, the
 first sentence and the check kind from `rules.toml` (`null` without one).
-When the binding standards have more than 60 live rules together, each
-index is its cluster headings with a count and ranges (`R1–R3, R7`);
-`--standard <id>` answers for that standard alone, with its whole index.
+Whether a rule is retired is read from `rules.toml` when it has the rule,
+and from its bullet otherwise. When the binding standards have more than
+60 live rules together, each index is its cluster headings with a count
+and ranges (`R1–R3, R7`); `--standard <id>` answers for that standard
+alone, with its whole index. The id is read as a citation's is (`std-2`
+is `STD-02`); one not adopted is `standard_not_adopted`, and one that is
+no id `standard_id_invalid`, each with an empty answer.
 
 A cited rule comes back as cited, with the vendored version. A retired one
 also gives the version that retired it and, when merged, the live rule it
 ended in (`merged_into`, following a chain of merges). A rule the vendored
-copy lacks (`rule_not_defined`, with `pin`), a standard not adopted
-(`standard_not_adopted`), a declared standard not vendored
-(`standard_not_vendored`) and a `binds` the format rejects
-(`binds_invalid`) are error entries, each also a warning on stderr; the
-rest is still answered and the command exits 0. With `--json`, the result
+copy lacks, a number too large to be a rule included (`rule_not_defined`,
+with `pin`), a standard not adopted (`standard_not_adopted`), a declared
+standard not vendored (`standard_not_vendored`) or vendored twice
+(`standard_ambiguous`), a vendored copy with no version
+(`standard_invalid`), a `binds` the format rejects (`binds_invalid`) and
+a `rules.toml` that does not parse (`rules_invalid`; the standard still
+answers, its rules with no check kind) are error entries, each also a
+warning on stderr; the rest is still answered and the command exits 0.
+`resolve` prints text in the table and auto modes, and JSON with
+`--json`. In the MCP tool, `paths` and `tags` are arrays whose elements
+are one value each; only the command line splits on commas. With `--json`, the result
 is `{"standards", "citations", "errors", "bound"}`: each standard
 `{"id", "version", "reasons", "index"}`, a reason `{"kind": "tag",
 "tag"}`, `{"kind": "glob", "glob", "path", "source"}` (`canon` or
@@ -448,7 +462,7 @@ is `{"standards", "citations", "errors", "bound"}`: each standard
 `{"form": "headings", "clusters": [{"name", "count", "ranges"}]}`, each
 citation `{"standard", "rule", "version", "source", "retired",
 "retired_in", "merged_into"}`, each error `{"code", "standard", "rule",
-"pin", "message"}`, and `bound` `{"limit", "rules", "reduced"}`.
+"pin", "message"}` (`standard` `null` for a path or an invalid id), and `bound` `{"limit", "rules", "reduced"}`.
 
 `resolve` refuses a declaration `canon lint` rejects (its code) and an
 adopter with nothing vendored at `[adopt] path` (`not_synced`).

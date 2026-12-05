@@ -266,5 +266,56 @@
       "type": "object"
     },
     "name": "check"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Say which adopted standards bind a change, with their rule indexes",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "paths": {
+          "default": [],
+          "description": "Paths the change touches, from the repository's root: a bare path\n(a directory when it ends in /), file:<path>, dir:<path> or\nsymbol:<path>#<name>; on the command line a comma separates them, and\nin an MCP tool's array each element is one path [default: none]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "standard": {
+          "default": null,
+          "description": "Only this standard, with its whole index; std-2 reads as STD-02\n[default: every binding standard]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "default": [],
+          "description": "The change's tags; on the command line a comma separates them, and\nin an MCP tool's array each element is one tag [default: none]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "default": null,
+          "description": "The change's words, read for citations such as STD-01 §R12\n[default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "resolve"
   }
 ]

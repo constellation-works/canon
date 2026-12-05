@@ -71,6 +71,15 @@ fn live(number: u32, cluster: &str, check: &str) -> String {
     )
 }
 
+/// One retired `rules.toml` table, merged into `into`.
+fn retired(number: u32, into: &str) -> String {
+    format!(
+        "[R{number}]\nstate = \"retired\"\ncluster = \"Colour\"\nadded = \"unknown\"\n\
+         origin = \"unrecorded\"\ncheck = \"review\"\n\
+         retired = {{ version = 2, date = \"2026-12-01\" }}\nmerged_into = \"{into}\"\n\n"
+    )
+}
+
 /// An adopter of STD-01 (v1, three rules, bound by the tag `cli` and the
 /// glob `src/cli/**`), STD-02 and STD-03 (forty rules each, bound by
 /// `big`, with no `rules.toml`) and STD-07 (v2, three live rules and R4,
@@ -127,19 +136,24 @@ fn adopter(fx: &Fixture, extra: &str) -> PathBuf {
              - **R2.** Spacing MUST use the scale, e.g. `4px` steps.\n\n\
              ### Colour\n\n\
              - **R3.** Colour MUST come from tokens.\n\
-             - **R4.** *Retired in v2.* Merged into R2.\n",
+             - **R4.** *Retired in v2.* Merged into R2.\n\
+             - **R5.** *Retired in v2.* Merged into R4.\n\
+             - **R6.** *Retired in v2.* Merged into R7.\n\
+             - **R7.** *Retired in v2.* Merged into R6.\n",
         ),
     );
     write(
         &dir,
         &format!("{base}/STD-07-ui/rules.toml"),
         &format!(
-            "{}{}{}[R4]\nstate = \"retired\"\ncluster = \"Colour\"\nadded = \"unknown\"\n\
-             origin = \"unrecorded\"\ncheck = \"review\"\n\
-             retired = {{ version = 2, date = \"2026-12-01\" }}\nmerged_into = \"R2\"\n",
+            "{}{}{}{}{}{}{}",
             live(1, "Layout", "portable"),
             live(2, "Layout", "local"),
             live(3, "Colour", "review"),
+            retired(4, "R2"),
+            retired(5, "R4"),
+            retired(6, "R7"),
+            retired(7, "R6"),
         ),
     );
     dir
@@ -401,4 +415,111 @@ fn an_adopter_without_a_declaration_or_a_vendored_copy_is_refused() {
         stderr.contains("not_synced") && stderr.contains("canon sync"),
         "{stderr}"
     );
+}
+
+#[test]
+fn a_merge_chain_is_followed_to_a_live_rule_and_a_loop_ends_nowhere() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    let out = resolve(&fx, &dir, &["--text", "STD-07 §R5, R6"]);
+    assert_eq!(out["citations"][0]["merged_into"], "R2", "R5 → R4 → R2");
+    assert_eq!(out["citations"][1]["retired"], true);
+    assert_eq!(out["citations"][1]["merged_into"], Value::Null, "R6 ↔ R7");
+}
+
+#[test]
+fn rules_toml_decides_whether_a_rule_is_retired() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    let facts = dir.join("docs/standards/STD-07-ui/rules.toml");
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let marked = text.replacen("[R3]\nstate = \"live\"", "[R3]\nstate = \"retired\"", 1);
+    std::fs::write(&facts, marked).unwrap();
+    let out = resolve(&fx, &dir, &["--tags", "ui", "--text", "STD-07 §R3"]);
+    let clusters = &out["standards"][0]["index"]["clusters"];
+    assert_eq!(
+        clusters.as_array().unwrap().len(),
+        1,
+        "R3 left the index: {clusters}"
+    );
+    assert_eq!(out["citations"][0]["retired"], true);
+}
+
+#[test]
+fn a_path_outside_the_root_or_naming_nothing_is_an_error_entry() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    let inside = dir.join("web/a.css").display().to_string();
+    let out = resolve(&fx, &dir, &["--paths", &inside]);
+    assert_eq!(
+        ids(&out),
+        ["STD-07"],
+        "an absolute path under the root binds"
+    );
+    assert_eq!(out["standards"][0]["reasons"][0]["path"], "web/a.css");
+    for path in [
+        "/elsewhere/a.css",
+        "../other/x.css",
+        "src/../a.css",
+        "dir:..",
+        "dir:",
+    ] {
+        let out = resolve(&fx, &dir, &["--paths", path]);
+        assert_eq!(out["standards"], json!([]), "{path}");
+        assert_eq!(out["errors"][0]["code"], "path_invalid", "{path}");
+        assert_eq!(out["errors"][0]["standard"], Value::Null, "{path}");
+    }
+    let out = resolve(&fx, &dir, &["--paths", "assets/"]);
+    assert_eq!(out["standards"][0]["reasons"][0]["path"], "assets");
+}
+
+#[test]
+fn standard_reads_its_id_like_a_citation_and_reports_one_it_cannot_answer() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    let out = resolve(&fx, &dir, &["--tags", "ui", "--standard", "std-7"]);
+    assert_eq!(ids(&out), ["STD-07"]);
+    let out = resolve(&fx, &dir, &["--tags", "ui", "--standard", "STD-9"]);
+    assert_eq!(out["standards"], json!([]));
+    assert_eq!(out["errors"][0]["code"], "standard_not_adopted");
+    assert_eq!(out["errors"][0]["standard"], "STD-09");
+    let out = resolve(&fx, &dir, &["--tags", "ui", "--standard", "ui"]);
+    assert_eq!(out["standards"], json!([]));
+    assert_eq!(out["errors"][0]["code"], "standard_id_invalid");
+}
+
+#[test]
+fn a_broken_rules_toml_an_ambiguous_id_and_a_huge_rule_are_error_entries() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    write(&dir, "docs/standards/STD-01-alpha/rules.toml", "[R1\n");
+    support::copy_dir(
+        &dir.join("docs/standards/STD-02-big"),
+        &dir.join("docs/standards/STD-02-again"),
+    );
+    let words = "STD-01 §R99999999999999999999";
+    let out = resolve(&fx, &dir, &["--tags", "cli,big", "--text", words]);
+    let codes: Vec<(&str, &str)> = out["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["code"].as_str().unwrap(),
+                entry["standard"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            ("rules_invalid", "STD-01"),
+            ("standard_ambiguous", "STD-02"),
+            ("rule_not_defined", "STD-01"),
+        ]
+    );
+    assert_eq!(out["errors"][2]["rule"], "R99999999999999999999");
+    assert_eq!(ids(&out), ["STD-01", "STD-03"]);
+    let rules = &out["standards"][0]["index"]["clusters"][0]["rules"];
+    assert_eq!(rules[0]["check"], Value::Null, "{rules}");
 }

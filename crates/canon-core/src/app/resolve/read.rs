@@ -8,10 +8,11 @@ use super::{
     Refusal, Resolved, Size,
 };
 use crate::app::fetch::declared;
+use crate::format::Tree;
 use crate::format::frontmatter::{self, Binds};
 use crate::format::index::{self, Index as Facts, State};
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
-use crate::format::{Tree, vendor};
+use crate::format::vendor::{self, Refusal as VendorRefusal};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -26,6 +27,17 @@ struct Vendored {
     facts: Option<Facts>,
     /// Its `binds`.
     binds: Binds,
+}
+
+impl Vendored {
+    /// Whether `bullet` is retired: as `rules.toml` says when it has the
+    /// rule, else as the bullet reads.
+    fn retired(&self, bullet: &Bullet) -> bool {
+        self.facts
+            .as_ref()
+            .and_then(|facts| facts.get(&bullet.number))
+            .map_or(bullet.retired, |entry| entry.state == State::Retired)
+    }
 }
 
 /// Resolve the change against the adopter at `root`.
@@ -58,18 +70,55 @@ pub(super) fn resolve(
     let mut vendored: BTreeMap<String, Vendored> = BTreeMap::new();
     for id in &ids {
         match read(&tree, id) {
-            Ok(standard) => {
+            Ok((standard, found)) => {
                 vendored.insert(id.clone(), standard);
+                problems.extend(found);
             }
             Err(problem) => problems.push(problem),
         }
     }
     let tags: BTreeMap<String, &String> =
         tags.iter().map(|tag| (tag.to_lowercase(), tag)).collect();
-    let selectors: Vec<Selector> = paths
-        .iter()
-        .filter_map(|path| rule::selector(path))
-        .collect();
+    let mut selectors: Vec<Selector> = Vec::with_capacity(paths.len());
+    for path in paths {
+        match rule::selector(path, |absolute| worktree.relative(Path::new(absolute))) {
+            Ok(selector) => selectors.push(selector),
+            Err(message) => problems.push(Problem {
+                code: "path_invalid",
+                standard: None,
+                rule: None,
+                pin: None,
+                message,
+            }),
+        }
+    }
+    let wanted = match wanted {
+        None => None,
+        Some(given) => match rule::standard_id(given) {
+            Some(id) if ids.contains(&id) => Some(id),
+            Some(id) => {
+                problems.push(Problem {
+                    code: "standard_not_adopted",
+                    standard: Some(id.clone()),
+                    rule: None,
+                    pin: None,
+                    message: format!("--standard {id}: this repository does not adopt {id}"),
+                });
+                Some(id)
+            }
+            None => {
+                problems.push(Problem {
+                    code: "standard_id_invalid",
+                    standard: None,
+                    rule: None,
+                    pin: None,
+                    message: format!("--standard {given:?} is not a standard id STD-nn"),
+                });
+                Some(String::new())
+            }
+        },
+    };
+    let wanted = wanted.as_deref();
     let mut reasons: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
     for (id, standard) in &vendored {
         let extra = adopt.binds.get(id).map_or(&[][..], Vec::as_slice);
@@ -79,8 +128,8 @@ pub(super) fn resolve(
         }
     }
     let mut citations = Vec::new();
-    for (id, number) in rule::citations(text) {
-        match cite(&vendored, &ids, &id, number) {
+    for (id, digits) in rule::citations(text) {
+        match cite(&vendored, &ids, &id, &digits) {
             Ok(citation) => citations.push(citation),
             Err(Some(problem)) => problems.push(problem),
             Err(None) => {}
@@ -98,7 +147,12 @@ pub(super) fn resolve(
     if let Some(wanted) = wanted {
         reasons.retain(|id, _| id == wanted);
         citations.retain(|citation| citation.standard == wanted);
-        problems.retain(|problem| problem.standard == wanted);
+        problems.retain(|problem| {
+            problem
+                .standard
+                .as_deref()
+                .is_none_or(|standard| standard == wanted)
+        });
     }
     let mut order: Vec<String> = reasons.keys().cloned().collect();
     order.sort_by_key(|id| number(id));
@@ -141,11 +195,13 @@ pub(super) fn resolve(
     }))
 }
 
-/// The vendored copy of `id` in `tree`, or the problem that keeps it out.
-fn read(tree: &Tree, id: &str) -> Result<Vendored, Problem> {
+/// The vendored copy of `id` in `tree`, with what is wrong with it but
+/// still lets it answer (a `rules.toml` that does not parse), or the
+/// problem that keeps it out.
+fn read(tree: &Tree, id: &str) -> Result<(Vendored, Vec<Problem>), Problem> {
     let problem = |code, message| Problem {
         code,
-        standard: id.to_owned(),
+        standard: Some(id.to_owned()),
         rule: None,
         pin: None,
         message,
@@ -156,7 +212,17 @@ fn read(tree: &Tree, id: &str) -> Result<Vendored, Problem> {
             format!("{id} is declared but not vendored; run canon sync"),
         )
     };
-    let selected = vendor::select(tree, &[id.to_owned()]).map_err(|_| not_vendored())?;
+    let selected = vendor::select(tree, &[id.to_owned()]).map_err(|refusal| match refusal {
+        VendorRefusal::Ambiguous { directories, .. } => problem(
+            "standard_ambiguous",
+            format!(
+                "{id} names several vendored directories: {}; remove all but one, then run \
+                 canon sync",
+                directories.join(", ")
+            ),
+        ),
+        VendorRefusal::Unknown { .. } | VendorRefusal::Invalid(_) => not_vendored(),
+    })?;
     let directory = &selected.first().ok_or_else(not_vendored)?.directory;
     let text = tree
         .text(&format!("{directory}/{id}.md"))
@@ -174,15 +240,33 @@ fn read(tree: &Tree, id: &str) -> Result<Vendored, Problem> {
         pin: Some(version),
         ..problem("binds_invalid", format!("the vendored {id}.md: {reason}"))
     })?;
-    let facts = tree
-        .text(&format!("{directory}/rules.toml"))
-        .and_then(|facts| index::parse(&facts).ok());
-    Ok(Vendored {
+    let mut found = Vec::new();
+    let facts = match tree.text(&format!("{directory}/rules.toml")) {
+        None => None,
+        Some(facts) => match index::parse(&facts) {
+            Ok(facts) => Some(facts),
+            Err(reason) => {
+                found.push(Problem {
+                    pin: Some(version),
+                    ..problem(
+                        "rules_invalid",
+                        format!(
+                            "the vendored {id} rules.toml: {reason}; its rules have no check \
+                             kind"
+                        ),
+                    )
+                });
+                None
+            }
+        },
+    };
+    let standard = Vendored {
         version,
         bullets: bullets(&text),
         facts,
         binds,
-    })
+    };
+    Ok((standard, found))
 }
 
 /// Why a standard with `binds` and the adopter's `extra` globs binds the
@@ -222,13 +306,13 @@ fn bind_reasons(
     found
 }
 
-/// The citation of `id` §R`number`, or the problem it raises: `None` when
+/// The citation of `id` §R`digits`, or the problem it raises: `None` when
 /// the standard is declared but not vendored, which is already reported.
 fn cite(
     vendored: &BTreeMap<String, Vendored>,
     declared: &[String],
     id: &str,
-    number: u32,
+    digits: &str,
 ) -> Result<Citation, Option<Problem>> {
     let Some(standard) = vendored.get(id) else {
         if declared.iter().any(|known| known == id) {
@@ -236,30 +320,33 @@ fn cite(
         }
         return Err(Some(Problem {
             code: "standard_not_adopted",
-            standard: id.to_owned(),
-            rule: Some(number),
+            standard: Some(id.to_owned()),
+            rule: Some(digits.to_owned()),
             pin: None,
-            message: format!("{id} §R{number} is cited, but this repository does not adopt {id}"),
+            message: format!("{id} §R{digits} is cited, but this repository does not adopt {id}"),
         }));
     };
-    let Some(bullet) = standard
-        .bullets
-        .iter()
-        .find(|bullet| bullet.number == number)
-    else {
+    let found = digits.parse::<u32>().ok().and_then(|number| {
+        standard
+            .bullets
+            .iter()
+            .find(|bullet| bullet.number == number)
+    });
+    let Some(bullet) = found else {
         let version = standard.version;
         return Err(Some(Problem {
             code: "rule_not_defined",
-            standard: id.to_owned(),
-            rule: Some(number),
+            standard: Some(id.to_owned()),
+            rule: Some(digits.to_owned()),
             pin: Some(version),
             message: format!(
-                "{id} §R{number} is cited, but the vendored {id}@{version} does not define it"
+                "{id} §R{digits} is cited, but the vendored {id}@{version} does not define it"
             ),
         }));
     };
+    let number = bullet.number;
     let entry = standard.facts.as_ref().and_then(|facts| facts.get(&number));
-    let retired = bullet.retired || entry.is_some_and(|entry| entry.state == State::Retired);
+    let retired = standard.retired(bullet);
     Ok(Citation {
         standard: id.to_owned(),
         rule: number,
@@ -301,7 +388,11 @@ fn merged_into(facts: &Facts, number: u32) -> Option<u32> {
 /// `###` heading sits in `Rules`.
 fn clusters(standard: &Vendored) -> Vec<Cluster> {
     let mut found: Vec<Cluster> = Vec::new();
-    for bullet in standard.bullets.iter().filter(|bullet| !bullet.retired) {
+    for bullet in standard
+        .bullets
+        .iter()
+        .filter(|bullet| !standard.retired(bullet))
+    {
         let name = bullet.cluster.as_deref().unwrap_or("Rules");
         let line = Line {
             number: bullet.number,

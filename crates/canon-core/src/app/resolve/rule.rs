@@ -25,13 +25,25 @@ pub(super) struct Selector {
     pub(super) under: bool,
 }
 
-/// The path `text` names: `file:a/b.rs`, `dir:a/b`, `symbol:a/b.rs#name`
-/// (a symbol counts as its file) or a bare path, read as a file. A leading
-/// `./`, a file's leading `/` and a directory's trailing `/` are dropped,
-/// and `dir:.` is the root. `None` when no path is left.
-pub(super) fn selector(text: &str) -> Option<Selector> {
+/// The path `text` names, relative to the root: `file:a/b.rs`, `dir:a/b`,
+/// `symbol:a/b.rs#name` (a symbol counts as its file), or a bare path, read
+/// as a directory when it ends in `/` and as a file otherwise. `.`
+/// segments are dropped and `dir:.` is the root. An absolute path is made
+/// relative to the root by `relative`, which says `None` when it is not
+/// beneath it.
+///
+/// # Errors
+///
+/// One line saying why, when the path is absolute and not beneath the
+/// root, holds a `..` segment, or names nothing (an empty `file:` or
+/// `dir:`).
+pub(super) fn selector(
+    text: &str,
+    relative: impl Fn(&str) -> Option<String>,
+) -> Result<Selector, String> {
     let (kind, rest) = match text.split_once(':') {
         Some((kind @ ("file" | "dir" | "symbol"), rest)) => (kind, rest),
+        _ if text.trim_end().ends_with('/') => ("dir", text),
         _ => ("file", text),
     };
     let rest = if kind == "symbol" {
@@ -39,26 +51,49 @@ pub(super) fn selector(text: &str) -> Option<Selector> {
     } else {
         rest
     };
-    let mut rest = rest.trim();
-    while let Some(after) = rest.strip_prefix("./") {
-        rest = after;
-    }
-    if kind == "dir" {
-        let path = if rest == "." {
-            ""
+    let rest = rest.trim();
+    let outside = || format!("{text:?} is outside the repository's root");
+    let relative = if rest.starts_with('/') {
+        if rest.split('/').any(|part| part == "..") {
+            return Err(outside());
+        }
+        let found = relative(rest).ok_or_else(outside)?;
+        if found.is_empty() {
+            ".".to_owned()
         } else {
-            rest.trim_matches('/')
-        };
-        return Some(Selector {
-            path: path.to_owned(),
-            under: true,
-        });
+            found
+        }
+    } else {
+        rest.to_owned()
+    };
+    if relative.is_empty() {
+        return Err(format!("{text:?} names no path"));
     }
-    let path = rest.trim_start_matches('/');
-    (!path.is_empty()).then(|| Selector {
-        path: path.to_owned(),
-        under: false,
+    let mut parts = Vec::new();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return Err(format!("{text:?} leaves its directory with \"..\"")),
+            part => parts.push(part),
+        }
+    }
+    if kind != "dir" && parts.is_empty() {
+        return Err(format!("{text:?} names no file"));
+    }
+    Ok(Selector {
+        path: parts.join("/"),
+        under: kind == "dir",
     })
+}
+
+/// The standard id `text` names, `STD-nn`, matched ignoring case, the
+/// number read as two digits at least (`std-2` is `STD-02`); `None` when
+/// it is not one.
+pub(super) fn standard_id(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.trim().chars().collect();
+    let at = keyword(&chars, 0, "std-")?;
+    let (number, end) = digits(&chars, at)?;
+    (end == chars.len()).then(|| format!("STD-{number:0>2}"))
 }
 
 /// Whether `glob` matches the file `selector` names, or, for a directory,
@@ -202,12 +237,12 @@ fn first_sentence(text: &str) -> &str {
     text
 }
 
-/// Each `(STD-nn, rule)` `text` cites, once, in the order first cited:
+/// Each `(STD-nn, rule digits)` `text` cites, once, in the order first cited:
 /// `STD-01 §R12`, `STD-07@20 §R4, R39`, `std-1 §r3 and §R5` (any case, the
 /// id read as two digits at least, a version ignored).
-pub(super) fn citations(text: &str) -> Vec<(String, u32)> {
+pub(super) fn citations(text: &str) -> Vec<(String, String)> {
     let chars: Vec<char> = text.chars().collect();
-    let mut found: Vec<(String, u32)> = Vec::new();
+    let mut found: Vec<(String, String)> = Vec::new();
     let mut index = 0;
     while index < chars.len() {
         let Some((id, rules, end)) = citation_at(&chars, index) else {
@@ -229,7 +264,7 @@ pub(super) fn citations(text: &str) -> Vec<(String, u32)> {
 
 /// The citation starting at `start`: its id, its rule numbers and where it
 /// ends.
-fn citation_at(chars: &[char], start: usize) -> Option<(String, Vec<u32>, usize)> {
+fn citation_at(chars: &[char], start: usize) -> Option<(String, Vec<String>, usize)> {
     if start > 0 && is_word(chars[start - 1]) {
         return None;
     }
@@ -261,7 +296,7 @@ fn citation_at(chars: &[char], start: usize) -> Option<(String, Vec<u32>, usize)
         rules.push(rule);
         at = after;
     }
-    Some((format!("STD-{number:02}"), rules, at))
+    Some((format!("STD-{number:0>2}"), rules, at))
 }
 
 /// After `,`, `and`, `&` or `/` at `at`.
@@ -273,7 +308,7 @@ fn separator(chars: &[char], at: usize) -> Option<usize> {
 }
 
 /// After `R` or `r` and its digits at `at`.
-fn rule_number(chars: &[char], at: usize) -> Option<(u32, usize)> {
+fn rule_number(chars: &[char], at: usize) -> Option<(String, usize)> {
     match chars.get(at) {
         Some('R' | 'r') => digits(chars, at + 1),
         _ => None,
@@ -292,8 +327,10 @@ fn keyword(chars: &[char], at: usize, word: &str) -> Option<usize> {
     Some(end)
 }
 
-/// The ASCII digits at `at` as a number, and the index after them.
-fn digits(chars: &[char], at: usize) -> Option<(u32, usize)> {
+/// The ASCII digits at `at`, leading zeros dropped (`0` for all zeros),
+/// and the index after them. Kept as text, so a number too large for any
+/// integer is still read whole.
+fn digits(chars: &[char], at: usize) -> Option<(String, usize)> {
     let end = chars[at.min(chars.len())..]
         .iter()
         .position(|ch| !ch.is_ascii_digit())
@@ -302,7 +339,9 @@ fn digits(chars: &[char], at: usize) -> Option<(u32, usize)> {
         return None;
     }
     let text: String = chars[at..end].iter().collect();
-    text.parse().ok().map(|number| (number, end))
+    let trimmed = text.trim_start_matches('0');
+    let number = if trimmed.is_empty() { "0" } else { trimmed };
+    Some((number.to_owned(), end))
 }
 
 /// The index after the whitespace at `at`.

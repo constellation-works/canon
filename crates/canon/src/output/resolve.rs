@@ -127,8 +127,8 @@ pub(crate) struct ResolveCitation {
 pub(crate) struct ResolveError {
     /// A stable `snake_case` code.
     pub(crate) code: &'static str,
-    /// `STD-nn`.
-    pub(crate) standard: String,
+    /// `STD-nn`; `null` for a path, or an id that names no standard.
+    pub(crate) standard: Option<String>,
     /// The cited rule, `Rn`; `null` when not a citation.
     pub(crate) rule: Option<String>,
     /// The vendored version; `null` when nothing is vendored.

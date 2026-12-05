@@ -3,10 +3,10 @@ Say which adopted standards bind a change, with their rule indexes
 Usage: canon resolve [OPTIONS]
 
 Options:
-      --paths <PATHS>...   Paths the change touches, from the repository's root: a bare path or file:<path>, dir:<path>, symbol:<path>#<name> [default: none]
-      --tags <TAGS>...     The change's tags [default: none]
+      --paths <PATHS>...   Paths the change touches, from the repository's root: a bare path (a directory when it ends in /), file:<path>, dir:<path> or symbol:<path>#<name>; on the command line a comma separates them, and in an MCP tool's array each element is one path [default: none]
+      --tags <TAGS>...     The change's tags; on the command line a comma separates them, and in an MCP tool's array each element is one tag [default: none]
       --text <WORDS>       The change's words, read for citations such as STD-01 §R12 [default: none]
-      --standard <STD-nn>  Only this standard, with its whole index [default: every binding standard]
+      --standard <STD-nn>  Only this standard, with its whole index; std-2 reads as STD-02 [default: every binding standard]
       --dir <DIR>          The repository's root, where canon.toml is [default: .]
   -h, --help               Print help
   -V, --version            Print version
@@ -25,4 +25,5 @@ Examples:
 A standard binds when a tag of its binds is one of --tags (ignoring case),
 a glob of its binds or of [adopt.binds] matches a path, or --text cites it.
 It reads only canon.toml and the vendored copy. Over 60 rules, each index
-is its cluster headings; --standard lists one standard's rules whole.
+is its cluster headings; --standard lists one standard's rules whole. It
+prints text in the table and auto modes, and JSON with --json.

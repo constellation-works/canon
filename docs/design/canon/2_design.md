@@ -474,14 +474,20 @@ tree hash as well as its version and reports `behind: editorial`.
 
 **As built.** `--paths` takes a bare path, read as a file, and also the plugin's `file:`,
 `dir:` and `symbol:` selectors, so a task's `context_files` pass through unchanged.
-`--paths` and `--tags` repeat or take a comma list. The plugin's bound stays: over 60 live
+`--paths` and `--tags` repeat or take a comma list. A bare path ending in `/` is a directory, an
+absolute path beneath the root is read relative to it, and a path outside the root, one
+holding `..`, or an empty `file:` or `dir:` is a `path_invalid` error entry. The plugin's bound stays: over 60 live
 rules across the binding standards, each index is its cluster headings with counts and
 ranges, and `--standard <id>` answers for one standard with its whole index. An index lists
 live rules only, each with `check` from the vendored `rules.toml` (`null` when the copy has
 none). A cited retired rule is still a citation, carrying `retired`, `retired_in` and
 `merged_into`, with the chain followed to a live rule. A declared standard with no vendored
-copy and a `binds` the format rejects are error entries (`standard_not_vendored`,
-`binds_invalid`); the rest is answered. The plugin's `workspace` input is gone: the adopter
+copy, two vendored copies, no version, a `binds` the format rejects or a `rules.toml` that
+does not parse are error entries (`standard_not_vendored`, `standard_ambiguous`,
+`standard_invalid`, `binds_invalid`, `rules_invalid`); the rest is answered. Retired state is
+read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
+one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
+`rule_not_defined`. The plugin's `workspace` input is gone: the adopter
 is `--dir`. The surface is in [usage.md](../../usage.md#resolve).
 
 ### 6.2 Deviations
