@@ -24,26 +24,85 @@ mod support;
 use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::{ChildGuard, Fixture};
 
-/// How long a test waits for the paused check to reach or leave a FIFO.
-const WAIT: Duration = Duration::from_secs(120);
+/// A bounded wait leaves time for fixture setup under the nextest deadline.
+const WAIT: Duration = Duration::from_secs(30);
 
-/// Run `step` on its own thread and fail unless it finishes within [`WAIT`].
-/// A FIFO open blocks until its peer arrives, so a check that never reaches
-/// the paused read would otherwise hang the test (STD-03 R17). A step that
-/// panics ends its thread and fails the wait the same way.
-fn within_wait(step: impl FnOnce() + Send + 'static) {
-    let (done, finished) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        step();
-        let _ = done.send(());
-    });
-    assert!(
-        finished.recv_timeout(WAIT).is_ok(),
-        "the check did not reach or release its paused canon read within {WAIT:?}"
+/// Release the shim even when an assertion unwinds. Opening the FIFO for both
+/// reading and writing never waits for a peer, including after an early exit.
+struct Release(std::fs::File);
+
+impl Release {
+    fn new(fx: &Fixture, path: &Path) -> Self {
+        assert!(fx.command("mkfifo").arg(path).status().unwrap().success());
+        Self(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap(),
+        )
+    }
+
+    fn signal(&mut self) {
+        use std::io::Write;
+        self.0.write_all(b"go\n").unwrap();
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = self.0.write_all(b"go\n");
+    }
+}
+
+/// Wait for the shim's marker while watching the real CLI for an early exit.
+fn within_wait(child: &mut ChildGuard, ready: &Path) -> Result<(), String> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if ready.exists() {
+            return Ok(());
+        }
+        if let Some(status) = child
+            .child()
+            .try_wait()
+            .map_err(|error| error.to_string())?
+        {
+            return Err(format!("check exited before its paused read: {status}"));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "check did not reach its paused read within {WAIT:?}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn an_early_cli_exit_is_reported_without_waiting_for_the_barrier() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("never-ready");
+    let release = fx.elsewhere("release");
+    let _release_guard = Release::new(&fx, &release);
+    let mut child = ChildGuard::new(
+        fx.cmd(&["check", "--unknown-option"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
     );
+    let started = Instant::now();
+    let error = within_wait(&mut child, &ready).unwrap_err();
+    assert!(error.contains("exited before its paused read"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{error}");
+    let output = child.finish();
+    assert!(!output.status.success());
 }
 
 /// The goldens folder.
@@ -445,7 +504,6 @@ fn a_vendored_path_that_starts_with_a_dash_is_a_path_not_an_option() {
 
 #[test]
 fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
-    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
@@ -458,16 +516,14 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
     commit(&fx, &canon, "version 2");
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    for fifo in [&ready, &release] {
-        assert!(fx.command("mkfifo").arg(fifo).status().unwrap().success());
-    }
+    let mut release_guard = Release::new(&fx, &release);
     let bin = fx.elsewhere("bin/git");
     let real_git = fx.command("which").arg("git").output().unwrap();
     assert!(real_git.status.success());
     let real_git = text(&real_git.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
     std::fs::write(&bin, format!(
-        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n printf x > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
+        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
         marker = marker.display().to_string(), ready = ready.display().to_string(),
         release = release.display().to_string(),
     )).unwrap();
@@ -482,7 +538,7 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
     path.push(":");
     path.push(inherited);
     let at = canon.display().to_string();
-    let child = ChildGuard::new(
+    let mut child = ChildGuard::new(
         fx.cmd(&["check", "--json", "--canon", &at])
             .current_dir(&dir)
             .env("PATH", path)
@@ -491,22 +547,9 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
             .spawn()
             .unwrap(),
     );
-    let ready_path = ready.clone();
-    within_wait(move || {
-        let mut signal = [0];
-        std::fs::File::open(&ready_path)
-            .unwrap()
-            .read_exact(&mut signal)
-            .unwrap();
-    });
+    within_wait(&mut child, &ready).unwrap();
     let synced = run_in(&fx, &dir, &["sync", "--canon", &at]);
-    let release_path = release.clone();
-    within_wait(move || {
-        std::fs::File::create(&release_path)
-            .unwrap()
-            .write_all(b"go\n")
-            .unwrap();
-    });
+    release_guard.signal();
     let out = child.finish();
     assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
     let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
@@ -519,7 +562,6 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
 
 #[test]
 fn check_rejects_an_oversized_lock_restored_during_measurement() {
-    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
@@ -530,16 +572,14 @@ fn check_rejects_an_oversized_lock_restored_during_measurement() {
     std::fs::write(&lock, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    for fifo in [&ready, &release] {
-        assert!(fx.command("mkfifo").arg(fifo).status().unwrap().success());
-    }
+    let mut release_guard = Release::new(&fx, &release);
     let bin = fx.elsewhere("bin/git");
     let real_git = fx.command("which").arg("git").output().unwrap();
     assert!(real_git.status.success());
     let real_git = text(&real_git.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
     std::fs::write(&bin, format!(
-        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n printf x > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
+        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
         marker = marker.display().to_string(), ready = ready.display().to_string(),
         release = release.display().to_string(),
     )).unwrap();
@@ -554,7 +594,7 @@ fn check_rejects_an_oversized_lock_restored_during_measurement() {
     path.push(":");
     path.push(inherited);
     let at = canon.display().to_string();
-    let child = ChildGuard::new(
+    let mut child = ChildGuard::new(
         fx.cmd(&["check", "--json", "--canon", &at])
             .current_dir(&dir)
             .env("PATH", path)
@@ -563,23 +603,10 @@ fn check_rejects_an_oversized_lock_restored_during_measurement() {
             .spawn()
             .unwrap(),
     );
-    let ready_path = ready.clone();
-    within_wait(move || {
-        let mut signal = [0];
-        std::fs::File::open(&ready_path)
-            .unwrap()
-            .read_exact(&mut signal)
-            .unwrap();
-    });
+    within_wait(&mut child, &ready).unwrap();
     std::fs::remove_file(&lock).unwrap();
     let synced = run_in(&fx, &dir, &["sync", "--canon", &at]);
-    let release_path = release.clone();
-    within_wait(move || {
-        std::fs::File::create(&release_path)
-            .unwrap()
-            .write_all(b"go\n")
-            .unwrap();
-    });
+    release_guard.signal();
     let out = child.finish();
     assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
     let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
@@ -609,9 +636,6 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
 fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
     use std::os::unix::fs::PermissionsExt;
 
-    for fifo in [ready, release] {
-        assert!(fx.command("mkfifo").arg(fifo).status().unwrap().success());
-    }
     let real = fx.command("which").arg("sha256sum").output().unwrap();
     assert!(real.status.success());
     let real = text(&real.stdout).trim().to_owned();
@@ -620,7 +644,7 @@ fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::Os
     std::fs::write(
         &bin,
         format!(
-            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n printf x > {ready:?}\n \
+            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
              read -r ignored < {release:?}\nfi\nexec {real:?} \"$@\"\n",
             marker = marker.display().to_string(),
             ready = ready.display().to_string(),
@@ -644,10 +668,9 @@ fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::Os
 /// Start `canon check --json` in `dir` with `path`, and return once its
 /// script is paused inside `sha256sum`.
 fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
-    use std::io::Read;
     use std::process::Stdio;
 
-    let child = ChildGuard::new(
+    let mut child = ChildGuard::new(
         fx.cmd(&["check", "--json"])
             .current_dir(dir)
             .env("PATH", path)
@@ -656,27 +679,8 @@ fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path
             .spawn()
             .unwrap(),
     );
-    let ready = ready.to_path_buf();
-    within_wait(move || {
-        let mut signal = [0];
-        std::fs::File::open(&ready)
-            .unwrap()
-            .read_exact(&mut signal)
-            .unwrap();
-    });
+    within_wait(&mut child, ready).unwrap();
     child
-}
-
-fn release_paused(release: &Path) {
-    use std::io::Write;
-
-    let release = release.to_path_buf();
-    within_wait(move || {
-        std::fs::File::create(&release)
-            .unwrap()
-            .write_all(b"go\n")
-            .unwrap();
-    });
 }
 
 #[test]
@@ -686,10 +690,11 @@ fn overlapping_checks_both_run_the_script_without_a_writer_error() {
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&fx, &release);
     let path = pausing_sha256sum(&fx, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let (code, payload, error) = check(&fx, &dir, &[]);
-    release_paused(&release);
+    release_guard.signal();
     let first = child.finish();
 
     assert_eq!(code, Some(0), "{payload} {error}");
@@ -704,13 +709,14 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&fx, &release);
     let path = pausing_sha256sum(&fx, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let at = canon.display().to_string();
     let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
     let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
-    release_paused(&release);
+    release_guard.signal();
     let first = child.finish();
     let retried = run_in(&fx, &dir, &["sync", "--canon", &at]);
 
