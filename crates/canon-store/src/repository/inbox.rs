@@ -212,6 +212,14 @@ impl StoredRow {
             .transpose()?;
         let state: StateName = utf8("state", self.state)?.parse()?;
         let state = State::from_parts(state, opt_utf8("outcome", self.outcome)?)?;
+        // Applied needs a drafted change, so both states hold the draft they
+        // name: a row without one is isolated, never read as a valid item.
+        if draft.is_none() && matches!(state, State::Drafted | State::Applied(_)) {
+            return Err(BadRecordReason::InvalidField {
+                field: "draft",
+                detail: format!("a {} item holds its draft", state.name().as_str()),
+            });
+        }
         let filed = timestamp("filed", &utf8("filed", self.filed)?)?;
         let updated = timestamp("updated", &utf8("updated", self.updated)?)?;
         Ok(Item {
