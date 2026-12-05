@@ -89,6 +89,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Upkeep(pass) => sink.emit_text(&json, |_| upkeep::to_text(pass)),
         Payload::UpkeepKept(kept) => sink.emit_text(&json, |_| upkeep::kept_text(kept)),
         Payload::UpkeepClosed(closed) => sink.emit_text(&json, |_| upkeep::closed_text(closed)),
+        Payload::Import(imported) => sink.emit(&json, |_| inbox::import_table(imported)),
     };
 
     emitted

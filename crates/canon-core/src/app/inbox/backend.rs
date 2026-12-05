@@ -1,0 +1,342 @@
+//! Where a deployment's items live: the built-in store, or the command its
+//! `config.toml` names (design §7). One of the two, never both: with a
+//! command configured, no item is read from or written to the store.
+//!
+//! The command speaks protocol 1: one JSON request on stdin, one JSON
+//! answer on stdout, exit 0. canon owns every rule; the command only
+//! stores. A write carries the state canon read (`expect_state`), so a
+//! command shared by several hosts refuses a write another host overtook
+//! (`item_changed`). docs/usage.md documents the protocol.
+
+use super::Error;
+use super::host::{self, Backend};
+use crate::composition::State;
+use crate::script::{CALL_VARS, Call, CallError, Why};
+use canon_store::contract::{Item, ItemId, StateName, WireItem};
+use canon_store::{BadRecord, BadRecordReason, RecordLocator, Store, Stored};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+/// The protocol version canon speaks.
+pub(super) const PROTOCOL: u64 = 1;
+
+/// The codes a command may answer with that keep their meaning: an
+/// answer with any other code is `inbox_backend_refused`.
+const PASSED_CODES: [&str; 4] = [
+    "item_not_found",
+    "item_closed",
+    "item_not_drafted",
+    "item_changed",
+];
+
+/// The deployment's inbox.
+#[derive(Clone, Debug)]
+pub(super) enum Inbox<'a> {
+    /// The built-in store.
+    Store(&'a Store),
+    /// The configured command.
+    Command(Call),
+}
+
+impl<'a> Inbox<'a> {
+    /// The inbox `state`'s deployment names: the command in the data
+    /// directory's `config.toml`, else the store.
+    pub(super) fn open(state: &'a State) -> Result<Self, Error> {
+        let store = state.store();
+        let Some(bytes) = store.host_config()? else {
+            return Ok(Self::Store(store));
+        };
+        let host = host::parse(&bytes).map_err(|reason| Error::HostConfig {
+            path: store.host_config_path(),
+            reason,
+        })?;
+        Ok(match host.inbox {
+            Some(backend) => {
+                Self::Command(call(state, backend).ok_or_else(|| Error::HostConfig {
+                    path: store.host_config_path(),
+                    reason: String::from("[inbox] command must name a program"),
+                })?)
+            }
+            None => Self::Store(store),
+        })
+    }
+
+    /// Every item, each checked through the contract; one it refuses is a
+    /// bad record, beside the others.
+    pub(super) fn all(&self) -> Result<Vec<Stored>, Error> {
+        match self {
+            Self::Store(store) => Ok(store.read()?.inbox().all()?),
+            Self::Command(call) => listed(call),
+        }
+    }
+
+    /// The item with `id`, or `None` when there is none.
+    pub(super) fn get(&self, id: ItemId) -> Result<Option<Stored>, Error> {
+        match self {
+            Self::Store(store) => Ok(store.read()?.inbox().get(id)?),
+            Self::Command(call) => shown(call, id),
+        }
+    }
+
+    /// Where the items are, for a message: the database, or the command.
+    pub(super) fn path(&self) -> PathBuf {
+        match self {
+            Self::Store(store) => store.path(),
+            Self::Command(call) => PathBuf::from(call.program()),
+        }
+    }
+
+    /// With a command configured, the unresolved items the built-in store
+    /// still holds, which the command never sees: a deployment that moved
+    /// to a backend is told what it left behind. Fails open: a store that
+    /// cannot be read counts none.
+    pub(super) fn shadowed(&self, state: &State) -> usize {
+        if matches!(self, Self::Store(_)) {
+            return 0;
+        }
+        let Ok(snapshot) = state.store().read() else {
+            return 0;
+        };
+        snapshot.inbox().all().map_or(0, |rows| {
+            rows.iter()
+                .filter(|row| matches!(row, Ok(item) if !item.state.is_end()))
+                .count()
+        })
+    }
+
+    /// The command, when the deployment names one.
+    pub(super) fn command(&self) -> Option<&Call> {
+        match self {
+            Self::Store(_) => None,
+            Self::Command(call) => Some(call),
+        }
+    }
+}
+
+/// A refusal or failure of the command, naming it.
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    /// It gave no usable answer.
+    #[error("inbox backend {0}")]
+    Call(CallError),
+    /// canon does not send this operation to a command yet.
+    #[error(
+        "inbox backend {program}: {op} is not part of the protocol yet; use the built-in store for it"
+    )]
+    Unsupported {
+        /// The command.
+        program: String,
+        /// The operation.
+        op: &'static str,
+    },
+    /// It answered with a refusal.
+    #[error("inbox backend {program} refused: {message} ({code})")]
+    Refused {
+        /// The command.
+        program: String,
+        /// The code it gave.
+        code: String,
+        /// Its one line.
+        message: String,
+    },
+}
+
+impl BackendError {
+    /// A stable code: a refusal's own when canon knows it.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Call(err) if err.timed_out() => "inbox_backend_timeout",
+            Self::Call(_) => "inbox_backend_failed",
+            Self::Unsupported { .. } => "inbox_backend_unsupported",
+            Self::Refused { code, .. } => PASSED_CODES
+                .into_iter()
+                .find(|known| known == code)
+                .unwrap_or("inbox_backend_refused"),
+        }
+    }
+}
+
+/// `list`'s answer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Listing {
+    items: Vec<Value>,
+    #[serde(default)]
+    bad: Vec<Bad>,
+}
+
+/// A record the command holds and cannot give as an item.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bad {
+    id: String,
+    reason: String,
+}
+
+/// A refusal the command answers with.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Refusal {
+    code: String,
+    message: String,
+}
+
+/// The command's call: its argv, its deadline, and `PATH`, `HOME` and the
+/// names `[inbox] env` allows; `None` for an empty command.
+fn call(state: &State, backend: Backend) -> Option<Call> {
+    let deadline = backend.deadline();
+    let names: Vec<&str> = CALL_VARS
+        .into_iter()
+        .chain(backend.env.iter().map(String::as_str))
+        .collect();
+    let vars = state.vars(names);
+    Call::new(backend.command, deadline, vars)
+}
+
+/// `add`: store `item` under an id the command assigns.
+pub(super) fn add(call: &Call, item: &Item) -> Result<Item, Error> {
+    let mut wire =
+        serde_json::to_value(WireItem::from(item)).map_err(|err| internal(call, &err))?;
+    if let Value::Object(map) = &mut wire {
+        map.remove("id");
+    }
+    one(
+        call,
+        &json!({"protocol": PROTOCOL, "op": "add", "item": wire}),
+    )
+}
+
+/// `list`: every item the command holds, each checked through the
+/// contract; one it refuses is a bad record, beside the others.
+fn listed(call: &Call) -> Result<Vec<Stored>, Error> {
+    let answer = send(call, &json!({"protocol": PROTOCOL, "op": "list"}))?;
+    let listing: Listing =
+        serde_json::from_value(answer).map_err(|err| malformed(call, &err.to_string()))?;
+    let path = PathBuf::from(call.program());
+    let mut rows: Vec<Stored> = listing
+        .items
+        .into_iter()
+        .map(|value| checked(value, &path))
+        .collect();
+    rows.extend(listing.bad.into_iter().map(|bad| {
+        Err(BadRecord {
+            path: path.clone(),
+            locator: locator(&bad.id),
+            reason: BadRecordReason::InvalidField {
+                field: "item",
+                detail: bad.reason,
+            },
+        })
+    }));
+    Ok(rows)
+}
+
+/// `show`: the item with `id`, or `None` when the command holds none.
+fn shown(call: &Call, id: ItemId) -> Result<Option<Stored>, Error> {
+    let request = json!({"protocol": PROTOCOL, "op": "show", "id": id.to_string()});
+    match request_item(call, &request) {
+        Ok(value) => Ok(Some(checked(value, &PathBuf::from(call.program())))),
+        Err(Error::Backend(refused)) if refused.code() == "item_not_found" => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// `resolve`: replace the item the command holds in `expect` with `item`,
+/// resolved.
+pub(super) fn resolve(call: &Call, item: &Item, expect: StateName) -> Result<Item, Error> {
+    let request = json!({
+        "protocol": PROTOCOL,
+        "op": "resolve",
+        "expect_state": expect.as_str(),
+        "item": WireItem::from(item),
+    });
+    one(call, &request)
+}
+
+/// The one item a write answers with, checked through the contract.
+fn one(call: &Call, request: &Value) -> Result<Item, Error> {
+    let value = request_item(call, request)?;
+    WireItem::deserialize(value)
+        .map_err(|err| malformed(call, &err.to_string()))?
+        .into_item()
+        .map_err(|err| malformed(call, &format!("its item: {err}")))
+}
+
+/// The `item` an answer carries.
+fn request_item(call: &Call, request: &Value) -> Result<Value, Error> {
+    match send(call, request)? {
+        Value::Object(mut map) if map.len() == 1 && map.contains_key("item") => {
+            Ok(map.remove("item").unwrap_or(Value::Null))
+        }
+        Value::Object(_)
+        | Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_) => Err(malformed(call, "expected {\"item\": {...}}")),
+    }
+}
+
+/// Send `request` and read the answer: a refusal is an error.
+fn send(call: &Call, request: &Value) -> Result<Value, Error> {
+    let input = serde_json::to_vec(request).map_err(|err| internal(call, &err))?;
+    let answer = call
+        .run(&[], &input)
+        .map_err(|err| Error::Backend(BackendError::Call(err)))?;
+    let answer: Value =
+        serde_json::from_slice(&answer).map_err(|err| malformed(call, &err.to_string()))?;
+    if let Some(refusal) = answer.get("error") {
+        let refusal = Refusal::deserialize(refusal)
+            .map_err(|err| malformed(call, &format!("its error: {err}")))?;
+        return Err(Error::Backend(BackendError::Refused {
+            program: call.program().to_owned(),
+            code: refusal.code,
+            message: refusal.message,
+        }));
+    }
+    Ok(answer)
+}
+
+/// One listed item, or the bad record it is.
+fn checked(value: Value, path: &Path) -> Stored {
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let bad = |detail: String| BadRecord {
+        path: path.to_path_buf(),
+        locator: locator(&id),
+        reason: BadRecordReason::InvalidField {
+            field: "item",
+            detail,
+        },
+    };
+    let wire = WireItem::deserialize(value).map_err(|err| bad(err.to_string()))?;
+    wire.into_item().map_err(|err| BadRecord {
+        path: path.to_path_buf(),
+        locator: locator(&id),
+        reason: BadRecordReason::Validation(err),
+    })
+}
+
+/// A bad record's locator: its id when it is one.
+fn locator(id: &str) -> RecordLocator {
+    id.parse::<ItemId>()
+        .map_or(RecordLocator::Row(0), RecordLocator::Id)
+}
+
+/// The command answered with something canon cannot read.
+fn malformed(call: &Call, detail: &str) -> Error {
+    Error::Backend(BackendError::Call(CallError {
+        program: call.program().to_owned(),
+        why: Why::Malformed(detail.to_owned()),
+    }))
+}
+
+/// A request canon could not encode, which no item reaches.
+fn internal(call: &Call, err: &serde_json::Error) -> Error {
+    malformed(call, &format!("the request could not be encoded: {err}"))
+}

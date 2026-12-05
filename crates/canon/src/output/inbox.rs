@@ -104,6 +104,87 @@ impl From<&BadRecord> for InboxBad {
     }
 }
 
+/// What `inbox import` did, entry by entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct InboxImportPayload {
+    /// The canon the items were filed for.
+    pub(crate) canon: String,
+    /// The entries filed now, each with its item.
+    pub(crate) filed: Vec<InboxImported>,
+    /// The entries filed by an earlier run, whose pickup is noted now.
+    pub(crate) already: Vec<InboxLinked>,
+    /// The entries not filed, with why.
+    pub(crate) skipped: Vec<InboxSkipped>,
+}
+
+/// An entry filed now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct InboxImported {
+    /// The scribe entry's id.
+    pub(crate) entry: String,
+    /// The item filed from it.
+    pub(crate) item: InboxItem,
+    /// Why its pickup could not be noted; `null` when it was.
+    pub(crate) unnoted: Option<String>,
+}
+
+/// An entry an item was filed from already.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct InboxLinked {
+    /// The scribe entry's id.
+    pub(crate) entry: String,
+    /// The item's id.
+    pub(crate) id: String,
+    /// Why its pickup could not be noted; `null` when it was.
+    pub(crate) unnoted: Option<String>,
+}
+
+/// An entry not filed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct InboxSkipped {
+    /// The scribe entry's id.
+    pub(crate) entry: String,
+    /// Why.
+    pub(crate) reason: String,
+}
+
+/// One row per entry, `ENTRY  ITEM  RESULT`.
+pub(super) fn import_table(imported: &InboxImportPayload) -> Table {
+    let mut table = Table::new([
+        Column::new("ENTRY"),
+        Column::new("ITEM"),
+        Column::new("RESULT").truncatable(),
+    ]);
+    let noted = |unnoted: &Option<String>, done: &str| {
+        unnoted.as_ref().map_or_else(
+            || Cell::new(done.to_owned()),
+            |why| Cell::new(format!("{done}; pickup not noted: {why}")).role(Role::Warn),
+        )
+    };
+    for filed in &imported.filed {
+        table.push([
+            Cell::new(filed.entry.clone()),
+            Cell::new(filed.item.id.clone()),
+            noted(&filed.unnoted, "filed"),
+        ]);
+    }
+    for linked in &imported.already {
+        table.push([
+            Cell::new(linked.entry.clone()),
+            Cell::new(linked.id.clone()),
+            noted(&linked.unnoted, "filed before"),
+        ]);
+    }
+    for skipped in &imported.skipped {
+        table.push([
+            Cell::new(skipped.entry.clone()),
+            Cell::new("-"),
+            Cell::new(format!("skipped: {}", skipped.reason)).role(Role::Warn),
+        ]);
+    }
+    table
+}
+
 /// One row per item, `ID  KIND  STATE  RULE  TEXT`.
 pub(super) fn to_table(list: &InboxListPayload) -> Table {
     let mut table = Table::new([

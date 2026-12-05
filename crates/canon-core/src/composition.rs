@@ -54,8 +54,9 @@ const FETCH_VARS: [&str; 18] = [
 pub type Runtime = cw_app::Runtime<State>;
 
 /// What the runtime holds: the store, the search path a `git` child is
-/// found on, where canon mirrors live with what a fetch's `git` gets, and
-/// what an adopter's `check.sh` gets.
+/// found on, where canon mirrors live with what a fetch's `git` gets, what
+/// an adopter's `check.sh` gets, and the captured environment a configured
+/// program (an inbox backend, scribe) draws its allowed variables from.
 /// A surface names it only as the runtime's state, where a kit type asks
 /// for it.
 #[derive(Clone, Debug)]
@@ -65,6 +66,7 @@ pub struct State {
     canons: Option<PathBuf>,
     fetch_vars: Vec<(OsString, OsString)>,
     check_vars: Vec<(OsString, OsString)>,
+    env: Env,
 }
 
 impl State {
@@ -78,6 +80,7 @@ impl State {
             canons: None,
             fetch_vars: Vec::new(),
             check_vars: Vec::new(),
+            env: Env::default(),
         }
     }
 
@@ -110,6 +113,13 @@ impl State {
         }
     }
 
+    /// The same state, with the captured environment a configured program
+    /// draws its allowed variables from. Without it such a program gets none.
+    #[must_use]
+    pub fn with_env(self, env: Env) -> Self {
+        Self { env, ..self }
+    }
+
     /// The store.
     #[must_use]
     pub fn store(&self) -> &Store {
@@ -134,6 +144,18 @@ impl State {
     /// The variables an adopter's `check.sh` gets.
     pub(crate) fn check_vars(&self) -> &[(OsString, OsString)] {
         &self.check_vars
+    }
+
+    /// The captured values of `names`, for a configured program's
+    /// environment; a name not set is left out.
+    pub(crate) fn vars<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<(OsString, OsString)> {
+        names
+            .into_iter()
+            .filter_map(|name| Some((OsString::from(name), self.env.var(name)?.to_owned())))
+            .collect()
     }
 }
 
@@ -198,7 +220,8 @@ pub fn start(env: &Env, root: Option<&Path>) -> Result<Runtime, cw_base::Error> 
     let state = State::new(Store::open(&root))
         .with_search_path(search_path)
         .with_mirrors(root.join("canons"), captured(&FETCH_VARS))
-        .with_check_vars(captured(&crate::script::VARS));
+        .with_check_vars(captured(&crate::script::VARS))
+        .with_env(env.clone());
     Ok(Runtime::new(&root, state))
 }
 

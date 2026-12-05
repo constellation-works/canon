@@ -49,7 +49,8 @@ pub(crate) use fetch::FetchArgs;
 pub(crate) use foresight::ForesightArgs;
 pub(crate) use gap::GapArgs;
 pub(crate) use inbox::{
-    InboxArgs, InboxCommand, InboxDraftArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs,
+    InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs,
+    InboxShowArgs,
 };
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;

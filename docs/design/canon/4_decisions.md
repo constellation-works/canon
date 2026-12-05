@@ -240,3 +240,41 @@ row is treated.
 ## Task References
 
 No task is filed yet.
+
+## The inbox backend and the scribe import
+
+Sections 7 and 12.2 left open where a deployment names its backend, who owns the inbox's
+rules when a command stores the items, how the command is run, and how a scribe entry maps
+onto an item.
+
+### Decision
+
+- The backend is named in `[inbox]` of `config.toml` in the data directory: the data
+  directory is per host, so per deployment. The file is the operator's; canon reads it as
+  it reads its store, refusing a link, another user's file or one open to others, since it
+  names a program canon runs.
+- canon owns every rule. It reads an item, checks the transition and the quote guard, and
+  sends the command the resulting item; a write carries the state canon read
+  (`expect_state`), so a command several hosts share refuses a stale write (`item_changed`).
+- With a command named, the built-in store is not read for items or written. Unresolved
+  items left in it are reported as a warning by `inbox list` and `status`; nothing migrates
+  them.
+- The command runs through the core's `script/` module, the one that runs a child other
+  than `git`: a fixed argv, no shell, its own process group, a deadline, stdout capped and an
+  environment of `PATH`, `HOME` and the names `[inbox] env` allows. Its failures are typed and
+  name it: `inbox_backend_failed`, `inbox_backend_timeout`, `inbox_backend_refused`.
+- An imported correction's quote is the owner's own words for an entry the owner wrote,
+  else the quote scribe checked; an agent's entry with neither is skipped. Its source is
+  `scribe:<entry id>`, its rule `new`, its repo the entry's project unless `global`, and its
+  `at` the session.
+- Only entries no consumer has picked up are imported: the existing Orbit intake has taken
+  every entry so far, so the two never file one twice. No backfill flag: there is no entry
+  for one to take.
+- `inbox draft` is refused against a command (`inbox_backend_unsupported`) until the
+  protocol carries a draft operation; `inbox_import` is a tool like every other command,
+  without `--scribe-program`: a client never names a program for canon to run, so the tool
+  always runs `scribe` (STD-05: an agent's input does not choose what executes).
+- The pickup is noted with `--author canon` and no `--result`: scribe takes no reference to
+  a canon item, and the item's source already points back to the entry. No cursor file is
+  kept; an item holding an entry's source is the record that it was filed.
+

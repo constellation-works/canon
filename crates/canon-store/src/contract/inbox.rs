@@ -56,6 +56,18 @@ pub enum InboxError {
     /// A drafted change was not a JSON object.
     #[error("the drafted change is not a JSON object")]
     InvalidDraft,
+    /// A time was not RFC 3339.
+    #[error("{field} {value:?} is not an RFC 3339 time")]
+    InvalidTime {
+        /// The field.
+        field: &'static str,
+        /// What it held.
+        value: String,
+    },
+    /// A correction's quote came without its source, or a source without
+    /// its quote.
+    #[error("a quote and its source come together")]
+    QuoteUnpaired,
     /// A state's outcome was missing, or present on a state that has none.
     #[error("state {state} {}", if *present { "takes no outcome" } else { "needs an outcome" })]
     Outcome {

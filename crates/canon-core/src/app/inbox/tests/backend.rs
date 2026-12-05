@@ -1,0 +1,284 @@
+//! A command backend named in the data directory's `config.toml` receives
+//! the add, list, show and resolve calls the store would, as protocol 1, and
+//! the store is never written (design §7). The fake answers each op from a
+//! file and logs each request and its environment.
+
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test writes a fake backend and the data directory; production code may not"
+)]
+
+use super::resolve::new;
+use crate::app::inbox::{self, Command, Filter, Outcome, Resolution};
+use crate::{Env, Origin, Runtime, State, Surface};
+use canon_store::Store;
+use canon_store::contract::{ItemId, Kind, StateName};
+use cw_testkit::TempRoot;
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+
+/// Saves each request as `req.<n>` and its environment as `env.<n>`, then
+/// answers with `<op>.json`, or exits as `exit` says.
+const FAKE_BACKEND: &str = r#"#!/bin/sh
+dir="$FAKE_BACKEND"
+n=$(ls "$dir" | grep -c '^req\.')
+cat > "$dir/req.$n"
+env > "$dir/env.$n"
+if [ -e "$dir/sleep" ]; then sleep 5; fi
+if [ -e "$dir/exit" ]; then echo "backend broke" >&2; exit 3; fi
+op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$dir/req.$n")
+cat "$dir/$op.json"
+"#;
+
+struct Fake {
+    temp: TempRoot,
+    runtime: Runtime,
+}
+
+impl Fake {
+    fn new(timeout: u64) -> Self {
+        let temp = TempRoot::new("CANON").unwrap();
+        let answers = temp.path().join("answers");
+        std::fs::create_dir(&answers).unwrap();
+        let program = temp.path().join("backend-fake");
+        std::fs::write(&program, FAKE_BACKEND).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let data = temp.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = data.join("config.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[inbox]\ncommand = [{:?}]\ntimeout = {timeout}\nenv = [\"FAKE_BACKEND\"]\n",
+                program.display().to_string()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let env = Env::from_vars([
+            ("PATH", "/usr/bin:/bin"),
+            ("FAKE_BACKEND", answers.to_str().unwrap()),
+            ("CANON_SECRET", "never passed"),
+        ]);
+        let runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
+        Self { temp, runtime }
+    }
+
+    fn answer(&self, op: &str, answer: &Value) {
+        std::fs::write(self.dir().join(format!("{op}.json")), answer.to_string()).unwrap();
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.temp.path().join("answers")
+    }
+
+    fn request(&self, number: usize) -> Value {
+        let path = self.dir().join(format!("req.{number}"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn run(&self, command: Command) -> Result<Outcome, crate::Error> {
+        let origin = Origin::new(Surface::CLI, None);
+        inbox::exec(&self.runtime, &origin, command).into_parts().0
+    }
+}
+
+fn item(id: &str, state: &str, outcome: Option<&str>) -> Value {
+    json!({
+        "id": id, "canon": "house", "kind": "gap", "rule": "STD-02@1 §R1",
+        "repo": null, "at": null, "text": "the rule did not say which",
+        "quote": null, "source": null, "state": state, "outcome": outcome,
+        "draft": if state == "open" { Value::Null } else { json!({"op": "editorial"}) },
+        "filed": "2026-12-05T00:00:00Z", "updated": "2026-12-05T00:00:00Z"
+    })
+}
+
+#[test]
+fn the_backend_gets_every_call_and_the_store_is_never_written() {
+    let fake = Fake::new(30);
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+    let Outcome::Changed { item: filed, path } = fake.run(Command::File(new(Kind::Gap))).unwrap()
+    else {
+        panic!("not a change");
+    };
+    assert_eq!(filed.id.to_string(), "7", "the backend assigns the id");
+    assert!(path.ends_with("backend-fake"), "{}", path.display());
+    let add = fake.request(0);
+    assert_eq!((&add["protocol"], &add["op"]), (&json!(1), &json!("add")));
+    assert!(add["item"].get("id").is_none(), "{add}");
+    assert_eq!(add["item"]["text"], "the rule did not say which");
+
+    // Only PATH, HOME and the allowed name reach it.
+    let env = std::fs::read_to_string(fake.dir().join("env.0")).unwrap();
+    assert!(
+        env.contains("FAKE_BACKEND=") && !env.contains("CANON_SECRET"),
+        "{env}"
+    );
+
+    fake.answer(
+        "list",
+        &json!({
+            "items": [item("7", "open", None), {"id": "8", "kind": "nonsense"}],
+            "bad": [{"id": "9", "reason": "unreadable"}]
+        }),
+    );
+    let filter = Filter {
+        canon: Some(String::from("house")),
+        dir: PathBuf::from("."),
+        kind: None,
+        state: None,
+        all: false,
+    };
+    let Outcome::Listed(listed) = fake.run(Command::List(filter)).unwrap() else {
+        panic!("not a listing");
+    };
+    assert_eq!(listed.items.len(), 1);
+    let bad: Vec<_> = listed
+        .bad
+        .iter()
+        .map(|bad| bad.locator.to_string())
+        .collect();
+    assert_eq!(bad, ["item 8", "item 9"]);
+
+    fake.answer("show", &json!({"item": item("7", "drafted", None)}));
+    fake.answer(
+        "resolve",
+        &json!({"item": item("7", "applied", Some("STD-02@2"))}),
+    );
+    let id: ItemId = "7".parse().unwrap();
+    let resolved = fake
+        .run(Command::Resolve {
+            id,
+            resolution: Resolution::Applied(String::from("STD-02@2")),
+        })
+        .unwrap();
+    let Outcome::Changed { item: resolved, .. } = resolved else {
+        panic!("not a change");
+    };
+    assert_eq!(resolved.state.name(), StateName::Applied);
+    let request = fake.request(3);
+    assert_eq!(
+        (
+            &request["op"],
+            &request["expect_state"],
+            &request["item"]["state"]
+        ),
+        (&json!("resolve"), &json!("drafted"), &json!("applied"))
+    );
+
+    // canon checks the transition before it writes: a resolved item is
+    // refused without a resolve request.
+    fake.answer(
+        "show",
+        &json!({"item": item("7", "applied", Some("STD-02@2"))}),
+    );
+    let err = fake
+        .run(Command::Resolve {
+            id,
+            resolution: Resolution::Rejected(String::from("no")),
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "item_closed");
+    assert!(!fake.dir().join("req.6").exists());
+
+    fake.answer(
+        "show",
+        &json!({"error": {"code": "item_not_found", "message": "no item 7"}}),
+    );
+    assert_eq!(
+        fake.run(Command::Show(id)).unwrap_err().code(),
+        "item_not_found"
+    );
+
+    assert!(
+        !fake.temp.path().join("data").join("store.db").exists(),
+        "one backend: the store is never written"
+    );
+}
+
+#[test]
+fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
+    let fake = Fake::new(1);
+    let id = ItemId::FIRST;
+    std::fs::write(fake.dir().join("exit"), "").unwrap();
+    let err = fake.run(Command::Show(id)).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_failed");
+    let message = err.to_string();
+    assert!(
+        message.contains("backend-fake") && message.contains("backend broke"),
+        "{message}"
+    );
+    std::fs::remove_file(fake.dir().join("exit")).unwrap();
+
+    fake.answer("show", &json!({"item": "not an object"}));
+    assert_eq!(fake.run(Command::Show(id)).unwrap_err().code(), "item_bad");
+    fake.answer("show", &json!("garbage"));
+    assert_eq!(
+        fake.run(Command::Show(id)).unwrap_err().code(),
+        "inbox_backend_failed"
+    );
+    fake.answer(
+        "show",
+        &json!({"error": {"code": "disk_full", "message": "no room"}}),
+    );
+    assert_eq!(
+        fake.run(Command::Show(id)).unwrap_err().code(),
+        "inbox_backend_refused"
+    );
+
+    std::fs::write(fake.dir().join("sleep"), "").unwrap();
+    assert_eq!(
+        fake.run(Command::Show(id)).unwrap_err().code(),
+        "inbox_backend_timeout"
+    );
+}
+
+#[test]
+fn a_config_that_does_not_parse_is_refused_by_its_code() {
+    let fake = Fake::new(30);
+    let config = fake.temp.path().join("data").join("config.toml");
+    for bad in [
+        "[inbox]\ncommand = []\n",
+        "[inbox]\ncommand = [\"x\"]\ntimeout = 0\n",
+        "[inbox]\ncommand = [\"x\"]\nenv = [\"NOT-A-NAME\"]\n",
+        "[inbox]\ncommand = [\"x\"]\nshell = true\n",
+        "[elsewhere]\n",
+    ] {
+        std::fs::write(&config, bad).unwrap();
+        let err = fake.run(Command::Show(ItemId::FIRST)).unwrap_err();
+        assert_eq!(err.code(), "host_config_invalid", "{bad}");
+    }
+    std::fs::write(&config, "").unwrap();
+    assert_eq!(
+        fake.run(Command::Show(ItemId::FIRST)).unwrap_err().code(),
+        "item_not_found",
+        "no [inbox]: the store"
+    );
+}
+
+#[test]
+fn items_left_in_the_store_are_counted_not_read() {
+    let fake = Fake::new(30);
+    let config = fake.temp.path().join("data").join("config.toml");
+    let backend = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, "").unwrap();
+    fake.run(Command::File(new(Kind::Gap))).unwrap();
+    std::fs::write(&config, backend).unwrap();
+    fake.answer("list", &json!({"items": []}));
+    let filter = Filter {
+        canon: None,
+        dir: PathBuf::from("."),
+        kind: None,
+        state: None,
+        all: true,
+    };
+    let Outcome::Listed(listed) = fake.run(Command::List(filter)).unwrap() else {
+        panic!("not a listing");
+    };
+    assert_eq!((listed.items.len(), listed.shadowed), (0, 1));
+    let unresolved = inbox::unresolved(fake.runtime.state(), "house").unwrap();
+    assert_eq!((unresolved.gap, unresolved.shadowed), (0, 1));
+}

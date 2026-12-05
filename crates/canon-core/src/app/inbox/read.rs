@@ -1,6 +1,7 @@
 //! `canon inbox` list and show: read-only, so they write nothing, not even
 //! an audit line (STD-01 R31).
 
+use super::backend::Inbox;
 use super::file::canon_of;
 use super::rule::{self, Filter};
 use super::{Error, Listed, Outcome};
@@ -14,11 +15,10 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
         Some(canon) => Some(canon.clone()),
         None => canon_of(&filter.dir)?,
     };
-    let store = ctx.state().store();
-    let snapshot = store.read()?;
+    let inbox = Inbox::open(ctx.state())?;
     let mut items = Vec::new();
     let mut bad = Vec::new();
-    for row in snapshot.inbox().all()? {
+    for row in inbox.all()? {
         match row {
             Ok(item) if rule::selects(filter, canon.as_deref(), &item) => items.push(item),
             Ok(_) => {}
@@ -29,14 +29,14 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
         items,
         bad,
         canon,
-        path: store.path(),
+        path: inbox.path(),
+        shadowed: inbox.shadowed(ctx.state()),
     })
 }
 
 /// The item with this id, whatever its canon.
 pub(super) fn show(ctx: &Ctx<'_>, id: ItemId) -> Result<Outcome, Error> {
-    let store = ctx.state().store();
-    let snapshot = store.read()?;
-    let item = rule::found(snapshot.inbox().get(id)?, id, store.path())?;
+    let inbox = Inbox::open(ctx.state())?;
+    let item = rule::found(inbox.get(id)?, id, inbox.path())?;
     Ok(Outcome::Shown(item))
 }

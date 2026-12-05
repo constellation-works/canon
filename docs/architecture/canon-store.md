@@ -27,8 +27,9 @@ was removed, and the inbox took schema step 1.
 ## Main modules
 
 - [store.rs](../../crates/canon-store/src/store.rs): `Store::open`,
-  `read` (a snapshot) and `write` (one transaction), and `try_hold`, a named lock
-  in the data directory held by the `Hold` it returns.
+  `read` (a snapshot) and `write` (one transaction), `try_hold`, a named lock
+  in the data directory held by the `Hold` it returns, and `host_config`, the
+  operator's config.toml there, read and never written.
 - [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/): the
   database file, `open`, and `schema/` with its `MIGRATIONS`.
 - [repository/](../../crates/canon-store/src/repository/): `Snapshot`,
@@ -71,6 +72,7 @@ repository/          Holds record queries and row mappings; imports contract and
 contract/            Defines persisted record shapes; imports no sibling modules.
   mod.rs             re-exports the inbox shapes
   inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, Said, Draft, Text, Line, InboxError
+  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks
   tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
 error.rs             Defines store errors and bad-record reports; imports contract.
 test_support.rs      Provides raw SQL for tests behind a feature; imports driver, error and store.

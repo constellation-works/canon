@@ -625,6 +625,48 @@
     "annotations": {
       "readOnlyHint": false
     },
+    "description": "File each new scribe standard entry once, as a correction",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "canon": {
+          "default": null,
+          "description": "File them for this canon [default: the one DIR names]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The directory whose canon.toml names the canon",
+          "type": "string"
+        },
+        "from": {
+          "description": "Where the entries come from: scribe [default: none; required]",
+          "type": "string"
+        },
+        "scribe_root": {
+          "default": null,
+          "description": "Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else\n~/.scribe]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "name": "inbox_import"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
     "description": "Record an item's outcome: applied, rejected or covered",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -789,10 +789,84 @@ listing is `{"canon", "items", "bad"}`. A stored row the store's checks
 refuse (written by hand or by another tool) is a bad row: listed in `bad`
 as `{"id", "reason"}` and as a warning, whatever the filter, and refused by
 every command that names it (`item_bad`); the other items work as before.
-`gap`, `inbox draft`, `inbox resolve` and `amend --item` are audited; `list`
-and `show` write nothing. The MCP tools are `gap`, `inbox_list`,
-`inbox_show`, `inbox_draft` (the change inline as `change`) and
-`inbox_resolve`.
+`gap`, `inbox draft`, `inbox resolve`, `inbox import` and `amend --item`
+are audited; `list` and `show` write nothing. The MCP tools are `gap`,
+`inbox_list`, `inbox_show`, `inbox_draft` (the change inline as `change`),
+`inbox_resolve` and `inbox_import`.
+
+### Importing from scribe
+
+`inbox import --from scribe [DIR]` files each active scribe `standard`
+entry that no consumer has picked up yet, once, as a correction for
+the canon DIR names (or `--canon`). The item's rule is `new`, its text the
+entry's content, its quote the owner's own words (an entry the owner
+wrote) or the quote scribe checked against the transcript (an agent's
+entry), its source `scribe:<entry id>`, its repo the entry's project
+(none for `global`) and its `at` `session:<id>`. An agent's entry with no
+quote is skipped and reported: a correction carries the owner's words.
+Each filed entry's pickup is then noted on it, `scribe entry pickup <id>
+--author canon`. An entry an item already holds the source of is not
+filed again, only noted, so an import that stopped between the two files
+nothing twice; a pickup that cannot be noted is a warning, and the next
+import notes it.
+
+Scribe runs as `--scribe-program` (default `scribe`, found on `PATH`;
+the `inbox_import` tool always runs `scribe`, so an MCP client never names
+a program),
+with `--root` when `--scribe-root` names its store, `--json` and no stdin,
+under a 60 s deadline, with only `PATH`, `HOME` and `SCRIBE_ROOT` of the
+environment. A scribe that fails, stalls or answers a cut or malformed
+list is `scribe_failed` or `scribe_timeout`, and nothing is imported.
+With `--json` the import is `{"canon", "filed": [{"entry", "item",
+"unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped":
+[{"entry", "reason"}]}`. A correction's quote stays local here too: a
+draft holding it is refused (`item_quote_in_draft`).
+
+### A command backend
+
+A deployment can keep its items in a command instead of the built-in
+store, named in the data directory's `config.toml`:
+
+```toml
+[inbox]
+command = ["/usr/local/bin/my-inbox", "--queue", "canon"]
+timeout = 30            # seconds per call [default: 30; 1 to 3600]
+env = ["MY_INBOX_TOKEN"] # passed through beside PATH and HOME [default: none]
+```
+
+There is one backend per deployment: with `[inbox]` set, no item is read
+from or written to `store.db`. A store that still holds unresolved items
+is reported by `inbox list` and `status` as a warning, and is not moved.
+The file is the operator's: canon never writes it, and refuses it (as it
+refuses its store) when it is a link, another user's, or open to group or
+others. One that does not parse, or an `[inbox]` with an empty command, a
+timeout out of range or an env entry that is not a variable name, is
+`host_config_invalid`.
+
+The command is run with no shell: the argv as given, its own process
+group, stdin the request, stdout capped at 16 MiB, a deadline, and an
+environment of only `PATH`, `HOME` and the `env` names. canon owns every
+rule: it checks each item and transition itself, and the command only
+stores. Protocol 1 is one JSON request on stdin and one JSON answer on
+stdout, exit 0:
+
+| Request | Answer |
+|---|---|
+| `{"protocol": 1, "op": "add", "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
+| `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item; `bad` may be left out |
+| `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
+| `{"protocol": 1, "op": "resolve", "expect_state": STATE, "item": ITEM}` | `{"item": ITEM}`, as stored |
+
+ITEM is an item as `inbox show --json` prints it. `resolve` replaces the
+item, which canon has resolved, only while it is still in `expect_state`.
+A refusal is `{"error": {"code", "message"}}`, exit 0: `item_not_found`,
+`item_closed`, `item_not_drafted` and `item_changed` (another writer
+overtook `expect_state`) keep their meaning, and any other code is
+`inbox_backend_refused`. A listed item the contract refuses is a bad row.
+A command that cannot start, exits other than 0, is stopped at its
+deadline or answers what canon cannot read is `inbox_backend_failed` or
+`inbox_backend_timeout`, naming the command. `inbox draft` is not part of
+protocol 1 and is refused against a command (`inbox_backend_unsupported`).
 
 ## MCP server
 
@@ -849,7 +923,9 @@ finishes. `.audit.lock` is its lock file. Every file is `0600` and the
 directory `0700` on Unix. Reading commands (`lint`, `status`, `inbox list`
 and `inbox show`, and their MCP tools) create and change no file there
 (STD-01 R31). The directory's SQLite store, `store.db`, with its `-wal`
-and `-shm`, holds the [inbox](#inbox).
+and `-shm`, holds the [inbox](#inbox). Its `config.toml`, the operator's own and
+never written by canon, can name a [command backend](#a-command-backend)
+for the inbox instead.
 
 ## Audit log
 

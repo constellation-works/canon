@@ -31,6 +31,13 @@ use std::time::Duration;
 /// How long a writer waits for another writer before refusing (STD-03 R7).
 const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(10);
 
+/// The deployment's own settings in the data directory: the operator's
+/// file, which the store reads and never writes.
+pub const HOST_CONFIG: &str = "config.toml";
+
+/// The most bytes of [`HOST_CONFIG`] read.
+const HOST_CONFIG_CAP: u64 = 64 << 10;
+
 /// A store rooted at one data directory.
 #[derive(Clone, Debug)]
 pub struct Store {
@@ -165,6 +172,33 @@ impl Store {
             Err(cw_fs::Error::Locked { .. }) => Ok(None),
             Err(err) => Err(Error::Fs(err).into()),
         }
+    }
+
+    /// The deployment's settings, [`HOST_CONFIG`] in the data directory, as
+    /// bytes: `None` when the directory or the file is absent. It names
+    /// programs canon runs, so it is read only as the store reads its own
+    /// files: a link, another user's file or one open to others is refused.
+    /// Creates nothing.
+    ///
+    /// # Errors
+    ///
+    /// The store's typed [`Error`], translated: the directory or the file is
+    /// refused, larger than 64 KiB, or cannot be read.
+    pub fn host_config(&self) -> std::result::Result<Option<Vec<u8>>, cw_base::Error> {
+        let path = self.host_config_path();
+        if !cw_fs::inspect_dir(&self.root).map_err(Error::Fs)?
+            || !cw_fs::inspect_file(&path).map_err(Error::Fs)?
+        {
+            return Ok(None);
+        }
+        let bytes = cw_fs::read(&path, cw_fs::Cap::bytes(HOST_CONFIG_CAP)).map_err(Error::Fs)?;
+        Ok(Some(bytes))
+    }
+
+    /// Where [`HOST_CONFIG`] is: `<root>/config.toml`.
+    #[must_use]
+    pub fn host_config_path(&self) -> PathBuf {
+        self.root.join(HOST_CONFIG)
     }
 
     /// Check the data directory (a link, another user's, open to others)

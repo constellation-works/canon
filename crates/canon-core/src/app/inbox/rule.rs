@@ -78,6 +78,9 @@ pub struct Unresolved {
     /// Stored rows isolated as bad, of any canon: their canon cannot be
     /// trusted.
     pub bad: usize,
+    /// With a command backend configured, the unresolved items of any canon
+    /// the built-in store still holds, which the backend never sees.
+    pub shadowed: usize,
 }
 
 /// The unresolved item filed first.

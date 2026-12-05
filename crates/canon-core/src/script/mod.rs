@@ -1,6 +1,8 @@
-//! Runs an adopter's vendored check.sh under the kit's supervisor; imports no sibling modules.
+//! Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
 //!
-//! The one module that runs a child other than `git` (design §5.3). The
+//! The one module that runs a child other than `git`: an adopter's
+//! `check.sh` (design §5.3), and [`Call`], a configured program spoken to
+//! in JSON (an inbox backend or scribe, design §7 and §12.2). The
 //! script is `<path>/check.sh` in the adopter's working tree, expected to be
 //! the copy a sync generated; the launcher does not verify that, it only
 //! refuses a path that leaves the root or crosses a link. The file is run as
@@ -10,6 +12,10 @@
 //! Whatever outlives the script in its group is swept. That containment
 //! bounds the child; it does not authenticate the script, whose integrity
 //! checks run inside it — only run a checkout whose `check.sh` you trust.
+
+mod call;
+
+pub use call::{ANSWER_CAP, CALL_VARS, Call, CallError, Why};
 
 use cw_base::Kind;
 use cw_supervise::env::Allow;

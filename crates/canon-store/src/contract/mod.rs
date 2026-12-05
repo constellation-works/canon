@@ -9,10 +9,13 @@
 
 mod inbox;
 
+mod wire;
+
 pub use inbox::{
     Cite, Draft, InboxError, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, StdId,
     Text,
 };
+pub use wire::WireItem;
 
 #[cfg(test)]
 mod tests;

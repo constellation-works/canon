@@ -89,8 +89,8 @@ policy() {
       # The one error type (cw-base) and the command path (cw-app: the
       # chokepoint, the captured environment and the audit log). The apps
       # reach the records through the store. cw-git runs `git` for the
-      # core's git module; cw-supervise runs an adopter's check.sh for its
-      # script module.
+      # core's git module; cw-supervise runs an adopter's check.sh and a
+      # configured inbox backend or scribe for its script module.
       KIT="cw-base cw-app cw-git cw-supervise"
       # Test isolation, for its tests' private temp roots, and cw-fs for the
       # capacity the kit's audit reader takes (cw-app does not re-export it).

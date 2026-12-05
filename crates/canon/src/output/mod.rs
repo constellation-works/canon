@@ -48,7 +48,10 @@ pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
 pub(crate) use fetch::FetchPayload;
 pub(crate) use foresight::ForesightPayload;
-pub(crate) use inbox::{InboxBad, InboxItem, InboxListPayload};
+pub(crate) use inbox::{
+    InboxBad, InboxImportPayload, InboxImported, InboxItem, InboxLinked, InboxListPayload,
+    InboxSkipped,
+};
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
 pub(crate) use migrate::MigratePayload;
