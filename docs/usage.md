@@ -578,7 +578,9 @@ code), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
 this tool does not read (`format_unsupported`), an instruction file whose
-block markers are malformed (`block_malformed`), a link, a special file or
+block markers are malformed (`block_malformed`), an `[adopt] instruction_file`
+that names a vendored file, directly or through a link (`config_invalid`),
+a link, a special file or
 an unsafe name where it writes or removes (`vendored_link`), a canon URL
 that is not https, ssh or git (`canon_url_unsupported`), a mirror cloned
 from another URL (`mirror_mismatch`), a canon file name that is

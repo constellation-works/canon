@@ -148,6 +148,30 @@ pub(super) fn vendor(
         Err(err) => return Err(err.into()),
     };
     let instruction = worktree.follow(&adopt.instruction_file)?;
+    if let Some(overlap) = instruction_overlap(
+        &adopt.instruction_file,
+        &instruction,
+        &adopt.path,
+        &vendored,
+    ) {
+        let message = if adopt.instruction_file == instruction {
+            format!(
+                "canon.toml: [adopt] instruction_file {:?} overlaps vendored file {:?}; set instruction_file outside [adopt] path {:?}",
+                adopt.instruction_file, overlap, adopt.path
+            )
+        } else {
+            format!(
+                "canon.toml: [adopt] instruction_file {:?} (resolves to {:?}) overlaps vendored file {:?}; set instruction_file outside [adopt] path {:?}",
+                adopt.instruction_file, instruction, overlap, adopt.path
+            )
+        };
+        return Err(refused(Refusal::Declaration(
+            crate::app::fetch::Refusal::Declaration {
+                code: crate::format::adopt::code::CONFIG_INVALID,
+                message,
+            },
+        )));
+    }
     let current = match worktree.read(&instruction) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
             refused(Refusal::Block {
@@ -430,6 +454,32 @@ fn write(
         written += 1;
     }
     Ok(written)
+}
+
+/// The vendored file the instruction file overlaps, when it does: the
+/// declared `instruction_file`, or the path it resolves to through links,
+/// equal to a vendored path, or above or below one (a file where sync writes
+/// a directory, or a directory where sync writes a file). Checked before
+/// anything is written, so a self-conflicting declaration never vendors past
+/// itself.
+fn instruction_overlap(
+    declared: &str,
+    resolved: &str,
+    path: &str,
+    vendored: &Vendored,
+) -> Option<String> {
+    for rel in vendored.files.files.keys() {
+        let full = format!("{path}/{rel}");
+        for candidate in [declared, resolved] {
+            if candidate == full
+                || full.starts_with(&format!("{candidate}/"))
+                || candidate.starts_with(&format!("{full}/"))
+            {
+                return Some(full);
+            }
+        }
+    }
+    None
 }
 
 /// The first entry of `old` that is a link or a special file

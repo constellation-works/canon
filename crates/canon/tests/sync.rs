@@ -878,6 +878,57 @@ fn sync_review_output_shows_each_note_joined_to_one_version() {
 }
 
 #[test]
+fn sync_refuses_an_instruction_file_overlapping_vendored_output_before_writing_anything() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let at = canon.display().to_string();
+
+    // Direct overlap: the declaration names a vendored file as the
+    // instruction file.
+    let direct = fx.elsewhere("direct");
+    std::fs::create_dir_all(&direct).unwrap();
+    std::fs::write(
+        direct.join("canon.toml"),
+        format!(
+            "[adopt]\ncanon = {:?}\nstandards = [\"STD-01\"]\npath = \"docs/standards\"\n\
+             instruction_file = \"docs/standards/README.md\"\n",
+            at,
+        ),
+    )
+    .unwrap();
+    std::fs::write(direct.join("AGENTS.md"), "# Agents\n\nKeep this.\n").unwrap();
+    let before = files(&direct);
+    let out = run_in(&fx, &direct, &["sync", "--canon", &at, "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "config_invalid");
+    assert!(
+        text(&out.stderr).contains("overlaps vendored"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(files(&direct), before, "a refused sync wrote");
+
+    // Symlink-resolved overlap: the instruction file is a link to a
+    // vendored file.
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink("docs/standards/README.md", dir.join("AGENTS.md")).unwrap();
+    let before = files(&dir);
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "config_invalid");
+    assert!(
+        text(&out.stderr).contains("overlaps vendored"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(files(&dir), before, "a refused sync wrote");
+}
+
+#[test]
 fn busy_sync_reports_holder_and_retry_hint() {
     let fx = Fixture::new();
     let dir = adopter_of(&fx, "busy", "https://example.invalid/canon", &["STD-01"]);
