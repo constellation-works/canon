@@ -627,6 +627,70 @@ fn sync_refuses_a_canon_file_name_with_a_control_character() {
 }
 
 #[test]
+fn fetch_repeats_without_a_remote_default_and_reports_transport_failure() {
+    let fx = Fixture::new();
+    let upstream = fx.elsewhere("empty-upstream");
+    std::fs::create_dir_all(&upstream).unwrap();
+    fx.git(&upstream, &["init", "-q", "--bare"]);
+    let url = served(&fx, "empty", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    for cloned in [true, false] {
+        let out = run_in(&fx, &dir, &["fetch", "--json"]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(payload["cloned"], cloned);
+        assert!(payload["commit"].is_null());
+    }
+
+    std::fs::rename(&upstream, fx.elsewhere("unreachable-upstream")).unwrap();
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_ne!(failed.status.code(), Some(0));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("does not appear to be a git repository"),
+        "{error}"
+    );
+}
+
+#[test]
+fn fetch_clears_a_stale_default_and_recovers_when_it_returns() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let initial = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(initial.status.code(), Some(0), "{}", text(&initial.stderr));
+    let original = fx
+        .command("git")
+        .arg("-C")
+        .arg(&upstream)
+        .args(["symbolic-ref", "HEAD"])
+        .output()
+        .unwrap();
+    let branch = text(&original.stdout).trim().to_owned();
+    fx.git(&upstream, &["symbolic-ref", "HEAD", "refs/heads/missing"]);
+
+    let absent = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(absent.status.code(), Some(0), "{}", text(&absent.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&absent.stdout).unwrap();
+    assert!(payload["commit"].is_null());
+
+    fx.git(&upstream, &["symbolic-ref", "HEAD", &branch]);
+    let restored = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&restored.stdout).unwrap();
+    assert_eq!(payload["commit"], commit);
+}
+
+#[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);

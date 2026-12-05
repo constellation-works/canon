@@ -107,13 +107,37 @@ impl Mirror {
                     .flag("--prune")
                     .flag("origin"),
             )?;
-            run(
-                &git,
-                &Call::new("remote")
-                    .flag("set-head")
-                    .flag("origin")
-                    .flag("--auto"),
-            )?;
+            // A reachable remote may have no advertised default branch.
+            // Keep transport failures distinct from that successful result.
+            let refs = git
+                .run(
+                    &Call::new("ls-remote")
+                        .flag("--symref")
+                        .flag("origin")
+                        .flag("HEAD"),
+                )
+                .map_err(|err| translate(err, ""))?;
+            if refs
+                .stdout
+                .split(|byte| *byte == b'\n')
+                .any(|line| line.starts_with(b"ref: ") && line.ends_with(b"\tHEAD"))
+            {
+                run(
+                    &git,
+                    &Call::new("remote")
+                        .flag("set-head")
+                        .flag("origin")
+                        .flag("--auto"),
+                )?;
+            } else {
+                run(
+                    &git,
+                    &Call::new("update-ref")
+                        .flag("--no-deref")
+                        .flag("-d")
+                        .flag(DEFAULT_REV),
+                )?;
+            }
             return Ok(Fetched::Updated);
         }
         let canons = Worktree::new(self.canons.clone());
