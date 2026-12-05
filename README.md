@@ -6,7 +6,7 @@
 </div>
 
 A git-only CLI that keeps a canon of versioned engineering rules, each with its reason, origin and check, vendors pinned copies into the repositories that adopt them, and reports whether each rule is checked, used and still worth keeping.
-This project is pre-1.0: `canon init`, `canon lint` and `canon migrate` are built, while amending, vendoring and the rule reports are still design in [docs/design/canon/](docs/design/canon/).
+This pre-1.0 CLI provides `init`, `lint`, `migrate`, `amend` and `foresight` for managing a canon, plus `adopt`, `fetch`, `sync`, `check` and `resolve` for repositories that adopt one; `help` prints command help, `mcp` serves the commands as MCP tools, and the [user guide](docs/usage.md) explains command usage.
 
 ## Quick start
 
