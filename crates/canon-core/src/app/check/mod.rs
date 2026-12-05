@@ -1,7 +1,11 @@
-//! The `check` app: run an adopter's generated `check.sh` and report each
+//! The `check` app: run the adopter's `<path>/check.sh` and report each
 //! pin's distance from the canon when the canon is reachable (design §5.3).
-//! Not audited: it writes nothing. The script it runs is the adopter's own,
-//! which a sync wrote and which verifies itself before it runs any check.
+//! Not audited: it writes nothing. The script it runs is the file in the
+//! adopter's working tree, expected to be the copy a sync generated; the
+//! launcher does not verify that. It only refuses a path that leaves the
+//! root or crosses a link, then runs whatever is there, so the caller must
+//! trust that script and the checkout. The integrity checks happen inside
+//! the script before it runs any canon check.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `run.rs`. Reading the canon is the `sync` app's

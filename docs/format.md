@@ -279,7 +279,9 @@ a typo) or for a merged question is reported and otherwise ignored. A canon with
 ## 7. An adopter's vendored copy
 
 `canon sync` writes the directory `[adopt] path` names, from one canon commit read from git
-objects. Nothing else writes there, and an edit there fails `check.sh`. A sync removes only
+objects. When the generated `check.sh` runs, it checks the vendored contents against
+`SHA256SUMS` and verifies the managed block before running adopted checks; `canon check`
+does not authenticate the `check.sh` entrypoint itself (see below). A sync removes only
 what it owns: the directory of a standard no longer adopted, a file gone from an adopted
 standard or from `instructions/`, and the layout vendored before format 1 (single-file
 `STD-nn-<slug>.md` standards and the root `task-*.md` instructions). Any other file there
@@ -298,7 +300,10 @@ stays, and `check.sh` reports it as unlisted.
 checks integrity first: every file matches `SHA256SUMS`, no file is unlisted (`.DS_Store`
 aside, which a sync never vendors), and the
 instruction file holds the managed block. Only when all of that holds does it run each adopted
-standard's `checks/*.sh` from the repository root, so a changed script never runs. It exits 0
+standard's `checks/*.sh` from the repository root, so a changed inner script never runs.
+That ordering holds when `check.sh` itself is the generated copy: `canon check` runs the
+file in the working tree without verifying it, so the caller must trust that script and
+the checkout (usage.md §Check). It exits 0
 (intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
 or 2 (no SHA-256 tool, or a check that could not run and none that found something).
 

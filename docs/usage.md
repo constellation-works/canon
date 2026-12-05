@@ -378,21 +378,27 @@ canon check --canon . --to HEAD --json
 ```
 
 `check` runs `sh ./<path>/check.sh` from the repository's root, where
-`[adopt] path` names the vendored directory: integrity of the vendored
-files and the managed block first, then each adopted standard's portable
-checks (format.md §5 and §7). The script runs in its own process group with
-a 600-second deadline, its output capped at 1 MiB, and an environment of
-only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR`. The command
+`[adopt] path` names the vendored directory: the file in your working tree,
+expected to be the copy `canon sync` generated. The launcher does not verify
+that: it only refuses a `check.sh` that is a symbolic link, or one with a
+link on the way to it (`path_link`), then runs whatever is there. The
+integrity checks — the vendored files against `SHA256SUMS`, the managed
+block — run inside the script itself, so a modified `check.sh` runs before
+anything verifies it, and the process group, 600-second deadline, 1 MiB
+output cap and allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL`
+and `TMPDIR` only) bound that child without authenticating it. Only run
+`check` in a checkout whose script you trust, and review each sync's diff
+like a dependency bump. The command
 exits as the script does: 0 when intact and clean, 1 for a changed, added
 or removed file, a missing block or a check's findings (`check_failed`), and
 2 when the script cannot run (`check_cannot_run`): no SHA-256 tool, a check
 that exits 2, a signal, the deadline, or no `check.sh` yet (run `canon sync`).
-A `check.sh` that is a symbolic link is refused (`path_link`). Whenever the
-script runs, what it printed comes first, on stdout, and the failure after
-it. A refusal before the script runs prints no payload: no `check.sh`
+Whenever the script runs, what it printed comes first, on stdout, and the
+failure after it. A refusal before the script runs prints no payload: no `check.sh`
 (exit 2), and a declaration `canon lint` rejects, or a canon that `--to` or
 `--canon` names and that cannot be read (exit 1, the same code as findings;
-the error's code tells them apart).
+the error's code tells them apart). The MCP `check` tool runs the same
+script with the server's access, so the same trust applies.
 
 With a canon to read, the mirror `canon fetch` fills or a local clone
 `--canon <dir>`, at its default commit or `--to <rev>`, it also says how far

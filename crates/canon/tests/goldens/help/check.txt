@@ -19,9 +19,13 @@ Examples:
   canon check --canon . --to HEAD
   canon check --json
 
-It runs 'sh <path>/check.sh' from the repository's root: integrity of the
-vendored files and the managed block first, then each adopted standard's
-portable checks. Exit 0 = intact and clean, 1 = tampered or findings,
+It runs 'sh <path>/check.sh' from the repository's root: the file in your
+working tree, expected to be the copy 'canon sync' generated. The launcher
+does not verify that; it only refuses a link at the script or on the way to
+it, then runs whatever is there, so only run it in a checkout whose script
+you trust. Inside, the script checks integrity of the vendored files and the
+managed block first, then each adopted standard's portable checks. Exit
+0 = intact and clean, 1 = tampered or findings,
 2 = cannot run (no check.sh included). A refusal before the script runs
 (a declaration lint rejects, a canon --to or --canon names that cannot be
 read) also exits 1, with no payload. With a mirror or
