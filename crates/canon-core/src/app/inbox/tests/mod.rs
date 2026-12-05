@@ -13,3 +13,6 @@ mod read;
 mod resolve;
 
 mod rule;
+
+#[cfg(unix)]
+mod write;

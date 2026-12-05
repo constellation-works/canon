@@ -16,7 +16,7 @@ use std::path::PathBuf;
 /// the amend app as its input.
 pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, Error> {
     let inbox = Inbox::open(ctx.state())?;
-    let input = {
+    let (input, expected) = {
         let item = rule::found(inbox.get(&id)?, &id, inbox.path())?;
         let draft = rule::draft_of(&item)?;
         // A draft is for its canon: another canon with the same standard
@@ -33,8 +33,37 @@ pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, 
         }
         let json = serde_json::to_vec(draft.as_map())
             .map_err(|err| Error::Invalid(format!("inbox item {id}'s draft: {err}")))?;
-        Input::Json(json)
+        (Input::Json(json), item.canon.to_string())
     };
-    let amended = amend::apply(ctx, dir, &input)?;
+    #[cfg(test)]
+    run_test_hook();
+    let amended = match amend::apply(ctx, dir.clone(), &input, Some(&expected)) {
+        Err(amend::Error::CanonMismatch { actual, .. }) => {
+            return Err(Error::OtherCanon {
+                id,
+                item: expected,
+                dir: actual,
+                path: dir,
+            });
+        }
+        other => other?,
+    };
     Ok(Outcome::Written { id, amended })
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(super) fn set_test_hook(hook: impl FnOnce() + 'static) {
+    TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+fn run_test_hook() {
+    if let Some(hook) = TEST_HOOK.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
 }

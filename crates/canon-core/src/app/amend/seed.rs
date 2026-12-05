@@ -42,8 +42,9 @@ pub(super) fn seed(
     dir: PathBuf,
     change: &Change,
     from: &Seed,
+    expected: Option<&str>,
 ) -> Result<Amended, Error> {
-    let canon = canon::open(ctx, dir.clone())?;
+    let canon = canon::open_for(ctx, dir.clone(), expected)?;
     let today = ctx.now().date().to_string();
     let source = source(ctx, &dir, from)?;
     let id = free_id(&canon, change.standard.as_deref())?;
