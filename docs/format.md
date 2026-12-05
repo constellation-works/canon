@@ -241,7 +241,8 @@ shape of `UPKEEP.md` is given with the command that writes it.
 The tool ships lists of foresight questions, one list per topic: `secrets`, `destructive`,
 `durability`, `publishing`, `spending`, `installing`, `concurrency` and `people`. Each question
 has a stable id `Q-<topic>-<n>`, numbered from 1 within its topic; an id is never reused or
-renumbered. `canon foresight` lists them. A canon MAY answer each question once, in
+renumbered. A question merged into another keeps its id and is no longer asked. `canon foresight`
+lists the questions asked. A canon MAY answer each question once, in
 `foresight.toml` at its root, with one table per question id:
 
 ```toml
@@ -267,7 +268,7 @@ accepted = "The release check calls home until a mirror exists."
 A table holds exactly one of the three keys and nothing else, and the file holds nothing but
 tables. A rule is cited without a version, and a list names a rule once. A shipped question with
 no table is unanswered. A table for an id the tool does not ship (a later release's question, or
-a typo) is reported and otherwise ignored. A canon with no `foresight.toml` answers nothing.
+a typo) or for a merged question is reported and otherwise ignored. A canon with no `foresight.toml` answers nothing.
 
 ## 7. An adopter's vendored copy
 
@@ -362,6 +363,6 @@ lint.
 | `foresight_invalid` | error | `foresight.toml` is not UTF-8, not a regular file or not TOML, or breaks section 6.1: a value outside a table, a table with no answer or two, an unknown key, a reason that is not one non-empty line, or a `rule` that is not `STD-nn §Rn` or names a rule twice |
 | `foresight_rule_unknown` | error | A `rule` answer names a standard the canon lacks, or a rule its standard does not define |
 | `foresight_rule_retired` | error | A `rule` answer names a retired rule (its message names the live rule a `merged_into` chain ends at), or a rule of a standard `retired` lists |
-| `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship |
+| `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship, or a merged question (its message names the question that asks it now) |
 
 The `foresight_*` codes are reported under the standard `foresight.toml`.

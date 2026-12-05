@@ -1,13 +1,18 @@
 //! The shipped question lists keep their contract: every id well formed and
-//! unique, numbered from 1 within its topic, every topic covered, and every
-//! text one question that quotes no one.
+//! unique, numbered from 1 within its topic, every topic covered, every text
+//! one question that quotes no one, and a merged question pointing at one
+//! still asked.
 
-use crate::foresight::{TOPICS, questions};
+use crate::foresight::{TOPICS, every, questions};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn every_shipped_question_keeps_the_contract() {
-    let questions = questions();
+    let asked: BTreeSet<String> = questions()
+        .into_iter()
+        .map(|question| question.id)
+        .collect();
+    let questions = every();
     let mut seen = BTreeSet::new();
     let mut numbers: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
     let mut last_topic = 0;
@@ -33,6 +38,13 @@ fn every_shipped_question_keeps_the_contract() {
             "{}: quotes someone",
             question.id
         );
+        if let Some(target) = &question.merged_into {
+            assert!(
+                asked.contains(target),
+                "{}: merged into {target}",
+                question.id
+            );
+        }
     }
     for topic in TOPICS {
         let listed = numbers.get(topic).cloned().unwrap_or_default();

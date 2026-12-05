@@ -166,3 +166,18 @@ fn an_answer_to_a_question_not_shipped_is_a_warning() {
         )]
     );
 }
+
+#[test]
+fn an_answer_to_a_merged_question_names_the_question_that_asks_it_now() {
+    let found = problems("[Q-installing-4]\nnot_applicable = \"x\"\n");
+    assert_eq!(
+        found,
+        [(
+            "foresight_question_unknown",
+            Severity::Warning,
+            "foresight.toml: [Q-installing-4] answers a question merged into Q-secrets-3; \
+             answer Q-secrets-3 instead"
+                .to_owned()
+        )]
+    );
+}

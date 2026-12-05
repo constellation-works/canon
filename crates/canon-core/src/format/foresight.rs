@@ -68,16 +68,23 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
             return problems;
         }
     };
-    let shipped: BTreeSet<String> = foresight::questions()
+    let shipped: BTreeMap<String, Option<String>> = foresight::every()
         .into_iter()
-        .map(|question| question.id)
+        .map(|question| (question.id, question.merged_into))
         .collect();
     for (id, answer) in &answers {
-        if !shipped.contains(id) {
+        let unasked = match shipped.get(id) {
+            None => Some("answers no question this release ships".to_owned()),
+            Some(Some(target)) => Some(format!(
+                "answers a question merged into {target}; answer {target} instead"
+            )),
+            Some(None) => None,
+        };
+        if let Some(why) = unasked {
             problems.push(problem(
                 "foresight_question_unknown",
                 Severity::Warning,
-                format!("{FILE}: [{id}] answers no question this release ships"),
+                format!("{FILE}: [{id}] {why}"),
             ));
         }
         let Answer::Rule(citations) = answer else {

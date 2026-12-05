@@ -2,7 +2,8 @@
 # Each asks what the canon's owner has decided and never says what the answer
 # should be. An id is never reused or renumbered; a new question takes the
 # next number in its topic. The wording is public: it names no person and
-# quotes no one.
+# quotes no one. A question folded into another keeps its entry and its id,
+# with `merged_into` naming the question that now asks it; it is not listed.
 
 [[question]]
 id = "Q-secrets-1"
@@ -17,7 +18,7 @@ text = "Which writers persist free text (logs, audit records, stored errors, art
 [[question]]
 id = "Q-secrets-3"
 topic = "secrets"
-text = "How does a process the project starts receive the secrets it needs, and which of the parent's secrets can it see?"
+text = "What environment does a process the project starts begin from, and which of the parent's variables and secrets can it see?"
 
 [[question]]
 id = "Q-secrets-4"
@@ -57,7 +58,7 @@ text = "How is a file that must survive a crash replaced, and what is left if th
 [[question]]
 id = "Q-durability-2"
 topic = "durability"
-text = "When more than one process changes the same on-disk state, what serializes them, and what happens to a lock whose holder died?"
+text = "When more than one process or run writes the same file or store, what serializes them, what refuses the second, and what happens to a lock whose holder died?"
 
 [[question]]
 id = "Q-durability-3"
@@ -128,6 +129,7 @@ text = "When the owner approves a plugin, script or extension, what does the app
 id = "Q-installing-4"
 topic = "installing"
 text = "What environment does a process the project starts begin from, and which variables can it see?"
+merged_into = "Q-secrets-3"
 
 [[question]]
 id = "Q-installing-5"
@@ -143,6 +145,7 @@ text = "When two agents work in one checkout, what keeps one from overwriting or
 id = "Q-concurrency-2"
 topic = "concurrency"
 text = "When two runs write the same store or file, what refuses the second, and what does it report about the first?"
+merged_into = "Q-durability-2"
 
 [[question]]
 id = "Q-concurrency-3"

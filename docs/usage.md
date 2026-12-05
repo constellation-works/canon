@@ -185,7 +185,8 @@ canon foresight ../my-canon
 canon foresight --json | jq '.questions[] | select(.answer == "unanswered")'
 ```
 
-`foresight [DIR]` lists every foresight question the tool ships, in topic order, with the
+`foresight [DIR]` lists every foresight question the tool asks, in topic order (a question
+merged into another is not listed), with the
 canon's answer from the `foresight.toml` beside its standards (format.md §6.1): one row per
 question with its id, the answer (`rule`, `not_applicable`, `accepted` or `unanswered`), the
 rules or the reason, and the question. A notice on stderr counts the unanswered questions. It
