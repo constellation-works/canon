@@ -582,9 +582,10 @@ set, else an owner's entry's content, never the `#scribe` line. Its text is that
 content. A draft is refused when, ignoring case and runs of whitespace, it contains the
 item's quote (`item_quote_in_draft`): for an owner's entry whose content is also its quote,
 a draft copying the text holds the quote and is refused, while for an entry where scribe
-keeps a quoted turn apart from its statement, the text is the statement, so a draft copying
-the text does not hold the separate quote and is allowed, and only a draft copying the
-quote is refused.
+keeps a quoted turn apart from its statement, the text is the statement, and a draft copying
+it is refused only when the statement holds the separate quote after the same folding. A
+statement that excludes the normalized quote is allowed, and one that contains it is refused
+even though the quote has its own field. A draft copying the quote is refused in either case.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the
