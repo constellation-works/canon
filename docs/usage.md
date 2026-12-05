@@ -676,9 +676,13 @@ exit 1, including `canon_not_fetched` when `--to` is used without a mirror, or
 exit 2 for the usage error above (a `--to` whose canon URL names no mirror).
 
 For pin measurement, a regular `canon.lock` larger than 4 MiB produces a
-notice that the pins are not measured, then the integrity script still runs.
-A lock path that is not a regular file (including a symbolic link or FIFO), or
-any other I/O error reading it, refuses the check before the script runs. A
+notice that the pins are not measured. If it is still oversized at the locked
+recheck, the integrity script runs with pin distances unavailable. If the lock
+changes size availability between the initial read and locked recheck, check
+refuses with `concurrent_edit` before launching the script, whether an
+oversized lock becomes readable or a readable lock becomes oversized. A lock
+path that is not a regular file (including a symbolic link or FIFO), or any
+other I/O error reading it, refuses the check before the script runs. A
 missing lock supplies no pins; with the generated `SHA256SUMS`, the script
 reports the missing vendored file as an integrity failure. Malformed lock
 contents also supply no pins without a lock-read notice, so `standards` is
