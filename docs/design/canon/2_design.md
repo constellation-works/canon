@@ -217,7 +217,8 @@ What is new against `standards.amend`:
 Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired`,
 `unknown_rule`, `unknown_cluster`, `canon_invalid`, `concurrent_edit` and the rest). New ones:
 `origin_required`, `check_required`, `merge_invalid`, `format_unsupported`, `rule_number_used`
-(an explicit number on `add` at or below the highest used) and `rollback_failed` (a write failed
+(an explicit number on `add` at or below the highest used), `source_not_found`,
+`seed_unsupported` (a `from` that cannot be read or copied) and `rollback_failed` (a write failed
 and putting back failed too, so the tree may hold part of the change; every other failure leaves
 it byte-identical).
 
@@ -226,14 +227,15 @@ it byte-identical).
 ```json
 {
   "op": "add",
-  "standard": "STD-nn", "expect_version": 4, "rule": "Rn", "cluster": "Layout",
+  "standard": "STD-nn", "expect_version": 4, "rule": "Rn", "absorbs": ["Rn"], "cluster": "Layout",
   "text": "…", "why": "…", "check": "<checks.md cell>", "exemplar": "…",
   "kind": "review", "script": "checks/x.sh", "partial": false,
   "origin": "incident", "refs": ["…"],
   "binds": {"tags": [], "globs": []},
   "changelog": "…", "source": "…",
   "slug": "…", "title": "…", "summary": "…", "intro": "…",
-  "applies_to": [], "tags": [], "related": [], "rules": [{"cluster": "…", "text": "…", "…": "…"}]
+  "applies_to": [], "tags": [], "related": [], "rules": [{"cluster": "…", "text": "…", "…": "…"}],
+  "from": {"canon": "../other-canon", "rev": "<commit>", "standard": "STD-nn"}
 }
 ```
 
@@ -243,6 +245,11 @@ it byte-identical).
 - `rule`, `cluster` and the rule fields apply to the rule ops; `slug` through `rules` to
   `create` only, each entry of `rules` taking the rule fields plus `topic`.
 - `binds` applies to `editorial` and `create`.
+- `absorbs` applies to `merge`: the rules of the same standard retired into `rule`.
+- `from` applies to `create`, in place of `rules`: the standard is read from the other canon's
+  git objects at `rev`, and every rule is `seeded` with the one ref `<name>@<commit12>`. A source
+  standard holding a retired rule is refused (`seed_unsupported`), since version 1 cannot hold a
+  retirement.
 - [usage.md](../../usage.md#amend) lists what each op needs.
 
 **The result.** With `--json`, and as the MCP tool's result:

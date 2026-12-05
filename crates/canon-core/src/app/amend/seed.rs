@@ -174,9 +174,11 @@ pub(super) fn seed(
 fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
     let root = dir.join(&from.canon);
     let repository = Repository::new(root, ctx.state().search_path().cloned());
-    let missing = |err: GitError| match err {
-        GitError::Unavailable { .. } => Error::Git(err),
-        other => not_found(format!("{}: {other}", from.canon)),
+    let missing = |err: GitError| {
+        if matches!(err, GitError::Unavailable { .. }) {
+            return Error::Git(err);
+        }
+        not_found(format!("{}: {err}", from.canon))
     };
     let commit = repository.commit(&from.rev).map_err(missing)?;
     let bytes = repository.read(&commit, CONFIG).map_err(missing)?;

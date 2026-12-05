@@ -453,19 +453,6 @@ pub struct Seed {
     pub standard: String,
 }
 
-/// The frontmatter `binds`: task tags and path globs. An absent list is
-/// empty.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Binds {
-    /// Task tags.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    /// Path globs.
-    #[serde(default)]
-    pub globs: Vec<String>,
-}
-
 impl Seed {
     /// Each field is one non-empty line; the standard is `STD-nn`.
     fn check(&self) -> Result<(), Error> {
@@ -487,6 +474,19 @@ impl Seed {
         }
         Ok(())
     }
+}
+
+/// The frontmatter `binds`: task tags and path globs. An absent list is
+/// empty.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Binds {
+    /// Task tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Path globs.
+    #[serde(default)]
+    pub globs: Vec<String>,
 }
 
 impl Binds {
