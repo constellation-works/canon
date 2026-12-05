@@ -122,9 +122,11 @@ impl Mirror {
         let root = resolved(&canons, "clone")?;
         // Clone beside the mirror and publish it only once settled: until then
         // `exists` is false, so a failed discovery leaves no default visible.
-        let staging = format!(".{}.clone", self.key);
+        // The staging directory is created exclusively under a name this
+        // attempt chose, so a clone another process is making is never touched.
+        let staging = staging_name(&self.key);
         canons
-            .remove_dir(&staging)
+            .create_new_dir(&staging)
             .map_err(|err| failed("clone", &err))?;
         let cloned = run(
             &self.git(root),
@@ -146,7 +148,9 @@ impl Mirror {
                 .map_err(|err| failed("clone", &err))
         });
         if let Err(err) = cloned {
-            // Best effort: the next clone clears a leftover staging directory.
+            // Best effort: this attempt created the directory, so it may remove
+            // it. A leftover from an interrupted run is never exposed and never
+            // removed, since no later attempt can prove it owns one.
             let _ignored = canons.remove_dir(&staging);
             return Err(err);
         }
@@ -250,6 +254,15 @@ fn run(git: &Git, call: &Call) -> Result<(), Error> {
     git.run(call)
         .map(|_reply| ())
         .map_err(|err| translate(err, ""))
+}
+
+/// The name of one clone attempt's staging directory, beside the mirror: its
+/// key, the process and the time, so no other attempt chooses it.
+fn staging_name(key: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!(".{key}.{}-{nanos}.clone", std::process::id())
 }
 
 /// A failed `call` that ended in the filesystem.
