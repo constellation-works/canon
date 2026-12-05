@@ -517,10 +517,15 @@ after the last element, and a removed one goes with its comma, so comments,
 order and layout everywhere else are kept, comments inside the list
 included. The new text is read back before it is written, and replaces
 `canon.toml` whole (staged and renamed, keeping its mode). Each `adopt`
-holds a lock on the repository directory from before it reads `canon.toml`
-through the write. An overlapping `adopt`, `sync`, or `check` at the same
-directory makes `adopt` fail immediately with `concurrent_edit`, even when
-the operations use different Canon data directories.
+holds an exclusive lock on the repository directory from before it reads
+`canon.toml` through the write. It fails immediately with `concurrent_edit`,
+even when the operations use different Canon data directories, only when
+another operation already holds that lock when `adopt` starts: a `sync` from
+its declaration read through its write, or a `check` from its locked pin
+recheck through its `check.sh` run. A `check` reads `canon.toml` and measures
+its pins before it takes that lock, so an `adopt` that starts during that
+measurement is not refused. The check then rechecks only `canon.lock`, which
+`adopt` does not change, and it does not read `canon.toml` again.
 A final byte check before rename also returns `concurrent_edit` if it
 detects an outside edit. Run the command again after the edit completes.
 
