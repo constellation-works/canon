@@ -1,0 +1,34 @@
+Compute an upkeep pass's candidates, keep a rule, or close the pass
+
+Usage: canon upkeep [OPTIONS] [DIR]
+       canon upkeep <COMMAND>
+
+Commands:
+  keep   Record that the owner keeps a rule, so later passes skip it
+  close  Append the line that closes the pass to UPKEEP.md
+
+Arguments:
+  [DIR]  The canon repository's root [default: .]
+
+Options:
+      --rev <REV>     Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
+      --clones <DIR>  The directory holding the adopters' clones, each at <DIR>/<name> [default: none; the kinds that read adopters are not computed]
+  -h, --help          Print help
+  -V, --version       Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon upkeep
+  canon upkeep --clones .. --json
+  canon upkeep keep 'STD-01 §R2' --reason 'still argued in reviews'
+  canon upkeep close
+
+A pass reads the canon at one commit and lists the candidates of each kind:
+unused, unproven, contested, overlapping and missed. It decides nothing and
+writes nothing. A kind whose sources are absent (the inbox, or the adopters'
+clones) is listed as not computed, never as empty. Go through the
+candidates with the owner; each outcome is an ordinary canon amend.

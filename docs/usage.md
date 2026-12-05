@@ -314,6 +314,84 @@ names a live rule is `canon lint`'s check, not this command's. Each question ask
 has decided and offers no rule text. As an MCP tool, `foresight` reads the directory it is
 given, relative to the server's working directory, with the access of the user running it.
 
+## Upkeep
+
+```sh
+canon upkeep
+canon upkeep --clones .. --json
+canon upkeep keep 'STD-01 §R2' --reason 'still argued in reviews'
+canon upkeep close
+```
+
+`upkeep [DIR] [--rev <REV>] [--clones <DIR>]` lists the candidates of an
+upkeep pass (design §8.2). It reads the canon from git objects at `--rev`
+(default `HEAD`), as `status` does, writes nothing, is not audited and
+exits 0. Each kind is listed in order: `unused`, `unproven`, `contested`,
+`overlapping` and `missed`. A kind is computed only when every source it
+reads is present. The inbox is not built yet, so every kind that reads
+signals is `not computed`, never empty.
+
+`overlapping` is computed from the canon alone. It pairs live rules whose
+wording shares at least a quarter of the words either holds, and at least
+3 words. Words are compared lower-cased, without code spans, citations,
+words of two letters or fewer, or the requirement keywords and common
+function words. The pairs cited together in the adopters' commit messages
+are not computed yet, so the kind lists `adopters` as missing.
+
+The notice gives the commit, the count of candidates, the changes since
+the last pass, and the kinds not computed. With `--json`, the result is
+`{"dir", "commit", "since", "changes", "kinds"}`. `since` and `changes` are
+`status`'s: the last commit that changed `<path>/UPKEEP.md` and the
+version bumps since it. Each kind is `{"kind", "computed", "missing",
+"candidates"}`:
+
+- `missing` lists the absent sources, `inbox` or `adopters`.
+- A rule candidate is `{"rule", "check", "origin"}`.
+- A pair is `{"first", "second", "by", "shared", "union"}`, with `by`
+  `wording`.
+
+`upkeep keep <RULE> [DIR] --reason <WHY>` writes `kept = { date, reason }`
+on one live rule in the working tree's `rules.toml`, in the canon whose
+`canon.toml` is in DIR. `RULE` is one argument, `STD-nn §Rn`, with the `§`
+optional and the case ignored. It runs under `amend`'s lock, so the two
+never interleave, commits nothing, changes no version and is audited.
+Keeping a rule again replaces its `kept` (`replaced` in the result). It is
+refused with:
+
+- `invalid_input` (exit 2) for an empty or multi-line reason, or a `RULE`
+  that names no rule;
+- `unknown_standard` or `unknown_rule` (exit 1);
+- `rule_retired` (exit 1) for a retired rule;
+- `rules_invalid` (exit 1) for a `rules.toml` that does not parse.
+
+With `--json`: `{"dir", "rule", "date", "reason", "replaced", "file"}`.
+
+`upkeep close [DIR]` appends one line to `<path>/UPKEEP.md` in the working
+tree, creating the file under a `# Upkeep passes` heading. It commits
+nothing and is audited. The line is:
+
+```text
+- 2026-12-05 · 23 changes · retired 2 · merged 1 · gated 3 · kept 4
+```
+
+It counts the changes between the last pass, the last commit that changed
+`UPKEEP.md`, and the working tree, so the line can be committed with the
+pass's amends; that commit marks the pass.
+
+- `changes` is the version bumps.
+- `retired` and `merged` are the rules retired since, with `merged_into`
+  for `merged`.
+- `gated` is the `review` rules now `portable` or `local`.
+- `kept` is the rules whose `kept` changed.
+
+With `--json`: `{"dir", "file", "line", "changes", "retired", "merged",
+"gated", "kept"}`.
+
+A shallow clone is refused (`shallow_clone`): its history stops at the
+graft, so the last pass cannot be found. Both writes refuse a directory
+with no `canon.toml` (`canon_not_found`), and another amend or upkeep write
+of the same canon running (`concurrent_edit`). Upkeep is not an MCP tool.
+
 ## Migrate
 
 ```sh

@@ -610,6 +610,50 @@ The overlap threshold is set by the build task from a run over the constellation
 the task reports the pairs it finds. The measure is lexical. Whether two rules are one
 principle is the owner's judgement.
 
+**As built.** The owner settled the surface and eight choices in formation request
+req-g-11-22daf5e7 (option a). The build waits for the inbox (section 7), so no pass ships
+without it.
+
+- **Surface.**
+  - `canon upkeep [DIR] [--rev] [--clones]` reads the canon from git objects at `--rev`, as
+    `status` does. It is not audited, and not an MCP tool.
+  - `canon upkeep keep <STD-nn §Rn> [DIR] --reason` and `canon upkeep close [DIR]` write
+    the working tree under `amend`'s lock and are audited.
+  - A kind is computed only when every source it reads is present at run time. Otherwise it
+    is `not computed`, with the absent sources listed, never empty. An adopter that cannot be
+    read is listed and does not stop the pass.
+- **Signals and "since the last pass".**
+  - A citation in an adopter's tree at its ref counts whenever present. The tree excludes
+    the vendored copy.
+  - A citation in a commit message counts when its committer date is after the date of the
+    `since` commit, the one `status` names. An inbox item counts when it was filed after
+    that date.
+  - A deviation counts while it is declared.
+  - Unproven reads the whole history.
+- **`kept`.** A rule is skipped while every signal naming it is older than `kept.date`. A
+  tree citation is dated by its file's last change, and a deviation by the first adopter
+  commit whose `canon.toml` holds it.
+- **Thresholds.**
+  - Contested: deviations in two or more adopters at any version, or two or more gaps that
+    are `open` or `drafted`.
+  - Missed: one or more misses since the last pass, in any state but `rejected`.
+  - Co-cited: in at least half the commit messages that cite either rule, with at least
+    three such commits.
+  - Wording: the Jaccard measure over each bullet's words, lower-cased, without code spans,
+    citations, words of two letters or fewer, the requirement keywords and the commonest
+    function words. A pair overlaps at 0.25 or more with at least three shared words.
+    - The run over the constellation canon read 340 live rules. Pairs had a median of 0,
+      p99 of 0.078 and p99.9 of 0.134.
+    - At 0.25 it found 8 pairs. Seven read as one principle stated twice, and STD-12 R13 and
+      R16 share only the wording of a check script.
+    - Without the three-word floor, a pair of two-word rules passed on noise.
+- **`UPKEEP.md`.** Each line is `- <date> · <n> changes · retired <n> · merged <n> · gated
+  <n> · kept <n>`, under a `# Upkeep passes` heading.
+  - `close` counts `rules.toml` at the `since` commit against the working tree, so the line
+    can be committed with the pass's amends.
+  - It counts `kept` when a rule's `kept` changed, so it needs no commit date.
+  - A shallow clone is refused.
+
 ## 9. Foresight questions
 
 Learning from incidents is right for failures a project can afford. It is wrong for a leaked

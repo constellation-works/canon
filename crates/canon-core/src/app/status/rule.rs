@@ -45,7 +45,7 @@ pub(super) fn pins(recorded: Vec<Recorded>, standards: &[Standard]) -> Vec<Pin> 
 /// The normative changes between `then`, the versions at the last pass,
 /// and `now`: each standard's version bumps since, a standard added since
 /// counting its whole version and one removed or lowered counting none.
-pub(super) fn changes(now: &BTreeMap<String, u32>, then: &BTreeMap<String, u32>) -> u32 {
+pub(crate) fn changes(now: &BTreeMap<String, u32>, then: &BTreeMap<String, u32>) -> u32 {
     now.iter()
         .map(|(id, version)| version.saturating_sub(then.get(id).copied().unwrap_or(0)))
         .fold(0, u32::saturating_add)

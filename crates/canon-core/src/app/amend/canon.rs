@@ -14,27 +14,27 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The file a canon's root holds its declaration in.
-pub(super) const CONFIG: &str = "canon.toml";
+pub(crate) const CONFIG: &str = "canon.toml";
 
 /// A file to write: its path beneath the standards directory, the bytes it
 /// held when read (`None` for a new file), and its new bytes.
-pub(super) type Write = (String, Option<Vec<u8>>, Vec<u8>);
+pub(crate) type Write = (String, Option<Vec<u8>>, Vec<u8>);
 
 /// A canon opened for one change, holding its lock until dropped.
-pub(super) struct Canon {
+pub(crate) struct Canon {
     /// The canon's root.
-    pub(super) worktree: Worktree,
+    pub(crate) worktree: Worktree,
     /// The text of `canon.toml`.
-    pub(super) config: String,
+    pub(crate) config: String,
     /// Its `[canon]` table.
-    pub(super) declaration: config::Canon,
+    pub(crate) declaration: config::Canon,
     /// The standards directory, beneath the root.
-    pub(super) path: String,
+    pub(crate) path: String,
     /// The standards directory's files in the working tree.
-    pub(super) tree: Tree,
+    pub(crate) tree: Tree,
     /// The standards directory's files at `HEAD`; empty when `HEAD` has
     /// none.
-    pub(super) head: Tree,
+    pub(crate) head: Tree,
     /// The lock, released when the canon is dropped.
     _hold: Hold,
 }
@@ -42,7 +42,7 @@ pub(super) struct Canon {
 impl Canon {
     /// Every standard directory, `STD-nn` to its directory name, in the
     /// working tree and at `HEAD`.
-    pub(super) fn directories(&self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    pub(crate) fn directories(&self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
         (directories(&self.tree), directories(&self.head))
     }
 
@@ -61,7 +61,7 @@ impl Canon {
     /// window, by the replace itself (STD-03 R5). A failed write puts back
     /// every file this call wrote, the failed one included when its rename
     /// happened before the failure.
-    pub(super) fn write(&self, files: &[Write]) -> Result<(), Error> {
+    pub(crate) fn write(&self, files: &[Write]) -> Result<(), Error> {
         for (file, before, _) in files {
             let at = self.at(file);
             let now = match self.worktree.read(&at) {
@@ -99,7 +99,7 @@ impl Canon {
     }
 
     /// A path beneath the standards directory, relative to the root.
-    pub(super) fn at(&self, file: &str) -> String {
+    pub(crate) fn at(&self, file: &str) -> String {
         format!("{}/{file}", self.path)
     }
 
@@ -148,7 +148,7 @@ type Touched<'files> = (String, Option<&'files [u8]>, &'files [u8]);
 
 /// Open the canon whose `canon.toml` is in `dir` for one change: take its
 /// lock, then read its declaration, its standards and its `HEAD`.
-pub(super) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
+pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
     let worktree = Worktree::new(dir.clone());
     // A missing root or `canon.toml` is `canon_not_found`, before the lock
     // resolves the root's path; the file is read again under the lock.

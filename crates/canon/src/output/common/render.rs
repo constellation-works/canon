@@ -16,6 +16,7 @@ use crate::output::migrate;
 use crate::output::resolve;
 use crate::output::status;
 use crate::output::sync;
+use crate::output::upkeep;
 use canon_core::Error;
 use cw_cli::Sink;
 use std::fmt::Display;
@@ -85,6 +86,9 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Status(read) => sink.emit(&json, |_| status::to_table(read)),
         Payload::Item(item) => sink.emit_text(&json, |_| inbox::to_text(item)),
         Payload::Inbox(list) => sink.emit(&json, |_| inbox::to_table(list)),
+        Payload::Upkeep(pass) => sink.emit_text(&json, |_| upkeep::to_text(pass)),
+        Payload::UpkeepKept(kept) => sink.emit_text(&json, |_| upkeep::kept_text(kept)),
+        Payload::UpkeepClosed(closed) => sink.emit_text(&json, |_| upkeep::closed_text(closed)),
     };
 
     emitted

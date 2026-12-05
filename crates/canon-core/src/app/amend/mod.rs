@@ -9,7 +9,7 @@
 //! prose writers are the pure `text/`, and `rules.toml` is written through
 //! `format::index`.
 
-mod canon;
+pub(crate) mod canon;
 
 mod change;
 

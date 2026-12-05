@@ -36,6 +36,8 @@ mod status;
 
 mod sync;
 
+mod upkeep;
+
 use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
@@ -55,6 +57,7 @@ pub(crate) use migrate::MigrateArgs;
 pub(crate) use resolve::ResolveArgs;
 pub(crate) use status::StatusArgs;
 pub(crate) use sync::SyncArgs;
+pub(crate) use upkeep::UpkeepArgs;
 
 /// Top-level nouns.
 #[derive(Debug, Subcommand)]
@@ -71,6 +74,9 @@ pub(crate) enum Command {
     /// Read each adopter's pins, integrity and block, and the upkeep due
     #[command(after_help = status::STATUS_EXAMPLES)]
     Status(StatusArgs),
+    /// Compute an upkeep pass's candidates, keep a rule, or close the pass
+    #[command(after_help = upkeep::UPKEEP_EXAMPLES)]
+    Upkeep(UpkeepArgs),
     /// Add standards to, or remove them from, this repository's declared set
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
@@ -108,6 +114,7 @@ impl Command {
             Self::Lint(_) => "lint",
             Self::Migrate(_) => "migrate",
             Self::Status(_) => "status",
+            Self::Upkeep(_) => "upkeep",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
             Self::Fetch(_) => "fetch",
@@ -135,6 +142,7 @@ pub(crate) fn run<R>(
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Status(args) => status::run(args, runtime, origin, finish),
+        Command::Upkeep(args) => upkeep::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),

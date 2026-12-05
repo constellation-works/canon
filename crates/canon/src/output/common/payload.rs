@@ -18,6 +18,7 @@ use crate::output::migrate::MigratePayload;
 use crate::output::resolve::ResolvePayload;
 use crate::output::status::StatusPayload;
 use crate::output::sync::SyncPayload;
+use crate::output::upkeep::{UpkeepClosedPayload, UpkeepKeptPayload, UpkeepPayload};
 use serde::Serialize;
 
 /// What a command produced, before rendering: the payload for stdout and
@@ -114,6 +115,12 @@ pub(crate) enum Payload {
     Item(InboxItem),
     /// A listing of the inbox.
     Inbox(InboxListPayload),
+    /// An upkeep pass's candidates.
+    Upkeep(UpkeepPayload),
+    /// A kept rule.
+    UpkeepKept(UpkeepKeptPayload),
+    /// A closed upkeep pass.
+    UpkeepClosed(UpkeepClosedPayload),
 }
 
 impl Payload {
@@ -134,6 +141,9 @@ impl Payload {
             Self::Status(status) => Json::Status(status),
             Self::Item(item) => Json::Item(item),
             Self::Inbox(list) => Json::Inbox(list),
+            Self::Upkeep(upkeep) => Json::Upkeep(upkeep),
+            Self::UpkeepKept(kept) => Json::UpkeepKept(kept),
+            Self::UpkeepClosed(closed) => Json::UpkeepClosed(closed),
         }
     }
 }
@@ -168,4 +178,10 @@ pub(crate) enum Json<'a> {
     Item(&'a InboxItem),
     /// The items a listing selected, and the bad rows.
     Inbox(&'a InboxListPayload),
+    /// The candidates of each kind.
+    Upkeep(&'a UpkeepPayload),
+    /// The rule kept and why.
+    UpkeepKept(&'a UpkeepKeptPayload),
+    /// The line that closed a pass.
+    UpkeepClosed(&'a UpkeepClosedPayload),
 }

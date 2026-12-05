@@ -35,6 +35,8 @@ mod resolve;
 
 mod status;
 
+mod upkeep;
+
 mod sync;
 
 pub(crate) use adopt::AdoptPayload;
@@ -59,3 +61,6 @@ pub(crate) use status::{
     StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
 };
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};
+pub(crate) use upkeep::{
+    UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind, UpkeepPayload, UpkeepRule,
+};

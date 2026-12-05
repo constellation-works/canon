@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 /// The file whose last change marks the last upkeep pass, under the
 /// canon's `path`.
-const UPKEEP: &str = "UPKEEP.md";
+pub(crate) const UPKEEP: &str = "UPKEEP.md";
 
 /// The code of an adopter whose name is not one plain path segment.
 const NAME_INVALID: &str = "adopter_name_invalid";
@@ -74,7 +74,10 @@ pub(super) fn read(
 
 /// The text of `canon.toml` at `commit` and its `[canon]` table; `None`
 /// when there is no file or no table.
-fn declaration(repository: &Repository, commit: &str) -> Result<Option<(String, Canon)>, Error> {
+pub(crate) fn declaration(
+    repository: &Repository,
+    commit: &str,
+) -> Result<Option<(String, Canon)>, Error> {
     let bytes = match repository.read(commit, CONFIG) {
         Ok(bytes) => bytes,
         Err(GitError::NotFound { .. }) => return Ok(None),
@@ -88,7 +91,12 @@ fn declaration(repository: &Repository, commit: &str) -> Result<Option<(String, 
 
 /// The lint of the canon declared by `text` at `commit`, as `canon lint
 /// --rev` reports it.
-fn lint_at(repository: &Repository, commit: &str, text: &str, path: &str) -> Result<Report, Error> {
+pub(crate) fn lint_at(
+    repository: &Repository,
+    commit: &str,
+    text: &str,
+    path: &str,
+) -> Result<Report, Error> {
     match repository.tree(commit, path) {
         Ok(tree) => Ok(lint::canon(text, &tree)),
         // A name inside the directory that is not plain is that file's
@@ -113,7 +121,7 @@ fn lint_at(repository: &Repository, commit: &str, text: &str, path: &str) -> Res
 /// `UPKEEP.md`, counted against the versions at that commit (design §8.2).
 /// A commit that deletes `UPKEEP.md` changes it, so it counts as a pass. In
 /// a shallow clone the walk stops at the graft, so the count is unknown.
-fn upkeep(
+pub(crate) fn upkeep(
     repository: &Repository,
     commit: &str,
     canon: &Canon,

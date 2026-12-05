@@ -58,8 +58,11 @@ For the template's own example, start with
   `foresight` lists each shipped foresight question with the canon's
   answer from its foresight.toml;
   `resolve` says which adopted standards bind a change, read from the
-  declaration and the vendored copy, its pure `rule.rs` matching globs,
-  reading citations and summarising rules.
+  declaration and the vendored copy, its pure `rule.rs` matching globs
+  and summarising rules;
+  `upkeep` computes an upkeep pass's candidates from the canon at one
+  commit, read as `status` reads it, and writes `kept` and the line that
+  closes a pass under `amend`'s lock and through its guarded write.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
@@ -156,6 +159,12 @@ app/                 Defines one app per subject; imports composition, foresight
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
+  upkeep/
+    mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
+    read.rs          one flow: the canon at one commit, its live rules, then each candidate kind whose sources are present
+    keep.rs          one flow: kept on one live rule in the working tree's rules.toml
+    close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
+    rule.rs          pure: the wording overlap and its threshold, a rule id, a closed pass's counts and line
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
