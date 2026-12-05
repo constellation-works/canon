@@ -669,6 +669,12 @@ fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     }
 }
 
+/// `chmod <mode> <path>`, which must succeed.
+fn chmod(fx: &Fixture, mode: &str, path: &Path) {
+    let out = fx.command("chmod").arg(mode).arg(path).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
 /// Whether `path` is executable, as `test -x` says.
 fn executable(fx: &Fixture, path: &Path) -> bool {
     fx.command("test")
@@ -754,5 +760,68 @@ fn check_sh_ignores_ds_store_and_sync_applies_a_mode_only_change() {
     assert!(
         executable(&fx, &dir.join(vendored_why)),
         "an incremental sync kept the old mode"
+    );
+}
+
+#[test]
+fn check_sh_fails_closed_when_the_file_inventory_cannot_run() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let mark = dir.join("ran-a-canon-script");
+    let hidden = dir.join("docs/standards/hidden");
+
+    let clean = check(&fx, &dir);
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stderr));
+    assert!(mark.exists(), "a clean check runs the portable checks");
+    std::fs::remove_file(&mark).unwrap();
+
+    // Hide an unlisted file where the inventory cannot list it: `find`
+    // fails, so the scan cannot establish the full inventory.
+    std::fs::create_dir_all(&hidden).unwrap();
+    std::fs::write(hidden.join("extra.txt"), "unlisted\n").unwrap();
+    chmod(&fx, "000", &hidden);
+
+    let failed = check(&fx, &dir);
+    let failed_stderr = text(&failed.stderr);
+    chmod(&fx, "755", &hidden);
+
+    assert_eq!(failed.status.code(), Some(2), "{failed_stderr}");
+    assert!(
+        failed_stderr.contains("file inventory failed"),
+        "{failed_stderr}"
+    );
+    assert!(
+        !mark.exists(),
+        "check.sh ran a portable check without a full inventory"
+    );
+
+    // The same extra file with a readable inventory keeps its documented
+    // result: unexpected files fail the check without running anything.
+    let unlisted = check(&fx, &dir);
+    let unlisted_stderr = text(&unlisted.stderr);
+
+    assert_eq!(unlisted.status.code(), Some(1), "{unlisted_stderr}");
+    assert!(
+        unlisted_stderr.contains("is not listed in SHA256SUMS"),
+        "{unlisted_stderr}"
+    );
+    assert!(
+        !mark.exists(),
+        "check.sh ran a portable check after an integrity failure"
+    );
+    std::fs::remove_dir_all(&hidden).unwrap();
+    let restored = check(&fx, &dir);
+
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
+    assert!(
+        mark.exists(),
+        "a restored check runs the portable checks again"
     );
 }
