@@ -575,8 +575,13 @@ ignoring case and runs of whitespace
 (`item_quote_in_draft`), because the draft can be written into a canon file (`why.md`, the
 changelog, refs or `rules.toml`). The draft restates the rule in the canon's own words. An
 imported correction quotes the verbatim words the entry holds: scribe's `quote` when it is
-set, else an owner's entry's content, never the `#scribe` line. Its text is that content too,
-so a draft that copies the text holds the quote and is refused.
+set, else an owner's entry's content, never the `#scribe` line. Its text is that entry's
+content. A draft is refused when, ignoring case and runs of whitespace, it contains the
+item's quote (`item_quote_in_draft`): for an owner's entry whose content is also its quote,
+a draft copying the text holds the quote and is refused, while for an entry where scribe
+keeps a quoted turn apart from its statement, the text is the statement, so a draft copying
+the text does not hold the separate quote and is allowed, and only a draft copying the
+quote is refused.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the

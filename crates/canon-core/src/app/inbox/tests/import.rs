@@ -285,6 +285,44 @@ fn an_owners_entry_quotes_its_content_and_a_draft_copying_it_is_refused() {
             filed.entry
         );
     }
+
+    // A separate quote: the item text is the statement, so drafting it is
+    // allowed, while drafting the quote itself is still refused.
+    let separate = &imported.filed[2];
+    let statement = "The agent's statement: never skip the gates.";
+    let quote = "don't you ever skip the gates again";
+    assert_eq!(separate.item.text.as_str(), statement);
+    assert_eq!(separate.item.said.as_ref().unwrap().quote.as_str(), quote);
+    let change = |text: &str| {
+        serde_json::json!({
+            "op": "change", "standard": "STD-02", "expect_version": 1, "rule": "R1",
+            "text": text, "why": "As asked.", "changelog": "R1 restated."
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let command = Command::Draft {
+        id: separate.item.id.clone(),
+        input: Input::Json(change(quote)),
+    };
+    let outcome = inbox::exec(&fake.runtime, &origin, command).into_parts().0;
+    assert_eq!(
+        outcome.unwrap_err().code(),
+        "item_quote_in_draft",
+        "a draft copying the separate quote of {}",
+        separate.entry
+    );
+    let command = Command::Draft {
+        id: separate.item.id.clone(),
+        input: Input::Json(change(statement)),
+    };
+    let outcome = inbox::exec(&fake.runtime, &origin, command).into_parts().0;
+    let Ok(Outcome::Changed { .. }) = outcome else {
+        panic!(
+            "a draft copying the statement of {}: {outcome:?}",
+            separate.entry
+        );
+    };
 }
 
 #[test]
