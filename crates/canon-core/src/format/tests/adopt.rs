@@ -144,6 +144,24 @@ fn a_duplicate_an_undeclared_or_a_malformed_id_is_refused() {
 }
 
 #[test]
+fn an_empty_id_list_and_canon_url_with_remove_are_refused() {
+    assert_eq!(
+        change(Some(DECLARED), Change::Add, &[], None).map_err(|refusal| refusal.code()),
+        Err("adopt_ids_empty")
+    );
+    assert_eq!(
+        change(
+            Some(DECLARED),
+            Change::Remove,
+            &ids(&["STD-01"]),
+            Some("https://example.invalid/other")
+        )
+        .map_err(|refusal| refusal.code()),
+        Err("adopt_remove_canon_url_conflict")
+    );
+}
+
+#[test]
 fn a_clean_declaration_has_no_findings() {
     assert!(codes(DECLARED).is_empty());
 }

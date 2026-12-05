@@ -23,10 +23,20 @@ order are kept, and nothing is vendored. Run 'canon lint' next.";
 /// Arguments to `adopt`, and the `adopt` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(crate = "cw_mcp::schemars")]
+#[schemars(
+    crate = "cw_mcp::schemars",
+    extend("not" = {
+        "required": ["remove", "canon_url"],
+        "properties": {
+            "remove": {"const": true},
+            "canon_url": {"type": "string"}
+        }
+    })
+)]
 pub(crate) struct AdoptArgs {
     /// The standard ids to add, or with --remove to drop, as STD-nn
     #[arg(value_name = "STD-nn", required = true)]
+    #[schemars(length(min = 1))]
     pub(crate) ids: Vec<String>,
     /// Drop the ids from the declared set instead of adding them [default:
     /// add]

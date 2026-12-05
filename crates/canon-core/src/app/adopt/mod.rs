@@ -97,7 +97,7 @@ impl Error {
         match self {
             Self::Refused { refusal, .. } => match refusal {
                 Refusal::Config(_) | Refusal::Unsupported(_) => Kind::Config,
-                Refusal::Invalid(_) => Kind::Usage,
+                Refusal::Invalid(_) | Refusal::NoIds | Refusal::CanonUrlWithRemove => Kind::Usage,
                 Refusal::NotDeclared | Refusal::Duplicate(_) | Refusal::NotAdopted(_) => {
                     Kind::Refused
                 }

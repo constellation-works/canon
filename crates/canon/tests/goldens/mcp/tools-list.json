@@ -222,6 +222,20 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "not": {
+        "properties": {
+          "canon_url": {
+            "type": "string"
+          },
+          "remove": {
+            "const": true
+          }
+        },
+        "required": [
+          "remove",
+          "canon_url"
+        ]
+      },
       "properties": {
         "canon_url": {
           "default": null,
@@ -241,6 +255,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         },
         "remove": {
