@@ -18,6 +18,8 @@ pub enum Op {
     Change,
     /// A rule retired in place.
     Retire,
+    /// One rule takes new text; the rules it absorbs are retired into it.
+    Merge,
     /// Wording, `binds` or an example; the version stays.
     Editorial,
 }
@@ -26,7 +28,7 @@ impl Op {
     /// Whether the op bumps the version.
     #[must_use]
     pub fn normative(self) -> bool {
-        matches!(self, Self::Add | Self::Change | Self::Retire)
+        matches!(self, Self::Add | Self::Change | Self::Retire | Self::Merge)
     }
 
     /// The op's name, as the input spells it.
@@ -37,6 +39,7 @@ impl Op {
             Self::Add => "add",
             Self::Change => "change",
             Self::Retire => "retire",
+            Self::Merge => "merge",
             Self::Editorial => "editorial",
         }
     }
@@ -53,8 +56,11 @@ pub struct Change {
     /// The version at `HEAD` the change was prepared against; `0` for a
     /// standard not committed yet. `create` takes none.
     pub expect_version: Option<u32>,
-    /// `Rn`: the rule changed, or for `add` the number to take.
+    /// `Rn`: the rule changed, or for `add` the number to take; for
+    /// `merge`, the rule that survives.
     pub rule: Option<String>,
+    /// `merge`: the rules retired into `rule`, each `Rn`.
+    pub absorbs: Option<Vec<String>>,
     /// `add`: the `###` cluster the rule goes under.
     pub cluster: Option<String>,
     /// The rule's words, without its `- **Rn.**` lead.
@@ -99,6 +105,9 @@ pub struct Change {
     /// `create`: the rules, in the order given; grouped by cluster in the
     /// order each cluster first appears.
     pub rules: Option<Vec<NewRule>>,
+    /// `create`: the standard to copy from another canon, instead of
+    /// `rules`.
+    pub from: Option<Seed>,
 }
 
 impl Change {
@@ -136,6 +145,7 @@ impl Change {
             ("tags", self.tags.is_some()),
             ("related", self.related.is_some()),
             ("rules", self.rules.is_some()),
+            ("from", self.from.is_some()),
         ];
         if let Some((key, _)) = create_only.iter().find(|(_, given)| *given) {
             return Err(invalid(&format!("{key} applies to create only")));
@@ -166,6 +176,9 @@ impl Change {
         if self.changelog.as_deref().is_none_or(str::is_empty) {
             missing.push("changelog");
         }
+        if op == Op::Merge && self.absorbs.is_none() {
+            missing.push("absorbs");
+        }
         if op != Op::Add
             && (op != Op::Editorial || rule_field)
             && self.rule.as_deref().is_none_or(str::is_empty)
@@ -186,6 +199,9 @@ impl Change {
             return Err(invalid(
                 "editorial needs at least one of binds, text, why, check, exemplar or a rules.toml fact to change",
             ));
+        }
+        if op != Op::Merge && self.absorbs.is_some() {
+            return Err(invalid("absorbs applies to merge only"));
         }
         if op != Op::Add && self.cluster.is_some() {
             return Err(invalid(
@@ -215,6 +231,9 @@ impl Change {
         one_line("exemplar", self.exemplar.as_deref(), true)?;
         for reference in self.refs.iter().flatten() {
             one_line("refs entry", Some(reference), false)?;
+        }
+        for absorbed in self.absorbs.iter().flatten() {
+            one_line("absorbs entry", Some(absorbed), false)?;
         }
         if self.text.as_deref().is_some_and(has_lead) {
             return Err(invalid(
@@ -254,6 +273,7 @@ impl Change {
         }
         let single = [
             ("rule", self.rule.is_some()),
+            ("absorbs", self.absorbs.is_some()),
             ("cluster", self.cluster.is_some()),
             ("text", self.text.is_some()),
             ("why", self.why.is_some()),
@@ -277,11 +297,40 @@ impl Change {
                 "standard {id:?} must be canonical, such as STD-13"
             )));
         }
+        if let Some(seed) = &self.from {
+            seed.check()?;
+            let drafted = [
+                ("rules", self.rules.is_some()),
+                ("intro", self.intro.is_some()),
+                ("applies_to", self.applies_to.is_some()),
+                ("tags", self.tags.is_some()),
+                ("related", self.related.is_some()),
+                ("binds", self.binds.is_some()),
+            ];
+            if let Some((key, _)) = drafted.iter().find(|(_, given)| *given) {
+                return Err(invalid(&format!(
+                    "{key} applies to create without from; a copy keeps the source's"
+                )));
+            }
+        }
+        let drafting = self.from.is_none();
         let missing: Vec<&str> = [
-            ("slug", self.slug.as_deref().is_none_or(str::is_empty)),
-            ("title", self.title.as_deref().is_none_or(str::is_empty)),
-            ("summary", self.summary.as_deref().is_none_or(str::is_empty)),
-            ("rules", self.rules.as_ref().is_none_or(Vec::is_empty)),
+            (
+                "slug",
+                drafting && self.slug.as_deref().is_none_or(str::is_empty),
+            ),
+            (
+                "title",
+                drafting && self.title.as_deref().is_none_or(str::is_empty),
+            ),
+            (
+                "summary",
+                drafting && self.summary.as_deref().is_none_or(str::is_empty),
+            ),
+            (
+                "rules",
+                drafting && self.rules.as_ref().is_none_or(Vec::is_empty),
+            ),
             (
                 "changelog",
                 self.changelog.as_deref().is_none_or(str::is_empty),
@@ -384,6 +433,43 @@ impl NewRule {
         if self.text.is_empty() || has_lead(&self.text) {
             return Err(invalid(&format!(
                 "rules[{at}].text is the rule's words only; the tool writes the `- **Rn.**` lead"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `create`'s source: a standard of another canon at a commit, read from
+/// git objects.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Seed {
+    /// The other canon's root, a git checkout, relative to the amended
+    /// canon's root unless absolute.
+    pub canon: String,
+    /// The commit to copy at: a commit id, branch or tag.
+    pub rev: String,
+    /// The standard there, `STD-nn`.
+    pub standard: String,
+}
+
+impl Seed {
+    /// Each field is one non-empty line; the standard is `STD-nn`.
+    fn check(&self) -> Result<(), Error> {
+        for (key, value) in [
+            ("from.canon", &self.canon),
+            ("from.rev", &self.rev),
+            ("from.standard", &self.standard),
+        ] {
+            if value.is_empty() {
+                return Err(invalid(&format!("{key} is empty")));
+            }
+            one_line(key, Some(value), false)?;
+        }
+        if canonical_id(&self.standard).is_none() {
+            return Err(invalid(&format!(
+                "from.standard {:?} must be canonical, such as STD-07",
+                self.standard
             )));
         }
         Ok(())

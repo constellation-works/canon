@@ -60,6 +60,21 @@ pub(crate) enum Command {
     Sync(SyncArgs),
 }
 
+impl Command {
+    /// The command's name as typed, which a remedy may depend on.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Init(_) => "init",
+            Self::Lint(_) => "lint",
+            Self::Migrate(_) => "migrate",
+            Self::Adopt(_) => "adopt",
+            Self::Amend(_) => "amend",
+            Self::Fetch(_) => "fetch",
+            Self::Sync(_) => "sync",
+        }
+    }
+}
+
 /// Run one command against `runtime` for the client `origin`, render its
 /// outcome with `finish`, then settle its audit record: the line follows the
 /// output, and a line that could not be written comes back as the warning.

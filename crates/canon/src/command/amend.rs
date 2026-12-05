@@ -20,8 +20,8 @@ Examples:
   canon amend ../my-canon --input add-rule.json --json
   cat change.json | canon amend --input -
 
-The input is one JSON object: op (create, add, change, retire or editorial)
-and the fields the op takes; docs/usage.md lists them. It writes the
+The input is one JSON object: op (create, add, change, retire, merge or
+editorial) and the fields the op takes; docs/usage.md lists them. It writes the
 standard's files in the working tree, lints the result first and commits
 nothing; a refusal writes nothing. Review the diff, then commit it.";
 

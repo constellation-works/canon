@@ -99,6 +99,11 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
         .collect();
     let main_lines = files.get(&read.main).cloned().unwrap_or_default();
     let rules = standard::rules(&main_lines);
+    let absorbed = if op == Op::Merge {
+        merged(change, &read.id, &rules)?
+    } else {
+        Vec::new()
+    };
     let number = match &change.rule {
         Some(_) => Some(target(change, op, &rules, &read.committed)?),
         None if op == Op::Add => Some(target(change, op, &rules, &read.committed)?),
@@ -136,6 +141,21 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
         )?;
         facts(&mut index, op, number, cluster, to_version, &today, change)
             .map_err(|reason| invalid(&read.id, &reason))?;
+        for absorbed in &absorbed {
+            absorb(
+                &mut files,
+                &mut index,
+                &read,
+                &rules,
+                &clusters,
+                (*absorbed, number),
+                &Dated {
+                    version: to_version,
+                    date: today.clone(),
+                },
+            )
+            .map_err(|reason| invalid(&read.id, &reason))?;
+        }
     }
     if let Some(binds) = &change.binds {
         let lines = files.entry(read.main.clone()).or_default();
@@ -204,8 +224,9 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
         standard: read.id.clone(),
         op,
         rules: number
-            .map(|number| format!("R{number}"))
             .into_iter()
+            .chain(absorbed)
+            .map(|number| format!("R{number}"))
             .collect(),
         directory,
         from_version: read.head_version,
@@ -422,7 +443,7 @@ fn write_rule(
         let kind = match edit.op {
             Op::Add => why::Edit::Add,
             Op::Editorial => why::Edit::Reword,
-            Op::Change | Op::Retire | Op::Create => why::Edit::Append,
+            Op::Change | Op::Merge | Op::Retire | Op::Create => why::Edit::Append,
         };
         why::write(
             files.entry("why.md".to_owned()).or_default(),
@@ -445,7 +466,7 @@ fn write_rule(
     let gate = match (&change.check, edit.op) {
         (Some(gate), _) => Some(check::cell(gate)),
         (None, Op::Retire) => Some(format!("retired in v{}", edit.to_version)),
-        (None, Op::Add | Op::Change | Op::Editorial | Op::Create) => None,
+        (None, Op::Add | Op::Change | Op::Merge | Op::Editorial | Op::Create) => None,
     };
     if let Some(gate) = gate {
         check::write(
@@ -466,6 +487,107 @@ fn write_rule(
         );
     }
     Ok(())
+}
+
+/// The rules a `merge` retires into its surviving `rule`, in the order
+/// given. Every problem with the survivor or an absorbed rule is
+/// `merge_invalid`: a merge names live rules of one standard, each once.
+fn merged(change: &Change, id: &str, rules: &[standard::Rule]) -> Result<Vec<u32>, Error> {
+    let live = |number: u32| {
+        rules
+            .iter()
+            .any(|rule| rule.number == number && !rule.retired)
+    };
+    let known = |number: u32| rules.iter().any(|rule| rule.number == number);
+    let survivor_name = change.rule.as_deref().unwrap_or_default();
+    let survivor = rule::parse_rule_number(survivor_name).unwrap_or_default();
+    if !live(survivor) {
+        let state = if known(survivor) {
+            "retired"
+        } else {
+            "not a rule of"
+        };
+        return Err(merge_invalid(format!(
+            "{survivor_name} is {state} {id}; a merge keeps a live rule"
+        )));
+    }
+    let named = change.absorbs.as_deref().unwrap_or_default();
+    if named.is_empty() {
+        return Err(merge_invalid(
+            "absorbs names no rule; a merge retires at least one rule into another".to_owned(),
+        ));
+    }
+    let mut absorbed = Vec::new();
+    for name in named {
+        let Some(number) = rule::parse_rule_number(name) else {
+            return Err(merge_invalid(format!(
+                "absorbs entry {name:?} is not a rule of {id} such as R12; a merge stays within one standard"
+            )));
+        };
+        let problem = if number == survivor {
+            Some("is the surviving rule")
+        } else if absorbed.contains(&number) {
+            Some("is named twice")
+        } else if !known(number) {
+            Some("is not a rule of this standard")
+        } else if !live(number) {
+            Some("is already retired")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return Err(merge_invalid(format!("{id}: absorbed {name} {problem}")));
+        }
+        absorbed.push(number);
+    }
+    Ok(absorbed)
+}
+
+/// Retire rule `absorbed` into `survivor` (the pair), in version `retired`:
+/// its bullet, its `checks.md` row and its `rules.toml` entry. Its `why.md`
+/// entry is kept.
+fn absorb(
+    files: &mut Files,
+    index: &mut Index,
+    read: &Standard,
+    rules: &[standard::Rule],
+    clusters: &Clusters,
+    (absorbed, survivor): (u32, u32),
+    retired: &Dated,
+) -> Result<(), String> {
+    let version = retired.version;
+    // Positions are read again from the file as it stands: an earlier
+    // replacement may have changed how many lines a bullet above spans.
+    let main = files.entry(read.main.clone()).or_default();
+    let current = standard::rules(main);
+    if let Some(rule) = current.iter().find(|rule| rule.number == absorbed) {
+        let body = format!("*Retired in v{version}.* Merged into R{survivor}.");
+        standard::replace(main, rule, &body);
+    }
+    let cluster = rules
+        .iter()
+        .find(|rule| rule.number == absorbed)
+        .and_then(|rule| rule.cluster.as_deref());
+    check::write(
+        files.entry("checks.md".to_owned()).or_default(),
+        false,
+        absorbed,
+        &format!("merged into R{survivor} in v{version}"),
+        cluster,
+        clusters,
+    )?;
+    let entry = index
+        .get_mut(&absorbed)
+        .ok_or_else(|| format!("rules.toml has no [R{absorbed}] to retire"))?;
+    entry.state = State::Retired;
+    entry.retired = Some(retired.clone());
+    entry.merged_into = Some(format!("R{survivor}"));
+    Ok(())
+}
+
+/// The `merge_invalid` refusal.
+fn merge_invalid(message: String) -> Error {
+    refused("merge_invalid", message)
 }
 
 /// Record the change in rule `number`'s `rules.toml` entry.
@@ -506,7 +628,7 @@ fn facts(
         .get_mut(&number)
         .ok_or_else(|| format!("rules.toml has no [R{number}] to record the change in"))?;
     match op {
-        Op::Change => {
+        Op::Change | Op::Merge => {
             let added_now =
                 matches!(&entry.added, Stamp::Known(added) if added.version == to_version);
             if !added_now {

@@ -1,0 +1,319 @@
+//! `create` with `from`: a standard copied from another canon at a named
+//! commit, read from git objects, under the next free id at version 1.
+//! Every rule keeps its number, text and check, and becomes `seeded`, its
+//! one ref naming the source canon and commit; a rule retired there stays
+//! retired, stamped `Retired in v1` (docs/design/canon/2_design.md §4).
+
+use super::canon::{self, CONFIG};
+use super::change::{Change, Seed};
+use super::create::{check_lint, free_id, slug_free, staged, write};
+use super::edit::budget;
+use super::text::{self, template, why};
+use super::{Amended, Error, Op};
+use crate::composition::Ctx;
+use crate::format::config;
+use crate::format::index::{self, Check, Dated, Origin, Stamp, State};
+use crate::format::{FileKind, Tree, standard_id};
+use crate::git::{Error as GitError, Repository};
+use crate::worktree::Worktree;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// How many characters of the source commit id a seeded rule's ref keeps.
+const SHORT: usize = 12;
+
+/// A standard of another canon, at a commit.
+struct Source {
+    /// The other canon's `[canon] name`.
+    name: String,
+    /// The full commit id.
+    commit: String,
+    /// `STD-nn` there.
+    id: String,
+    /// Its directory there, `STD-nn-<slug>`.
+    directory: String,
+    /// Its files, keyed relative to its directory.
+    files: Tree,
+}
+
+/// Create the standard `change` copies from `from` in the canon in `dir`.
+pub(super) fn seed(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    change: &Change,
+    from: &Seed,
+) -> Result<Amended, Error> {
+    let canon = canon::open(ctx, dir.clone())?;
+    let today = ctx.now().date().to_string();
+    let source = source(ctx, &dir, from)?;
+    let id = free_id(&canon, change.standard.as_deref())?;
+    let slug = match change.slug.as_deref() {
+        Some(slug) => slug.to_owned(),
+        None => source
+            .directory
+            .split_once('-')
+            .and_then(|(_, rest)| rest.split_once('-'))
+            .map(|(_, slug)| slug.to_owned())
+            .unwrap_or_default(),
+    };
+    slug_free(&canon, &slug)?;
+    let name = format!("{id}-{slug}");
+    let short = source.commit.get(..SHORT).unwrap_or(&source.commit);
+    let reference = format!("{}@{short}", source.name);
+    let read = |file: &str| {
+        source.files.text(file).ok_or_else(|| {
+            not_found(format!(
+                "{}/{file} is not at {short}; from names a format 1 standard, copied whole",
+                source.directory
+            ))
+        })
+    };
+    let mut index = index::parse(&read("rules.toml")?).map_err(|reason| {
+        not_found(format!(
+            "{}/rules.toml at {short} is not a format 1 index: {reason}",
+            source.directory
+        ))
+    })?;
+    let retired: Vec<u32> = index
+        .iter()
+        .filter(|(_, entry)| entry.state == State::Retired)
+        .map(|(number, _)| *number)
+        .collect();
+    let renamed = |text: &str| replace_id(text, &source.id, &id);
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    let mut main = text::lines(&renamed(&read(&format!("{}.md", source.id))?));
+    let mut fields: BTreeMap<&str, String> = BTreeMap::from([
+        ("id", name.clone()),
+        ("version", "1".to_owned()),
+        ("created_date", today.clone()),
+        ("updated_date", today.clone()),
+        ("last_validated", today.clone()),
+    ]);
+    if let Some(title) = &change.title {
+        fields.insert("title", template::scalar(title));
+    }
+    if let Some(summary) = &change.summary {
+        fields.insert("summary", template::scalar(summary));
+    }
+    template::set_fields(&mut main, &fields);
+    for rule in text::standard::rules(&main)
+        .iter()
+        .filter(|rule| rule.retired)
+    {
+        if let Some(lead) = main.get_mut(rule.start) {
+            *lead = at_version_one(lead, "*Retired in v");
+        }
+    }
+    files.insert(format!("{id}.md"), text::join(&main));
+    let cites = [reference.clone()];
+    let mut reasons = text::lines(&renamed(&read("why.md")?));
+    for number in index.keys() {
+        why::cite_refs(&mut reasons, *number, &cites);
+    }
+    files.insert("why.md".to_owned(), text::join(&reasons));
+    let mut gates = text::lines(&renamed(&read("checks.md")?));
+    for row in &mut gates {
+        let first = row.split('|').nth(1).unwrap_or_default().trim();
+        if retired.iter().any(|number| first == format!("R{number}")) {
+            *row = at_version_one(row, " in v");
+        }
+    }
+    files.insert("checks.md".to_owned(), text::join(&gates));
+    files.insert("exemplars.md".to_owned(), renamed(&read("exemplars.md")?));
+    let log = text::lines(&renamed(&read("CHANGELOG.md")?));
+    let preamble = log
+        .iter()
+        .position(|line| line.starts_with("- "))
+        .unwrap_or(log.len());
+    let mut seeded_log: Vec<String> = log.into_iter().take(preamble).collect();
+    seeded_log.push(format!(
+        "- **v1 ({today}):** {} Seeded from {reference}.",
+        change.changelog_text(&[])
+    ));
+    files.insert("CHANGELOG.md".to_owned(), text::join(&seeded_log));
+    let added = Dated {
+        version: 1,
+        date: today.clone(),
+    };
+    for entry in index.values_mut() {
+        entry.origin = Origin::Seeded;
+        entry.refs = vec![reference.clone()];
+        entry.added = Stamp::Known(added.clone());
+        entry.changed = None;
+        entry.kept = None;
+        if entry.state == State::Retired {
+            entry.retired = Some(added.clone());
+        }
+    }
+    let order: Vec<u32> = text::standard::rules(&main)
+        .iter()
+        .map(|rule| rule.number)
+        .collect();
+    files.insert("rules.toml".to_owned(), index::render(&index, &order));
+    let mut files = staged(&files);
+    // A check script is copied as its bytes, keeping its executable bit.
+    for script in index
+        .values()
+        .filter(|entry| entry.check == Check::Portable)
+        .filter_map(|entry| entry.script.as_deref())
+    {
+        let copy = source
+            .files
+            .files
+            .get(script)
+            .filter(|file| file.kind != FileKind::Other)
+            .ok_or_else(|| {
+                not_found(format!(
+                    "{}/{script} is not at {short}; from names a format 1 standard, copied whole",
+                    source.directory
+                ))
+            })?;
+        files.files.insert(script.to_owned(), copy.clone());
+    }
+    let live = check_lint(&canon, &id, &name, &files, &[])?;
+    write(&canon, &name, &files)?;
+    let directory = canon.at(&name);
+    Ok(Amended {
+        dir,
+        standard: id.clone(),
+        op: Op::Create,
+        rules: order.iter().map(|number| format!("R{number}")).collect(),
+        directory: directory.clone(),
+        from_version: 0,
+        to_version: 1,
+        pending: false,
+        files: files
+            .files
+            .keys()
+            .map(|file| format!("{directory}/{file}"))
+            .collect(),
+        warnings: budget(&canon, &id, live),
+        follow_up: vec![
+            format!(
+                "Show the diff of {directory}/ to the owner, then commit it as {id} v1; amend commits nothing."
+            ),
+            format!(
+                "Its rules are seeded from {reference}; an incident or a direction here replaces a rule's origin with amend."
+            ),
+        ],
+    })
+}
+
+/// The standard `from` names, read from the other canon's git objects at
+/// its revision: only its own directory is read, so the size caps apply to
+/// that standard, not to the whole canon. A repository, revision or standard
+/// that is not there is `source_not_found`; any other failure keeps its own
+/// code.
+fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
+    let root = dir.join(&from.canon);
+    if !Worktree::new(root.clone()).holds_git() {
+        return Err(not_found(format!(
+            "{}: is not a repository's root; from names a canon's root",
+            from.canon
+        )));
+    }
+    let repository = Repository::new(root, ctx.state().search_path().cloned());
+    let missing = |err: GitError| {
+        if absent(&err) {
+            not_found(format!("{}: {err}", from.canon))
+        } else {
+            Error::Git(err)
+        }
+    };
+    let commit = repository.commit(&from.rev).map_err(missing)?;
+    let bytes = repository.read(&commit, CONFIG).map_err(missing)?;
+    let declaration = String::from_utf8(bytes)
+        .ok()
+        .and_then(|text| config::parse(&text).ok())
+        .and_then(|parsed| parsed.canon)
+        .ok_or_else(|| {
+            not_found(format!(
+                "{}: {CONFIG} at {} declares no [canon]; from names a canon's root",
+                from.canon, from.rev
+            ))
+        })?;
+    let directory = repository
+        .paths(&commit, &declaration.path)
+        .map_err(missing)?
+        .into_iter()
+        .filter_map(|path| {
+            path.split_once('/')
+                .map(|(directory, _)| directory.to_owned())
+        })
+        .find(|directory| standard_id(directory).as_deref() == Some(from.standard.as_str()))
+        .ok_or_else(|| {
+            not_found(format!(
+                "{} is not a standard of {} at {}",
+                from.standard, from.canon, from.rev
+            ))
+        })?;
+    let files = repository
+        .tree(&commit, &format!("{}/{directory}", declaration.path))
+        .map_err(missing)?;
+    Ok(Source {
+        name: declaration.name,
+        commit,
+        id: from.standard.clone(),
+        directory,
+        files,
+    })
+}
+
+/// Whether `err` says the source is not there: no repository, revision,
+/// file or directory where `from` points. Anything else (a file past the
+/// cap, a timeout, `git` failing) is not an absence and keeps its code.
+fn absent(err: &GitError) -> bool {
+    matches!(
+        err,
+        GitError::RevUnknown { .. }
+            | GitError::NotFound { .. }
+            | GitError::NotDirectory { .. }
+            | GitError::NotRegular { .. }
+    )
+}
+
+/// `line` with the version after each `marker` (`… in v12`) made `1`: a
+/// rule retired in the source is retired in the copy's first version.
+fn at_version_one(line: &str, marker: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(marker) {
+        let after = rest.get(at + marker.len()..).unwrap_or_default();
+        let digits = after.len()
+            - after
+                .trim_start_matches(|character: char| character.is_ascii_digit())
+                .len();
+        out.push_str(rest.get(..at + marker.len()).unwrap_or_default());
+        out.push_str(if digits > 0 { "1" } else { "" });
+        rest = after.get(digits..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` with each mention of the standard `from` naming `to` instead: a
+/// mention is `from` not followed by a digit, so `STD-1` is not in `STD-12`.
+fn replace_id(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(from) {
+        let after = rest.get(at + from.len()..).unwrap_or_default();
+        out.push_str(rest.get(..at).unwrap_or_default());
+        if after.starts_with(|character: char| character.is_ascii_digit()) {
+            out.push_str(from);
+        } else {
+            out.push_str(to);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The `source_not_found` refusal.
+fn not_found(message: String) -> Error {
+    Error::Refused {
+        code: "source_not_found",
+        message,
+    }
+}

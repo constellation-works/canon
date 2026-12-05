@@ -1156,3 +1156,345 @@ fn an_explicit_number_at_or_below_the_highest_used_is_refused() {
         "{error}"
     );
 }
+
+/// Add two rules to `id` under the cluster of its highest rule and commit
+/// them: the survivor and the absorbed rule a merge test starts from.
+fn two_new_rules(canon: &Canon, id: &str) -> (u32, u32) {
+    let top = canon.max_rule(id);
+    let cluster = canon.cluster_of(id, top);
+    canon.amend(add(id, cluster.as_deref(), "Keeps one MUST hold."));
+    canon.commit("first rule");
+    canon.amend(add(id, cluster.as_deref(), "Folds in MUST hold."));
+    canon.commit("second rule");
+    (top + 1, top + 2)
+}
+
+#[test]
+fn merge_retires_the_absorbed_rules_into_the_survivor_in_one_bump() {
+    let canon = Canon::new();
+    for id in FORMS {
+        let (keep, fold) = two_new_rules(&canon, id);
+        let head = canon.head_version(id).unwrap();
+        let out = canon.amend(json!({
+            "op": "merge", "standard": id, "rule": format!("R{keep}"),
+            "absorbs": [format!("R{fold}")], "text": "Keeps both MUST hold.",
+            "why": "One rule reads better than two.", "changelog": "merges two rules.",
+        }));
+        assert_eq!(out["op"], "merge");
+        assert_eq!(
+            out["rules"],
+            json!([format!("R{keep}"), format!("R{fold}")])
+        );
+        assert_eq!(out["to_version"], head + 1);
+        let main = canon.read(id, "main");
+        assert!(
+            main.contains(&format!("- **R{keep}.** Keeps both MUST hold.")),
+            "{id}"
+        );
+        assert!(
+            main.contains(&format!(
+                "- **R{fold}.** *Retired in v{}.* Merged into R{keep}.",
+                head + 1
+            )),
+            "{id}"
+        );
+        assert!(
+            canon
+                .read(id, "checks.md")
+                .contains(&format!("merged into R{keep} in v{}", head + 1)),
+            "{id}"
+        );
+        let index = canon.read(id, "rules.toml");
+        let table = &index[index.find(&format!("[R{fold}]")).unwrap()..];
+        assert!(table.contains("state = \"retired\""), "{id}: {table}");
+        assert!(
+            table.contains(&format!("merged_into = \"R{keep}\"")),
+            "{id}"
+        );
+        let log = canon.read(id, "CHANGELOG.md");
+        assert_eq!(log.matches(&format!("v{} (", head + 1)).count(), 1, "{id}");
+        canon.assert_lints();
+
+        // A merged_into that leads nowhere fails the lint.
+        let pointed = index.replace(
+            &format!("merged_into = \"R{keep}\""),
+            "merged_into = \"R999\"",
+        );
+        canon.write(id, "rules.toml", &pointed);
+        let out = canon.run(&["lint", "--json"]);
+        assert_ne!(out.status.code(), Some(0), "{id}");
+        assert!(text(&out.stdout).contains("merge_invalid"), "{id}");
+        canon.reset();
+    }
+}
+
+#[test]
+fn merge_rewrites_the_right_bullets_when_they_span_several_lines() {
+    // A survivor and absorbed rules that each run over three lines: each
+    // replacement flattens a bullet, so a later rule's position must be read
+    // from the file as it stands, not from before the first replacement.
+    let canon = Canon::new();
+    for id in FORMS {
+        let top = canon.max_rule(id);
+        let cluster = canon.cluster_of(id, top);
+        for name in ["Keeps", "Folds", "Also folds"] {
+            canon.amend(add(id, cluster.as_deref(), &format!("{name} MUST hold:")));
+            canon.commit(name);
+        }
+        let (keep, folds) = (top + 1, [top + 2, top + 3]);
+        // `add` takes one line; the sub-items are written by hand.
+        let mut main = canon.read(id, "main");
+        for (number, name) in [
+            (keep, "Keeps"),
+            (folds[0], "Folds"),
+            (folds[1], "Also folds"),
+        ] {
+            let lead = format!("- **R{number}.** {name} MUST hold:\n");
+            let items = format!("{lead}  - in the first case;\n  - in the second.\n");
+            main = main.replace(&lead, &items);
+        }
+        canon.write(id, "main", &main);
+        canon.assert_lints();
+        canon.commit("sub-items");
+        let head = canon.head_version(id).unwrap();
+        canon.amend(json!({
+            "op": "merge", "standard": id, "rule": format!("R{keep}"),
+            "absorbs": folds.map(|fold| format!("R{fold}")), "text": "Keeps all MUST hold.",
+            "why": "One rule reads better than three.", "changelog": "merges three rules.",
+        }));
+        let main = canon.read(id, "main");
+        let to = head + 1;
+        let expected = format!(
+            "- **R{keep}.** Keeps all MUST hold.\n\
+             - **R{}.** *Retired in v{to}.* Merged into R{keep}.\n\
+             - **R{}.** *Retired in v{to}.* Merged into R{keep}.\n",
+            folds[0], folds[1]
+        );
+        assert!(main.contains(&expected), "{id}:\n{main}");
+        assert!(!main.contains("in the first case"), "{id}:\n{main}");
+        canon.assert_lints();
+        canon.reset();
+    }
+}
+
+#[test]
+fn an_invalid_merge_is_refused_and_writes_nothing() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (keep, fold) = two_new_rules(&canon, id);
+    canon.amend(json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    }));
+    canon.commit("retire");
+    let retired = format!("R{fold}");
+    let merge = |survivor: String, absorbs: Value| {
+        json!({
+            "op": "merge", "standard": id, "rule": survivor, "absorbs": absorbs,
+            "text": "Merged.", "changelog": "merges.",
+        })
+    };
+    let survivor = format!("R{keep}");
+    for (case, change) in [
+        ("unknown", merge(survivor.clone(), json!(["R999"]))),
+        ("retired", merge(survivor.clone(), json!([retired.clone()]))),
+        ("same", merge(survivor.clone(), json!([survivor.clone()]))),
+        (
+            "across standards",
+            merge(survivor.clone(), json!(["STD-01 R1"])),
+        ),
+        ("empty", merge(survivor.clone(), json!([]))),
+        (
+            "twice",
+            merge("R1".to_owned(), json!([survivor.clone(), survivor.clone()])),
+        ),
+        (
+            "retired survivor",
+            merge(retired.clone(), json!([survivor.clone()])),
+        ),
+        (
+            "unknown survivor",
+            merge("R999".to_owned(), json!([survivor.clone()])),
+        ),
+    ] {
+        let error = canon.refused("merge_invalid", change);
+        assert!(error["error"].is_string(), "{case}");
+    }
+    canon.refused(
+        "invalid_input",
+        json!({"op": "merge", "standard": id, "rule": survivor, "text": "X.", "changelog": "x."}),
+    );
+    canon.refused(
+        "invalid_input",
+        json!({"op": "change", "standard": id, "rule": "R1", "absorbs": ["R2"], "text": "X.",
+            "changelog": "x."}),
+    );
+}
+
+/// The example canon, committed, outside the canon being amended: the
+/// source a `create` with `from` copies from. Returns its root and commit.
+fn seed_source(canon: &Canon) -> (PathBuf, String) {
+    let source = canon.fx.canon("source");
+    canon.fx.git(&source, &["init", "-q"]);
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "source"]);
+    let commit = canon
+        .fx
+        .command("git")
+        .arg("-C")
+        .arg(&source)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    (source, text(&commit.stdout).trim().to_owned())
+}
+
+/// A `create` copying the source's STD-01 at `rev`.
+fn seeded(source: &Path, rev: &str) -> Value {
+    json!({
+        "op": "create", "changelog": "initial publication.",
+        "from": {"canon": source.to_str().unwrap(), "rev": rev, "standard": "STD-01"},
+    })
+}
+
+#[test]
+fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
+    let canon = Canon::new();
+    let (source, commit) = seed_source(&canon);
+    let reference = format!("example@{}", &commit[..12]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    assert_eq!(out["op"], "create");
+    assert_eq!(out["to_version"], 1);
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
+    assert!(
+        out["directory"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("{id}-todo-comments"))
+    );
+    let main = canon.read(&id, "main");
+    assert_eq!(field(&main, "version"), "1");
+    assert_eq!(field(&main, "id"), format!("{id}-todo-comments"));
+    assert!(
+        !main.contains("STD-01 "),
+        "the source id is renamed: {main}"
+    );
+    let index = canon.read(&id, "rules.toml");
+    assert_eq!(index.matches("origin = \"seeded\"").count(), 2, "{index}");
+    assert_eq!(
+        index.matches(&format!("refs = [\"{reference}\"]")).count(),
+        2
+    );
+    assert_eq!(index.matches("added = { version = 1, date = ").count(), 2);
+    assert!(index.contains("script = \"checks/todo-item.sh\""));
+    assert!(
+        canon
+            .standard_dir(&id)
+            .join("checks/todo-item.sh")
+            .is_file()
+    );
+    let why = canon.read(&id, "why.md");
+    assert_eq!(why.matches(&reference).count(), 2, "{why}");
+    let log = canon.read(&id, "CHANGELOG.md");
+    assert!(log.contains(&format!("Seeded from {reference}.")), "{log}");
+    assert_eq!(log.lines().filter(|line| line.starts_with("- ")).count(), 1);
+    canon.assert_lints();
+}
+
+#[test]
+fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    canon.refused("source_not_found", seeded(&source, "no-such-branch"));
+    let mut absent = seeded(&source, "HEAD");
+    absent["from"]["standard"] = json!("STD-77");
+    canon.refused("source_not_found", absent);
+    let mut nowhere = seeded(&source, "HEAD");
+    nowhere["from"]["canon"] = json!(canon.fx.elsewhere("not-a-canon").to_str().unwrap());
+    canon.refused("source_not_found", nowhere);
+    let mut drafted = seeded(&source, "HEAD");
+    drafted["rules"] = json!([]);
+    canon.refused("invalid_input", drafted);
+}
+
+#[test]
+fn create_from_reads_only_the_named_standard_and_copies_scripts_as_bytes() {
+    use std::os::unix::fs::PermissionsExt;
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    // A file past the per-file cap in another standard of the source: only
+    // STD-01's directory is read, so it does not stop the copy.
+    let other = source.join("standards/STD-02-large");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("large.bin"), vec![b'x'; 5 << 20]).unwrap();
+    // A script that is not UTF-8 is copied byte for byte, executable bit kept.
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    let mut bytes = std::fs::read(&script).unwrap();
+    bytes.extend_from_slice(b"# \xff\xfe latin-1 bytes\n");
+    std::fs::write(&script, &bytes).unwrap();
+    let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(
+        mode & 0o111,
+        0o111,
+        "the fixture's script is executable: {mode:o}"
+    );
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "large and binary"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    let copied = canon.standard_dir(&id).join("checks/todo-item.sh");
+    assert_eq!(std::fs::read(&copied).unwrap(), bytes);
+    let mode = std::fs::metadata(&copied).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111, "{mode:o}");
+    canon.assert_lints();
+    canon.reset();
+
+    // A file past the cap in the named standard is that failure, with its
+    // own code, not a source that is missing.
+    let inside = source.join("standards/STD-01-todo-comments/large.bin");
+    std::fs::write(inside, vec![b'x'; 5 << 20]).unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "large inside"]);
+    canon.refused("file_too_large", seeded(&source, "HEAD"));
+}
+
+#[test]
+fn create_from_copies_a_retired_rule_retired_in_version_1() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let retire = canon.fx.elsewhere("retire.json");
+    let change = json!({
+        "op": "retire", "standard": "STD-01", "expect_version": 1, "rule": "R2",
+        "text": "Folded into R1.", "changelog": "retires R2.",
+    });
+    std::fs::write(&retire, change.to_string()).unwrap();
+    let retired = canon.run(&[
+        "amend",
+        source.to_str().unwrap(),
+        "--input",
+        retire.to_str().unwrap(),
+    ]);
+    assert_eq!(retired.status.code(), Some(0), "{}", text(&retired.stderr));
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "retire R2"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
+    let main = canon.read(&id, "main");
+    assert!(
+        main.contains("- **R2.** *Retired in v1.* Folded into R1."),
+        "{main}"
+    );
+    let index = canon.read(&id, "rules.toml");
+    let table = &index[index.find("[R2]").unwrap()..];
+    assert!(table.contains("state = \"retired\""), "{table}");
+    assert!(
+        table.contains("retired = { version = 1, date = "),
+        "{table}"
+    );
+    assert!(canon.read(&id, "checks.md").contains("retired in v1"));
+    canon.assert_lints();
+}

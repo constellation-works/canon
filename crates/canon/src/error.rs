@@ -42,7 +42,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "canon_not_found",
-        "pass the directory that holds canon.toml; with --rev, the repository's root",
+        "pass the directory that holds canon.toml",
     ),
     (
         "canon_url_invalid",
@@ -101,6 +101,15 @@ const HINTS: &[(&str, &str)] = &[
         "replace the link with nothing (sync writes the file), then run 'canon sync' again",
     ),
 ];
+
+/// The fixes that name a command's own flags, keyed on the command and the
+/// code; they take the place of the code's fix in [`HINTS`] for that
+/// command.
+const COMMAND_HINTS: &[(&str, &str, &str)] = &[(
+    "lint",
+    "canon_not_found",
+    "pass the directory that holds canon.toml; with --rev, the repository's root",
+)];
 
 /// The surface's own failures.
 #[derive(Debug, thiserror::Error)]
@@ -225,11 +234,20 @@ pub(crate) fn usage_error(message: &str) -> Error {
     SurfaceError::Usage(message.to_owned()).into()
 }
 
-/// The fix, where it is known and not already in the message (STD-01 R21).
-pub(crate) fn hint(err: &Error) -> Option<&'static str> {
+/// The fix for a failure of `command`, where it is known and not already
+/// in the message (STD-01 R21).
+pub(crate) fn hint(err: &Error, command: Option<&str>) -> Option<&'static str> {
     let code = err.code();
-    HINTS
-        .iter()
-        .find(|(known, _)| *known == code)
-        .map(|(_, hint)| *hint)
+    let own = command.and_then(|command| {
+        COMMAND_HINTS
+            .iter()
+            .find(|(name, known, _)| *name == command && *known == code)
+            .map(|(_, _, hint)| *hint)
+    });
+    own.or_else(|| {
+        HINTS
+            .iter()
+            .find(|(known, _)| *known == code)
+            .map(|(_, hint)| *hint)
+    })
 }

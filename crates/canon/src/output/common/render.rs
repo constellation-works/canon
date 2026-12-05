@@ -1,6 +1,6 @@
 //! Writing a command's output and warnings through the kit's sink.
 
-use super::error::report;
+use super::error::{report, report_for};
 use super::payload::Failure;
 use super::payload::{Output, Payload};
 use crate::error;
@@ -17,15 +17,17 @@ use std::fmt::Display;
 use std::io::Write;
 use std::process::ExitCode;
 
-/// Render a command's outcome and return the process exit code: 0, or the
-/// code the failure's kind calls for, from the kit (STD-01 R20).
+/// Render the outcome of `command` (`None` before a command runs) and
+/// return the process exit code: 0, or the code the failure's kind calls
+/// for, from the kit (STD-01 R20).
 pub(crate) fn finish<O: Write, E: Write>(
     sink: &mut Sink<O, E>,
     outcome: Result<Output, Error>,
+    command: Option<&str>,
 ) -> ExitCode {
     let output = match outcome {
         Ok(output) => output,
-        Err(err) => return report(sink, &err),
+        Err(err) => return report_for(sink, &err, command),
     };
     if let Err(err) = emit(sink, &output) {
         return report(sink, &err);

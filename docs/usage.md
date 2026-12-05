@@ -94,10 +94,11 @@ it. Its `op` is one of:
 
 | `op` | Does | Needs |
 |---|---|---|
-| `create` | A new standard from the canon's `_template/`, at version 1 | `slug`, `title`, `summary`, `changelog`, `rules` |
+| `create` | A new standard from the canon's `_template/`, at version 1; with `from`, a copy of another canon's standard | `slug`, `title`, `summary`, `changelog`, `rules`; with `from`, `changelog` |
 | `add` | A new rule, numbered after every number the standard has used | `standard`, `expect_version`, `cluster` (when the standard has clusters), `text`, `why`, `check`, `kind`, `origin`, `changelog` |
 | `change` | A rule's normative text, and any other part given | `standard`, `expect_version`, `rule`, `text`, `changelog` |
 | `retire` | Retires a rule; its number is never reused | `standard`, `expect_version`, `rule`, `text` (the retired bullet's text), `changelog` |
+| `merge` | `rule` takes new text; each rule in `absorbs` is retired into it, with `merged_into` | `standard`, `expect_version`, `rule`, `absorbs`, `text`, `changelog` |
 | `editorial` | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts, without a version bump | `standard`, `expect_version`, `changelog`, and `rule` for a rule's part |
 
 The fields:
@@ -121,6 +122,24 @@ The fields:
   with `cluster`, `text`, `why`, `topic`, `check`, `kind`, `script`,
   `partial`, `origin`, `refs` and `exemplar`. The id is the next one never
   used; `create` takes no `expect_version`.
+- `absorbs` (`merge`) lists the rules, each `Rn` of the same standard,
+  retired into `rule`. Each absorbed bullet reads `*Retired in vN.* Merged
+  into Rn.`, its `checks.md` row `merged into Rn in vN`, and its
+  `rules.toml` entry gains `merged_into`; its `why.md` entry stays. The
+  surviving rule is changed as by `change`.
+- `from` (`create`) is `{"canon", "rev", "standard"}`: the root of another
+  canon's git checkout (relative to DIR unless absolute), a commit, branch
+  or tag, and `STD-nn` there. `create` reads that standard from git
+  objects at `rev` and copies it under the next free id at version 1:
+  every rule keeps its number, text and check and becomes `seeded`, its
+  one ref `<name>@<commit>` (the source's `[canon] name` and the commit's
+  first 12 characters), cited in its `why.md` entry; the changelog is one
+  `v1` entry ending `Seeded from <name>@<commit>.`; scripts a portable rule
+  names are copied byte for byte, keeping the executable bit. Only that
+  standard's directory is read, so the read caps apply to it alone. A rule retired there is copied retired, its bullet and
+  `checks.md` row stamped `v1`, keeping its number and `merged_into`. `slug` (default: the source's), `title` and `summary`
+  override; `rules`, `intro`, `applies_to`, `tags`, `related` and `binds`
+  do not apply.
 
 A normative change (`add`, `change`, `retire`) bumps the version once per
 commit: a second one before the first is committed joins the uncommitted
@@ -133,7 +152,13 @@ whose fields do not fit the op; `unknown_standard`, `unknown_rule` or
 `unknown_cluster`; `rule_exists`, `rule_retired`, `rule_number_used` (an
 explicit `rule` on `add` at or below the highest number the standard has
 used), `standard_exists`,
-`standard_retired` or `slug_exists`; `cluster_required`,
+`standard_retired` or `slug_exists`; `merge_invalid` for a merge whose
+rule or absorbed rules are not live rules of the standard, each named
+once; `source_not_found` for a `from` canon, revision or standard that is
+not there (a `canon` that is not a repository's root included), or a source
+standard that is not format 1 (a file missing, an unreadable `rules.toml`),
+while any other failure reading the source keeps its own code
+(`file_too_large`, `git_failed`, …); `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
 result would not lint clean (with each problem); `canon_not_found`,

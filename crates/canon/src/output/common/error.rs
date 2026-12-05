@@ -17,7 +17,16 @@ pub(crate) fn fail(sink: &mut Sink, err: &Error) -> ExitCode {
 /// `error:` line and a `hint:` line, or one JSON object in JSON mode
 /// (STD-01 R19, R21).
 pub(super) fn report<O: Write, E: Write>(sink: &mut Sink<O, E>, err: &Error) -> ExitCode {
-    sink.report(err, error::hint(err)).into()
+    report_for(sink, err, None)
+}
+
+/// [`report`] for a failure of `command`, whose fix may name its flags.
+pub(super) fn report_for<O: Write, E: Write>(
+    sink: &mut Sink<O, E>,
+    err: &Error,
+    command: Option<&str>,
+) -> ExitCode {
+    sink.report(err, error::hint(err, command)).into()
 }
 
 /// Handle an argument-parsing outcome that is not a parsed command line:

@@ -17,9 +17,11 @@ mod create;
 
 mod edit;
 
+mod seed;
+
 mod text;
 
-pub use change::{Binds, Change, NewRule, Op};
+pub use change::{Binds, Change, NewRule, Op, Seed};
 
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::lint::Problem;
@@ -192,7 +194,9 @@ impl Error {
         match self {
             Self::Refused { code, .. } => match *code {
                 "invalid_input" => Kind::Usage,
-                "unknown_standard" | "unknown_rule" | "unknown_cluster" => Kind::NotFound,
+                "unknown_standard" | "unknown_rule" | "unknown_cluster" | "source_not_found" => {
+                    Kind::NotFound
+                }
                 "concurrent_edit" => Kind::Busy,
                 "format_unsupported" => Kind::Incompatible,
                 _ => Kind::Refused,
@@ -249,10 +253,10 @@ impl App for AmendApp {
                 let change = change::read(&input)?;
                 let op = change.op()?;
                 change.check_shape(op)?;
-                let amended = if op == Op::Create {
-                    create::create(ctx, dir, &change)?
-                } else {
-                    edit::edit(ctx, dir, op, &change)?
+                let amended = match (op, &change.from) {
+                    (Op::Create, Some(from)) => seed::seed(ctx, dir, &change, from)?,
+                    (Op::Create, None) => create::create(ctx, dir, &change)?,
+                    _ => edit::edit(ctx, dir, op, &change)?,
                 };
                 Ok(Outcome::Amended(amended))
             }

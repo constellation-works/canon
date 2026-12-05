@@ -39,7 +39,7 @@ For the template's own example, start with
   `lint` reads a canon from its working tree or a commit and lints it;
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
-  `amend` writes one change (create, add, change, retire or editorial) to
+  `amend` writes one change (create, add, change, retire, merge or editorial) to
   a standard's files in the working tree, linted first, under a lock in the
   data directory; its pure `text/` writers edit the prose;
   `sync` vendors the declared standards at one canon commit.
@@ -103,8 +103,9 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
     change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with
     canon.rs         the canon being amended: its lock, config, HEAD, trees, and the all-or-nothing write
-    edit.rs          one flow: add, change, retire or editorial on one standard, linted, then written
+    edit.rs          one flow: add, change, retire, merge or editorial on one standard, linted, then written
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
+    seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
