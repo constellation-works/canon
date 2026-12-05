@@ -143,6 +143,35 @@ fn the_lint_fails_a_rule_answer_naming_a_rule_the_canon_lacks() {
 }
 
 #[test]
+fn lint_ignores_unresolved_rule_citations_for_unknown_and_merged_questions() {
+    let answers = "\
+[Q-secrets-99]
+rule = \"STD-01 §R999\"
+
+[Q-installing-4]
+rule = \"STD-01 §R999\"
+";
+    let (fx, dir) = canon(Some(answers));
+    let lint = run_in(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().all(|problem| {
+        problem["code"] == "foresight_question_unknown" && problem["severity"] == "warning"
+    }));
+
+    let (fx, dir) = canon(Some("[Q-secrets-1]\nrule = \"STD-01 §R999\"\n"));
+    let lint = run_in(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(lint.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["code"], "foresight_rule_unknown");
+    assert_eq!(problems[0]["severity"], "error");
+}
+
+#[test]
 fn a_directory_without_a_canon_is_named() {
     let (fx, dir) = canon(None);
     let out = run_in(&fx, &dir.join("standards"), &["foresight", "--json"]);
