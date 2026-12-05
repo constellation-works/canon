@@ -110,7 +110,7 @@ fn adopt_starts_the_table_only_when_given_the_canon_url() {
         &[
             "adopt",
             "STD-01",
-            "--canon",
+            "--canon-url",
             "https://example.invalid/canon",
         ],
     );
@@ -120,7 +120,7 @@ fn adopt_starts_the_table_only_when_given_the_canon_url() {
         &[
             "adopt",
             "STD-01",
-            "--canon",
+            "--canon-url",
             "https://example.invalid/canon",
         ],
     );

@@ -116,7 +116,7 @@ impl Refusal {
         match self {
             Self::Config(refusal) => refusal.message(),
             Self::NotDeclared => {
-                "canon.toml has no [adopt] table; pass --canon <url> to start one".to_owned()
+                "canon.toml has no [adopt] table; pass --canon-url <url> to start one".to_owned()
             }
             Self::Invalid(id) => format!("{id:?} is not a standard id STD-nn"),
             Self::Duplicate(id) => format!("{id} is already in [adopt] standards"),
@@ -333,7 +333,7 @@ pub fn change(
             (Change::Add, Some(url)) => {
                 if url.trim().is_empty() || url.chars().any(char::is_control) {
                     return Err(Refusal::Unsupported(format!(
-                        "--canon {url:?} must be a URL without control characters"
+                        "--canon-url {url:?} must be a URL without control characters"
                     )));
                 }
                 (start(source, url, ids), ids.to_vec())

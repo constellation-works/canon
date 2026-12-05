@@ -119,7 +119,7 @@ change per standard, with no version bump.
 ## Adopt
 
 ```sh
-canon adopt STD-03 --canon https://example.invalid/canon
+canon adopt STD-03 --canon-url https://example.invalid/canon
 canon adopt STD-04 --dir .
 canon adopt --remove STD-04
 ```
@@ -134,8 +134,8 @@ included. The new text is read back before it is written, and replaces
 `canon.toml` whole (staged and renamed, keeping its mode).
 
 When `canon.toml` has no `[adopt]` table, or there is no `canon.toml`,
-`--canon <URL>` starts one at the end of the file with the canon's
-repository URL (when `[adopt]` is there, `--canon` changes nothing); without it, `adopt` fails with `adopt_not_declared`. It
+`--canon-url <URL>` starts one at the end of the file with the canon's
+repository URL (when `[adopt]` is there, `--canon-url` changes nothing); without it, `adopt` fails with `adopt_not_declared`. It
 refuses, writing nothing, an id that is not `STD-nn` (`standard_invalid`,
 exit 2), one already declared or named twice (`standard_duplicate`), and,
 with `--remove`, one not declared (`standard_not_adopted`). A `canon.toml`

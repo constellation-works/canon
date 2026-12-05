@@ -103,7 +103,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "canon": {
+        "canon_url": {
           "default": null,
           "description": "The canon's repository URL, to start [adopt] when canon.toml has none\n[default: none; required to start it]",
           "type": [

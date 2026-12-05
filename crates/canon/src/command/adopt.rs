@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 pub(super) const ADOPT_EXAMPLES: &str = "\
 Examples:
-  canon adopt STD-01 STD-02 --canon https://example.invalid/canon
+  canon adopt STD-01 STD-02 --canon-url https://example.invalid/canon
   canon adopt STD-05
   canon adopt --remove STD-05 --json
 
@@ -37,7 +37,7 @@ pub(crate) struct AdoptArgs {
     /// [default: none; required to start it]
     #[arg(long, value_name = "URL", conflicts_with = "remove")]
     #[serde(default)]
-    pub(crate) canon: Option<String>,
+    pub(crate) canon_url: Option<String>,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -71,7 +71,7 @@ pub(super) fn run<R>(
         root: args.dir,
         change,
         ids: args.ids,
-        canon: args.canon,
+        canon: args.canon_url,
     };
     let (outcome, audit) = adopt::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));

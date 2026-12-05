@@ -22,7 +22,7 @@ pub(crate) const TOOL_PANICKED: &str = "tool_panicked";
 const HINTS: &[(&str, &str)] = &[
     (
         "adopt_not_declared",
-        "pass --canon <url> with the canon's repository URL to start [adopt]",
+        "pass --canon-url <url> with the canon's repository URL to start [adopt]",
     ),
     (
         "canon_exists",

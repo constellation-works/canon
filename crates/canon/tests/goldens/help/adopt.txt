@@ -6,11 +6,11 @@ Arguments:
   <STD-nn>...  The standard ids to add, or with --remove to drop, as STD-nn
 
 Options:
-      --remove       Drop the ids from the declared set instead of adding them [default: add]
-      --canon <URL>  The canon's repository URL, to start [adopt] when canon.toml has none [default: none; required to start it]
-      --dir <DIR>    The repository's root, where canon.toml is [default: .]
-  -h, --help         Print help
-  -V, --version      Print version
+      --remove           Drop the ids from the declared set instead of adding them [default: add]
+      --canon-url <URL>  The canon's repository URL, to start [adopt] when canon.toml has none [default: none; required to start it]
+      --dir <DIR>        The repository's root, where canon.toml is [default: .]
+  -h, --help             Print help
+  -V, --version          Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
@@ -18,7 +18,7 @@ Global options:
       --json             Shorthand for --format json [default: false]
 
 Examples:
-  canon adopt STD-01 STD-02 --canon https://example.invalid/canon
+  canon adopt STD-01 STD-02 --canon-url https://example.invalid/canon
   canon adopt STD-05
   canon adopt --remove STD-05 --json
 
