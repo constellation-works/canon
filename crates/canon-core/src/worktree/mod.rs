@@ -111,8 +111,9 @@ impl Worktree {
     /// A stable name for the root's resolved path: 16 hex digits of its
     /// 64-bit FNV-1a hash over the path's own bytes, the same across builds
     /// and across every spelling of the root, for naming the data-directory
-    /// lock of work on it. Roots that differ in any byte hash differently,
-    /// a name that is not UTF-8 included; a UTF-8 root hashes as it always has.
+    /// lock of work on it. The hash reads the path's bytes as they are, so
+    /// roots that differ only in bytes that are not UTF-8 are no longer folded
+    /// into one name; a UTF-8 root hashes as it always has.
     ///
     /// # Errors
     ///
