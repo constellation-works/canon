@@ -22,62 +22,14 @@
 
 mod support;
 
-use canon_core::Env;
-use cw_mcp::testing::{Harness, PROTOCOL_VERSION};
+use cw_mcp::testing::PROTOCOL_VERSION;
 use cw_testkit::Goldens;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::process::Stdio;
+use support::mcp::{CLIENT, Session};
 use support::{ChildGuard, Fixture};
-
-/// The client name each session's handshake sends.
-const CLIENT: &str = "test-client";
-
-/// A session against the fixture's data directory, after the handshake.
-struct Session {
-    harness: Harness,
-    next_id: u64,
-}
-
-impl Session {
-    fn start(fx: &Fixture) -> Self {
-        let home = fx.home();
-        let env = Env::from_vars([("HOME", home.as_os_str())]);
-        let runtime = canon_core::start(&env, Some(&fx.root())).unwrap();
-        let mut harness = Harness::start(canon::mcp_server(runtime).unwrap()).unwrap();
-        harness.initialize(CLIENT).unwrap();
-        Self {
-            harness,
-            next_id: 2,
-        }
-    }
-
-    fn request(&mut self, method: &str, params: &Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        let reply = self
-            .harness
-            .request(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-            .unwrap();
-        assert_eq!(reply["id"], id, "{reply}");
-        reply
-    }
-
-    /// `tools/call`: the result, or the JSON-RPC error.
-    fn call(&mut self, name: &str, arguments: &Value) -> Value {
-        let reply = self.request("tools/call", &json!({"name": name, "arguments": arguments}));
-        reply.get("result").cloned().unwrap_or(reply)
-    }
-
-    fn tools(&mut self) -> Value {
-        self.request("tools/list", &json!({}))["result"]["tools"].clone()
-    }
-
-    fn close(self) {
-        self.harness.close().unwrap().unwrap();
-    }
-}
 
 #[test]
 fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
@@ -115,6 +67,7 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
                 .filter(|arg| !arg.is_global_set())
                 .map(|arg| arg.get_id().to_string())
                 .filter(|id| id != "help" && id != "version")
+                // The exceptions are recorded in 4_decisions, "The MCP surface".
                 // A tool has no standard input and reads no file of the
                 // client's: amend's and inbox draft's tools take the change
                 // itself where the command line names a file holding it.
@@ -151,6 +104,41 @@ fn tools_list_matches_its_golden() {
     if let Err(err) = goldens.check("mcp/tools-list.json", &rendered) {
         panic!("{err}\n\nIf the change is intended: make goldens UPDATE=1, then review the diff.");
     }
+}
+
+#[test]
+fn the_usage_table_lists_every_tool_and_its_access() {
+    // STD-04: the documented list is checked, not trusted.
+    let fx = Fixture::new();
+    let mut session = Session::start(&fx);
+    let tools = session.tools();
+    session.close();
+    let listed: Vec<String> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let name = tool["name"].as_str().unwrap();
+            let access = if tool["annotations"]["readOnlyHint"] == json!(true) {
+                "reads"
+            } else {
+                "writes"
+            };
+            let command = format!("canon {}", name.replace('_', " "));
+            format!("| `{name}` | `{command}` | {access} |")
+        })
+        .collect();
+    let usage =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/usage.md"))
+            .unwrap();
+    let table: Vec<String> = usage
+        .lines()
+        .skip_while(|line| !line.starts_with("<!-- tools:"))
+        .skip(3)
+        .take_while(|line| !line.starts_with("<!-- end tools"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(table, listed, "docs/usage.md's tools table");
 }
 
 #[test]

@@ -789,10 +789,14 @@ Both commands read; neither files anything. Both take `--json`.
   and is mirrored to each provider's plugin as scribe's is.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
-- **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint`,
-  `foresight` and `upkeep` as read tools; `gap`, `inbox draft`, `inbox resolve`,
-  `inbox import`, `upkeep keep` and `upkeep close` write, and `inbox list` and `inbox show`
-  read. As every command, each inbox and upkeep verb is a tool.
+- **An MCP server** over the kit's surface: one tool per command that runs, `canon mcp`
+  aside, each calling the same app and returning the payload `--json` prints, and failing
+  with the command's code. `lint`, `status`, `upkeep`, `foresight`, `resolve`, `inbox list`,
+  `inbox show` and `health` read; `init`, `migrate`, `upkeep keep`, `upkeep close`, `adopt`,
+  `amend`, `fetch`, `sync`, `check`, `gap`, `inbox draft`, `inbox import` and `inbox resolve`
+  may write, `check` because it runs the vendored script. docs/usage.md lists them, checked
+  against `tools/list`, with the parameters a tool does not take
+  ([4_decisions.md](4_decisions.md#the-mcp-surface)).
 
 The command line:
 

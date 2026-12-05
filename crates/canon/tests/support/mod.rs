@@ -19,6 +19,8 @@
     reason = "each integration target uses a different subset of the fixture"
 )]
 
+pub(crate) mod mcp;
+
 pub(crate) mod script;
 
 use cw_testkit::TempRoot;
@@ -63,6 +65,12 @@ impl Fixture {
 
     pub fn home(&self) -> PathBuf {
         self.temp.home()
+    }
+
+    /// The fixture's own directory, under which every path it hands out
+    /// lies.
+    pub fn base(&self) -> &Path {
+        self.temp.path()
     }
 
     /// A path inside the fixture but outside both the home and the data
