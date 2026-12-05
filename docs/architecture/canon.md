@@ -12,7 +12,7 @@ apply to this component; its module tree is [below](#canon-binary).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
 For the template's own example, start with
-[2_design.md](../design/scaffold/2_design.md).
+[2_design.md](../design/_archived/scaffold/2_design.md).
 
 ## What it owns
 
@@ -66,8 +66,6 @@ lib.rs               Wires parsing, output, runtime and dispatch; imports cli, c
 cli.rs               Declares the root command and global flags; imports command and error.
 command/             Maps command arguments to apps and payloads; imports error and output.
   <noun>.rs          arguments -> app::<app>::Command; exec; Outcome -> payload; render, then settle
-  common/            command machinery two or more commands share
-    input.rs         how a text argument is read from a tool's JSON: through the type's own FromStr
 mcp/                 Serves commands as MCP tools; imports cli, command, error and output.
   mod.rs             tools(): each command's Args as the input, its summary as the description, its handler as the call; server, serve
 output/              Renders payloads and command views through the kit; imports error.
@@ -77,8 +75,7 @@ output/              Renders payloads and command views through the kit; imports
     payload.rs       the payloads every mode renders
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
-  status.rs          the status payload and its table
-  note.rs            the note payloads, the list table, the detail text, the priority's colour role
+  init.rs lint.rs migrate.rs   each command's payload and its table
 error.rs             Defines surface failures and remedies; imports no sibling modules.
 ```
 

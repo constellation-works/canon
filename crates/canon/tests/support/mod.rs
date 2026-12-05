@@ -139,39 +139,6 @@ impl Fixture {
     }
 }
 
-impl Fixture {
-    /// Add the notes every output golden and several tests use.
-    pub fn seed(&self) {
-        self.ok(&[
-            "note",
-            "add",
-            "Call the plumber",
-            "--tag",
-            "home",
-            "--priority",
-            "high",
-        ]);
-        self.ok(&[
-            "note",
-            "add",
-            "Draft the quarterly report",
-            "--tag",
-            "work",
-            "--tag",
-            "writing",
-        ]);
-        self.ok(&[
-            "note",
-            "add",
-            "Read later",
-            "--priority",
-            "low",
-            "--body",
-            "An article\nwith two lines",
-        ]);
-    }
-}
-
 /// A command whose output is collected with a deadline.
 pub trait CommandDeadline {
     fn output_with_deadline(&mut self) -> std::io::Result<Output>;
@@ -291,95 +258,6 @@ fn reap(child: &mut Child) {
 
 pub fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf-8 output")
-}
-
-/// Make `path` owner-only (`0700` for a directory, `0600` for a file), as
-/// the binary itself creates store state (STD-05 R8).
-pub fn make_private(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if path.is_dir() { 0o700 } else { 0o600 };
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-            .expect("set owner-only mode");
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-}
-
-/// Store `count` notes directly in the database, for tests that need
-/// more data than is quick to add one process at a time.
-pub fn write_store(root: &Path, count: usize) {
-    execute(
-        root,
-        &format!(
-            "WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < {count})
-             INSERT INTO note (id, title, body, tags, priority, created_at)
-             SELECT id,
-                    'note number ' || id || ' with a title long enough to fill the pipe quickly',
-                    NULL, '[]', 'normal', '2026-01-02T03:04:05Z'
-             FROM n;"
-        ),
-    );
-}
-
-/// Replace the database with bytes that are not one, and drop its
-/// `-wal` and `-shm`, whose committed pages would otherwise still be read.
-pub fn corrupt_store(root: &Path) {
-    for sidecar in ["store.db-wal", "store.db-shm"] {
-        match std::fs::remove_file(root.join(sidecar)) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => panic!("remove {sidecar}: {err}"),
-        }
-    }
-    std::fs::write(root.join("store.db"), b"not a database").expect("corrupt store");
-}
-
-/// Run raw SQL on the database under `root`, for state the binary
-/// never writes (a bad record).
-pub fn execute(root: &Path, sql: &str) {
-    canon_store::test_support::execute(&canon_store::Store::open(root), sql).expect("run test SQL");
-}
-
-/// Every entry directly in `root` with its bytes (empty for a directory)
-/// and modification time: what an observation must leave as it found it
-/// (STD-01 R31).
-pub fn state_of(root: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
-    let mut entries: Vec<_> = std::fs::read_dir(root)
-        .expect("list the data directory")
-        .map(|entry| {
-            let entry = entry.expect("read a directory entry");
-            let meta = entry.metadata().expect("read metadata");
-            let bytes = if meta.is_file() {
-                std::fs::read(entry.path()).expect("read a file")
-            } else {
-                Vec::new()
-            };
-            (
-                entry.file_name().to_string_lossy().into_owned(),
-                bytes,
-                meta.modified().expect("read the modification time"),
-            )
-        })
-        .collect();
-    entries.sort();
-    entries
-}
-
-/// Leave only the main database file in `root`, with every record in it, as
-/// a copy of that one file would be: the log is folded in, then the
-/// `-wal` and `-shm` are removed.
-pub fn drop_sidecars(root: &Path) {
-    canon_store::test_support::checkpoint(&canon_store::Store::open(root))
-        .expect("checkpoint the store");
-    for sidecar in ["store.db-wal", "store.db-shm"] {
-        match std::fs::remove_file(root.join(sidecar)) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => panic!("remove {sidecar}: {err}"),
-        }
-    }
 }
 
 /// Copy `from` into `to`, recursively, keeping each file's mode.

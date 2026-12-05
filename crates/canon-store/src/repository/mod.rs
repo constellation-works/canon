@@ -11,10 +11,6 @@
 //! composes repositories in one read or one write, and no connection, path
 //! or borrowed document crosses into its hands.
 
-pub(crate) mod note;
-
-pub use note::{Notes, NotesMut};
-
 use cw_sqlite::Reader;
 use cw_sqlite::rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -47,16 +43,12 @@ impl Snapshot {
     }
 }
 
-impl Snapshot {
-    /// The notes repository over this snapshot.
-    #[must_use]
-    pub fn notes(&self) -> Notes<'_> {
-        Notes::new(self.reader.as_deref(), &self.path)
-    }
-}
-
 /// The store inside one write transaction.
 #[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "no record repository yet; the inbox's is the first to run on the transaction"
+)]
 pub struct Tx<'a> {
     conn: &'a Connection,
     path: &'a Path,
@@ -65,12 +57,5 @@ pub struct Tx<'a> {
 impl<'a> Tx<'a> {
     pub(crate) fn new(conn: &'a Connection, path: &'a Path) -> Self {
         Self { conn, path }
-    }
-}
-
-impl Tx<'_> {
-    /// The notes repository inside this write.
-    pub fn notes(&mut self) -> NotesMut<'_> {
-        NotesMut::new(self.conn, self.path)
     }
 }

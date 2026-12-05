@@ -59,8 +59,8 @@ of `cw-app` (`Env`, `EnvVar`, `Origin`, `Surface`, `Finished`,
 dependency.
 
 Why the crates are laid out by app, and why the foundation is the kit:
-[docs/design/scaffold/4_decisions.md](docs/design/scaffold/4_decisions.md#the-template-is-laid-out-by-app-in-three-crates),
-[the kit decision](docs/design/scaffold/4_decisions.md#the-foundation-is-the-cw-kit).
+[docs/design/_archived/scaffold/4_decisions.md](docs/design/_archived/scaffold/4_decisions.md#the-template-is-laid-out-by-app-in-three-crates),
+[the kit decision](docs/design/_archived/scaffold/4_decisions.md#the-foundation-is-the-cw-kit).
 
 The module rows name allowed sibling imports; external crates are governed by the
 crate table above. Submodule imports are also subject to the module rules below.

@@ -12,7 +12,7 @@ dependency table, which a script enforces, live in one place only: the root
 [ARCHITECTURE.md](../../ARCHITECTURE.md). Why the code is shaped this way is
 in the feature design docs on the [feature board](../design/FEATURES.md).
 For the template's own example, start with its
-[design](../design/scaffold/2_design.md).
+[design](../design/_archived/scaffold/2_design.md).
 
 ## Components
 

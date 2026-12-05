@@ -8,17 +8,11 @@
 //! behaviour (the audit log) attaches once, in the kit's chokepoint that
 //! every app's `exec` forwards to (STD-02 R24), not here.
 
-mod common;
-
-mod status;
-
 mod init;
 
 mod lint;
 
 mod migrate;
-
-mod note;
 
 use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -27,15 +21,10 @@ use clap::Subcommand;
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
-pub(crate) use note::{AddArgs, ListArgs, NoteCommand, ShowArgs};
-pub(crate) use status::StatusArgs;
 
 /// Top-level nouns.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Show the data directory and the store format
-    #[command(after_help = status::STATUS_EXAMPLES)]
-    Status(StatusArgs),
     /// Start a canon: canon.toml and the template for standards
     #[command(after_help = init::INIT_EXAMPLES)]
     Init(InitArgs),
@@ -45,9 +34,6 @@ pub(crate) enum Command {
     /// Give a canon in the old layout its canon.toml and rules.toml, once
     #[command(after_help = migrate::MIGRATE_EXAMPLES)]
     Migrate(MigrateArgs),
-    /// Add, list and show notes
-    #[command(subcommand, after_help = note::NOTE_EXAMPLES)]
-    Note(NoteCommand),
 }
 
 /// Run one command against `runtime` for the client `origin`, render its
@@ -60,10 +46,8 @@ pub(crate) fn run<R>(
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
     match command {
-        Command::Status(args) => status::run(args, runtime, origin, finish),
         Command::Init(args) => init::run(args, runtime, origin, finish),
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
-        Command::Note(command) => note::run(command, runtime, origin, finish),
     }
 }

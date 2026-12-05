@@ -9,10 +9,7 @@
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
-use crate::output::status::StatusPayload;
 use serde::Serialize;
-
-use crate::output::note::{ListPayload, ListedNotePayload, NotePayload, SkippedRecord};
 
 /// What a command produced, before rendering: the payload for stdout and
 /// the lines for stderr.
@@ -25,11 +22,8 @@ pub(crate) struct Output {
     /// what was searched when nothing matched (R16) or that it was cut
     /// (R34).
     pub(crate) notice: Option<String>,
-    /// One stderr warning per bad record isolated while reading the store.
+    /// One stderr warning per problem the command met but did not fail on.
     pub(crate) warnings: Vec<String>,
-    /// Structured skipped records not already carried by a list payload,
-    /// surfaced in MCP tool results alongside the payload.
-    pub(crate) skipped: Vec<SkippedRecord>,
     /// Why the command line exits 1 after printing the payload: a report
     /// that found errors (STD-01 R20). An MCP tool returns the payload alone.
     pub(crate) failure: Option<Failure>,
@@ -42,7 +36,6 @@ impl Output {
             payload,
             notice: None,
             warnings: Vec::new(),
-            skipped: Vec::new(),
             failure: None,
         }
     }
@@ -71,22 +64,6 @@ pub(crate) enum Failure {
 /// The payload a command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Payload {
-    /// The store's status.
-    Status(StatusPayload),
-    /// A list of notes.
-    Notes {
-        /// The notes returned, in order.
-        notes: Vec<ListedNotePayload>,
-        /// How many matched before the limit; more than `notes.len()` when
-        /// the list was cut.
-        total: usize,
-        /// Whether `--include-body` asked for note bodies in the result.
-        include_body: bool,
-        /// The records skipped because they could not be read.
-        skipped: Vec<SkippedRecord>,
-    },
-    /// A single note (`show`, `add`).
-    Note(NotePayload),
     /// A lint of a canon.
     Lint(LintPayload),
     /// A started canon.
@@ -100,19 +77,6 @@ impl Payload {
     /// one value, so the two surfaces cannot disagree (STD-01 R6, R10).
     pub(crate) fn json(&self) -> Json<'_> {
         match self {
-            Self::Status(status) => Json::Status(status),
-            Self::Notes {
-                notes,
-                total,
-                include_body: _,
-                skipped,
-            } => Json::Notes(ListPayload {
-                notes,
-                total: *total,
-                truncated: notes.len() < *total,
-                warnings: skipped,
-            }),
-            Self::Note(note) => Json::Note(note),
             Self::Lint(lint) => Json::Lint(lint),
             Self::Init(init) => Json::Init(init),
             Self::Migrate(migrate) => Json::Migrate(migrate),
@@ -124,12 +88,6 @@ impl Payload {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Json<'a> {
-    /// The status object.
-    Status(&'a StatusPayload),
-    /// The list envelope (STD-01 R34).
-    Notes(ListPayload<'a>),
-    /// One note.
-    Note(&'a NotePayload),
     /// A lint's report.
     Lint(&'a LintPayload),
     /// The files a started canon wrote.

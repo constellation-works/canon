@@ -64,7 +64,6 @@ name = "canon"
 version = "0.1.0"
 dependencies = [
  "canon-core",
- "canon-store",
  "clap",
  "cw-cli",
  "cw-mcp",
@@ -72,7 +71,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "time",
  "tracing",
 ]
 
@@ -83,13 +81,10 @@ dependencies = [
  "canon-store",
  "cw-app",
  "cw-base",
- "cw-fs",
  "cw-git",
  "cw-testkit",
  "serde",
- "serde_json",
  "thiserror",
- "time",
  "toml",
  "tracing",
 ]

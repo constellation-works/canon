@@ -1,6 +1,6 @@
-//! Defines store errors and bad-record reports; imports contract.
+//! Defines store errors; imports no sibling modules.
 //!
-//! The store's one error type, and the bad-record report a read carries.
+//! The store's one error type.
 //!
 //! Callers branch on the variant (or on [`Error::code`]), never on the message
 //! (STD-02 R10). `Display` carries only this layer's sentence; the underlying
@@ -10,71 +10,6 @@
 //! (STD-02 R12).
 
 use cw_base::Kind;
-use std::fmt;
-use std::path::PathBuf;
-
-use crate::contract::{NoteError, NoteId};
-
-/// Where a bad record sits in the database: its record's id when it is a
-/// valid one, otherwise the row's raw id.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordLocator {
-    /// The record had a valid note id.
-    Id(NoteId),
-    /// The row's id is not a valid id of its record; identified by the raw
-    /// value.
-    Row(i64),
-}
-
-impl fmt::Display for RecordLocator {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Id(id) => write!(f, "note {id}"),
-            Self::Row(row) => write!(f, "row {row}"),
-        }
-    }
-}
-
-/// Why a stored record failed validation.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum BadRecordReason {
-    /// A field held a value that does not decode or parse: invalid UTF-8
-    /// bytes, a timestamp that is not RFC 3339, or tags that are not a JSON
-    /// array of strings.
-    #[error("invalid field '{field}': {detail}")]
-    InvalidField {
-        /// The offending field name.
-        field: &'static str,
-        /// What was wrong with its value.
-        detail: String,
-    },
-    /// A domain validation rule rejected a field value.
-    #[error(transparent)]
-    Validation(#[from] NoteError),
-}
-
-/// One invalid record isolated while loading a store (STD-02 R32).
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("bad record at {locator} in {}: {reason}", path.display())]
-pub struct BadRecord {
-    /// The database holding the record.
-    pub path: PathBuf,
-    /// The record's id, or the row's raw id when that is not one.
-    pub locator: RecordLocator,
-    /// Why the record was rejected.
-    pub reason: BadRecordReason,
-}
-
-impl BadRecord {
-    /// This record as the store's refusal (`store_bad_record`), in the
-    /// workspace's error type: what an app returns when a command would
-    /// read or rewrite it.
-    #[must_use]
-    pub fn refusal(&self) -> cw_base::Error {
-        Error::BadRecord(self.clone()).into()
-    }
-}
 
 /// Everything a [`crate::Store`] operation can fail with. Failures of an
 /// app's own rules (an unknown id, an exhausted id space) are the app's
@@ -106,9 +41,6 @@ pub enum Error {
         #[source]
         source: serde_json::Error,
     },
-    /// One or more records in the store failed validation.
-    #[error(transparent)]
-    BadRecord(#[from] BadRecord),
     /// A record's timestamp could not be formatted as RFC 3339 before
     /// anything was written.
     #[error("cannot format a record's timestamp as RFC 3339")]
@@ -143,7 +75,6 @@ impl Error {
             Self::Sqlite(cw_sqlite::Error::Migration { .. }) => "store_migration_failed",
             Self::Sqlite(cw_sqlite::Error::Sqlite { .. }) => "store_sqlite_error",
             Self::Encode { .. } | Self::Timestamp { .. } => "encode_error",
-            Self::BadRecord(_) => "store_bad_record",
         }
     }
 
@@ -155,7 +86,6 @@ impl Error {
             Self::Fs(source) => source.kind(),
             Self::Sqlite(source) => source.kind(),
             Self::Encode { .. } | Self::Timestamp { .. } => Kind::Internal,
-            Self::BadRecord(_) => Kind::Corrupt,
         }
     }
 }

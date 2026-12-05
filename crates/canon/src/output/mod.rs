@@ -19,10 +19,6 @@ mod lint;
 
 mod migrate;
 
-mod note;
-
-mod status;
-
 pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
@@ -30,8 +26,3 @@ pub(crate) use common::terminal::{decide, sink};
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
 pub(crate) use migrate::MigratePayload;
-pub(crate) use note::{ListedNotePayload, NotePayload, NoteSummaryPayload, SkippedRecord};
-pub(crate) use status::StatusPayload;
-
-#[cfg(test)]
-mod tests;

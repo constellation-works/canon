@@ -7,12 +7,6 @@ Canon:
   lint     Check that a canon follows the format
   migrate  Give a canon in the old layout its canon.toml and rules.toml, once
 
-Notes:
-  note     Add, list and show notes
-
-Store:
-  status   Show the data directory and the store format
-
 Agents:
   mcp      Serve every command as an MCP tool on stdin and stdout
 
@@ -29,10 +23,8 @@ Global options:
       --json             Shorthand for --format json [default: false]
 
 Examples:
-  canon status
-  canon note add "Call the plumber" --tag home --priority high
-  canon note list --tag home
-  canon note show <id> --json
-  canon note list | cut -f1,3
+  canon init my-rules first-canon
+  canon lint ../my-canon
+  canon lint --json
 
 Exit status: 0 on success, 1 when a command fails, 2 on a usage error.

@@ -28,7 +28,6 @@ repository's standing rules and gates; this page holds the rules for code and te
 - Errors: each unit keeps a typed `thiserror` enum and translates it into `cw_base::Error` in one `From` impl beside the enum, stating its `Kind` and stable code (STD-02 R10 to R12). `exec` returns that one type; nothing converts an error at a call site. Errors reach stderr and the exit code only through `cw_cli::Sink::report` (STD-01 R19, R20); the surface supplies the remedy (`error.rs`, `hint`) and maps no kind to a code.
 - `--json` field names and the store's persisted shape are contracts (STD-01 R10, STD-02 R16): add fields, never rename or retype them. A schema change adds a named step to its table's module under [`crates/canon-store/src/driver/sqlite/schema/`](../crates/canon-store/src/driver/sqlite/schema/) and appends it to `MIGRATIONS` in `schema/mod.rs`, never renumbering a shipped step; only `schema/` holds a statement that changes the schema (STD-03 R23).
 - Store writes go through `Store::write`, one `IMMEDIATE` transaction through `cw_sqlite::Db::write` (the audit log is the kit's, appended under its own lock) (STD-03 R5, R6). Never rewrite a durable file in place. Reads go through one read-only `cw_sqlite` reader and take no lock. Store state is owner-only and checked on every read and write.
-- The list envelope (`notes`, `total`, `truncated`, `warnings`) is a `--json` contract too.
 
 ## Tests
 

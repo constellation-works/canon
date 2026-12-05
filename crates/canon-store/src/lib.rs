@@ -55,11 +55,9 @@ mod store;
 pub mod test_support;
 
 pub use driver::sqlite::STORE_FILE;
-pub use error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
+pub use error::{Error, Result};
 pub use repository::{Snapshot, Tx};
 pub use store::Store;
-
-pub use repository::{Notes, NotesMut};
 
 #[cfg(test)]
 mod tests;

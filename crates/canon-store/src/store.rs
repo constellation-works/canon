@@ -123,11 +123,8 @@ impl Store {
     /// against it, and commit if `apply` succeeds. Nothing is written when
     /// `apply` fails: the transaction is rolled back.
     ///
-    /// A store holding bad records is refused (`store_bad_record`) before
-    /// `apply` runs, so a bad record is repaired before anything is added
-    /// beside it (STD-02 R31). Checks a caller wants made before the
-    /// directory or the database is created belong in its own read before
-    /// this call (STD-02 R34).
+    /// Checks a caller wants made before the directory or the database is
+    /// created belong in its own read before this call (STD-02 R34).
     ///
     /// `apply` returns the workspace's error type too: a caller's own
     /// refusal inside the transaction crosses the store's boundary already
@@ -145,13 +142,8 @@ impl Store {
         self.prepare_root()?;
         let db = sqlite::open(&self.root, self.lock_wait);
         let path = db.path();
-        db.write(|tx| {
-            if let Some(bad) = crate::repository::note::first_bad(tx, path)? {
-                return Err(Failed::from(Error::BadRecord(bad)));
-            }
-            apply(&mut Tx::new(tx, path)).map_err(Failed)
-        })
-        .map_err(|Failed(err)| err)
+        db.write(|tx| apply(&mut Tx::new(tx, path)).map_err(Failed))
+            .map_err(|Failed(err)| err)
     }
 
     /// Check the data directory (a link, another user's, open to others)

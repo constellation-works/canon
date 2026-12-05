@@ -24,33 +24,6 @@ use cw_testkit::Goldens;
 use std::fs;
 use support::Fixture;
 
-/// Output on a fresh data directory named relative to the fixture, so the
-/// path in the output is the same on every machine.
-const STATUS_OUTPUT: &[(&str, &[&str])] = &[
-    ("status.plain.txt", &["--root", "data", "status"]),
-    (
-        "status.table.txt",
-        &["--root", "data", "status", "--format", "table"],
-    ),
-    ("status.json", &["--root", "data", "status", "--json"]),
-];
-
-/// Output on the seeded store.
-const OUTPUT: &[(&str, &[&str])] = &[
-    ("note-list.plain.txt", &["note", "list"]),
-    (
-        "note-list.table.txt",
-        &["note", "list", "--format", "table"],
-    ),
-    ("note-list.json", &["note", "list", "--json"]),
-    ("note-show.plain.txt", &["note", "show", "3"]),
-    (
-        "note-show.table.txt",
-        &["note", "show", "3", "--format", "table"],
-    ),
-    ("note-show.json", &["note", "show", "3", "--json"]),
-];
-
 /// The usage document, whose variables table is generated.
 const USAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/usage.md");
 
@@ -128,43 +101,6 @@ fn assert_summary(path: &str, command: &clap::Command, limit: usize) -> String {
         "{path} needs a one-line summary of at most {limit} characters: {summary:?}"
     );
     summary
-}
-
-#[test]
-fn status_output_matches_goldens() {
-    let fx = Fixture::new();
-    let goldens = goldens();
-    let failures: Vec<String> = STATUS_OUTPUT
-        .iter()
-        .filter_map(|(name, args)| {
-            let out = fx.ok(args);
-            check(
-                &goldens,
-                &format!("output/{name}"),
-                &support::text(&out.stdout),
-            )
-        })
-        .collect();
-    report(&failures);
-}
-
-#[test]
-fn output_matches_goldens() {
-    let fx = Fixture::new();
-    fx.seed();
-    let goldens = goldens();
-    let failures: Vec<String> = OUTPUT
-        .iter()
-        .filter_map(|(name, args)| {
-            let out = fx.ok(args);
-            check(
-                &goldens,
-                &format!("output/{name}"),
-                &cw_testkit::redact_timestamps(&support::text(&out.stdout)),
-            )
-        })
-        .collect();
-    report(&failures);
 }
 
 #[test]

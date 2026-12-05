@@ -6,7 +6,3 @@
 //! its own invariant, serde and `Display`. No function here decides anything
 //! about two records, reads the clock or touches a file
 //! (`scripts/check-dependency-direction.sh`).
-
-mod note;
-
-pub use note::{Body, Note, NoteError, NoteId, Priority, Tag, Title};

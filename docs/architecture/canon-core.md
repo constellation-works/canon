@@ -12,7 +12,7 @@ apply to this component; its module tree is [below](#canon-core-library).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
 For the template's own example, start with
-[2_design.md](../design/scaffold/2_design.md).
+[2_design.md](../design/_archived/scaffold/2_design.md).
 
 ## What it owns
 
@@ -35,10 +35,7 @@ For the template's own example, start with
   `init` starts a canon (its `canon.toml` and the shipped template);
   `lint` reads a canon from its working tree or a commit and lints it;
   `migrate` gives a canon in the old layout its `canon.toml` and each
-  standard its `rules.toml`, read from the prose by its pure `rule.rs`;
-  `status` reports the data directory and the store format.
-  `note` is the example domain: one file per command and its rules in
-  `rule.rs`.
+  standard its `rules.toml`, read from the prose by its pure `rule.rs`.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule, and
@@ -80,19 +77,12 @@ and touches no terminal; the full list is the table in
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
 app/                 Defines one app per subject; imports composition, format, git and worktree.
   init/
-    mod.rs           Command, Outcome, Error, exec, as for status; InitApp: cw_app::App (audited)
+    mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
     create.rs        one flow: canon.toml and the template, validated in memory, then written
     template/        the five files a new standard starts from, shipped in the binary
   lint/
-    mod.rs           Command, Outcome, Error, exec, as for status; LintApp: cw_app::App (nothing audited)
+    mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
     canon.rs         one flow: a canon's canon.toml and standards, from its working tree or a commit, linted
-  status/
-    mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); StatusApp: cw_app::App (nothing audited)
-    show.rs          one flow per command: the data directory and the store format, read-only
-  note/              the example domain
-    mod.rs           Command, Outcome, Error, exec, as for status; NoteApp: cw_app::App (audit, run, target)
-    add.rs list.rs show.rs   one flow per command
-    rule.rs          the note rules: the next id, a stored note from a new one, list selection
 format/              Defines the canon format 1 and its lint; imports nothing from the apps.
   config.rs          canon.toml: [canon] and [adopt]
   frontmatter.rs     a rules file's frontmatter fields and binds

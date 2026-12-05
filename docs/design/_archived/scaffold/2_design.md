@@ -2,9 +2,9 @@
 title: scaffold — Design
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-12-03
+updated_date: 2026-12-05
 last_validated: 2026-11-27
-status: Draft
+status: Deprecated
 feature: scaffold
 doc_role: design
 type: design
@@ -18,15 +18,15 @@ related_features: [canon]
 
 The current implementation: layering, the life of one invocation, the store,
 and the gates. The output and store contracts are specified in
-[specs/output-contract.md](./specs/output-contract.md) and
-[specs/store.md](./specs/store.md); the product design is in
-[../canon/2_design.md](../canon/2_design.md).
+[specs/output-contract.md](specs/output-contract.md) and
+[specs/store.md](specs/store.md); the product design is in
+[../canon/2_design.md](../../canon/2_design.md).
 
 ## 1. Layering
 
 Three crates laid out by app over the cw-kit (why:
-[4_decisions.md](./4_decisions.md#the-template-is-laid-out-by-app-in-three-crates),
-[the kit](./4_decisions.md#the-foundation-is-the-cw-kit)).
+[4_decisions.md](4_decisions.md#the-template-is-laid-out-by-app-in-three-crates),
+[the kit](4_decisions.md#the-foundation-is-the-cw-kit)).
 `canon` holds both surfaces: `cli` (the root flags), `command` (one
 module per noun, holding its subcommands, flags and help, and mapping its
 arguments to an app's `Command` and the `Outcome` to a payload), `output`,
@@ -56,7 +56,7 @@ locking and private-state checks, mechanism only) and `cw-sqlite` (one
 private SQLite database, mechanism only, re-exporting `rusqlite`), which
 only the store names; and `cw-app` (the chokepoint, `Env` and the audit log),
 which only the core names and re-exports what a surface needs of. No library has clap or terminal access. The crate and module rules are in
-[ARCHITECTURE.md](../../../ARCHITECTURE.md), and
+[ARCHITECTURE.md](../../../../ARCHITECTURE.md), and
 `scripts/check-dependency-direction.sh` enforces them from source text
 alone, so it runs in `make ci-fast` without compiling.
 
@@ -287,11 +287,11 @@ as one grouped pull request per ecosystem, a week after a release.
   one line per command. Sampling an unexported terminal width needs a
   dependency (`terminal_size`) the template does not take.
 - Usage errors keep clap's multi-line rendering in human mode
-  ([4_decisions.md](./4_decisions.md#usage-errors-keep-claps-rendering); the STD-08 deviation is in [the kit's decisions](../kit/4_decisions.md#usage-errors-keep-claps-tips-and-usage-line)).
+  ([4_decisions.md](4_decisions.md#usage-errors-keep-claps-rendering); the STD-08 deviation is in [the kit's decisions](../../kit/4_decisions.md#usage-errors-keep-claps-tips-and-usage-line)).
 - Under plain `cargo test` (nextest absent) there is no per-test timeout;
   only the CI job timeout bounds a hang.
 - A note-write lock timeout (`store_locked`) names no holder: SQLite's locks
-  record no owner ([the decision](./4_decisions.md#a-note-write-lock-timeout-names-no-holder),
+  record no owner ([the decision](4_decisions.md#a-note-write-lock-timeout-names-no-holder),
   a deviation from STD-03@2 §R7). The audit lock is the kit's (`cw-app` over `cw-fs`), and
   its holder record is the kit's best effort.
 - `note list` and `note add` read every row: fine for thousands of notes. A
@@ -306,7 +306,7 @@ as one grouped pull request per ecosystem, a week after a release.
   because the note was written.
 - A store holding any bad record remains readable (valid notes plus stderr
   warnings), but writes refuse until the bad record is fixed by hand with
-  SQL ([4_decisions.md](./4_decisions.md#bad-note-records-are-isolated-on-read-and-block-writes)).
+  SQL ([4_decisions.md](4_decisions.md#bad-note-records-are-isolated-on-read-and-block-writes)).
 - In a writable data directory a read may rebuild `store.db-shm` (SQLite's
   index) and creates a missing `store.db-wal` (empty) or `store.db-shm`,
   owner-only, as SQLite needs them to read a WAL database. In a read-only

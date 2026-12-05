@@ -21,11 +21,10 @@
 //! the log level.
 //!
 //! To add a tool for a new command: give its `Args` the same derives as
-//! `StatusArgs`, and add one line to [`tools`].
+//! `LintArgs`, and add one line to [`tools`].
 
 use crate::cli::Cli;
-use crate::command::{self, Command, InitArgs, LintArgs, MigrateArgs, StatusArgs};
-use crate::command::{AddArgs, ListArgs, NoteCommand, ShowArgs};
+use crate::command::{self, Command, InitArgs, LintArgs, MigrateArgs};
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
 use canon_core::{APP, Error, Origin, Runtime, State};
@@ -54,19 +53,9 @@ pub fn server(runtime: Runtime) -> Result<Server<State>, Error> {
 /// Every tool, one per command, in the order `tools/list` gives them.
 fn tools() -> Vec<Tool<State>> {
     vec![
-        tool::<StatusArgs>(&["status"], Access::ReadOnly, Command::Status),
         tool::<InitArgs>(&["init"], Access::Mutating, Command::Init),
         tool::<LintArgs>(&["lint"], Access::ReadOnly, Command::Lint),
         tool::<MigrateArgs>(&["migrate"], Access::Mutating, Command::Migrate),
-        tool::<AddArgs>(&["note", "add"], Access::Mutating, |args| {
-            Command::Note(NoteCommand::Add(args))
-        }),
-        tool::<ListArgs>(&["note", "list"], Access::ReadOnly, |args| {
-            Command::Note(NoteCommand::List(args))
-        }),
-        tool::<ShowArgs>(&["note", "show"], Access::ReadOnly, |args| {
-            Command::Note(NoteCommand::Show(args))
-        }),
     ]
 }
 
@@ -98,8 +87,8 @@ fn summary(path: &[&str]) -> String {
 }
 
 /// Run `command` through the same handler the command line uses, settle its
-/// audit record, and return what `--json` prints, carrying any skipped-record
-/// or audit-write warnings in `warnings` so the log level cannot hide them
+/// audit record, and return what `--json` prints, carrying any audit-write
+/// warning in `warnings` so the log level cannot hide them
 /// (STD-02 R31, R32).
 fn call(runtime: &Runtime, origin: &Origin, command: Command) -> Result<Value, Error> {
     let (outcome, audit_warning) = command::run(command, runtime, origin, |outcome| outcome);
@@ -116,9 +105,6 @@ fn call(runtime: &Runtime, origin: &Origin, command: Command) -> Result<Value, E
     }
 
     let mut extra_warnings = Vec::new();
-    for skipped in &output.skipped {
-        extra_warnings.push(serde_json::to_value(skipped).map_err(error::encode_error)?);
-    }
 
     if let Some(warning) = audit_warning {
         extra_warnings.push(Value::String(warning));

@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 status: Accepted
 feature: canon
 type: design
@@ -165,6 +165,35 @@ constellation canon showed three places where the text could be read more than o
   migration cannot recover every rule's first version.
 - `merged_into` is never inferred. A retirement that names the rule absorbing it is still
   prose, and the next `amend` records the merge.
+
+## The template's example domain is removed and the store starts empty
+
+The CLI kept the Rust CLI template's example commands, `note` and the store's `status`,
+which are not canon's. The store's one schema step created the example's `note` table, and
+its error type carried the note's id and validation error in its bad-record report. Canon
+has no release, so that step only ever reached development databases.
+
+### Decision
+
+- `note` and `status` are removed with their apps, commands, payloads, tools, goldens and
+  tests. Canon's own `status` is build step 4, a different command.
+- `canon-store` stays with its driver, the migration framework and its error type: the
+  inbox (build step 5) is its first record.
+- `MIGRATIONS` is reset to empty, so the inbox's table is step 1. Keeping step 1 and
+  appending a step that drops the table would keep a table no release ever had in the
+  shipped history for good.
+- The error type keeps `Fs`, `Sqlite`, `Encode` and `Timestamp` with their codes.
+  `BadRecord`, `RecordLocator`, `BadRecordReason`, the `store_bad_record` code and the
+  write's bad-record pre-check go. The inbox re-adds bad-record isolation with its own id
+  type.
+
+### Consequences
+
+- A development `store.db` at version 1 is newer than this build knows, so any command that
+  opens it is refused with `store_too_new`. The fix is to delete that `store.db` and its
+  `-wal` and `-shm`; it holds only example notes.
+- Until the inbox lands, no command reads or writes the store, and `Tx` holds a transaction
+  nothing uses yet.
 
 ## Task References
 
