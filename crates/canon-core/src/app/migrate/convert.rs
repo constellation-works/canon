@@ -23,7 +23,8 @@ const INDEX: &str = "rules.toml";
 /// already there, no standard is found, or the migrated canon would not
 /// pass `lint`; a failure while writing removes what this run wrote when
 /// cleanup succeeds, and reports cleanup failures alongside the write
-/// failure (STD-03 R4, R5).
+/// failure, including a linked file that could not be removed (STD-03 R4,
+/// R5).
 pub(super) fn convert(
     _ctx: &Ctx<'_>,
     root: PathBuf,
@@ -75,18 +76,24 @@ pub(super) fn convert(
     let mut written: Vec<String> = Vec::new();
     let result = write(&worktree, &path, &migrated, &declaration, &mut written);
     if let Err(write_error) = result {
+        let (write_error, undo_cleanup, undo_remaining) = write_error.into_create_undo();
         let mut cleanup_errors = Vec::new();
+        let mut remaining = Vec::new();
         for file in written.iter().rev() {
             if let Err(error) = worktree.remove_file(file) {
+                remaining.push(file.clone());
                 cleanup_errors.push(error);
             }
         }
+        cleanup_errors.extend(undo_cleanup);
+        remaining.extend(undo_remaining);
         if cleanup_errors.is_empty() {
             return Err(write_error.into());
         }
         return Err(Error::Rollback {
             write: write_error,
             cleanup: cleanup_errors,
+            remaining,
         });
     }
     let standards = migrated
@@ -107,7 +114,9 @@ pub(super) fn convert(
 
 /// Create each standard's index, then the declaration, recording each file
 /// in `written`. A file that appeared since the read is refused, never
-/// replaced, and so never removed by the undo.
+/// replaced, and so never removed by the undo. A file this call linked and
+/// could not remove is not recorded here; that failure is reported on the
+/// error.
 fn write(
     worktree: &Worktree,
     path: &str,
