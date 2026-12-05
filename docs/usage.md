@@ -815,8 +815,8 @@ open or drafted; a resolved item never changes again (`item_closed`). An
 unknown id is `item_not_found`.
 
 Without a configured command backend, items live in the built-in data
-directory SQLite store, `store.db`, local to the host. With `[inbox]` set,
-canon reads and writes items through that command instead of `store.db`. With
+directory SQLite store, `store.db`, local to the host. With `[inbox]` set, canon
+reads and writes items through that command instead of `store.db`. With
 `--json`, an item is `{"id", "canon", "kind", "rule", "repo",
 "at", "text", "quote", "source", "state", "outcome", "draft", "filed",
 "updated"}`: `id` is a string, `outcome` is an end state's `STD-nn@version`,
