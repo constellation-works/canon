@@ -855,18 +855,20 @@ stdout, exit 0:
 | `{"protocol": 1, "op": "add", "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
 | `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item; `bad` may be left out |
 | `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
+| `{"protocol": 1, "op": "draft", "expect_state": STATE, "item": ITEM}` | `{"item": ITEM}`, as stored |
 | `{"protocol": 1, "op": "resolve", "expect_state": STATE, "item": ITEM}` | `{"item": ITEM}`, as stored |
 
-ITEM is an item as `inbox show --json` prints it. `resolve` replaces the
-item, which canon has resolved, only while it is still in `expect_state`.
+ITEM is an item as `inbox show --json` prints it. ID is the id the
+command assigned: a decimal, or a token of 1 to 64 letters, digits and
+`.`, `_`, `:` or `-`. `draft` and `resolve` replace the item, which canon
+has drafted or resolved, only while it is still in `expect_state`.
 A refusal is `{"error": {"code", "message"}}`, exit 0: `item_not_found`,
 `item_closed`, `item_not_drafted` and `item_changed` (another writer
 overtook `expect_state`) keep their meaning, and any other code is
 `inbox_backend_refused`. A listed item the contract refuses is a bad row.
 A command that cannot start, exits other than 0, is stopped at its
 deadline or answers what canon cannot read is `inbox_backend_failed` or
-`inbox_backend_timeout`, naming the command. `inbox draft` is not part of
-protocol 1 and is refused against a command (`inbox_backend_unsupported`).
+`inbox_backend_timeout`, naming the command.
 
 ## MCP server
 

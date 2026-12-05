@@ -561,10 +561,12 @@ else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A 
 store's checks refuse is isolated as a bad row: listed, counted, and refused by every command
 that names it, while the other items work. A deployment can instead name a command
 as the inbox backend, in `[inbox]` of the data directory's `config.toml`. The command speaks
-a small JSON protocol (`add`, `list`, `show`, `resolve`; docs/usage.md), and the Orbit adapter
-ships one that keeps items as frictions and tasks. canon keeps every rule and the command only
-stores; a write names the state canon read, so a command shared by hosts refuses one another
-host overtook. The command runs with a fixed argv, no shell, a deadline and only the variables
+a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/usage.md), and the
+Orbit adapter ships one that keeps items as frictions and tasks. canon keeps every rule,
+the quote guard included, and the command only stores; a write (`draft` or `resolve`) names
+the state canon read, so a command shared by hosts refuses one another host overtook. The
+command assigns ids: a decimal, as the built-in store issues, or its own token of 1 to 64
+letters, digits and `.`, `_`, `:` or `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
 the deployment allows. There is one backend per deployment, so an item is never recorded
 twice: with a command named, the store is not read for items, and unresolved items left in it
 are reported, not moved. The built-in store is local

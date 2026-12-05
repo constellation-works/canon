@@ -100,10 +100,13 @@ fn each_kind_reaches_each_end_state() {
         for (drafted, resolution, end) in ends.clone() {
             let id = file(&runtime, &origin, kind);
             if drafted {
-                assert_eq!(run(&runtime, &origin, draft(id)), Ok(StateName::Drafted));
+                assert_eq!(
+                    run(&runtime, &origin, draft(id.clone())),
+                    Ok(StateName::Drafted)
+                );
             }
             assert_eq!(
-                run(&runtime, &origin, resolve(id, resolution)),
+                run(&runtime, &origin, resolve(id.clone(), resolution)),
                 Ok(end),
                 "{kind}"
             );
@@ -117,11 +120,11 @@ fn illegal_transitions_are_refused_with_stable_codes() {
     let id = file(&runtime, &origin, Kind::Gap);
     let applied = || Resolution::Applied(String::from("STD-02@2"));
     assert_eq!(
-        run(&runtime, &origin, resolve(id, applied())),
+        run(&runtime, &origin, resolve(id.clone(), applied())),
         Err("item_not_drafted")
     );
     let write = || Command::Write {
-        id,
+        id: id.clone(),
         dir: PathBuf::from("."),
     };
     assert_eq!(
@@ -134,14 +137,17 @@ fn illegal_transitions_are_refused_with_stable_codes() {
     );
     let rejected = Resolution::Rejected(String::from("no"));
     assert_eq!(
-        run(&runtime, &origin, resolve(id, rejected.clone())),
+        run(&runtime, &origin, resolve(id.clone(), rejected.clone())),
         Ok(StateName::Rejected)
     );
     assert_eq!(
-        run(&runtime, &origin, resolve(id, rejected)),
+        run(&runtime, &origin, resolve(id.clone(), rejected)),
         Err("item_closed")
     );
-    assert_eq!(run(&runtime, &origin, draft(id)), Err("item_closed"));
+    assert_eq!(
+        run(&runtime, &origin, draft(id.clone())),
+        Err("item_closed")
+    );
     assert_eq!(
         inbox::exec(&runtime, &origin, write())
             .into_parts()
@@ -152,11 +158,11 @@ fn illegal_transitions_are_refused_with_stable_codes() {
     );
     let missing = ItemId::try_from(99).unwrap();
     assert_eq!(
-        run(&runtime, &origin, draft(missing)),
+        run(&runtime, &origin, draft(missing.clone())),
         Err("item_not_found")
     );
     assert_eq!(
-        inbox::exec(&runtime, &origin, Command::Show(missing))
+        inbox::exec(&runtime, &origin, Command::Show(missing.clone()))
             .into_parts()
             .0
             .unwrap_err()

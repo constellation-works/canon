@@ -206,7 +206,7 @@ fn illegal_transitions_and_bad_input_are_refused_with_stable_codes() {
         ),
         (vec!["amend", "--item", "1"], "item_not_drafted"),
         (vec!["inbox", "show", "9"], "item_not_found"),
-        (vec!["inbox", "show", "x"], "usage_error"),
+        (vec!["inbox", "show", "x/y"], "usage_error"),
         (vec!["inbox", "resolve", "1", "--rejected", "no"], "ok"),
         (
             vec!["inbox", "resolve", "1", "--rejected", "no"],
@@ -656,6 +656,42 @@ fn import_files_each_new_scribe_entry_once_through_the_binary() {
         (1, &"item_quote_in_draft".into()),
         "{refused}"
     );
+
+    // A clean draft of the same item lands, and no canon file holds the
+    // imported quote afterwards.
+    std::fs::write(
+        fx.elsewhere("clean.json"),
+        concat!(
+            r#"{"op":"editorial","standard":"STD-01","expect_version":1,"rule":"R2","#,
+            r#""text":"A TODO SHOULD say, in one sentence, what is left.","#,
+            r#""changelog":"R2 clarified."}"#,
+        ),
+    )
+    .unwrap();
+    let clean = fx.elsewhere("clean.json");
+    let (code, drafted) = run(&["inbox", "draft", id, "--input", clean.to_str().unwrap()]);
+    assert_eq!(code, 0, "{drafted}");
+    let (code, written) = run(&["amend", "--item", id]);
+    assert_eq!(code, 0, "{written}");
+    let quote = "the owner's words in standard-1";
+    let mut pending = vec![dir.clone()];
+    let mut read = 0;
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if let Ok(body) = std::fs::read_to_string(&path) {
+                read += 1;
+                assert!(
+                    !body.to_lowercase().contains(quote),
+                    "{} holds the quote",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(read > 0, "the canon was read");
 }
 
 /// The fake scribe's directory: the first entry of the PATH it returned.

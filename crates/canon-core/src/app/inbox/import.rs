@@ -71,7 +71,7 @@ pub(super) fn import(
         path: inbox.path(),
     };
     for entry in listing.entries.iter().filter(|entry| !entry.picked_up()) {
-        if let Some(&id) = known.get(&entry.source()) {
+        if let Some(id) = known.get(&entry.source()).cloned() {
             imported.already.push(Linked {
                 entry: entry.id.clone(),
                 id,
@@ -101,7 +101,7 @@ pub(super) fn import(
             }
             Err(err) => return Err(err),
         };
-        known.insert(entry.source(), item.id);
+        known.insert(entry.source(), item.id.clone());
         let unnoted = pickup(&call, &entry.id);
         imported.filed.push(Filed {
             entry: entry.id.clone(),

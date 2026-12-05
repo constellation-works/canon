@@ -67,7 +67,7 @@ fn a_miss_names_a_rule_and_a_gap_may_name_none() {
 #[test]
 fn the_next_id_follows_the_highest_row_and_stops_at_the_maximum() {
     assert_eq!(rule::next_id(None), Some(ItemId::FIRST));
-    assert_eq!(rule::next_id(Some(41)).map(ItemId::get), Some(42));
+    assert_eq!(rule::next_id(Some(41)).and_then(|id| id.number()), Some(42));
     assert_eq!(rule::next_id(Some(i64::MAX)), None);
 }
 

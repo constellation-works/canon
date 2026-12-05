@@ -1,5 +1,5 @@
 //! A command backend named in the data directory's `config.toml` receives
-//! the add, list, show and resolve calls the store would, as protocol 1, and
+//! the add, list, show, draft and resolve calls the store would, as protocol 1, and
 //! the store is never written (design §7). The fake answers each op from a
 //! file and logs each request and its environment.
 
@@ -9,7 +9,8 @@
     reason = "a test writes a fake backend and the data directory; production code may not"
 )]
 
-use super::resolve::new;
+use super::resolve::{CHANGE, new};
+use crate::app::amend::Input;
 use crate::app::inbox::{self, Command, Filter, Outcome, Resolution};
 use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
@@ -151,7 +152,7 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
     let id: ItemId = "7".parse().unwrap();
     let resolved = fake
         .run(Command::Resolve {
-            id,
+            id: id.clone(),
             resolution: Resolution::Applied(String::from("STD-02@2")),
         })
         .unwrap();
@@ -177,7 +178,7 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
     );
     let err = fake
         .run(Command::Resolve {
-            id,
+            id: id.clone(),
             resolution: Resolution::Rejected(String::from("no")),
         })
         .unwrap_err();
@@ -189,7 +190,7 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
         &json!({"error": {"code": "item_not_found", "message": "no item 7"}}),
     );
     assert_eq!(
-        fake.run(Command::Show(id)).unwrap_err().code(),
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
         "item_not_found"
     );
 
@@ -200,11 +201,71 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
 }
 
 #[test]
+fn a_draft_reaches_the_backend_under_its_own_token_id_after_canon_checks_it() {
+    let fake = Fake::new(30);
+    let id: ItemId = "Q-1".parse().unwrap();
+    let mut open = item("Q-1", "open", None);
+    open["kind"] = json!("correction");
+    open["rule"] = json!("new");
+    open["quote"] = json!("Asked to say which");
+    open["source"] = json!("scribe:standard-1");
+    fake.answer("show", &json!({"item": open}));
+    let mut drafted = open.clone();
+    drafted["state"] = json!("drafted");
+    drafted["draft"] = serde_json::from_str(CHANGE).unwrap();
+    fake.answer("draft", &json!({"item": drafted}));
+    let draft = |json: &str| Command::Draft {
+        id: id.clone(),
+        input: Input::Json(json.as_bytes().to_vec()),
+    };
+    let Outcome::Changed { item: changed, .. } = fake.run(draft(CHANGE)).unwrap() else {
+        panic!("not a change");
+    };
+    assert_eq!(
+        (changed.id.to_string(), changed.state.name()),
+        (String::from("Q-1"), StateName::Drafted)
+    );
+    let request = fake.request(1);
+    assert_eq!(
+        (
+            &request["op"],
+            &request["expect_state"],
+            &request["item"]["id"],
+            &request["item"]["state"],
+            &request["item"]["draft"]["op"]
+        ),
+        (
+            &json!("draft"),
+            &json!("open"),
+            &json!("Q-1"),
+            &json!("drafted"),
+            &json!("change")
+        )
+    );
+
+    // The quote guard runs before the write: a draft carrying the
+    // correction's quote is never sent.
+    let carrying = CHANGE.replace("Narrower.", "Asked to SAY  which.");
+    assert_eq!(
+        fake.run(draft(&carrying)).unwrap_err().code(),
+        "item_quote_in_draft"
+    );
+    assert!(!fake.dir().join("req.3").exists(), "show only, no draft");
+
+    // A backend that saw the item change refuses, and canon passes its code.
+    fake.answer(
+        "draft",
+        &json!({"error": {"code": "item_changed", "message": "Q-1 moved"}}),
+    );
+    assert_eq!(fake.run(draft(CHANGE)).unwrap_err().code(), "item_changed");
+}
+
+#[test]
 fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
     let fake = Fake::new(1);
     let id = ItemId::FIRST;
     std::fs::write(fake.dir().join("exit"), "").unwrap();
-    let err = fake.run(Command::Show(id)).unwrap_err();
+    let err = fake.run(Command::Show(id.clone())).unwrap_err();
     assert_eq!(err.code(), "inbox_backend_failed");
     let message = err.to_string();
     assert!(
@@ -214,10 +275,13 @@ fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
     std::fs::remove_file(fake.dir().join("exit")).unwrap();
 
     fake.answer("show", &json!({"item": "not an object"}));
-    assert_eq!(fake.run(Command::Show(id)).unwrap_err().code(), "item_bad");
+    assert_eq!(
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
+        "item_bad"
+    );
     fake.answer("show", &json!("garbage"));
     assert_eq!(
-        fake.run(Command::Show(id)).unwrap_err().code(),
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
         "inbox_backend_failed"
     );
     fake.answer(
@@ -225,13 +289,13 @@ fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
         &json!({"error": {"code": "disk_full", "message": "no room"}}),
     );
     assert_eq!(
-        fake.run(Command::Show(id)).unwrap_err().code(),
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
         "inbox_backend_refused"
     );
 
     std::fs::write(fake.dir().join("sleep"), "").unwrap();
     assert_eq!(
-        fake.run(Command::Show(id)).unwrap_err().code(),
+        fake.run(Command::Show(id.clone())).unwrap_err().code(),
         "inbox_backend_timeout"
     );
 }

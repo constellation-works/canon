@@ -359,7 +359,6 @@ impl Error {
             Self::HostConfig { .. } => Kind::Config,
             Self::Scribe(_) => Kind::Io,
             Self::Backend(BackendError::Call(_)) => Kind::Io,
-            Self::Backend(BackendError::Unsupported { .. }) => Kind::Refused,
             Self::Backend(BackendError::Refused { code, .. }) => match code.as_str() {
                 "item_not_found" => Kind::NotFound,
                 _ => Kind::Refused,
@@ -424,9 +423,9 @@ impl App for InboxApp {
         match command {
             Command::File(new) => file::file(ctx, new),
             Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
-            Command::Show(id) => read::show(ctx, id),
-            Command::Draft { id, input } => draft::draft(ctx, id, &input),
-            Command::Resolve { id, resolution } => resolve::resolve(ctx, id, resolution),
+            Command::Show(id) => read::show(ctx, &id),
+            Command::Draft { id, input } => draft::draft(ctx, &id, &input),
+            Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, resolution),
             Command::Write { id, dir } => write::write(ctx, id, dir),
             Command::Import { from, canon, dir } => import::import(ctx, &from, canon, &dir),
         }

@@ -17,7 +17,7 @@ use std::path::PathBuf;
 pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, Error> {
     let inbox = Inbox::open(ctx.state())?;
     let input = {
-        let item = rule::found(inbox.get(id)?, id, inbox.path())?;
+        let item = rule::found(inbox.get(&id)?, &id, inbox.path())?;
         let draft = rule::draft_of(&item)?;
         // A draft is for its canon: another canon with the same standard
         // at the same version would take it silently.

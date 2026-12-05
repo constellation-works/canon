@@ -10,7 +10,7 @@ fn a_draft_is_checked_as_an_amend_input_and_can_be_replaced() {
     let (_temp, runtime, origin) = fixture();
     let id = file(&runtime, &origin, Kind::Gap);
     let draft = |json: &str| Command::Draft {
-        id,
+        id: id.clone(),
         input: Input::Json(json.as_bytes().to_vec()),
     };
     for bad in [
@@ -45,7 +45,7 @@ fn a_correction_s_quote_is_refused_in_its_draft_and_the_item_stays_open() {
         r#""text":"A TODO MUST name its item.","why":"Asked to Say which.","changelog":"R1."}"#,
     );
     let command = Command::Draft {
-        id,
+        id: id.clone(),
         input: Input::Json(carrying.as_bytes().to_vec()),
     };
     let (outcome, _) = inbox::exec(&runtime, &origin, command).into_parts();

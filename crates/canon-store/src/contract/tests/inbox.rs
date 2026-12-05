@@ -36,11 +36,17 @@ fn a_pin_and_a_cite_parse_their_one_form() {
 }
 
 #[test]
-fn an_item_id_is_a_positive_decimal() {
-    assert_eq!("7".parse::<ItemId>().unwrap().get(), 7);
-    for bad in ["0", "-1", "+1", " 1", "x", ""] {
+fn an_item_id_is_a_positive_decimal_or_a_backends_token() {
+    assert_eq!("7".parse::<ItemId>().unwrap().number(), Some(7));
+    for token in ["x", "Q-123", "friction:42.a_b", &"a".repeat(64)] {
+        let id: ItemId = token.parse().unwrap();
+        assert_eq!((id.number(), id.to_string()), (None, token.to_owned()));
+    }
+    let long = "a".repeat(65);
+    for bad in ["0", "007", "-1x/", "+1", " 1", "", "a b", "é", &long] {
         assert!(bad.parse::<ItemId>().is_err(), "{bad:?} parsed");
     }
+    assert!("9".parse::<ItemId>().unwrap() < "10".parse::<ItemId>().unwrap());
 }
 
 #[test]

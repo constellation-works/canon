@@ -72,7 +72,7 @@ impl<'a> Inbox<'a> {
     }
 
     /// The item with `id`, or `None` when there is none.
-    pub(super) fn get(&self, id: ItemId) -> Result<Option<Stored>, Error> {
+    pub(super) fn get(&self, id: &ItemId) -> Result<Option<Stored>, Error> {
         match self {
             Self::Store(store) => Ok(store.read()?.inbox().get(id)?),
             Self::Command(call) => shown(call, id),
@@ -120,16 +120,6 @@ pub enum BackendError {
     /// It gave no usable answer.
     #[error("inbox backend {0}")]
     Call(CallError),
-    /// canon does not send this operation to a command yet.
-    #[error(
-        "inbox backend {program}: {op} is not part of the protocol yet; use the built-in store for it"
-    )]
-    Unsupported {
-        /// The command.
-        program: String,
-        /// The operation.
-        op: &'static str,
-    },
     /// It answered with a refusal.
     #[error("inbox backend {program} refused: {message} ({code})")]
     Refused {
@@ -149,7 +139,6 @@ impl BackendError {
         match self {
             Self::Call(err) if err.timed_out() => "inbox_backend_timeout",
             Self::Call(_) => "inbox_backend_failed",
-            Self::Unsupported { .. } => "inbox_backend_unsupported",
             Self::Refused { code, .. } => PASSED_CODES
                 .into_iter()
                 .find(|known| known == code)
@@ -234,7 +223,7 @@ fn listed(call: &Call) -> Result<Vec<Stored>, Error> {
 }
 
 /// `show`: the item with `id`, or `None` when the command holds none.
-fn shown(call: &Call, id: ItemId) -> Result<Option<Stored>, Error> {
+fn shown(call: &Call, id: &ItemId) -> Result<Option<Stored>, Error> {
     let request = json!({"protocol": PROTOCOL, "op": "show", "id": id.to_string()});
     match request_item(call, &request) {
         Ok(value) => Ok(Some(checked(value, &PathBuf::from(call.program())))),
@@ -243,12 +232,24 @@ fn shown(call: &Call, id: ItemId) -> Result<Option<Stored>, Error> {
     }
 }
 
+/// `draft`: replace the item the command holds in `expect` with `item`,
+/// drafted.
+pub(super) fn draft(call: &Call, item: &Item, expect: StateName) -> Result<Item, Error> {
+    replace(call, "draft", item, expect)
+}
+
 /// `resolve`: replace the item the command holds in `expect` with `item`,
 /// resolved.
 pub(super) fn resolve(call: &Call, item: &Item, expect: StateName) -> Result<Item, Error> {
+    replace(call, "resolve", item, expect)
+}
+
+/// A write of `op`: the command replaces the item it holds in `expect`
+/// with `item`, or refuses with `item_changed`.
+fn replace(call: &Call, op: &str, item: &Item, expect: StateName) -> Result<Item, Error> {
     let request = json!({
         "protocol": PROTOCOL,
-        "op": "resolve",
+        "op": op,
         "expect_state": expect.as_str(),
         "item": WireItem::from(item),
     });

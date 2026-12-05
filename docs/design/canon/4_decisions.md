@@ -270,8 +270,11 @@ onto an item.
 - Only entries no consumer has picked up are imported: the existing Orbit intake has taken
   every entry so far, so the two never file one twice. No backfill flag: there is no entry
   for one to take.
-- `inbox draft` is refused against a command (`inbox_backend_unsupported`) until the
-  protocol carries a draft operation; `inbox_import` is a tool like every other command,
+- `draft` is a protocol operation beside `resolve`, carrying `expect_state`: canon checks
+  the change and the quote guard, and the command stores the drafted item. A backend's ids
+  are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}`, so a backend that
+  keys items by its own records needs no mapping; the built-in store keeps issuing decimals.
+- `inbox_import` is a tool like every other command,
   without `--scribe-program`: a client never names a program for canon to run, so the tool
   always runs `scribe` (STD-05: an agent's input does not choose what executes).
 - The pickup is noted with `--author canon` and no `--result`: scribe takes no reference to

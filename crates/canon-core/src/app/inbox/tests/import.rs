@@ -184,13 +184,19 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
     let already: Vec<_> = second
         .already
         .iter()
-        .map(|linked| (linked.entry.as_str(), linked.id, linked.unnoted.is_none()))
+        .map(|linked| {
+            (
+                linked.entry.as_str(),
+                linked.id.clone(),
+                linked.unnoted.is_none(),
+            )
+        })
         .collect();
     assert_eq!(
         already,
         [
-            ("standard-1", first.filed[0].item.id, true),
-            ("standard-2", first.filed[1].item.id, true),
+            ("standard-1", first.filed[0].item.id.clone(), true),
+            ("standard-2", first.filed[1].item.id.clone(), true),
         ]
     );
     let pickups: Vec<_> = fake

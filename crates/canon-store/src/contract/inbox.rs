@@ -19,8 +19,11 @@ use time::OffsetDateTime;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InboxError {
-    /// The id was not a positive integer up to [`ItemId::MAX`].
-    #[error("invalid item id {0:?}: expected a positive integer such as 1")]
+    /// The id was neither a positive integer up to [`ItemId::MAX`] nor a
+    /// backend's token.
+    #[error(
+        "invalid item id {0:?}: expected a positive integer such as 1, or a backend's id of 1 to 64 letters, digits, '.', '_', ':' and '-'"
+    )]
     InvalidId(String),
     /// A text field was empty or only whitespace.
     #[error("{0} is blank")]
@@ -78,25 +81,39 @@ pub enum InboxError {
     },
 }
 
-/// An item's identifier: a positive integer up to [`ItemId::MAX`], assigned
-/// when the item is filed and never reused.
+/// An item's identifier. The built-in store assigns a positive integer up
+/// to [`ItemId::MAX`] when the item is filed and never reuses it; a command
+/// backend names its items its own way, with a token of 1 to 64 letters,
+/// digits, `.`, `_`, `:` and `-`. A token of digits alone is a number, so
+/// one id never has two spellings.
 ///
-/// It is serialized as a string, so a backend that names items another way
-/// keeps the same output shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ItemId(u64);
+/// It is serialized as a string either way, so the output shape does not
+/// depend on the backend.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ItemId {
+    /// An id the built-in store assigned, or a backend's numeric one.
+    Number(u64),
+    /// A backend's id that is not a number.
+    Token(Box<str>),
+}
 
 impl ItemId {
     /// The lowest id, given to the first item in a store.
-    pub const FIRST: Self = Self(1);
+    pub const FIRST: Self = Self::Number(1);
 
-    /// The highest id: SQLite's largest `INTEGER`.
-    pub const MAX: Self = Self(i64::MAX.unsigned_abs());
+    /// The highest numeric id: SQLite's largest `INTEGER`.
+    pub const MAX: Self = Self::Number(i64::MAX.unsigned_abs());
 
-    /// The id as a number.
+    /// The longest token, in characters.
+    pub const TOKEN_MAX: usize = 64;
+
+    /// The id as a number, when it is one: the built-in store's ids are.
     #[must_use]
-    pub fn get(self) -> u64 {
-        self.0
+    pub fn number(&self) -> Option<u64> {
+        match self {
+            Self::Number(number) => Some(*number),
+            Self::Token(_) => None,
+        }
     }
 }
 
@@ -104,10 +121,10 @@ impl TryFrom<u64> for ItemId {
     type Error = InboxError;
 
     fn try_from(value: u64) -> Result<Self, Self::Error> {
-        if value == 0 || value > Self::MAX.0 {
+        if value == 0 || Some(value) > Self::MAX.number() {
             return Err(InboxError::InvalidId(value.to_string()));
         }
-        Ok(Self(value))
+        Ok(Self::Number(value))
     }
 }
 
@@ -116,17 +133,33 @@ impl FromStr for ItemId {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let invalid = || InboxError::InvalidId(s.to_owned());
-        if s.is_empty() || !s.bytes().all(|byte| byte.is_ascii_digit()) {
+        if s.is_empty() || s.len() > Self::TOKEN_MAX {
             return Err(invalid());
         }
-        let value: u64 = s.parse().map_err(|_| invalid())?;
-        Self::try_from(value).map_err(|_| invalid())
+        if s.bytes().all(|byte| byte.is_ascii_digit()) {
+            // Digits alone are a number, spelled one way: no leading zero.
+            if s.starts_with('0') {
+                return Err(invalid());
+            }
+            let value: u64 = s.parse().map_err(|_| invalid())?;
+            return Self::try_from(value).map_err(|_| invalid());
+        }
+        let token = s
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'));
+        if !token {
+            return Err(invalid());
+        }
+        Ok(Self::Token(s.into()))
     }
 }
 
 impl fmt::Display for ItemId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        match self {
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Token(token) => f.write_str(token),
+        }
     }
 }
 
