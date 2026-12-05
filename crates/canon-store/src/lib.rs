@@ -56,7 +56,7 @@ pub mod test_support;
 
 pub use driver::sqlite::STORE_FILE;
 pub use error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
-pub use repository::{Inbox, InboxMut, Snapshot, Stored, Tx};
+pub use repository::{Inbox, InboxMut, Setup, SetupMut, Snapshot, Stored, Tx};
 pub use store::{Hold, Store};
 
 #[cfg(test)]

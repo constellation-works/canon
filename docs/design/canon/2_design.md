@@ -797,15 +797,17 @@ Both commands read; neither files anything. Both take `--json`.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
 - **An MCP server** over the kit's surface: one tool per registered command that runs,
-  `canon mcp` aside, each calling the same app and returning the payload `--json` prints,
-  and failing with the command's code. `lint`, `status`, `upkeep`, `foresight`, `resolve`,
-  `inbox list` and `inbox show` read; `init`, `migrate`, `upkeep keep`, `upkeep close`,
-  `adopt`, `amend`, `fetch`, `sync`, `check`, `gap`, `inbox draft`, `inbox import` and
-  `inbox resolve` may write, `check` because it runs the vendored script. The tools are
-  registered explicitly and checked against the command tree; docs/usage.md lists them,
-  checked against `tools/list`, with the parameters a tool does not take
-  ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is planned:
-  it joins the registry with its command, with parity cases beside the others.
+  `canon mcp` and `canon setup` aside, each calling the same app and returning the payload
+  `--json` prints, and failing with the command's code. `lint`, `status`, `upkeep`,
+  `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`, `migrate`,
+  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `fetch`, `sync`, `check`, `gap`,
+  `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
+  vendored script. The tools are registered explicitly and checked against the command
+  tree; docs/usage.md lists them, checked against `tools/list`, with the parameters a tool
+  does not take ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is
+  planned: it joins the registry with its command, with parity cases beside the others.
+  `setup` is the one documented exemption: it writes what an agent harness loads, and
+  STD-05 keeps that choice away from an agent.
 
 The command line:
 
@@ -824,6 +826,7 @@ The command line:
 | `canon foresight` | Lists questions and answers |
 | `canon status`, `canon health` | Report |
 | `canon migrate` | One-time: writes `canon.toml` and `rules.toml` for a canon in today's layout |
+| `canon setup` | Installs the skill the binary embeds for Claude Code, Codex or Antigravity, or removes it |
 | `canon mcp` | Serves the MCP surface |
 
 Output, refusals and exit codes follow STD-01 through the kit: a payload on stdout, `--json`,
@@ -837,7 +840,9 @@ The plugin ships no binary. Every manifest carries the workspace version, and `m
 plugin-check` fails on a drifted mirror, version or MCP entry
 ([4_decisions.md](4_decisions.md#the-agent-plugin-and-its-setup)). The owner settled that
 canon gets a setup command modelled on formation's `init`, in formation request
-req-g-11-f8ac5813 (option a); its surface is designed with its build.
+req-g-11-f8ac5813 (option a): `canon setup` writes the embedded skill at user scope, keeps a
+receipt in the store, preserves an edited file, and lists the MCP commands it never runs
+itself; it is not an MCP tool ([4_decisions.md](4_decisions.md#the-mcp-surface)).
 
 ## 12. Adapters
 

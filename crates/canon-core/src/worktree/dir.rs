@@ -35,6 +35,28 @@ impl Worktree {
         }
     }
 
+    /// Whether the root is a directory nobody else may write to: `None`
+    /// when nothing is there, `Some(false)` when a group or other write
+    /// bit is set on it. A symbolic link at the root is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Link`] when the root is a link, [`Error::NotDirectory`] when
+    /// it is anything but a directory; [`Error::Io`] when it cannot be read.
+    pub fn root_private(&self) -> Result<Option<bool>, Error> {
+        let root = self.root.display().to_string();
+        match std::fs::symlink_metadata(&self.root) {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(Error::Io { path: root, source }),
+            Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
+                component: root.clone(),
+                path: root,
+            }),
+            Ok(meta) if meta.is_dir() => Ok(Some(!open_to_others(&meta))),
+            Ok(_) => Err(Error::NotDirectory { path: root }),
+        }
+    }
+
     /// Remove the root and everything beneath it. Only for a root this run
     /// created with [`Worktree::make_root`], to undo it.
     ///
@@ -180,4 +202,17 @@ impl Worktree {
             Err(source) => Err(classify(path, source)),
         }
     }
+}
+
+/// Whether a group or other write bit is set.
+#[cfg(unix)]
+fn open_to_others(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    meta.permissions().mode() & 0o022 != 0
+}
+
+/// No group or other bits to read off Unix.
+#[cfg(not(unix))]
+fn open_to_others(_meta: &std::fs::Metadata) -> bool {
+    false
 }

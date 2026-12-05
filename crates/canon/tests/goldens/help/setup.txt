@@ -1,0 +1,44 @@
+Install the canon skill for an agent harness, or remove it
+
+Usage: canon setup [OPTIONS]
+
+Options:
+      --provider <PROVIDER>
+          Install or remove only for this provider; repeatable [default: each provider whose directory exists, or that setup installed for]
+
+          Possible values:
+          - claude:      Claude Code
+          - codex:       Codex
+          - antigravity: Antigravity
+
+      --remove
+          Remove the files setup installed, keeping any changed since
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --root <DIR>
+          Data directory [default: $CANON_ROOT, else ~/.canon]
+
+      --format <FORMAT>
+          Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto]
+          
+          [possible values: auto, table, json]
+
+      --json
+          Shorthand for --format json [default: false]
+
+Examples:
+  canon setup
+  canon setup --provider claude --provider codex
+  canon setup --remove --json
+
+It writes the canon skill for each provider whose directory exists
+(~/.claude or CLAUDE_CONFIG_DIR, CODEX_HOME or ~/.codex, ~/.gemini) and
+keeps a receipt in the data directory. A file changed since setup wrote it
+is preserved. The MCP entry is a command it prints; run it, then restart
+the harness. canon must be on PATH for the MCP server to start.

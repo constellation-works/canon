@@ -253,6 +253,12 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 
 - One tool per leaf command, and `upkeep`, which runs on its own as well as through `keep`
   and `close`. `canon mcp` is not a tool.
+- `canon setup` is not a tool either. It writes the skill a harness loads into that
+  harness's own user-scope directories, outside any working tree, so through MCP an agent
+  would choose what its own harness loads: an escalation of its own configuration that
+  STD-05 keeps away from an agent's input. The owner installs it from a shell (formation
+  requests req-g-11-f8ac5813 and req-g-11-f6d872ef, option a). `NOT_TOOLS` in
+  `tool_parity.rs` names it, so the exemption is tested, not just an absence.
 - A tool's parameters are its command's arguments, with three exceptions, each because a
   client must not reach past the tool's input:
   - `amend` and `inbox_draft` take the change itself as `change`, not `--input FILE`: a tool
@@ -299,9 +305,35 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
 - **One version.** Every manifest, and the Claude marketplace entry, carries the workspace
   version in `Cargo.toml`, and the check fails when one differs.
 - **A setup command.** The owner settled in formation request req-g-11-f8ac5813 (option a)
-  that canon gets a setup command modelled on formation's `init`: it installs the payload
-  the binary embeds, the same `plugin/` tree the check covers, writes an install receipt,
-  never marks a hook as trusted, and is not named `init`, which starts a canon.
+  that canon gets a setup command modelled on formation's `init`. It is `canon setup`, since
+  `init` starts a canon.
+  - Its payload is the `plugin/` tree the check covers, embedded with `include_bytes!`, the
+    skill's `SKILL.md` written last; a test compares what it installs with `plugin/` file
+    for file.
+  - It writes only the files it ships, at user scope: Claude Code's `skills/canon/`,
+    `~/.agents/skills/canon/` for Codex (formation's path), and Antigravity's
+    `config/plugins/canon/`. It never edits another program's configuration: Claude Code
+    rewrites `~/.claude.json` while it runs, and keeping the layout of Codex's
+    `config.toml` would need a TOML editor as a new dependency. So the MCP entry for those
+    two is a command the result lists (`claude mcp add`, `codex mcp add`), and
+    Antigravity's ships in its plugin directory. The plugin has no hook, so nothing is
+    marked trusted.
+  - The receipt is the store's `setup` table, one row per file with its SHA-256, written in
+    one transaction after the files, under the `setup.lock` in the data directory: the
+    store already keeps the data directory owner-only, which a loose JSON file would not.
+  - A rerun writes a missing file, leaves one that holds what ships, replaces one that still
+    holds what it wrote, and preserves anything else, as formation's `init` does; a file it
+    no longer ships is removed when unedited. `--remove` undoes an install the same way.
+  - A provider whose directory others can write to, or whose own plugin manager holds
+    canon, is skipped, so one source installs the skill.
+- **Limits.**
+  - That Antigravity loads a plugin directory written without `agy plugin install` is
+    unverified, as formation records for its own.
+  - Receipt rows are keyed by the provider's directory as an absolute path, so moving
+    `HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` orphans the old rows: they are kept, and
+    `--remove` still reaches them.
+  - A plugin installed after setup leaves two copies of the skill; setup skips the provider
+    from then on but does not remove its earlier files until `--remove`.
 
 ## Task References
 

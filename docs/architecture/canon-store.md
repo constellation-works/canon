@@ -11,8 +11,9 @@ The library that keeps the data. The [shared rules](../../ARCHITECTURE.md#module
 apply to this component; its module tree is [below](#canon-store-library).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
-It holds one record, the inbox item: the template's example `note` record
-was removed, and the inbox took schema step 1.
+It holds two records: the inbox item, and the row of `canon setup`'s receipt.
+The template's example `note` record was removed, so the inbox took schema
+step 1 and the receipt step 2.
 
 ## What it owns
 
@@ -65,13 +66,16 @@ driver/              Sets up each storage mechanism; imports no sibling modules.
   sqlite/schema/
     mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named
     inbox.rs         CREATE_INBOX (step 1): the inbox table
+    setup.rs         CREATE_SETUP (step 2): the setup receipt, one row per installed file
 repository/          Holds record queries and row mappings; imports contract and error.
-  mod.rs             Snapshot (one reader; path(), format(), inbox()), Tx (one write transaction; inbox())
+  mod.rs             Snapshot (one reader; path(), format(), inbox(), setup()), Tx (one write transaction; inbox(), setup())
   inbox.rs           Inbox (all, get), InboxMut (get, last_row, put): each row an Item or the BadRecord it is isolated as
+  setup.rs           Setup (all), SetupMut (replace one provider's rows under one root)
   tests/             mod.rs and inbox.rs: round trip, an empty store, a bad row beside valid ones
 contract/            Defines persisted record shapes; imports no sibling modules.
-  mod.rs             re-exports the inbox shapes
+  mod.rs             re-exports the inbox and setup shapes
   inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, Said, Draft, Text, Line, InboxError
+  setup.rs           Installed: one file setup wrote, with its provider, root, digest and version
   wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks
   tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
 error.rs             Defines store errors and bad-record reports; imports contract.

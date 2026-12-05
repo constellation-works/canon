@@ -53,7 +53,7 @@ const GROUPS: &[Group<'_>] = &[
     },
     Group {
         heading: "Agents",
-        commands: &["mcp"],
+        commands: &["setup", "mcp"],
     },
     Group {
         heading: "Help",

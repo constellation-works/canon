@@ -13,7 +13,10 @@
 
 pub(crate) mod inbox;
 
+pub(crate) mod setup;
+
 pub use inbox::{Inbox, InboxMut, Stored};
+pub use setup::{Setup, SetupMut};
 
 use cw_sqlite::Reader;
 use cw_sqlite::rusqlite::Connection;
@@ -51,6 +54,12 @@ impl Snapshot {
     pub fn inbox(&self) -> Inbox<'_> {
         Inbox::new(self.reader.as_deref(), &self.path)
     }
+
+    /// The setup receipt over this snapshot.
+    #[must_use]
+    pub fn setup(&self) -> Setup<'_> {
+        Setup::new(self.reader.as_deref(), &self.path)
+    }
 }
 
 /// The store inside one write transaction.
@@ -70,6 +79,11 @@ impl Tx<'_> {
     /// The inbox repository inside this write.
     pub fn inbox(&mut self) -> InboxMut<'_> {
         InboxMut::new(self.conn, self.path)
+    }
+
+    /// The setup receipt inside this write.
+    pub fn setup(&mut self) -> SetupMut<'_> {
+        SetupMut::new(self.conn, self.path)
     }
 }
 

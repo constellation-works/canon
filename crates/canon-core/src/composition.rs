@@ -146,6 +146,12 @@ impl State {
         &self.check_vars
     }
 
+    /// The captured environment, for an app that reads a declared variable
+    /// (`setup`'s provider directories).
+    pub(crate) fn env(&self) -> &Env {
+        &self.env
+    }
+
     /// The captured values of `names`, for a configured program's
     /// environment; a name not set is left out.
     pub(crate) fn vars<'a>(

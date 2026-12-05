@@ -6,7 +6,7 @@
 </div>
 
 A git-only CLI that keeps a canon of versioned engineering rules, each with its reason, origin and check, vendors pinned copies into the repositories that adopt them, and reports whether each rule is checked, used and still worth keeping.
-This pre-1.0 CLI provides `init`, `lint`, `migrate`, `amend` and `foresight` for managing a canon, plus `adopt`, `fetch`, `sync`, `check` and `resolve` for repositories that adopt one; `help` prints command help, `mcp` serves the commands as MCP tools, and the [user guide](docs/usage.md) explains command usage.
+This pre-1.0 CLI provides `init`, `lint`, `migrate`, `amend` and `foresight` for managing a canon, plus `adopt`, `fetch`, `sync`, `check` and `resolve` for repositories that adopt one; `help` prints command help, `setup` installs the agent skill, `mcp` serves the commands as MCP tools, and the [user guide](docs/usage.md) explains command usage.
 
 ## Quick start
 
@@ -25,13 +25,13 @@ canon lint our-canon
 
 ## Agent plugin
 
-The [`canon` skill](skills/canon/SKILL.md) and the MCP server ship as one plugin for Claude Code, Codex and Antigravity. With `canon` on `PATH`, install it from this checkout:
+The [`canon` skill](skills/canon/SKILL.md) and the MCP server ship as one plugin for Claude Code, Codex and Antigravity. With `canon` on `PATH`, install the skill for each harness found, then run the MCP commands it prints:
 
 ```sh
-claude plugin marketplace add "$PWD" && claude plugin install canon@canon-local
+canon setup
 ```
 
-[Agent plugin](docs/usage.md#agent-plugin) gives the Codex and Antigravity commands.
+[Agent plugin](docs/usage.md#agent-plugin) also covers installing the plugin from this checkout.
 
 ## Starting point
 Generated from the constellation Rust CLI template, version 43, kind `cli`; [`template.toml`](template.toml) records both.

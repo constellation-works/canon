@@ -939,12 +939,59 @@ Code, Codex and Antigravity, in `plugin/`. The skill's source is
 `skills/canon/`; `make plugin-sync` mirrors it into the plugin, and
 `make plugin-check` (in `make ci-fast`) fails when the mirror, a manifest's
 version or a provider's MCP entry drifts. Every manifest carries the
-workspace version.
+workspace version, and the binary embeds the same files.
 
-The plugin runs `canon mcp` from `PATH` and ships no binary, so install the
-CLI first (`cargo install --path crates/canon --locked`). The server then
-uses the default data directory, `CANON_ROOT` or `~/.canon`. Install the
-plugin from a checkout's local marketplace, `canon-local`:
+The MCP entry runs `canon mcp` from `PATH`, and nothing installs the binary
+for you: install the CLI first (`cargo install --path crates/canon
+--locked`). The server uses the default data directory, `CANON_ROOT` or
+`~/.canon`. Pick one way to install per provider.
+
+**From the binary.** `canon setup` writes the skill the binary embeds, at
+user scope, for each provider whose directory exists, or for each
+`--provider claude|codex|antigravity` named (repeatable):
+
+| Provider | Directory that must exist | What setup writes |
+|---|---|---|
+| Claude Code | `CLAUDE_CONFIG_DIR`, else `~/.claude` | `skills/canon/` there |
+| Codex | `CODEX_HOME`, else `~/.codex` | `~/.agents/skills/canon/` |
+| Antigravity | `~/.gemini` | `config/plugins/canon/`: `plugin.json`, `mcp.json` and `skills/canon/` |
+
+It never edits another program's configuration, so it does not add the MCP
+entry for Claude Code or Codex: its result lists the commands that do,
+`claude mcp add --scope user canon -- canon mcp` and `codex mcp add canon --
+canon mcp`, and a restart of each harness. Setup marks no hook as trusted;
+the plugin has none.
+
+A provider is skipped, with the reason, when its directory is missing (a
+named one), is writable by group or other users (`chmod go-w` on it lets
+setup install), or holds canon through its own plugin manager (uninstall the
+plugin there first). With no provider directory at all, setup refuses with
+`no_provider`; when every provider is skipped, with `setup_conflict`. Either
+way it writes nothing.
+
+Setup records each file it wrote, with its SHA-256, in the data directory's
+store, and takes the `setup.lock` there, so two setups run one at a time
+(`concurrent_edit`). A rerun handles each file by what is there:
+
+| Found | Status |
+|---|---|
+| Nothing | `created` |
+| What ships | `unchanged` |
+| What setup wrote last | `updated` |
+| Anything else, a link or a directory | `preserved`, with the reason |
+
+A file setup wrote that the binary no longer ships is `removed`, unless it
+changed since. `canon setup --remove` removes every file setup recorded
+that still holds what it wrote, prunes the directories it empties, and
+preserves the rest; its result lists `claude mcp remove --scope user canon`
+and `codex mcp remove canon`. Both are audited. With `--json`, the result is
+`{"action", "providers", "next"}`, each provider `{"provider", "root",
+"state", "reason", "files"}` (`state` is `installed`, `removed` or
+`skipped`) and each file `{"path", "status", "reason"}`. Setup is not an MCP
+tool.
+
+**From a checkout.** Install from the checkout's local marketplace,
+`canon-local`:
 
 ```sh
 claude plugin marketplace add /absolute/path/to/canon
@@ -954,9 +1001,9 @@ codex plugin add canon@canon-local --json
 agy plugin install /absolute/path/to/canon/plugin
 ```
 
-Restart the harness afterwards. To try the plugin in one Claude Code
-session without installing it, run `claude --plugin-dir ./plugin` from the
-checkout.
+The plugin carries the MCP entry. Restart the harness afterwards. To try the
+plugin in one Claude Code session without installing it, run
+`claude --plugin-dir ./plugin` from the checkout.
 
 ## MCP server
 
@@ -1033,6 +1080,8 @@ kit's, then the CLI's own); `make goldens UPDATE=1` rewrites it:
 | `HOME` | The home directory; the default data directory is under it. | — | — |
 | `USER` | The user the environment claims, recorded as the self-reported actor; a claim, not an identity. | — | — |
 | `USERNAME` | The claimed user when the one above is unset, empty or not UTF-8, on every platform. | — | — |
+| `CLAUDE_CONFIG_DIR` | Claude Code's configuration directory, where `setup` installs the skill. | `$HOME/.claude` | — |
+| `CODEX_HOME` | Codex's home; `setup` installs for Codex when it exists. | `$HOME/.codex` | — |
 <!-- end generated -->
 
 Unset, the output format is `auto` (`--format auto|table|json`, `--json`),
