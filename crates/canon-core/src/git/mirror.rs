@@ -110,25 +110,7 @@ impl Mirror {
                     .flag("--prune")
                     .flag("origin"),
             )?;
-            // A reachable remote may have no default branch Git can name.
-            // Keep transport failures distinct from that successful result.
-            if inferable_head(&git)? {
-                run(
-                    &git,
-                    &Call::new("remote")
-                        .flag("set-head")
-                        .flag("origin")
-                        .flag("--auto"),
-                )?;
-            } else {
-                run(
-                    &git,
-                    &Call::new("update-ref")
-                        .flag("--no-deref")
-                        .flag("-d")
-                        .flag(DEFAULT_REV),
-                )?;
-            }
+            settle_head(&git)?;
             return Ok(Fetched::Updated);
         }
         let canons = Worktree::new(self.canons.clone());
@@ -146,6 +128,10 @@ impl Mirror {
                 .path(&self.url)
                 .path(&self.key),
         )?;
+        // Clone installs whatever default Git picks for an ambiguous detached
+        // `HEAD`; apply the policy an update does.
+        let root = resolved(&Worktree::new(self.path()), "clone")?;
+        settle_head(&self.git(root))?;
         Ok(Fetched::Cloned)
     }
 
@@ -175,6 +161,30 @@ pub enum Fetched {
     Cloned,
     /// An existing mirror was updated.
     Updated,
+}
+
+/// Make `origin/HEAD` match the remote's default: set it when Git can infer
+/// one, and delete it otherwise, so a clone and an update agree.
+fn settle_head(git: &Git) -> Result<(), Error> {
+    // A reachable remote may have no default branch Git can name.
+    // Keep transport failures distinct from that successful result.
+    if inferable_head(git)? {
+        run(
+            git,
+            &Call::new("remote")
+                .flag("set-head")
+                .flag("origin")
+                .flag("--auto"),
+        )
+    } else {
+        run(
+            git,
+            &Call::new("update-ref")
+                .flag("--no-deref")
+                .flag("-d")
+                .flag(DEFAULT_REV),
+        )
+    }
 }
 
 /// Whether the remote advertises a `HEAD` that `remote set-head --auto` can
