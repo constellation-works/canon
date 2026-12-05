@@ -1231,6 +1231,40 @@ fn refs_without_a_reason_are_cited_in_the_entry_already_there() {
 }
 
 #[test]
+fn a_reworded_reason_keeps_the_refs_it_records() {
+    let canon = Canon::new();
+    for id in FORMS {
+        canon.amend(json!({
+            "op": "change", "standard": id, "rule": "R1", "text": "Narrower.",
+            "refs": ["task-a"], "changelog": "narrows R1.",
+        }));
+        // A wording-only edit does not restate task-a, which the rule's
+        // entry records, so the reason that replaces the entry keeps it.
+        canon.amend(json!({
+            "op": "editorial", "standard": id, "rule": "R1", "why": "Plainer reason.",
+            "changelog": "rewords R1's reason.",
+        }));
+        let why = canon.read(id, "why.md");
+        assert!(
+            why.contains("Plainer reason") && why.contains("task-a"),
+            "{id}"
+        );
+        // A ref given with the rewording is cited beside the one it keeps.
+        canon.amend(json!({
+            "op": "editorial", "standard": id, "rule": "R1", "why": "Plainest reason.",
+            "refs": ["friction-b"], "changelog": "rewords R1's reason again.",
+        }));
+        let why = canon.read(id, "why.md");
+        assert!(
+            why.contains("Plainest reason") && why.contains("task-a") && why.contains("friction-b"),
+            "{id}"
+        );
+        assert!(canon.read(id, "rules.toml").contains("\"task-a\""), "{id}");
+        canon.assert_lints();
+    }
+}
+
+#[test]
 fn an_explicit_number_at_or_below_the_highest_used_is_refused() {
     let canon = Canon::new();
     let id = "STD-01";
