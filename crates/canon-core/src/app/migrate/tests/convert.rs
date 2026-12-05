@@ -3,7 +3,6 @@
 
 #![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_types,
     reason = "a test sets up fixture files; production code may not"
 )]
 
@@ -12,8 +11,7 @@ use crate::composition::{Runtime, State};
 use crate::worktree::Error as WorktreeError;
 use canon_store::Store;
 use cw_app::{Origin, Surface};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const RULES: &str = "docs/standards/STD-01-example/rules.toml";
 
@@ -41,25 +39,17 @@ impl Drop for ClearHooks {
     fn drop(&mut self) {
         crate::worktree::install_after_link(None);
         crate::worktree::fail_next_create_after_link(None);
+        crate::worktree::fail_undo_cleanup_when(None);
     }
 }
 
-/// Puts the directory mode back so the temporary root can be removed.
-struct RestoreMode {
-    directory: PathBuf,
-    mode: std::fs::Permissions,
-}
-
-impl Drop for RestoreMode {
-    fn drop(&mut self) {
-        let _ignored = std::fs::set_permissions(&self.directory, self.mode.clone());
-    }
-}
-
-/// Drop write permission so rollback cannot unlink the linked target.
-fn refuse_unlink(full: &Path) {
-    let parent = full.parent().expect("linked file has a parent");
-    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+/// Refuse rollback removal of the linked rules index and its staged file.
+fn refuse_unlink(full: &Path) -> bool {
+    let name = full
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    name == "rules.toml" || name.starts_with(".canon-")
 }
 
 /// The path and error kind of an [`WorktreeError::Io`].
@@ -91,14 +81,8 @@ fn failed_cleanup_of_a_newly_linked_target_reports_the_partial_rollback() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let repo = temp.path().join("repo");
     write_standard(&repo);
-    let standard_dir = repo.join("docs/standards/STD-01-example");
-    let original = std::fs::metadata(&standard_dir).unwrap().permissions();
-    let _restore = RestoreMode {
-        directory: standard_dir,
-        mode: original,
-    };
     let _clear = ClearHooks;
-    crate::worktree::install_after_link(Some(refuse_unlink));
+    crate::worktree::fail_undo_cleanup_when(Some(refuse_unlink));
     crate::worktree::fail_next_create_after_link(Some(std::io::Error::new(
         std::io::ErrorKind::QuotaExceeded,
         "post-link directory sync failed",

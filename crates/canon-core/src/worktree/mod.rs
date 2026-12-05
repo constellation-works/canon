@@ -33,6 +33,10 @@ pub const TREE_CAP: u64 = 64 << 20;
 /// Distinguishes the temporary files of concurrent writes in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Test-only predicate selecting paths whose undo removal should fail.
+#[cfg(test)]
+pub(crate) type UndoCleanupProbe = fn(&Path) -> bool;
+
 // A unit test on this thread replaces the linked target after the link and
 // before rollback unlinks it, or supplies the post-link failure. Production
 // builds omit both. They are thread-local so another test cannot observe
@@ -41,6 +45,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     static AFTER_LINK: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
     static POST_LINK_ERROR: Cell<Option<std::io::Error>> = const { Cell::new(None) };
+    static UNDO_CLEANUP_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
 }
 
 /// A repository's working tree, beneath an absolute root.
@@ -793,14 +798,22 @@ fn undo_create(
     before_rollback(full);
     let mut cleanup = Vec::new();
     let mut remaining = Vec::new();
-    if let Err(source) = remove_if_owned(full, identity) {
+    let target_cleanup = match undo_cleanup_failure(full) {
+        Some(source) => Err(source),
+        None => remove_if_owned(full, identity),
+    };
+    if let Err(source) = target_cleanup {
         cleanup.push(Error::Io {
             path: path.to_owned(),
             source,
         });
         remaining.push(path.to_owned());
     }
-    if let Err(source) = remove_ignoring_missing(temp) {
+    let temp_cleanup = match undo_cleanup_failure(temp) {
+        Some(source) => Err(source),
+        None => remove_ignoring_missing(temp),
+    };
+    if let Err(source) = temp_cleanup {
         let staged = staged_label(path, temp);
         cleanup.push(Error::Io {
             path: staged.clone(),
@@ -894,6 +907,22 @@ fn take_post_link_error() -> Option<std::io::Error> {
     }
 }
 
+/// A test's synthetic refusal, if one was installed for this undo path.
+fn undo_cleanup_failure(path: &Path) -> Option<std::io::Error> {
+    #[cfg(test)]
+    {
+        if UNDO_CLEANUP_FAILURE.with(|slot| slot.get().is_some_and(|fails| fails(path))) {
+            return Some(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected undo cleanup failure",
+            ));
+        }
+    }
+    #[cfg(not(test))]
+    let _ = path;
+    None
+}
+
 /// Install `probe` for the next failed-create rollback on this thread.
 /// `None` clears it. Only a test calls this.
 #[cfg(test)]
@@ -906,6 +935,12 @@ pub(crate) fn install_after_link(probe: Option<fn(&Path)>) {
 #[cfg(test)]
 pub(crate) fn fail_next_create_after_link(source: Option<std::io::Error>) {
     POST_LINK_ERROR.with(|slot| slot.set(source));
+}
+
+/// Refuse undo removals selected by `fails`. `None` clears the test hook.
+#[cfg(test)]
+pub(crate) fn fail_undo_cleanup_when(fails: Option<UndoCleanupProbe>) {
+    UNDO_CLEANUP_FAILURE.with(|slot| slot.set(fails));
 }
 
 /// Unlink `path` only when it still names `identity`.

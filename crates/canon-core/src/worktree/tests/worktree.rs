@@ -19,6 +19,7 @@ impl Drop for ClearAfterLink {
     fn drop(&mut self) {
         crate::worktree::install_after_link(None);
         crate::worktree::fail_next_create_after_link(None);
+        crate::worktree::fail_undo_cleanup_when(None);
     }
 }
 
