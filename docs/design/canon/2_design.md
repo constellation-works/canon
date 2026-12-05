@@ -370,14 +370,17 @@ As built, settled by formation-0-capt:
   leaves a tree `check.sh` fails, and the next sync repairs it.
 - **SHA-256** comes from the RustCrypto `sha2` crate, already in the tree through the kit.
 
-Four choices set new surface and wait on the owner in formation request req-g-11-9b22c144;
-the build follows the proposals below until that settles. The default commit is the mirror's
+Four choices set new surface; the owner settled them in formation request
+req-g-11-9b22c144 (option a). The default commit is the mirror's
 `origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
 (`canon_not_fetched`): a sync never fetches. A fetch's `git` runs in the operator's profile
 with an allow-listed environment (`PATH`, `HOME`, `USER`, `LOGNAME`, the ssh agent and
 `GIT_SSH*`, the askpass helpers, the proxies and the certificate variables), so credential
-helpers apply; every other `git` call stays sealed. A sync removes only what it owns
-(format.md §7) and keeps any other file, which `check.sh` then reports. `canon.lock` is the
+helpers apply; every other `git` call stays sealed. A sync removes only what it owns,
+listing each removal: the directory of a standard no longer adopted, a file gone from an
+adopted standard or from `instructions/`, and the layout vendored before format 1
+(single-file standards, the root `task-*.md`). It keeps any other file, which `check.sh`
+then fails as unlisted. `canon.lock` is the
 TOML in format.md §7, with no date.
 
 ### 5.3 `check.sh`
