@@ -85,9 +85,6 @@ impl Canon {
 
     /// Recheck answers used by amendment citation validation before publishing.
     pub(super) fn check_answers(&self) -> Result<(), Error> {
-        if self.tree.text(FORESIGHT).is_none() {
-            return Ok(());
-        }
         let answers = self.at(FORESIGHT);
         let now = match self.worktree.read(&answers) {
             Ok(bytes) => Some(bytes),
