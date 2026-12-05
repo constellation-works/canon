@@ -63,31 +63,50 @@ impl Repository {
         Ok(self.object(rev)?.as_str().to_owned())
     }
 
-    /// The path of every entry beneath the directory `path` (`""` for the
-    /// root) at `commit`, relative to it, without reading a file: a caller
-    /// finds the one directory it needs before it reads it with
-    /// [`Repository::tree`], so the caps apply to that directory alone.
+    /// The immediate directories beneath `path` (`""` for the root) at
+    /// `commit`, without traversing or reading their contents.
     ///
     /// # Errors
     ///
     /// [`Error`] as for [`Repository::tree`], except the size caps.
     pub fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
-        let git = self.git("rev-parse")?;
+        const CALL: &str = "ls-tree";
+        let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
         let prefix = plain(path)?;
-        let listed = git
-            .entries_limited(&commit, &prefix, LISTING_CAP)
+        let tree = if prefix.is_empty() {
+            commit.as_str().to_owned()
+        } else {
+            self.tree_id(commit.as_str(), &prefix)?
+        };
+        let rev = Rev::new(&tree).map_err(|err| translate(err, path))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("-z")
+                    .rev(&rev)
+                    .stdout_cap(usize::try_from(LISTING_CAP).unwrap_or(usize::MAX)),
+            )
             .map_err(|err| listing(err, path))?;
-        if listed.is_empty() && !prefix.is_empty() {
-            return Err(Error::NotFound {
-                path: path.to_owned(),
-            });
-        }
-        let mut paths = Vec::with_capacity(listed.len());
-        for entry in listed {
-            if let Some(entry) = named(entry)? {
-                paths.push(entry.name);
+        let mut paths = Vec::new();
+        for record in reply
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+        {
+            let tab = record
+                .iter()
+                .position(|byte| *byte == b'\t')
+                .ok_or(Error::Unreadable { call: CALL })?;
+            let (meta, rest) = record.split_at(tab);
+            let name = &rest[1..];
+            if !meta.starts_with(b"040000 tree ") {
+                continue;
             }
+            let name = std::str::from_utf8(name).map_err(|_| Error::NameInvalid {
+                name: String::from_utf8_lossy(name).into_owned(),
+            })?;
+            paths.push(plain(name)?);
         }
         Ok(paths)
     }

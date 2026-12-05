@@ -236,10 +236,6 @@ fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
         .paths(&commit, &declaration.path)
         .map_err(missing)?
         .into_iter()
-        .filter_map(|path| {
-            path.split_once('/')
-                .map(|(directory, _)| directory.to_owned())
-        })
         .find(|directory| standard_id(directory).as_deref() == Some(from.standard.as_str()))
         .ok_or_else(|| {
             not_found(format!(
