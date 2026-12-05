@@ -54,7 +54,6 @@ thiserror = "2"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tracing = "0.1"
-# No `ansi`: log lines go to stderr as plain text in every mode.
 
 [profile.release]
 strip = true
