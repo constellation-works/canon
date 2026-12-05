@@ -651,7 +651,9 @@ without it.
   <n> · kept <n>`, under a `# Upkeep passes` heading.
   - `close` counts `rules.toml` at the `since` commit against the working tree, so the line
     can be committed with the pass's amends.
-  - It counts `kept` when a rule's `kept` changed, so it needs no commit date.
+  - It counts `kept` when a rule's `kept` value changed since the last pass, so it needs no
+    commit date. This refines the proposal's comparison of dates, and was accepted after the
+    settlement.
   - A shallow clone is refused.
 
 ## 9. Foresight questions
