@@ -293,3 +293,54 @@ fn remove_leaves_a_file_setup_did_not_install() {
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "my notes\n");
     assert!(!claude.join("skills/canon/SKILL.md").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn directories_setup_creates_stay_closed_under_a_group_writable_umask() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    home(&fx, ".claude");
+    home(&fx, ".codex");
+    home(&fx, ".gemini");
+    let under_umask = |args: &[&str]| {
+        let mut cmd = fx.command("/bin/sh");
+        cmd.args(["-c", "umask 002; exec \"$0\" \"$@\"", support::BIN, "setup"])
+            .args(args)
+            .arg("--json");
+        cmd.output_with_deadline().unwrap()
+    };
+    let out = under_umask(&[]);
+    assert!(out.status.success(), "{}", support::text(&out.stderr));
+    for dir in [
+        ".claude/skills",
+        ".agents",
+        ".agents/skills",
+        ".gemini/config",
+        ".gemini/config/plugins",
+    ] {
+        let mode = std::fs::metadata(fx.home().join(dir))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o022, 0, "{dir}: {mode:o}");
+    }
+    // A rerun and a removal still reach every provider.
+    let again = under_umask(&[]);
+    assert!(again.status.success(), "{}", support::text(&again.stderr));
+    let removed = under_umask(&["--remove"]);
+    assert!(
+        removed.status.success(),
+        "{}",
+        support::text(&removed.stderr)
+    );
+    let payload: Value = serde_json::from_slice(&removed.stdout).unwrap();
+    let states: Vec<&str> = payload["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, vec!["removed"; 3], "{payload}");
+    assert!(!fx.home().join(".agents/skills/canon").exists());
+}

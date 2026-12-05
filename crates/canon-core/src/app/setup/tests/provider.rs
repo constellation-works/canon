@@ -21,4 +21,8 @@ fn codex_holds_canon_only_as_a_plugin_table() {
     assert!(!codex_holds("# [plugins.\"canon@x\"]\n"));
     assert!(!codex_holds("note = '[plugins.\"canon@x\"]'\n"));
     assert!(!codex_holds("[plugins.\"canonical@x\"]\n"));
+    assert!(codex_holds("[plugins.\"canon@x\".mcp]\nenabled = true\n"));
+    assert!(codex_holds("[plugins]\n\"canon@x\" = { enabled = true }\n"));
+    assert!(!codex_holds("[other]\n\"canon@x\" = { enabled = true }\n"));
+    assert!(!codex_holds("[plugins]\nx = 1\n[mcp]\n\"canon@x\" = 1\n"));
 }

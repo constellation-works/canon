@@ -972,7 +972,10 @@ named one); when that directory, the directory setup writes under or one
 between them is a link or writable by group or other users (`chmod go-w` on
 it lets setup install; for Codex that includes `HOME`, `~/.agents` and
 `~/.agents/skills`); or when it holds canon through its own plugin manager
-(uninstall the plugin there first). With no provider directory at all, setup refuses with
+(uninstall the plugin there first). A provider directory that is a symbolic
+link is refused too, since setup never writes through a link: point
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the
+link with it. Directories setup creates are `0755` whatever the umask. With no provider directory at all, setup refuses with
 `no_provider`; when every provider is skipped, with `setup_conflict`. Either
 way it writes nothing.
 
@@ -996,7 +999,8 @@ changed since. `canon setup --remove` removes every file setup recorded
 that still holds what it wrote, prunes the directories it empties within
 the plugin's own directory, preserves the rest and leaves any file it did
 not record. It skips a provider whose directory became a link or writable
-by others, keeping its record; its result lists `claude mcp remove --scope user canon`
+by others, keeping its record, and fails with `setup_conflict` when it
+skips every provider, as an install does; its result lists `claude mcp remove --scope user canon`
 and `codex mcp remove canon`. Both are audited. With `--json`, the result is
 `{"action", "providers", "next"}`, each provider `{"provider", "root",
 "state", "reason", "files"}` (`state` is `installed`, `removed` or

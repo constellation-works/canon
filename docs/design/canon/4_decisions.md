@@ -338,7 +338,12 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
   - A provider is skipped when its home, its root or a directory between is a link, not a
     directory, or writable by others; for Codex that covers `CODEX_HOME`, `HOME`,
     `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the same before it
-    deletes, and leaves the receipt of a root it skips. A provider whose own plugin manager
+    deletes, and leaves the receipt of a root it skips; when it skips or fails every
+    provider it fails, as an install does. The directories setup creates are made `0755`
+    whatever the umask, so a group-writable umask such as `002` never locks a later run
+    out of what an earlier one made. A store write that fails is that provider's failure,
+    not the run's. A removal that cannot put a changed file back leaves it under its
+    `.canon-<pid>-<n>.del` name, which the error names. A provider whose own plugin manager
     holds canon, read from the plugin keys of Claude Code's `installed_plugins.json` or a
     `[plugins."canon@…"]` table in Codex's `config.toml`, is skipped too, so one source
     installs the skill.

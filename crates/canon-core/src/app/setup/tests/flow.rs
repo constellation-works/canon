@@ -230,9 +230,10 @@ fn a_removal_leaves_a_root_others_can_write_to() {
     let fx = Fixture::new();
     fx.install();
     set_mode(&fx.claude(), 0o777);
-    let removed = fx.remove();
-    let report = &removed.providers[0];
-    assert_eq!(report.state, ProviderState::Skipped, "{removed:?}");
+    let refused = fx.run(Command::Remove {
+        providers: Vec::new(),
+    });
+    assert_eq!(refused.unwrap_err(), "setup_conflict");
     assert!(fx.claude().join(SKILL).is_file());
     set_mode(&fx.claude(), 0o755);
     assert_eq!(

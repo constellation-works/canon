@@ -140,13 +140,36 @@ pub(super) fn claude_holds(bytes: &[u8]) -> bool {
     })
 }
 
-/// Whether Codex's `config.toml` holds a `[plugins."<id>"]` table for
-/// canon.
+/// Whether Codex's `config.toml` holds canon in its plugins: a
+/// `[plugins."<id>"]` table or one beneath it, or an inline `"<id>" = …`
+/// key under `[plugins]`.
 pub(super) fn codex_holds(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.trim()
-            .strip_prefix("[plugins.\"")
+    let mut in_plugins = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_plugins = line.strip_prefix('[').is_some_and(|rest| {
+                rest.split_once(']')
+                    .is_some_and(|(header, _)| header.trim() == "plugins")
+            });
+            let table = line
+                .strip_prefix("[plugins.\"")
+                .and_then(|rest| rest.split_once('"'))
+                .is_some_and(|(id, tail)| {
+                    let tail = tail.trim_start();
+                    (tail.starts_with(']') || tail.starts_with('.')) && is_canon(id)
+                });
+            if table {
+                return true;
+            }
+            continue;
+        }
+        let inline = line
+            .strip_prefix('"')
             .and_then(|rest| rest.split_once('"'))
-            .is_some_and(|(id, tail)| tail.trim_start().starts_with(']') && is_canon(id))
-    })
+            .is_some_and(|(id, tail)| tail.trim_start().starts_with('=') && is_canon(id));
+        if in_plugins && inline {
+            return true;
+        }
+    }
+    false
 }

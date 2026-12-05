@@ -15,24 +15,18 @@ impl Worktree {
     /// [`Error::Link`] when the root is a link, [`Error::NotDirectory`] when
     /// it is anything but a directory; [`Error::Io`] when it cannot be created.
     pub fn make_root(&self) -> Result<bool, Error> {
-        let root = self.root.display().to_string();
-        let normalized: PathBuf = self.root.components().collect();
-        match std::fs::symlink_metadata(&normalized) {
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(&self.root)
-                    .map_err(|source| Error::Io { path: root, source })?;
-                Ok(true)
-            }
-            Err(source) => Err(Error::Io { path: root, source }),
-            Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
-                component: normalized
-                    .file_name()
-                    .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
-                path: root,
-            }),
-            Ok(meta) if meta.is_dir() => Ok(false),
-            Ok(_) => Err(Error::NotDirectory { path: root }),
-        }
+        self.make_root_as(Access::Default)
+    }
+
+    /// [`Worktree::make_root`], with every directory it creates closed to
+    /// group and other writes whatever the umask, so a later
+    /// [`Worktree::root_private`] accepts it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Worktree::make_root`].
+    pub fn make_closed_root(&self) -> Result<bool, Error> {
+        self.make_root_as(Access::Closed)
     }
 
     /// Whether the root is a directory nobody else may write to: `None`
@@ -80,33 +74,17 @@ impl Worktree {
     /// [`Error`] when the path leaves the root, crosses a link, names a file,
     /// or the creation fails.
     pub fn create_dir(&self, path: &str) -> Result<Option<String>, Error> {
-        self.contained(path)?;
-        let mut created = None;
-        let mut prefix = String::new();
-        for part in path.split('/') {
-            prefix = join(&prefix, part);
-            let full = self.root.join(&prefix);
-            match std::fs::create_dir(&full) {
-                Ok(()) => {
-                    created.get_or_insert_with(|| prefix.clone());
-                    continue;
-                }
-                Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(source) => return Err(classify(&prefix, source)),
-            }
-            match std::fs::symlink_metadata(&full) {
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    return Err(Error::Link {
-                        path: path.to_owned(),
-                        component: part.to_owned(),
-                    });
-                }
-                Ok(meta) if meta.is_dir() => {}
-                Ok(_) => return Err(Error::NotDirectory { path: prefix }),
-                Err(source) => return Err(classify(&prefix, source)),
-            }
-        }
-        Ok(created)
+        self.create_dir_as(path, Access::Default)
+    }
+
+    /// [`Worktree::create_dir`], with every directory it creates closed to
+    /// group and other writes whatever the umask.
+    ///
+    /// # Errors
+    ///
+    /// As [`Worktree::create_dir`].
+    pub fn create_closed_dir(&self, path: &str) -> Result<Option<String>, Error> {
+        self.create_dir_as(path, Access::Closed)
     }
 
     /// Create the directory `path`, whose parent must already exist, and
@@ -202,6 +180,88 @@ impl Worktree {
             Err(source) => Err(classify(path, source)),
         }
     }
+
+    /// [`Worktree::make_root`] creating with `access`.
+    fn make_root_as(&self, access: Access) -> Result<bool, Error> {
+        let root = self.root.display().to_string();
+        let normalized: PathBuf = self.root.components().collect();
+        match std::fs::symlink_metadata(&normalized) {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                builder(access, true)
+                    .create(&self.root)
+                    .map_err(|source| Error::Io { path: root, source })?;
+                Ok(true)
+            }
+            Err(source) => Err(Error::Io { path: root, source }),
+            Ok(meta) if meta.file_type().is_symlink() => Err(Error::Link {
+                component: normalized
+                    .file_name()
+                    .map_or_else(|| root.clone(), |name| name.to_string_lossy().into_owned()),
+                path: root,
+            }),
+            Ok(meta) if meta.is_dir() => Ok(false),
+            Ok(_) => Err(Error::NotDirectory { path: root }),
+        }
+    }
+
+    /// [`Worktree::create_dir`] creating with `access`.
+    fn create_dir_as(&self, path: &str, access: Access) -> Result<Option<String>, Error> {
+        self.contained(path)?;
+        let mut created = None;
+        let mut prefix = String::new();
+        for part in path.split('/') {
+            prefix = join(&prefix, part);
+            let full = self.root.join(&prefix);
+            match builder(access, false).create(&full) {
+                Ok(()) => {
+                    created.get_or_insert_with(|| prefix.clone());
+                    continue;
+                }
+                Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(source) => return Err(classify(&prefix, source)),
+            }
+            match std::fs::symlink_metadata(&full) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(Error::Link {
+                        path: path.to_owned(),
+                        component: part.to_owned(),
+                    });
+                }
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => return Err(Error::NotDirectory { path: prefix }),
+                Err(source) => return Err(classify(&prefix, source)),
+            }
+        }
+        Ok(created)
+    }
+}
+
+/// The mode a created directory gets.
+#[derive(Clone, Copy)]
+enum Access {
+    /// What the umask leaves of `0777`.
+    Default,
+    /// At most `0755`: never writable by group or other users.
+    Closed,
+}
+
+/// A directory builder for `access`, creating parents when `recursive`.
+fn builder(access: Access, recursive: bool) -> std::fs::DirBuilder {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        match access {
+            Access::Default => {}
+            Access::Closed => {
+                builder.mode(0o755);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = access;
+    builder
 }
 
 /// Whether a group or other write bit is set.

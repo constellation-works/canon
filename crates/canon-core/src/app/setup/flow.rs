@@ -73,8 +73,9 @@ pub(super) fn install(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Erro
     for (target, recorded) in ready {
         let mut files = Vec::new();
         let mut rows = recorded.clone();
-        let result = install_files(&target, &recorded, version, &mut files, &mut rows);
-        commit(ctx, target.provider, &root_text(&target.root), rows)?;
+        let installed = install_files(&target, &recorded, version, &mut files, &mut rows);
+        let committed = commit(ctx, target.provider, &root_text(&target.root), rows);
+        let result = installed.and(committed);
         match result {
             Ok(()) => {
                 succeeded = true;
@@ -127,9 +128,11 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
         }
     }
     let mut reports = Vec::new();
+    let mut refusals = Vec::new();
     let mut next = Vec::new();
     let mut first_failure = None;
     let mut succeeded = false;
+    let any = !roots.is_empty();
     for (provider, root) in roots {
         let root_path = PathBuf::from(&root);
         let mut checked = vec![root_path.clone()];
@@ -139,6 +142,7 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
             checked = target.guarded;
         }
         if let Some(reason) = guarded(&checked) {
+            refusals.push(format!("{}: {reason}", provider.title()));
             reports.push(skipped(provider, root_path, reason));
             continue;
         }
@@ -146,8 +150,9 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
         let worktree = Worktree::new(root_path.clone());
         let mut files = Vec::new();
         let mut rows = recorded.clone();
-        let result = remove_files(&worktree, provider, &recorded, &mut files, &mut rows);
-        commit(ctx, provider, &root, rows)?;
+        let removed = remove_files(&worktree, provider, &recorded, &mut files, &mut rows);
+        let committed = commit(ctx, provider, &root, rows);
+        let result = removed.and(committed);
         match result {
             Ok(()) => {
                 succeeded = true;
@@ -168,8 +173,10 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
             }
         }
     }
-    if let Some(err) = first_failure.filter(|_| !succeeded) {
-        return Err(err);
+    // As install: the command fails only when every provider it had to
+    // handle was refused or failed.
+    if any && !succeeded {
+        return Err(first_failure.unwrap_or_else(|| Error::Conflict(refusals.join("; "))));
     }
     Ok(Outcome {
         action: Action::Remove,
@@ -190,7 +197,7 @@ fn install_files(
     rows: &mut BTreeMap<String, Installed>,
 ) -> Result<(), Error> {
     let worktree = Worktree::new(target.root.clone());
-    worktree.make_root()?;
+    worktree.make_closed_root()?;
     let row = |path: &str, digest: String| Installed {
         provider: target.provider.name().to_owned(),
         root: root_text(&target.root),
@@ -205,7 +212,7 @@ fn install_files(
         let (status, reason) = match step {
             Step::Create => {
                 if let Some((parent, _)) = path.rsplit_once('/') {
-                    worktree.create_dir(parent)?;
+                    worktree.create_closed_dir(parent)?;
                 }
                 worktree.create(path, shipped, Mode::Plain)?;
                 (FileStatus::Created, None)
