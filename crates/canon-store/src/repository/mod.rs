@@ -11,6 +11,10 @@
 //! composes repositories in one read or one write, and no connection, path
 //! or borrowed document crosses into its hands.
 
+pub(crate) mod inbox;
+
+pub use inbox::{Inbox, InboxMut, Stored};
+
 use cw_sqlite::Reader;
 use cw_sqlite::rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -41,14 +45,16 @@ impl Snapshot {
     pub fn format(&self) -> Option<u32> {
         self.reader.as_ref().map(Reader::version)
     }
+
+    /// The inbox repository over this snapshot.
+    #[must_use]
+    pub fn inbox(&self) -> Inbox<'_> {
+        Inbox::new(self.reader.as_deref(), &self.path)
+    }
 }
 
 /// The store inside one write transaction.
 #[derive(Debug)]
-#[expect(
-    dead_code,
-    reason = "no record repository yet; the inbox's is the first to run on the transaction"
-)]
 pub struct Tx<'a> {
     conn: &'a Connection,
     path: &'a Path,
@@ -59,3 +65,13 @@ impl<'a> Tx<'a> {
         Self { conn, path }
     }
 }
+
+impl Tx<'_> {
+    /// The inbox repository inside this write.
+    pub fn inbox(&mut self) -> InboxMut<'_> {
+        InboxMut::new(self.conn, self.path)
+    }
+}
+
+#[cfg(test)]
+mod tests;
