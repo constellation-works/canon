@@ -188,6 +188,17 @@ pub enum Error {
         /// The directory.
         path: PathBuf,
     },
+    /// A correction's draft carries its quote, which never leaves the local
+    /// store for a canon file.
+    #[error(
+        "inbox item {id}'s draft carries the correction's quote in its {field} field; the quote stays in the local store: restate the rule in your own words and draft again"
+    )]
+    QuoteInDraft {
+        /// The item.
+        id: ItemId,
+        /// The draft's top-level field that holds it.
+        field: String,
+    },
     /// The directory's `canon.toml` or `canon.lock` does not parse: the
     /// code is the one `lint` gives it (`config_invalid`,
     /// `format_unsupported`) or `lock_invalid`.
@@ -231,6 +242,7 @@ impl Error {
             Self::Closed { .. } => "item_closed",
             Self::NotDrafted { .. } => "item_not_drafted",
             Self::OtherCanon { .. } => "item_other_canon",
+            Self::QuoteInDraft { .. } => "item_quote_in_draft",
             Self::Declaration { code, .. } => code,
             Self::IdExhausted { .. } => "item_id_exhausted",
             Self::Amend(err) => err.code(),
@@ -249,6 +261,7 @@ impl Error {
             Self::Closed { .. }
             | Self::NotDrafted { .. }
             | Self::OtherCanon { .. }
+            | Self::QuoteInDraft { .. }
             | Self::IdExhausted { .. } => Kind::Refused,
             Self::Declaration { code, .. } => match *code {
                 "format_unsupported" => Kind::Incompatible,
@@ -276,6 +289,7 @@ impl From<Error> for cw_base::Error {
             | Error::Closed { .. }
             | Error::NotDrafted { .. }
             | Error::OtherCanon { .. }
+            | Error::QuoteInDraft { .. }
             | Error::Declaration { .. }
             | Error::IdExhausted { .. }) => {
                 let kind = err.kind();

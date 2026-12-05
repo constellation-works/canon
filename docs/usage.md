@@ -179,8 +179,9 @@ in DIR (default `.`), which must be a git checkout's root. With
 inbox item ([Inbox](#inbox)), checked again against the canon, and the item
 stays drafted: once the change lands, `inbox resolve <ID> --applied`
 records it. An item with no draft is refused as `item_not_drafted`, a
-resolved one as `item_closed`, and one for a canon other than DIR's as
-`item_other_canon`. The MCP tool takes the id as `item`. The change is a
+resolved one as `item_closed`, one for a canon other than DIR's as
+`item_other_canon`, and a draft holding a correction's quote as
+`item_quote_in_draft`. The MCP tool takes the id as `item`. The change is a
 JSON object in FILE, or on standard input for `-`; the MCP tool takes it
 inline as `change`. `amend` writes every file the change touches in the
 working tree in one call and commits nothing: review the diff, then commit
@@ -633,6 +634,11 @@ checked as `amend` checks it before any canon is read; a drafted item can
 be drafted again. `inbox resolve <ID>` records the outcome, exactly one of
 `--applied STD-nn@version` (the drafted change landed), `--rejected
 <REASON>` and `--covered 'STD-nn §Rn'` (a rule already says it).
+
+A correction's quote stays in the local store and never reaches a canon
+file: `inbox draft` and `amend --item` refuse a draft any of whose strings
+holds the item's quote, case and spacing aside, as `item_quote_in_draft`.
+Restate the rule in the draft in your own words.
 
 ```
 open ─► drafted ─► applied (STD-nn@version)

@@ -72,8 +72,8 @@ subject needs, confined to one module.
 ### Decision
 
 `canon-core` holds `worktree/` (the working tree) and `git/` (commits, through a `git` child
-under the kit's supervisor) beside `format/`. The store keeps the `$CANON_HOME` mirrors
-through `cw_fs`. `worktree/` holds four points:
+under the kit's supervisor) beside `format/`. The store keeps the mirrors in its data
+directory through `cw_fs`. `worktree/` holds four points:
 
 - Every path is `/`-separated and relative to a root the caller hands in. An empty, `.` or
   `..` segment, a backslash, a `.git` segment in any case, or a link at any component is
@@ -222,6 +222,10 @@ row is treated.
   writing is not landing, and `resolve --applied STD-nn@version` records the version once the
   change is reviewed and committed. `draft` checks the change's shape as `amend` does, without
   reading a canon.
+- A correction's quote is enforced out of every canon file, not left to convention: `draft`
+  and `amend --item` refuse a draft holding the item's quote in any string or key, case and
+  whitespace runs aside (`item_quote_in_draft`). A substring check, not a similarity one:
+  it catches a pasted quote, and a paraphrase is the rule restated, which is the point.
 - A row the contract refuses is a bad row: listed, counted, and refused by id (`item_bad`).
   Unlike the template's example, a bad row does not refuse every write: items are independent,
   so one bad row must not stop filing (STD-02 R32).

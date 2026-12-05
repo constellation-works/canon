@@ -546,8 +546,15 @@ change.json` attaches a change, checked as `amend` checks it; `canon amend --ite
 the attached change and leaves the item drafted; `canon inbox resolve <id>` records the
 outcome (`--applied STD-nn@version`, which needs a draft, `--rejected <reason>` or `--covered
 'STD-nn §Rn'`), after which the item never changes. Each item is for one canon, named by the
-directory's `canon.toml` or lock, or by `--canon`, and `status` counts only that canon's. Filing a gap never licenses working around a rule: until the item is resolved the
-adopter follows the rule or records a deviation, as the README says today.
+directory's `canon.toml` or lock, or by `--canon`, and `status` counts only that canon's.
+Filing a gap never licenses working around a rule: until the item is resolved the adopter
+follows the rule or records a deviation, as the README says today.
+
+**A correction's quote stays local.** The quote and its source live only in the inbox's store.
+Neither `inbox draft` nor `amend --item` writes the quote into a canon file (`why.md`, the
+changelog, refs or `rules.toml`): both refuse a draft any of whose strings, keys included,
+contains the item's quote, ignoring case and runs of whitespace (`item_quote_in_draft`). The
+draft restates the rule in the canon's own words.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the

@@ -502,3 +502,48 @@ fn status_reports_an_unreadable_inbox_by_its_code_and_still_exits_0() {
     assert!(value["inbox"]["gap"].is_null());
     assert_eq!(value["lint"]["ok"], true, "the rest of the reading stands");
 }
+
+#[test]
+fn a_corrections_quote_never_reaches_a_draft() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let change = fx.elsewhere("change.json");
+    json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--correction",
+            "--rule",
+            "STD-01@1 §R2",
+            "--text",
+            "say what remains",
+            "--quote",
+            "What  is LEFT",
+            "--source",
+            "s-1",
+        ],
+    );
+    // The change's text holds the quote, case and spacing aside.
+    let (code, value) = json(
+        &fx,
+        &dir,
+        &["inbox", "draft", "1", "--input", change.to_str().unwrap()],
+    );
+    assert_eq!(
+        (code, &value["code"]),
+        (1, &"item_quote_in_draft".into()),
+        "{value}"
+    );
+    let (_, item) = json(&fx, &dir, &["inbox", "show", "1"]);
+    assert_eq!(
+        (&item["state"], &item["draft"]),
+        (&"open".into(), &Value::Null)
+    );
+    let (code, value) = json(&fx, &dir, &["amend", "--item", "1"]);
+    assert_eq!(
+        (code, &value["code"]),
+        (1, &"item_not_drafted".into()),
+        "{value}"
+    );
+}

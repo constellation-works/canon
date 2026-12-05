@@ -35,3 +35,25 @@ fn a_draft_is_checked_as_an_amend_input_and_can_be_replaced() {
         assert_eq!(item.draft.unwrap().as_map()["op"], "change");
     }
 }
+
+#[test]
+fn a_correction_s_quote_is_refused_in_its_draft_and_the_item_stays_open() {
+    let (_temp, runtime, origin) = fixture();
+    let id = file(&runtime, &origin, Kind::Correction);
+    let carrying = concat!(
+        r#"{"op":"change","standard":"STD-02","expect_version":1,"rule":"R1","#,
+        r#""text":"A TODO MUST name its item.","why":"Asked to Say which.","changelog":"R1."}"#,
+    );
+    let command = Command::Draft {
+        id,
+        input: Input::Json(carrying.as_bytes().to_vec()),
+    };
+    let (outcome, _) = inbox::exec(&runtime, &origin, command).into_parts();
+    assert_eq!(outcome.unwrap_err().code(), "item_quote_in_draft");
+    let (outcome, _) = inbox::exec(&runtime, &origin, Command::Show(id)).into_parts();
+    let Ok(Outcome::Shown(item)) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(item.state.name(), StateName::Open);
+    assert!(item.draft.is_none());
+}

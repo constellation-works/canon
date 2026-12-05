@@ -183,6 +183,7 @@ pub(super) fn found(stored: Option<Stored>, id: ItemId, path: PathBuf) -> Result
 /// drafted, so a draft can be replaced until the item is resolved.
 pub(super) fn drafted(mut item: Item, draft: Draft, now: OffsetDateTime) -> Result<Item, Error> {
     open(&item)?;
+    quote_free(&item, &draft)?;
     item.draft = Some(draft);
     item.state = State::Drafted;
     item.updated = now;
@@ -220,10 +221,15 @@ pub(super) fn resolved(
 }
 
 /// The drafted change of `item`, for `amend --item`: refused once the item
-/// is resolved, or when it has none.
+/// is resolved, when it has none, or when it carries the item's quote.
 pub(super) fn draft_of(item: &Item) -> Result<&Draft, Error> {
     open(item)?;
-    item.draft.as_ref().ok_or(Error::NotDrafted { id: item.id })
+    let draft = item
+        .draft
+        .as_ref()
+        .ok_or(Error::NotDrafted { id: item.id })?;
+    quote_free(item, draft)?;
+    Ok(draft)
 }
 
 /// Whether `filter`, limited to `canon`, selects `item`.
@@ -294,4 +300,52 @@ fn open(item: &Item) -> Result<(), Error> {
         });
     }
     Ok(())
+}
+
+/// Refuse a draft that carries a correction's quote. The quote stays in the
+/// local store: every string of an amend input can land in a canon file
+/// (`why.md`, the changelog, refs or `rules.toml`), so none may hold it.
+/// Case and runs of whitespace are ignored when comparing.
+fn quote_free(item: &Item, draft: &Draft) -> Result<(), Error> {
+    let Some(said) = &item.said else {
+        return Ok(());
+    };
+    let quote = folded(said.quote.as_str());
+    if quote.is_empty() {
+        return Ok(());
+    }
+    let field = draft
+        .as_map()
+        .iter()
+        .find(|(key, value)| folded(key).contains(&quote) || holds(value, &quote));
+    match field {
+        Some((field, _)) => Err(Error::QuoteInDraft {
+            id: item.id,
+            field: field.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Whether any string in `value`, a key or a leaf, holds `quote`, folded.
+fn holds(value: &serde_json::Value, quote: &str) -> bool {
+    match value {
+        serde_json::Value::String(text) => folded(text).contains(quote),
+        serde_json::Value::Array(values) => values.iter().any(|value| holds(value, quote)),
+        serde_json::Value::Object(map) => map
+            .iter()
+            .any(|(key, value)| folded(key).contains(quote) || holds(value, quote)),
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            false
+        }
+    }
+}
+
+/// `text` lowercased, with each run of whitespace as one space and none at
+/// either end.
+fn folded(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }

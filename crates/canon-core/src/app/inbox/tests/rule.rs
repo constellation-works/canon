@@ -1,6 +1,6 @@
 use crate::app::inbox::Error;
 use crate::app::inbox::rule::{self, Filter, NewItem, Resolution};
-use canon_store::contract::{Draft, Item, ItemId, Kind, StateName};
+use canon_store::contract::{Draft, Item, ItemId, Kind, State, StateName};
 use std::path::PathBuf;
 use time::OffsetDateTime;
 
@@ -166,4 +166,38 @@ fn status_counts_unresolved_items_of_its_canon_and_names_the_oldest() {
     assert_eq!((counts.gap, counts.miss, counts.correction), (1, 0, 1));
     let oldest = counts.oldest.unwrap();
     assert_eq!((oldest.id, oldest.kind), (ItemId::FIRST, Kind::Gap));
+}
+
+#[test]
+fn a_draft_never_carries_a_corrections_quote() {
+    let mut correction = new(Kind::Correction);
+    correction.quote = Some(String::from("Say  which\nitem"));
+    let item = rule::item(correction, "c", ItemId::FIRST, OffsetDateTime::UNIX_EPOCH).unwrap();
+    let now = OffsetDateTime::UNIX_EPOCH;
+    for carrying in [
+        serde_json::json!({"op": "change", "why": "As said: say which item."}),
+        serde_json::json!({"op": "add", "refs": [{"note": "SAY WHICH  ITEM"}]}),
+        serde_json::json!({"op": "add", "rules": {"say which item": 1}}),
+    ] {
+        let draft = Draft::try_from(carrying.clone()).unwrap();
+        assert_eq!(
+            code(rule::drafted(item.clone(), draft.clone(), now)),
+            "item_quote_in_draft",
+            "{carrying}"
+        );
+        // A stored draft that carries it, however it got there, is not
+        // handed to amend either.
+        let mut stored = item.clone();
+        stored.draft = Some(draft);
+        stored.state = State::Drafted;
+        assert_eq!(
+            rule::draft_of(&stored).unwrap_err().code(),
+            "item_quote_in_draft"
+        );
+    }
+    let own_words = Draft::try_from(serde_json::json!({"why": "Name the item."})).unwrap();
+    assert!(rule::drafted(item.clone(), own_words, now).is_ok());
+    // Another kind has no quote to keep out.
+    let draft = Draft::try_from(serde_json::json!({"why": "say which item"})).unwrap();
+    assert!(rule::drafted(filed(Kind::Gap), draft, now).is_ok());
 }
