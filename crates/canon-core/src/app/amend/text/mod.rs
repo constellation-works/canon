@@ -23,6 +23,7 @@ pub(super) mod why;
 
 use crate::format::rule;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 /// The rule numbers of each cluster, `None` for rules under no `###`.
 pub(super) type Clusters = BTreeMap<Option<String>, BTreeSet<u32>>;
@@ -35,6 +36,40 @@ pub(super) fn lines(text: &str) -> Vec<String> {
 /// The text of `lines`.
 pub(super) fn join(lines: &[String]) -> String {
     lines.join("\n")
+}
+
+/// Replace a range of lines while keeping the line endings used by its
+/// neighbors. A trailing `\r` is the line-ending marker retained by
+/// [`lines`] for CRLF files.
+pub(super) fn splice(lines: &mut Vec<String>, range: Range<usize>, mut replacement: Vec<String>) {
+    let first_crlf = line_ending(lines, range.start);
+    let last_crlf = if range.is_empty() {
+        first_crlf
+    } else {
+        lines
+            .get(range.end - 1)
+            .is_some_and(|line| line.ends_with('\r'))
+    };
+    let replacement_len = replacement.len();
+    for (index, line) in replacement.iter_mut().enumerate() {
+        let crlf = if index + 1 == replacement_len {
+            last_crlf
+        } else {
+            first_crlf
+        };
+        if crlf && !line.ends_with('\r') {
+            line.push('\r');
+        }
+    }
+    lines.splice(range, replacement);
+}
+
+/// Whether the line at `at`, or the previous line at end of file, uses CRLF.
+fn line_ending(lines: &[String], at: usize) -> bool {
+    lines
+        .get(at)
+        .or_else(|| at.checked_sub(1).and_then(|previous| lines.get(previous)))
+        .is_some_and(|line| line.ends_with('\r'))
 }
 
 /// Whether a line continues the block above it: it is indented.

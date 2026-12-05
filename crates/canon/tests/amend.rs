@@ -635,6 +635,48 @@ fn editorial_sets_updates_and_clears_binds() {
 }
 
 #[test]
+fn crlf_standard_accepts_normative_and_binds_amendments_without_normalizing_lines() {
+    let canon = Canon::new();
+    let main = canon.read("STD-11", "main");
+    let crlf = main.replace('\n', "\r\n");
+    canon.write("STD-11", "main", &crlf);
+    canon.commit("CRLF standard");
+    canon.assert_lints();
+
+    canon.amend(json!({
+        "op": "change", "standard": "STD-11", "rule": "R1",
+        "text": "The CRLF rule remains normative.",
+        "why": "The owner clarified the wording.",
+        "check": "review-only", "changelog": "clarifies R1.",
+    }));
+    let main = canon.read("STD-11", "main");
+    assert_crlf(&main);
+    assert!(main.contains("## Rules\r\n"));
+    assert!(main.contains("- **R1.** The CRLF rule remains normative.\r\n"));
+    canon.assert_lints();
+    canon.commit("normative amendment");
+
+    canon.amend(json!({
+        "op": "editorial", "standard": "STD-11",
+        "binds": {"tags": ["docs"], "globs": ["docs/**/*.md"]},
+        "changelog": "sets binds.",
+    }));
+    let main = canon.read("STD-11", "main");
+    assert_crlf(&main);
+    assert!(main.contains("## Rules\r\n"));
+    assert!(main.contains("binds:\r\n  tags: [docs]\r\n  globs: [\"docs/**/*.md\"]\r\n---\r\n"));
+    canon.assert_lints();
+}
+
+/// Assert that each line ending in `text` is CRLF.
+fn assert_crlf(text: &str) {
+    assert!(
+        !text.replace("\r\n", "").contains('\n'),
+        "text contains an LF line ending: {text:?}"
+    );
+}
+
+#[test]
 fn a_new_rule_must_say_its_origin_and_check_kind() {
     let canon = Canon::new();
     let cluster = canon.cluster_of("STD-11", 1);
