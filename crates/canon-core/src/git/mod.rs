@@ -67,12 +67,11 @@ impl Repository {
         let Ok(reply) = git.run(&Call::new(CALL).flag("--show-toplevel")) else {
             return false;
         };
-        let Ok(top) = std::str::from_utf8(&reply.stdout) else {
+        let Some(top) = toplevel(&reply.stdout) else {
             return false;
         };
-        let top = top.trim_end_matches(['\n', '\r']);
         match (
-            Worktree::new(PathBuf::from(top)).resolved(),
+            Worktree::new(top).resolved(),
             Worktree::new(self.root.clone()).resolved(),
         ) {
             (Ok(top), Ok(root)) => top == root,
@@ -563,6 +562,27 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
+    }
+}
+
+/// The path `git rev-parse --show-toplevel` printed: its bytes less the one
+/// newline that ends the line, and nothing else. A path's own trailing
+/// carriage return or newline is part of its name, and on Unix a path need
+/// not be UTF-8. `None` for no path, or, where paths are text, bytes that
+/// are not UTF-8.
+fn toplevel(stdout: &[u8]) -> Option<PathBuf> {
+    let path = stdout.strip_suffix(b"\n").unwrap_or(stdout);
+    if path.is_empty() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(path).ok().map(PathBuf::from)
     }
 }
 
