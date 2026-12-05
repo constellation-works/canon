@@ -932,6 +932,32 @@ A command that cannot start, exits other than 0, is stopped at its
 deadline or answers what canon cannot read is `inbox_backend_failed` or
 `inbox_backend_timeout`, naming the command.
 
+## Agent plugin
+
+The `canon` skill and the MCP server entry ship as one plugin for Claude
+Code, Codex and Antigravity, in `plugin/`. The skill's source is
+`skills/canon/`; `make plugin-sync` mirrors it into the plugin, and
+`make plugin-check` (in `make ci-fast`) fails when the mirror, a manifest's
+version or a provider's MCP entry drifts. Every manifest carries the
+workspace version.
+
+The plugin runs `canon mcp` from `PATH` and ships no binary, so install the
+CLI first (`cargo install --path crates/canon --locked`). The server then
+uses the default data directory, `CANON_ROOT` or `~/.canon`. Install the
+plugin from a checkout's local marketplace, `canon-local`:
+
+```sh
+claude plugin marketplace add /absolute/path/to/canon
+claude plugin install canon@canon-local
+codex plugin marketplace add /absolute/path/to/canon --json
+codex plugin add canon@canon-local --json
+agy plugin install /absolute/path/to/canon/plugin
+```
+
+Restart the harness afterwards. To try the plugin in one Claude Code
+session without installing it, run `claude --plugin-dir ./plugin` from the
+checkout.
+
 ## MCP server
 
 `canon mcp` serves every command as a Model Context Protocol tool on

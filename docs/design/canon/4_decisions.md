@@ -279,6 +279,30 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
 
+## The agent plugin and its setup
+
+The skill and the MCP entry ship as one plugin for three providers (section 11).
+
+- **One `plugin/` directory, as formation's.** Claude Code reads `.claude-plugin/plugin.json`
+  and `.mcp.json`, Codex `.codex-plugin/plugin.json` with its `mcpServers` inline, and
+  Antigravity `plugin.json` and `mcp.json`, all beside one `skills/canon/`. Scribe's layout,
+  a directory per provider, needs a mirror of the skill for each; this one needs a single
+  mirror. The local marketplaces are `.claude-plugin/marketplace.json` and
+  `.agents/plugins/marketplace.json`, both named `canon-local`.
+- **One source for the skill.** `skills/canon/` is the source and `plugin/skills/canon/` its
+  mirror, which `scripts/sync-plugin.py` writes and, with `--check` in `make ci-fast`,
+  compares byte for byte (STD-11 R2). The vendored standards check reads both copies.
+- **`canon mcp` from `PATH`.** canon has no npm package, so the plugin cannot pin a version
+  through `npx` as Orbit's does, and it never downloads a binary. The user installs canon
+  with Cargo; the skill's first step checks it is there. The entry passes no `--root`, so a
+  server and the command line share the data directory, `CANON_ROOT` or `~/.canon`.
+- **One version.** Every manifest, and the Claude marketplace entry, carries the workspace
+  version in `Cargo.toml`, and the check fails when one differs.
+- **A setup command.** The owner settled in formation request req-g-11-f8ac5813 (option a)
+  that canon gets a setup command modelled on formation's `init`: it installs the payload
+  the binary embeds, the same `plugin/` tree the check covers, writes an install receipt,
+  never marks a hook as trusted, and is not named `init`, which starts a canon.
+
 ## Task References
 
 No task is filed yet.

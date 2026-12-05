@@ -23,6 +23,16 @@ canon init my-rules our-canon
 canon lint our-canon
 ```
 
+## Agent plugin
+
+The [`canon` skill](skills/canon/SKILL.md) and the MCP server ship as one plugin for Claude Code, Codex and Antigravity. With `canon` on `PATH`, install it from this checkout:
+
+```sh
+claude plugin marketplace add "$PWD" && claude plugin install canon@canon-local
+```
+
+[Agent plugin](docs/usage.md#agent-plugin) gives the Codex and Antigravity commands.
+
 ## Starting point
 Generated from the constellation Rust CLI template, version 43, kind `cli`; [`template.toml`](template.toml) records both.
 Its template baseline and kind are recorded in [`template.toml`](template.toml).

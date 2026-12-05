@@ -1,0 +1,37 @@
+# Adopting and syncing
+
+Run every command from the adopting repository's root. A sync's diff is reviewed like a dependency bump, and the owner of the repository commits it.
+
+## Adopting standards
+
+1. Add the standards to the declaration: `canon adopt STD-nn [STD-nn…]`. In a repository with no `[adopt]` table, add `--canon-url <the canon's https, ssh or git URL>`; a local path is refused.
+2. Run `canon lint` to validate the declaration.
+3. Run `canon fetch` to clone or update the canon's mirror in the data directory. This uses the network with your own git credentials.
+4. Run `canon sync` to vendor the declared standards at the mirror's default commit. It writes `[adopt] path` (default `docs/standards`), `canon.lock` and the managed block in the instruction file (default `AGENTS.md`).
+5. Run `canon check` and fix what it reports before committing.
+6. Commit the declaration, the vendored copy, the lock and the instruction file together.
+
+To drop a standard, run `canon adopt --remove STD-nn`, then `canon sync`; the sync removes its vendored directory.
+
+## Moving the pins
+
+1. Run `canon fetch`, then `canon sync`. Use `canon sync --canon <a local clone> --to <rev>` to vendor a commit that is not the mirror's default.
+2. Read every warning the sync prints: each changelog entry between the old and new pin, each check script added or changed, and each `[[adopt.deviation]]` whose rule changed since its version.
+3. For each deviation the sync names, read the rule's new text and update the decision or drop the deviation.
+4. Read each added or changed check script before running `canon check`, since it runs with your access.
+5. Run `canon check`, then commit the sync as its own change.
+
+## The declaration beyond `standards`
+
+- `[adopt.binds]` adds globs for a standard in this repository; it never removes the canon's.
+- `[adopt.gates]` maps a `local` rule (`"STD-nn §Rn"`) to the command or CI job that enforces it here. Add one when you add the gate.
+- `[[adopt.deviation]]` points at the decision recording a departure; the reason stays in the decision.
+
+## Refusals
+
+- `adopt_not_declared`: no `[adopt]` table yet; pass `--canon-url`.
+- `canon_not_fetched`: run `canon fetch` first.
+- `standard_unknown`: the canon at that commit has no such standard; check the id against the canon.
+- `mirror_mismatch`: the mirror was cloned from another URL; the declared `canon` URL changed.
+- `block_malformed`: the instruction file's managed block markers were edited by hand; restore them.
+- `concurrent_edit`: another `adopt`, `sync` or `check` holds the repository; run again when it finishes.

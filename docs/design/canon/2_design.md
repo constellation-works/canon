@@ -829,6 +829,16 @@ The command line:
 Output, refusals and exit codes follow STD-01 through the kit: a payload on stdout, `--json`,
 a refusal as a JSON line with a stable `code`, and exits 0, 1 and 2.
 
+**As built: the skill and the plugin.** The skill's source is `skills/canon/`. One `plugin/`
+directory carries it for Claude Code, Codex and Antigravity, as formation's does, with a
+byte-identical mirror in `plugin/skills/canon/`. Each provider's MCP entry runs `canon mcp`
+from `PATH`, with no `--root`, so the server uses the same data directory as the command line.
+The plugin ships no binary. Every manifest carries the workspace version, and `make
+plugin-check` fails on a drifted mirror, version or MCP entry
+([4_decisions.md](4_decisions.md#the-agent-plugin-and-its-setup)). The owner settled that
+canon gets a setup command modelled on formation's `init`, in formation request
+req-g-11-f8ac5813 (option a); its surface is designed with its build.
+
 ## 12. Adapters
 
 ### 12.1 Orbit
