@@ -13,6 +13,7 @@ Adopter:
   adopt      Add standards to, or remove them from, this repository's declared set
   fetch      Clone or update the mirror of the canon this repository declares
   sync       Vendor the declared standards at one canon commit
+  check      Run the vendored check.sh and say how far each pin is from the canon
 
 Agents:
   mcp        Serve every command as an MCP tool on stdin and stdout

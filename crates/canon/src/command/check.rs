@@ -22,9 +22,12 @@ Examples:
 It runs 'sh <path>/check.sh' from the repository's root: integrity of the
 vendored files and the managed block first, then each adopted standard's
 portable checks. Exit 0 = intact and clean, 1 = tampered or findings,
-2 = cannot run. With a mirror or --canon it also says how far each pin is
-from the canon: current, behind, editorial, ahead or missing. It never
-fetches.";
+2 = cannot run (no check.sh included). A refusal before the script runs
+(a declaration lint rejects, a canon --to or --canon names that cannot be
+read) also exits 1, with no payload. With a mirror or
+--canon it also says how far each pin is from the canon: current, behind,
+editorial, ahead, missing or unreadable. A mirror that cannot be read is
+a notice, not a failure. It never fetches.";
 
 /// Arguments to `check`, and the `check` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -86,8 +89,11 @@ fn output(outcome: Outcome) -> Output {
             ended,
             lines,
             truncated,
+            incomplete,
+            unswept,
             canon,
             standards,
+            unreachable,
         } => {
             let failure = match ended {
                 Ended::Exited(0) => None,
@@ -108,6 +114,27 @@ fn output(outcome: Outcome) -> Output {
                     "{path}/check.sh printed past the output cap; the rest was cut"
                 ));
             }
+            if incomplete {
+                warnings.push(format!(
+                    "{path}/check.sh ended while something still held its output; the tail \
+                     may be missing"
+                ));
+            }
+            if unswept {
+                warnings.push(format!(
+                    "{path}/check.sh left processes that could not be stopped"
+                ));
+            }
+            if standards
+                .iter()
+                .any(|standard| standard.distance == Distance::Ahead)
+            {
+                warnings.push(
+                    "a pin is ahead of the canon commit measured: the mirror may be older \
+                     than canon.lock; run canon fetch"
+                        .to_owned(),
+                );
+            }
             for standard in &standards {
                 if standard.distance == Distance::Current {
                     continue;
@@ -122,10 +149,17 @@ fn output(outcome: Outcome) -> Output {
                     standard.distance.as_str()
                 ));
             }
-            let notice = canon.is_none().then(|| {
-                "no canon to measure the pins against: run canon fetch, or pass --canon <dir>"
-                    .to_owned()
-            });
+            let notice = match (&canon, unreachable) {
+                (Some(_), _) => None,
+                (None, Some(why)) => Some(format!(
+                    "the canon could not be read, so the pins are not measured: {why}"
+                )),
+                (None, None) => Some(
+                    "no canon to measure the pins against: run canon fetch, or pass --canon \
+                     <dir>"
+                        .to_owned(),
+                ),
+            };
             let payload = CheckPayload {
                 root: root.display().to_string(),
                 path,

@@ -56,6 +56,8 @@ pub enum Distance {
     Ahead,
     /// The canon has no such standard.
     Missing,
+    /// The canon has the standard, but its version cannot be read.
+    Unreadable,
 }
 
 impl Distance {
@@ -68,6 +70,7 @@ impl Distance {
             Self::Editorial => "editorial",
             Self::Ahead => "ahead",
             Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
         }
     }
 }
@@ -110,11 +113,18 @@ pub enum Outcome {
         lines: Vec<String>,
         /// It printed past the output cap.
         truncated: bool,
+        /// Its output may be missing a tail: a pipe was still held open.
+        incomplete: bool,
+        /// Something it started may have outlived it.
+        unswept: bool,
         /// The canon commit measured against; `None` when no canon is
-        /// reachable (no mirror and no `--canon`).
+        /// reachable.
         canon: Option<Canon>,
         /// Each pin in `canon.lock`, measured; empty without a canon.
         standards: Vec<Standard>,
+        /// Why the canon could not be read, when neither `--to` nor
+        /// `--canon` asked for it and the check ran without it.
+        unreachable: Option<String>,
     },
 }
 

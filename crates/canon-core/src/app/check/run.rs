@@ -7,13 +7,52 @@ use super::{Canon, Distance, Error, Outcome, Refusal, Standard};
 use crate::app::fetch::declared;
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, head, locate};
 use crate::composition::Ctx;
+use crate::format::config::Adopt;
 use crate::format::frontmatter;
 use crate::format::vendor::lock::{Lock, Pin};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
-use crate::git::Repository;
+use crate::git::{Error as GitError, Repository};
 use crate::script::Script;
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::Path;
+
+/// Why the canon could not be measured against.
+enum Unreachable {
+    /// The canon refused, as a sync would.
+    Refused(Refusal),
+    /// `git` failed, or the URL names no mirror.
+    Git(GitError),
+}
+
+impl Unreachable {
+    /// One line for the notice of a check that still runs.
+    fn message(&self) -> String {
+        match self {
+            Self::Refused(refusal) => format!("{}: {}", refusal.code(), refusal.message()),
+            Self::Git(err) => format!("{}: {err}", err.code()),
+        }
+    }
+
+    /// The failure as the command's own, for an explicit `--to` or `--canon`.
+    fn into_error(self, root: &Path) -> Error {
+        match self {
+            Self::Refused(refusal) => Error::Refused {
+                root: root.to_path_buf(),
+                refusal,
+            },
+            Self::Git(err) => Error::Git(err),
+        }
+    }
+}
+
+impl From<Failure> for Unreachable {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Refused(refusal) => Self::Refused(Refusal::Canon(refusal)),
+            Failure::Git(err) => Self::Git(err),
+        }
+    }
+}
 
 /// Run the `check.sh` that `canon.toml` at `root` places, measuring the
 /// pins against `to` or the default commit of the local clone `canon` or
@@ -32,37 +71,19 @@ pub(super) fn check(
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;
-    if !worktree.exists(&format!("{}/{CHECK}", adopt.path))? {
+    if !worktree.exists_unlinked(&format!("{}/{CHECK}", adopt.path))? {
         return Err(refused(Refusal::NotSynced {
             path: adopt.path.clone(),
         }));
     }
     let pins = pins(&worktree, &adopt.path)?;
     let state = ctx.state();
-    let (canon, standards) = match locate(state, &adopt.canon, canon)? {
-        Located::Found(repository, default) => {
-            let head =
-                head(&repository, to.unwrap_or(default)).map_err(|failure| match failure {
-                    Failure::Refused(refusal) => refused(Refusal::Canon(refusal)),
-                    Failure::Git(err) => Error::Git(err),
-                })?;
-            let standards =
-                measure(&repository, &head, &pins).map_err(|failure| match failure {
-                    Failure::Refused(refusal) => refused(Refusal::Canon(refusal)),
-                    Failure::Git(err) => Error::Git(err),
-                })?;
-            let measured = Canon {
-                url: adopt.canon.clone(),
-                commit: head.commit,
-            };
-            (Some(measured), standards)
-        }
-        Located::NotFetched | Located::NoDataDir if to.is_some() => {
-            return Err(refused(Refusal::NotFetched {
-                url: adopt.canon.clone(),
-            }));
-        }
-        Located::NotFetched | Located::NoDataDir => (None, Vec::new()),
+    let explicit = to.is_some() || canon.is_some();
+    let (canon, standards, unreachable) = match measured(ctx, adopt, &pins, to, canon) {
+        Ok(Some((measured, standards))) => (Some(measured), standards, None),
+        Ok(None) => (None, Vec::new(), None),
+        Err(err) if explicit => return Err(err.into_error(root)),
+        Err(err) => (None, Vec::new(), Some(err.message())),
     };
     let ran = Script::new(root.to_path_buf(), state.check_vars().to_vec()).run(&adopt.path)?;
     Ok(Outcome::Checked {
@@ -71,9 +92,40 @@ pub(super) fn check(
         ended: ran.ended,
         lines: ran.lines,
         truncated: ran.truncated,
+        incomplete: ran.incomplete,
+        unswept: ran.unswept,
         canon,
         standards,
+        unreachable,
     })
+}
+
+/// The canon commit and each pin measured against it; `None` when no canon
+/// is reachable and none was asked for.
+fn measured(
+    ctx: &Ctx<'_>,
+    adopt: &Adopt,
+    pins: &[Pin],
+    to: Option<&str>,
+    canon: Option<&Path>,
+) -> Result<Option<(Canon, Vec<Standard>)>, Unreachable> {
+    match locate(ctx.state(), &adopt.canon, canon).map_err(Unreachable::Git)? {
+        Located::Found(repository, default) => {
+            let head = head(&repository, to.unwrap_or(default))?;
+            let standards = measure(&repository, &head, pins)?;
+            let measured = Canon {
+                url: adopt.canon.clone(),
+                commit: head.commit,
+            };
+            Ok(Some((measured, standards)))
+        }
+        Located::NotFetched | Located::NoDataDir if to.is_some() => {
+            Err(Unreachable::Refused(Refusal::NotFetched {
+                url: adopt.canon.clone(),
+            }))
+        }
+        Located::NotFetched | Located::NoDataDir => Ok(None),
+    }
 }
 
 /// The pins in `<path>/canon.lock`; none when it is missing or not a lock,
@@ -119,7 +171,7 @@ fn measure(repository: &Repository, head: &Head, pins: &[Pin]) -> Result<Vec<Sta
             .and_then(|text| frontmatter::fields(&text).get("version").cloned())
             .and_then(|raw| raw.parse::<u32>().ok());
         let distance = match current {
-            None => Distance::Missing,
+            None => Distance::Unreadable,
             Some(version) if version > pin.version => Distance::Behind,
             Some(version) if version < pin.version => Distance::Ahead,
             Some(_) => {

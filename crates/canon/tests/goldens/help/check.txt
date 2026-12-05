@@ -22,6 +22,9 @@ Examples:
 It runs 'sh <path>/check.sh' from the repository's root: integrity of the
 vendored files and the managed block first, then each adopted standard's
 portable checks. Exit 0 = intact and clean, 1 = tampered or findings,
-2 = cannot run. With a mirror or --canon it also says how far each pin is
-from the canon: current, behind, editorial, ahead or missing. It never
-fetches.
+2 = cannot run (no check.sh included). A refusal before the script runs
+(a declaration lint rejects, a canon --to or --canon names that cannot be
+read) also exits 1, with no payload. With a mirror or
+--canon it also says how far each pin is from the canon: current, behind,
+editorial, ahead, missing or unreadable. A mirror that cannot be read is
+a notice, not a failure. It never fetches.

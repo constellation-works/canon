@@ -441,12 +441,16 @@ As built, settled by formation-0-capt:
 The owner settled the exit codes and the JSON shape in formation request req-g-11-6f1000e1,
 and the `ahead` distance in req-g-11-107312d8 (option a: reported, never refused). Exit 1 is
 `check_failed`, and anything else that is not 0 (an exit of 2 or more, a signal, the deadline,
-or no `check.sh`) is `check_cannot_run`, exit 2, each raised after the payload is printed. The payload is `{root, path, exit, lines,
+or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is raised after
+the payload is printed; a refusal before it runs (no `check.sh`, a declaration lint rejects,
+or a canon `--to` or `--canon` names that cannot be read) prints none, and the last two exit
+1, the code findings use. Without `--to` or `--canon`, a canon that cannot be read is a
+notice and the script still runs. The payload is `{root, path, exit, lines,
 canon, standards}`: `exit` is `null` when the script did not exit on its own, `canon` is
 `{url, commit}` or `null`, and each standard is `{id, pinned, current, distance}`, with
 `distance` one of `current`, `behind`, `editorial` (same version, other tree hash), `ahead`
-(the canon commit has an earlier version, as a `--to` into the canon's history gives) or
-`missing`. A pin that is not `current` is also a warning, and none of them fails the check.
+(the canon commit has an earlier version, as a `--to` into the canon's history gives),
+`missing` (no such standard) or `unreadable` (a version this tool cannot read). A pin that is not `current` is also a warning, and none of them fails the check.
 
 ## 6. Applying
 
