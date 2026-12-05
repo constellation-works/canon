@@ -367,7 +367,9 @@ Three properties are part of the design:
 
 As built, settled by formation-0-capt:
 
-- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory, the key
+- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory (cloned
+  beside it as `.<key>.clone` and renamed once the remote's default is settled, so a clone whose
+  discovery fails is never a mirror), the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like

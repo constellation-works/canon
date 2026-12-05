@@ -120,18 +120,36 @@ impl Mirror {
             detail: err.to_string(),
         })?;
         let root = resolved(&canons, "clone")?;
-        run(
+        // Clone beside the mirror and publish it only once settled: until then
+        // `exists` is false, so a failed discovery leaves no default visible.
+        let staging = format!(".{}.clone", self.key);
+        canons
+            .remove_dir(&staging)
+            .map_err(|err| failed("clone", &err))?;
+        let cloned = run(
             &self.git(root),
             &Call::new("clone")
                 .flag("--quiet")
                 .flag("--no-checkout")
                 .path(&self.url)
-                .path(&self.key),
-        )?;
-        // Clone installs whatever default Git picks for an ambiguous detached
-        // `HEAD`; apply the policy an update does.
-        let root = resolved(&Worktree::new(self.path()), "clone")?;
-        settle_head(&self.git(root))?;
+                .path(&staging),
+        )
+        .and_then(|()| {
+            // Clone installs whatever default Git picks for an ambiguous
+            // detached `HEAD`; apply the policy an update does.
+            let root = resolved(&Worktree::new(self.canons.join(&staging)), "clone")?;
+            settle_head(&self.git(root))
+        })
+        .and_then(|()| {
+            canons
+                .rename_dir(&staging, &self.key)
+                .map_err(|err| failed("clone", &err))
+        });
+        if let Err(err) = cloned {
+            // Best effort: the next clone clears a leftover staging directory.
+            let _ignored = canons.remove_dir(&staging);
+            return Err(err);
+        }
         Ok(Fetched::Cloned)
     }
 
@@ -232,6 +250,15 @@ fn run(git: &Git, call: &Call) -> Result<(), Error> {
     git.run(call)
         .map(|_reply| ())
         .map_err(|err| translate(err, ""))
+}
+
+/// A failed `call` that ended in the filesystem.
+fn failed(call: &'static str, err: &dyn std::fmt::Display) -> Error {
+    Error::Failed {
+        call,
+        status: None,
+        detail: err.to_string(),
+    }
 }
 
 /// The physical path of `worktree`'s root.
