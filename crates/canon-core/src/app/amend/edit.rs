@@ -52,6 +52,8 @@ struct RuleEdit<'edit> {
     clusters: &'edit Clusters,
     to_version: u32,
     cites: &'edit [String],
+    /// The refs the rule's index entry already records, before this change.
+    kept: &'edit [String],
 }
 
 /// Write `change`, an `op` other than `create`, into the canon in `dir`.
@@ -125,6 +127,10 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
                 .find(|rule| rule.number == number)
                 .and_then(|rule| rule.cluster.clone())
         };
+        let kept = index
+            .get(&number)
+            .map(|entry| entry.refs.clone())
+            .unwrap_or_default();
         write_rule(
             &mut files,
             &read,
@@ -136,6 +142,7 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
                 clusters: &clusters,
                 to_version,
                 cites: &cites,
+                kept: &kept,
             },
             change,
         )?;
@@ -445,11 +452,18 @@ fn write_rule(
             Op::Editorial => why::Edit::Reword,
             Op::Change | Op::Merge | Op::Retire | Op::Create => why::Edit::Append,
         };
+        // A rewording replaces the rule's whole reason, so the reason also
+        // cites the refs the rule keeps: the lint reads them from it.
+        let kept: &[String] = if kind == why::Edit::Reword {
+            edit.kept
+        } else {
+            &[]
+        };
         why::write(
             files.entry("why.md".to_owned()).or_default(),
             kind,
             edit.number,
-            &text::cite(reason, edit.cites),
+            &text::cite(reason, &reason_refs(kept, edit.cites)),
             edit.cluster,
             edit.clusters,
         );
@@ -487,6 +501,14 @@ fn write_rule(
         );
     }
     Ok(())
+}
+
+/// The refs a reason cites: `kept` in order, then each of `new` it does not
+/// already name.
+fn reason_refs(kept: &[String], new: &[String]) -> Vec<String> {
+    let mut refs = kept.to_vec();
+    refs.extend(new.iter().filter(|id| !kept.contains(id)).cloned());
+    refs
 }
 
 /// The rules a `merge` retires into its surviving `rule`, in the order

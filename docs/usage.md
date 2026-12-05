@@ -123,10 +123,12 @@ The fields:
   and `refs`. A new rule needs `origin` (`origin_required`) and `kind`
   (`check_required`); `refs` are cited in the changelog entry and in the
   rule's `why.md` entry: in a new reason when the change gives one, else in
-  the entry already there. A `kind`, changed or restated, keeps the compatible
-  field when that field is not repeated (`script` when the kind is `portable`,
-  `partial` when it is `local`) and drops the field the kind cannot hold; a
-  `script` or `partial` given explicitly replaces what is there.
+  the entry already there. A rewording's reason also keeps the refs the rule
+  already records, so it need not restate them. A `kind`, changed or restated,
+  keeps the compatible field when that field is not repeated (`script` when
+  the kind is `portable`, `partial` when it is `local`) and drops the field
+  the kind cannot hold; a `script` or `partial` given explicitly replaces
+  what is there.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.
