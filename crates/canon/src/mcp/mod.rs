@@ -26,7 +26,7 @@
 use crate::cli::Cli;
 use crate::command::{
     self, AdoptArgs, AmendArgs, CheckArgs, Command, FetchArgs, ForesightArgs, InitArgs, LintArgs,
-    MigrateArgs, SyncArgs,
+    MigrateArgs, ResolveArgs, SyncArgs,
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -65,6 +65,7 @@ fn tools() -> Vec<Tool<State>> {
         tool::<SyncArgs>(&["sync"], Access::Mutating, Command::Sync),
         tool::<ForesightArgs>(&["foresight"], Access::ReadOnly, Command::Foresight),
         tool::<CheckArgs>(&["check"], Access::Mutating, Command::Check),
+        tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
     ]
 }
 

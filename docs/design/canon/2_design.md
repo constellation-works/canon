@@ -472,6 +472,18 @@ repository. The cost is that a change to `binds`, which is editorial, reaches an
 its next sync and not at once. To make that visible, `canon status` compares each standard's
 tree hash as well as its version and reports `behind: editorial`.
 
+**As built.** `--paths` takes a bare path, read as a file, and also the plugin's `file:`,
+`dir:` and `symbol:` selectors, so a task's `context_files` pass through unchanged.
+`--paths` and `--tags` repeat or take a comma list. The plugin's bound stays: over 60 live
+rules across the binding standards, each index is its cluster headings with counts and
+ranges, and `--standard <id>` answers for one standard with its whole index. An index lists
+live rules only, each with `check` from the vendored `rules.toml` (`null` when the copy has
+none). A cited retired rule is still a citation, carrying `retired`, `retired_in` and
+`merged_into`, with the chain followed to a live rule. A declared standard with no vendored
+copy and a `binds` the format rejects are error entries (`standard_not_vendored`,
+`binds_invalid`); the rest is answered. The plugin's `workspace` input is gone: the adopter
+is `--dir`. The surface is in [usage.md](../../usage.md#resolve).
+
 ### 6.2 Deviations
 
 A deviation stays a decision in the adopter's own design docs. `[[adopt.deviation]]` is its

@@ -26,4 +26,6 @@ pub mod lint;
 
 pub mod migrate;
 
+pub mod resolve;
+
 pub mod sync;

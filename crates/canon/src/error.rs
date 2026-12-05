@@ -77,6 +77,10 @@ const HINTS: &[(&str, &str)] = &[
         "move the mirror directory the error names out of the way, then run 'canon fetch' again",
     ),
     (
+        "not_synced",
+        "run 'canon sync' to vendor the declared standards, then run the command again",
+    ),
+    (
         "rev_unknown",
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
     ),

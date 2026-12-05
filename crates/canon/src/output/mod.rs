@@ -29,6 +29,8 @@ mod lint;
 
 mod migrate;
 
+mod resolve;
+
 mod sync;
 
 pub(crate) use adopt::AdoptPayload;
@@ -43,4 +45,8 @@ pub(crate) use foresight::ForesightPayload;
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
 pub(crate) use migrate::MigratePayload;
+pub(crate) use resolve::{
+    ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,
+    ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
+};
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};

@@ -1,0 +1,51 @@
+{
+  "bound": {
+    "limit": 60,
+    "reduced": false,
+    "rules": 3
+  },
+  "citations": [],
+  "errors": [],
+  "standards": [
+    {
+      "id": "STD-07",
+      "index": {
+        "clusters": [
+          {
+            "name": "Layout",
+            "rules": [
+              {
+                "check": "portable",
+                "id": "R1",
+                "text": "Declared layout. A page MUST declare its grid."
+              },
+              {
+                "check": "local",
+                "id": "R2",
+                "text": "Spacing MUST use the scale, e.g. `4px` steps."
+              }
+            ]
+          },
+          {
+            "name": "Colour",
+            "rules": [
+              {
+                "check": "review",
+                "id": "R3",
+                "text": "Colour MUST come from tokens."
+              }
+            ]
+          }
+        ],
+        "form": "full"
+      },
+      "reasons": [
+        {
+          "kind": "tag",
+          "tag": "UI"
+        }
+      ],
+      "version": 2
+    }
+  ]
+}
