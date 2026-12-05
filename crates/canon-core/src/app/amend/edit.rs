@@ -229,6 +229,7 @@ pub(super) fn edit(
             )
         })
         .collect();
+    canon.check_answers()?;
     canon.write(&changed)?;
     let directory = canon.at(&read.directory);
     let mut follow_up = Vec::new();

@@ -83,17 +83,11 @@ impl Canon {
             .any(|retired| retired.id == id)
     }
 
-    /// Write `files` (each relative to the standards directory, with the
-    /// bytes it held when read, `None` for a new file, and its new bytes).
-    /// A file that changed since it was read is refused as
-    /// `concurrent_edit`: before anything is written, or, for an edit in the
-    /// window, by the replace itself (STD-03 R5). A failed write puts back
-    /// every file this call wrote, the failed one included when its rename
-    /// happened before the failure.
-    pub(crate) fn write(&self, files: &[Write]) -> Result<(), Error> {
-        // Citation validation depends on this file even though amend never
-        // writes it. Compare its raw snapshot, including absence, before any
-        // of the standard's files are published.
+    /// Recheck answers used by amendment citation validation before publishing.
+    pub(super) fn check_answers(&self) -> Result<(), Error> {
+        if self.tree.text(FORESIGHT).is_none() {
+            return Ok(());
+        }
         let answers = self.at(FORESIGHT);
         let now = match self.worktree.read(&answers) {
             Ok(bytes) => Some(bytes),
@@ -106,6 +100,17 @@ impl Canon {
                 "{answers} changed while the change was prepared; nothing was written, retry"
             )));
         }
+        Ok(())
+    }
+
+    /// Write `files` (each relative to the standards directory, with the
+    /// bytes it held when read, `None` for a new file, and its new bytes).
+    /// A file that changed since it was read is refused as
+    /// `concurrent_edit`: before anything is written, or, for an edit in the
+    /// window, by the replace itself (STD-03 R5). A failed write puts back
+    /// every file this call wrote, the failed one included when its rename
+    /// happened before the failure.
+    pub(crate) fn write(&self, files: &[Write]) -> Result<(), Error> {
         for (file, before, _) in files {
             let at = self.at(file);
             let now = match self.worktree.read(&at) {
