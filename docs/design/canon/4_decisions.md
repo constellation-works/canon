@@ -244,9 +244,10 @@ tool.
 
 ### Context
 
-Every command that runs is served as a tool by `canon mcp`. The tool list is derived from
-the command tree, so a new command is a new tool. The kit's annotation is one bit: a tool
-reads, or it may write.
+Every command that runs is served as a tool by `canon mcp`. The tools are registered
+explicitly, and the registration is checked against the command tree
+(`every_command_is_a_tool_whose_parameters_are_its_arguments`), so a new command needs
+its registration. The kit's annotation is one bit: a tool reads, or it may write.
 
 ### Decision
 
@@ -272,8 +273,9 @@ reads, or it may write.
 
 ### Consequences
 
-- A command added later is a tool at once. Its parity cases are added beside the others, or
-  the coverage test fails.
+- A command added later needs its tool registration at once. Its parity cases are added
+  beside the others, or the coverage test fails. A planned command such as `health`
+  stays out of the registry until its command lands, with its cases joining then.
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
 
