@@ -12,7 +12,7 @@ use crate::composition::Ctx;
 use crate::format::index::{self, Dated, Entry, Index, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
 use crate::format::{FileKind, Tree};
-use crate::worktree::{Error as WorktreeError, Mode};
+use crate::worktree::{Error as WorktreeError, FILE_CAP, Mode, TREE_CAP};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -277,6 +277,7 @@ pub(super) fn check_lint(
     for (file, content) in &files.files {
         tree.files.insert(format!("{name}/{file}"), content.clone());
     }
+    within_read_caps(canon, name, files, &tree)?;
     let report = lint::canon(&canon.config, &tree);
     let mut problems: Vec<Problem> = report
         .problems
@@ -301,6 +302,36 @@ pub(super) fn check_lint(
         });
     }
     Ok(standard::rules(&text::lines(&main)).len())
+}
+
+/// Refuse generated files the next ordinary read would refuse: one past
+/// [`FILE_CAP`], or the standards directory (with them) past [`TREE_CAP`].
+/// Seeding wraps scripts after the source's own size checks, so a source
+/// within the caps can still produce a copy beyond them.
+fn within_read_caps(canon: &Canon, name: &str, files: &Tree, tree: &Tree) -> Result<(), Error> {
+    let size = |file: &crate::format::File| u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    if let Some(file) = files
+        .files
+        .iter()
+        .find(|(_, file)| size(file) > FILE_CAP)
+        .map(|(file, _)| file)
+    {
+        return Err(WorktreeError::TooLarge {
+            path: canon.at(&format!("{name}/{file}")),
+        }
+        .into());
+    }
+    let total = tree
+        .files
+        .values()
+        .fold(0_u64, |total, file| total.saturating_add(size(file)));
+    if total > TREE_CAP {
+        return Err(WorktreeError::TooLarge {
+            path: canon.at(name),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 /// Write the new directory beside the others under a temporary name, then

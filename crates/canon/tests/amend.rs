@@ -2035,3 +2035,66 @@ fn create_from_copies_a_retired_rule_retired_in_version_1() {
     assert!(canon.read(&id, "checks.md").contains("retired in v1"));
     canon.assert_lints();
 }
+
+/// Pad the source's portable script with comment lines to exactly `size`
+/// bytes and commit it.
+fn pad_script(canon: &Canon, source: &Path, size: usize) {
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    let mut bytes = std::fs::read(&script).unwrap();
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    let gap = size.checked_sub(bytes.len()).expect("script fits the size");
+    // A two-byte `#\n` line is the smallest step; a one-byte gap ends the
+    // script with a bare newline.
+    bytes.extend(std::iter::repeat_n(b'#', gap.saturating_sub(1)));
+    bytes.push(b'\n');
+    assert_eq!(bytes.len(), size);
+    std::fs::write(&script, &bytes).unwrap();
+    canon.fx.git(source, &["add", "-A"]);
+    canon.fx.git(source, &["commit", "-qm", "pad script"]);
+}
+
+#[test]
+fn create_from_refuses_a_wrapped_script_past_the_file_cap_and_writes_nothing() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    // The source script sits exactly at the cap, so reading it passes; the
+    // wrapper the copy adds would put the committed file past it.
+    let cap = usize::try_from(canon_core::worktree::FILE_CAP).unwrap();
+    pad_script(&canon, &source, cap);
+    let error = canon.refused("file_too_large", seeded(&source, "HEAD"));
+    assert!(error.to_string().contains("checks/todo-item.sh"), "{error}");
+    canon.assert_lints();
+}
+
+#[test]
+fn create_from_keeps_a_wrapped_script_that_fits_usable_by_lint_and_sync() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    // Room for the wrapper: the copy lands within the cap.
+    let cap = usize::try_from(canon_core::worktree::FILE_CAP).unwrap();
+    pad_script(&canon, &source, cap - 4096);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    let copied = canon.standard_dir(&id).join("checks/todo-item.sh");
+    let size = std::fs::metadata(&copied).unwrap().len();
+    assert!(size > (cap - 4096) as u64 && size <= cap as u64, "{size}");
+    canon.assert_lints();
+    canon.commit("seeded standard");
+    // The committed copy reads back through the ordinary git read.
+    let repo = canon.fx.elsewhere("adopter");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("canon.toml"),
+        format!("[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"{id}\"]\n"),
+    )
+    .unwrap();
+    let sync = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{}", text(&sync.stderr));
+}
