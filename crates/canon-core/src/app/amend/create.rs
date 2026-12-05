@@ -299,7 +299,10 @@ pub(super) fn check_lint(
 
 /// Write the new directory beside the others under a temporary name, then
 /// rename it into place, so it appears whole or not at all. Each file is
-/// written as its bytes, an executable one with the executable bit.
+/// written as its bytes, an executable one with the executable bit. The
+/// staging directory is created new: a directory already at its name is
+/// refused and left as it is, and rollback removes only what this call
+/// created.
 pub(super) fn write(canon: &Canon, name: &str, files: &Tree) -> Result<(), Error> {
     let target = canon.at(name);
     if canon.worktree.exists(&target)? {
@@ -308,8 +311,7 @@ pub(super) fn write(canon: &Canon, name: &str, files: &Tree) -> Result<(), Error
         )));
     }
     let staging = canon.at(&format!(".{name}.amend"));
-    canon.worktree.remove_dir(&staging)?;
-    canon.worktree.create_dir(&staging)?;
+    canon.worktree.create_new_dir(&staging)?;
     let staged = files.files.iter().try_for_each(|(file, content)| {
         if let Some((parent, _)) = file.rsplit_once('/') {
             canon.worktree.create_dir(&format!("{staging}/{parent}"))?;

@@ -1061,6 +1061,55 @@ fn create_never_takes_a_retired_id() {
 }
 
 #[test]
+fn create_never_removes_a_directory_already_at_its_staging_name() {
+    let canon = Canon::new();
+    let standards = canon.dir.join("docs/standards");
+    let highest = std::fs::read_dir(&standards)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().into_string().ok()?;
+            name.strip_prefix("STD-")?
+                .split('-')
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .max()
+        .unwrap();
+    let id = format!("STD-{:02}", highest + 1);
+    let staging = standards.join(format!(".{id}-held.amend"));
+    std::fs::create_dir_all(staging.join("nested")).unwrap();
+    std::fs::write(staging.join("draft.md"), "an unfinished draft").unwrap();
+    std::fs::write(staging.join("nested/notes.md"), "notes kept").unwrap();
+    let change = json!({
+        "op": "create", "slug": "held", "title": "Held", "summary": "Held rules.",
+        "changelog": "initial publication, R1.",
+        "rules": [{"text": "A name MUST hold.", "why": "Seen in review.",
+        "check": "review-only", "kind": "review", "origin": "direction"}],
+    });
+    // The refusal leaves the tree as it was: the staging directory and its
+    // contents are compared with every other file.
+    canon.refused("path_exists", change.clone());
+    assert_eq!(
+        std::fs::read_to_string(staging.join("draft.md")).unwrap(),
+        "an unfinished draft"
+    );
+    assert_eq!(
+        std::fs::read_to_string(staging.join("nested/notes.md")).unwrap(),
+        "notes kept"
+    );
+    // Moved aside, the same change creates the standard: nothing was left
+    // behind by the refusal.
+    std::fs::rename(&staging, standards.join("held-aside")).unwrap();
+    let out = canon.amend(change);
+    assert_eq!(out["standard"], json!(id));
+    assert_eq!(
+        std::fs::read_to_string(standards.join("held-aside/draft.md")).unwrap(),
+        "an unfinished draft"
+    );
+}
+
+#[test]
 fn a_canon_amend_cannot_read_is_refused() {
     let canon = Canon::new();
     let change = json!({"op": "change", "standard": "STD-11", "rule": "R1", "text": "X.",
