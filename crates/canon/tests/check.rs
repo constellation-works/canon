@@ -530,3 +530,124 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
     assert_ne!(code, Some(0));
     assert_eq!(error["code"], "concurrent_edit");
 }
+
+/// A `PATH` whose `sha256sum` pauses the first script that calls it: it
+/// signals `ready`, then waits for `release`, then runs the real tool.
+fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+
+    for fifo in [ready, release] {
+        assert!(fx.command("mkfifo").arg(fifo).status().unwrap().success());
+    }
+    let real = fx.command("which").arg("sha256sum").output().unwrap();
+    assert!(real.status.success());
+    let real = text(&real.stdout).trim().to_owned();
+    let bin = fx.elsewhere("bin/sha256sum");
+    let marker = fx.elsewhere("paused");
+    std::fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n printf x > {ready:?}\n \
+             read -r ignored < {release:?}\nfi\nexec {real:?} \"$@\"\n",
+            marker = marker.display().to_string(),
+            ready = ready.display().to_string(),
+            release = release.display().to_string(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap();
+    let mut path = bin.parent().unwrap().as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+    path
+}
+
+/// Start `canon check --json` in `dir` with `path`, and return once its
+/// script is paused inside `sha256sum`.
+fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let child = ChildGuard::new(
+        fx.cmd(&["check", "--json"])
+            .current_dir(dir)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let ready = ready.to_path_buf();
+    within_wait(move || {
+        let mut signal = [0];
+        std::fs::File::open(&ready)
+            .unwrap()
+            .read_exact(&mut signal)
+            .unwrap();
+    });
+    child
+}
+
+fn release_paused(release: &Path) {
+    use std::io::Write;
+
+    let release = release.to_path_buf();
+    within_wait(move || {
+        std::fs::File::create(&release)
+            .unwrap()
+            .write_all(b"go\n")
+            .unwrap();
+    });
+}
+
+#[test]
+fn overlapping_checks_both_run_the_script_without_a_writer_error() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let path = pausing_sha256sum(&fx, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let (code, payload, error) = check(&fx, &dir, &[]);
+    release_paused(&release);
+    let first = child.finish();
+
+    assert_eq!(code, Some(0), "{payload} {error}");
+    assert_eq!(payload["exit"], 0);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+}
+
+#[test]
+fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let path = pausing_sha256sum(&fx, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let at = canon.display().to_string();
+    let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
+    let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
+    release_paused(&release);
+    let first = child.finish();
+    let retried = run_in(&fx, &dir, &["sync", "--canon", &at]);
+
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    assert_ne!(refused.status.code(), Some(0));
+    assert!(
+        text(&refused.stderr).contains("concurrent_edit"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert_eq!(before, unchanged, "a refused sync wrote");
+    assert_eq!(retried.status.code(), Some(0), "{}", text(&retried.stderr));
+}

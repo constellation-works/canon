@@ -317,8 +317,9 @@ set in an MCP request). `adopt` takes an advisory
 lock on the repository directory before reading `canon.toml` and holds it through
 the durable write. The lock follows the directory inode, so path aliases and
 separate data directories coordinate without adding a file. `concurrent_edit`
-is retryable and means another writer holds the lock or the final byte check
-detected an edit. The command grammar was decided in formation request req-g-11-991e6853.
+is retryable and means another operation holds the lock or the final byte check
+detected an edit. `check` takes the same lock shared, so checks run together and
+only a writer's hold refuses one. The command grammar was decided in formation request req-g-11-991e6853.
 
 `canon lint` checks the declaration, alone or beside `[canon]` in one report, under the
 standard `adopt`: `standard_invalid` (an id in `standards` or a `binds` key not `STD-nn`),

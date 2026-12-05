@@ -34,8 +34,9 @@ For the template's own example, start with
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `adopt` edits the standards an adopter declares in `canon.toml` under an
   advisory lock on the repository directory;
-  `check` runs an adopter's `check.sh` and measures each pin against the
-  canon;
+  `check` runs an adopter's `check.sh` under a shared advisory lock on the
+  repository directory, so checks overlap and a sync is refused meanwhile, and
+  measures each pin against the canon;
   `fetch` clones or updates the mirror of the declared canon, and holds the
   reading of the declaration `sync` shares;
   `init` starts a canon (its `canon.toml` and the shipped template);
