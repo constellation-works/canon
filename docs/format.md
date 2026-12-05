@@ -268,8 +268,8 @@ accepted = "The release check calls home until a mirror exists."
 | Key | Type | Meaning |
 |---|---|---|
 | `rule` | string `"STD-nn §Rn"`, or a non-empty list of them | Live rules of this canon cover the question |
-| `not_applicable` | string, one non-empty line | Why the project cannot fail this way |
-| `accepted` | string, one non-empty line | The risk the owner knows of and takes, and why |
+| `not_applicable` | string, one non-empty trimmed line without embedded LF or CR | Why the project cannot fail this way |
+| `accepted` | string, one non-empty trimmed line without embedded LF or CR | The risk the owner knows of and takes, and why |
 
 A table holds exactly one of the three keys and nothing else, and the file holds nothing but
 tables. A rule is cited without a version, and a list names a rule once. A shipped question with

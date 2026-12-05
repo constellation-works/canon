@@ -170,7 +170,9 @@ fn citations(value: &toml::Value) -> Result<Vec<Citation>, String> {
 /// line.
 fn reason(value: &toml::Value) -> Result<String, String> {
     match value.as_str().map(str::trim) {
-        Some(text) if !text.is_empty() && !text.contains('\n') => Ok(text.to_owned()),
+        Some(text) if !text.is_empty() && !text.contains('\n') && !text.contains('\r') => {
+            Ok(text.to_owned())
+        }
         Some(_) | None => Err("the reason is not one non-empty line of text".to_owned()),
     }
 }
