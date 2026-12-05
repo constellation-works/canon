@@ -2,11 +2,13 @@
 //! foresight question, parsed, and the lint of those answers against the
 //! canon.
 
+pub mod question;
+
+use self::question as foresight;
 use super::adopt::{self, Citation};
 use super::config::Canon;
 use super::lint::{Problem, Severity};
 use super::{Tree, index, rule, standard_id};
-use crate::foresight;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The file's name in the canon's root (the directory `[canon] path`
@@ -247,3 +249,6 @@ fn problem(code: &'static str, severity: Severity, message: String) -> Problem {
         message,
     }
 }
+
+#[cfg(test)]
+mod tests;

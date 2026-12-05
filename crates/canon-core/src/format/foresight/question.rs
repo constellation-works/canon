@@ -74,6 +74,3 @@ pub fn every() -> Vec<Question> {
         .expect("the shipped questions.toml parses")
         .question
 }
-
-#[cfg(test)]
-mod tests;

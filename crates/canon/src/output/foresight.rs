@@ -2,8 +2,8 @@
 //! the table the kit's sink renders in table mode and as tab-separated lines
 //! otherwise.
 
-use canon_core::foresight::Question;
 use canon_core::format::foresight::Answer;
+use canon_core::format::foresight::question::Question;
 use cw_cli::{Cell, Column, Role, Table};
 use serde::Serialize;
 

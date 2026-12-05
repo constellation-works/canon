@@ -1,4 +1,4 @@
-//! Defines one app per subject; imports composition, foresight, format, git, script and worktree.
+//! Defines one app per subject; imports composition, format, git, script and worktree.
 //!
 //! The apps: one per subject a user names on the command line.
 //!

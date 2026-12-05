@@ -69,11 +69,8 @@ For the template's own example, start with
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
-  foresight.toml and the lint of its answers, `lint::canon`, which reports
+  foresight.toml, its shipped questions and the lint of its answers, `lint::canon`, which reports
   every problem as a stable code, and `vendor`, every byte a sync writes.
-- [foresight/](../../crates/canon-core/src/foresight/): the foresight
-  questions the tool ships, compiled in from `questions.toml`, each with a
-  stable id `Q-<topic>-<n>`.
 - [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
   module that touches a file (STD-02 R47): reads, mode-keeping writes and
   `tree`, refusing a path that leaves the root, crosses a link or names
@@ -109,7 +106,7 @@ and touches no terminal; the full list is the table in
 - `capture_env()`: the process environment, once, for `main`.
 - `format::lint::canon(config, tree)`: the lint of a canon, and
   `format::foresight::lint(text, canon, tree)` the lint of its answers.
-- `foresight::questions()`: the shipped questions, in order.
+- `format::foresight::question::questions()`: the shipped questions, in order.
 - `worktree::Worktree::new(root)` and `git::Repository::new(root, path)`:
   a repository's files, from a root composition resolved.
 - `start(env, root)`: the runtime for a surface.
@@ -120,7 +117,7 @@ and touches no terminal; the full list is the table in
 
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
-app/                 Defines one app per subject; imports composition, foresight, format, git, script and worktree.
+app/                 Defines one app per subject; imports composition, format, git, script and worktree.
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
@@ -177,7 +174,7 @@ app/                 Defines one app per subject; imports composition, foresight
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
-format/              Defines the canon format 1 and its lint; imports foresight, never the apps.
+format/              Defines the canon format 1 and its lint; imports no sibling modules.
   config.rs          canon.toml: [canon] and [adopt]
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, and a standard id alone
@@ -187,10 +184,11 @@ format/              Defines the canon format 1 and its lint; imports foresight,
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint.rs            the lint of a canon: every problem as a stable code and one line
   vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report; a copy's integrity and a pin's distance
-  foresight.rs       foresight.toml: the answers, parsed, and the lint of the rules they name
-foresight/           Holds the foresight questions the tool ships; imports no sibling modules.
-  mod.rs             Question, TOPICS, questions(), parsed from the file below
-  questions.toml     the shipped question lists, one [[question]] per question
+  foresight/         foresight.toml: the answers, parsed, and the lint of the rules they name
+    mod.rs           answers and lint
+    question.rs      Question, TOPICS, questions(), parsed from the file below
+    questions.toml   the shipped question lists, one [[question]] per question
+    tests/           unit tests for foresight and its questions
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
   history.rs         citations in a tree and in commit messages, and when a commit, a file or a line was made
