@@ -74,10 +74,10 @@
       "computed": false,
       "kind": "missed",
       "missing": [
-        "inbox",
-        "adopters"
+        "inbox"
       ]
     }
   ],
-  "since": null
+  "since": null,
+  "unread": []
 }

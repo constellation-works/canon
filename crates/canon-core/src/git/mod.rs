@@ -12,7 +12,11 @@
 //! search path are handed in by composition; this module reads no
 //! environment and discovers no root (STD-02 R3).
 
+mod history;
+
 pub mod mirror;
+
+pub use history::{Cited, Message};
 
 use crate::format::{File, FileKind, Tree};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};

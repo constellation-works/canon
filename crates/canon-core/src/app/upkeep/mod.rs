@@ -23,6 +23,8 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
+pub use crate::app::status::Unread;
+
 /// What the `upkeep` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -89,6 +91,9 @@ pub struct Pass {
     pub since: Option<String>,
     /// The normative changes since; `None` in a shallow clone.
     pub changes: Option<u32>,
+    /// Each declared adopter that could not be read, and why; the pass
+    /// still counts the others.
+    pub unread: Vec<(String, Unread)>,
     /// Each candidate kind, in the design's order.
     pub kinds: Vec<Selection>,
 }
@@ -136,7 +141,7 @@ impl CandidateKind {
 /// A source of evidence a kind reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
-    /// The inbox of gaps, misses and corrections; not built yet.
+    /// The inbox of gaps, misses and corrections.
     Inbox,
     /// The adopters' clones: their trees, commit messages and deviations.
     Adopters,
@@ -179,11 +184,33 @@ pub enum Candidate {
         first: RuleRef,
         /// The second.
         second: RuleRef,
-        /// Words both hold.
+        /// What they share.
+        by: By,
+        /// Words both hold, or commit messages citing both.
         shared: u32,
-        /// Words either holds.
+        /// Words either holds, or commit messages citing either.
         union: u32,
     },
+}
+
+/// What two overlapping rules share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// Their wording.
+    Wording,
+    /// The commit messages that cite them.
+    Citation,
+}
+
+impl By {
+    /// Its stable name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wording => "wording",
+            Self::Citation => "citation",
+        }
+    }
 }
 
 /// A live rule a candidate names.

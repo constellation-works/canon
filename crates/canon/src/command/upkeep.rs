@@ -5,7 +5,7 @@
 
 use crate::output::{
     Output, Payload, UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind,
-    UpkeepPayload, UpkeepRule,
+    UpkeepPayload, UpkeepRule, UpkeepUnread,
 };
 use canon_core::app::upkeep::{self, Candidate, Outcome, RuleRef, Selection};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -151,6 +151,15 @@ fn output(outcome: Outcome) -> Output {
                 commit: pass.commit,
                 since: pass.since,
                 changes: pass.changes,
+                unread: pass
+                    .unread
+                    .into_iter()
+                    .map(|(name, why)| UpkeepUnread {
+                        name,
+                        reason: why.as_str(),
+                        error: why.code(),
+                    })
+                    .collect(),
                 kinds,
             }));
             output.notice = Some(notice);
@@ -214,12 +223,13 @@ fn candidate(candidate: Candidate) -> UpkeepCandidate {
         Candidate::Pair {
             first,
             second,
+            by,
             shared,
             union,
         } => UpkeepCandidate::Pair {
             first: reference(&first),
             second: reference(&second),
-            by: "wording",
+            by: by.as_str(),
             shared,
             union,
         },

@@ -15,8 +15,22 @@ pub(crate) struct UpkeepPayload {
     pub(crate) since: Option<String>,
     /// Normative changes since the last pass; `null` in a shallow clone.
     pub(crate) changes: Option<u32>,
+    /// Each declared adopter not read, and why.
+    pub(crate) unread: Vec<UpkeepUnread>,
     /// Each kind, in the design's order.
     pub(crate) kinds: Vec<UpkeepKind>,
+}
+
+/// A declared adopter the pass could not read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct UpkeepUnread {
+    /// Its name.
+    pub(crate) name: String,
+    /// Why, as `status` says it: `not_cloned`, `ref_unavailable`,
+    /// `not_adopting` or `unreadable`.
+    pub(crate) reason: &'static str,
+    /// The reader's code of an unreadable one; else `null`.
+    pub(crate) error: Option<&'static str>,
 }
 
 /// One kind's candidates.
@@ -46,11 +60,11 @@ pub(crate) enum UpkeepCandidate {
         first: UpkeepRule,
         /// The second.
         second: UpkeepRule,
-        /// `wording`.
+        /// `wording` or `citation`.
         by: &'static str,
-        /// Words both hold.
+        /// Words both hold, or commit messages citing both.
         shared: u32,
-        /// Words either holds.
+        /// Words either holds, or commit messages citing either.
         union: u32,
     },
 }

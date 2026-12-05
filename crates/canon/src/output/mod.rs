@@ -63,4 +63,5 @@ pub(crate) use status::{
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};
 pub(crate) use upkeep::{
     UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind, UpkeepPayload, UpkeepRule,
+    UpkeepUnread,
 };

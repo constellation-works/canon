@@ -28,6 +28,19 @@ pub(crate) const UPKEEP: &str = "UPKEEP.md";
 /// The code of an adopter whose name is not one plain path segment.
 const NAME_INVALID: &str = "adopter_name_invalid";
 
+/// Where an adopter's clone is, the ref read, and what reading it found.
+pub(crate) struct Located {
+    /// `<clones>/<name>`; `None` without `--clones` or for a name that is
+    /// not one plain segment.
+    pub(crate) clone: Option<PathBuf>,
+    /// `origin/<branch>`, or `origin/HEAD` with no branch.
+    pub(crate) reference: String,
+    /// The commit at the ref, once found.
+    pub(crate) commit: Option<String>,
+    /// The clone and its `[adopt]` at the commit, or why it is unread.
+    pub(crate) found: Result<(Repository, Adopt), Unread>,
+}
+
 /// Read the canon at `rev` (default `HEAD`) in the repository at `dir`,
 /// and each adopter it declares from its clone in `clones`.
 pub(super) fn read(
@@ -177,15 +190,14 @@ fn versions_at(
     }
 }
 
-/// Read the adopter `declared` from its clone `<clones>/<name>`, at
-/// `origin/<branch>` or, with no branch, `origin/HEAD`. One adopter that
-/// cannot be read is an [`Unread`] reason, never the command's failure.
-fn adopter(
+/// Find the adopter `declared` in its clone `<clones>/<name>`, at
+/// `origin/<branch>` or, with no branch, `origin/HEAD`, and read its
+/// `[adopt]` there. Shared by `status` and `upkeep`.
+pub(crate) fn locate(
     clones: Option<&Path>,
     search_path: Option<OsString>,
     declared: &config::Adopter,
-    standards: &[Standard],
-) -> Adopter {
+) -> Located {
     let reference = declared.branch.as_ref().map_or_else(
         || "origin/HEAD".to_owned(),
         |branch| format!("origin/{branch}"),
@@ -195,42 +207,65 @@ fn adopter(
     let clone = clones
         .filter(|_| plain)
         .map(|clones| clones.join(&declared.name));
-    let entry = |commit: Option<String>, reading: Reading| Adopter {
-        name: declared.name.clone(),
+    let located = |commit: Option<String>, found: Result<(Repository, Adopt), Unread>| Located {
         clone: clone.clone(),
         reference: reference.clone(),
         commit,
-        reading,
-    };
-    let unread = |commit: Option<String>, why: Unread| entry(commit, Reading::Unread(why));
-    let unreadable = |commit: Option<String>, err: &GitError| {
-        unread(commit, Unread::Unreadable { code: err.code() })
+        found,
     };
     if clones.is_none() {
-        return unread(None, Unread::NoClones);
+        return located(None, Err(Unread::NoClones));
     }
-    let Some(clone) = clone.clone() else {
-        return unread(None, Unread::Unreadable { code: NAME_INVALID });
+    let Some(path) = clone.clone() else {
+        return located(None, Err(Unread::Unreadable { code: NAME_INVALID }));
     };
-    if !Worktree::new(clone.clone()).holds_git() {
-        return unread(None, Unread::NotCloned);
+    if !Worktree::new(path.clone()).holds_git() {
+        return located(None, Err(Unread::NotCloned));
     }
-    let repository = Repository::new(clone, search_path);
+    let repository = Repository::new(path, search_path);
     let commit = match repository.commit(&reference) {
         Ok(commit) => commit,
         Err(GitError::RevUnknown { .. } | GitError::RevInvalid { .. }) => {
-            return unread(None, Unread::RefUnavailable);
+            return located(None, Err(Unread::RefUnavailable));
         }
-        Err(err) => return unreadable(None, &err),
+        Err(err) => return located(None, Err(Unread::Unreadable { code: err.code() })),
     };
-    let adopt = match adopt_at(&repository, &commit) {
-        Ok(Some(adopt)) => adopt,
-        Ok(None) => return unread(Some(commit), Unread::NotAdopting),
-        Err(err) => return unreadable(Some(commit), &err),
+    match adopt_at(&repository, &commit) {
+        Ok(Some(adopt)) => located(Some(commit), Ok((repository, adopt))),
+        Ok(None) => located(Some(commit), Err(Unread::NotAdopting)),
+        Err(err) => located(Some(commit), Err(Unread::Unreadable { code: err.code() })),
+    }
+}
+
+/// Read the adopter `declared` from its clone, as [`locate`] finds it. One
+/// adopter that cannot be read is an [`Unread`] reason, never the command's
+/// failure.
+fn adopter(
+    clones: Option<&Path>,
+    search_path: Option<OsString>,
+    declared: &config::Adopter,
+    standards: &[Standard],
+) -> Adopter {
+    let Located {
+        clone,
+        reference,
+        commit,
+        found,
+    } = locate(clones, search_path, declared);
+    let reading = match (found, &commit) {
+        (Err(why), _) => Reading::Unread(why),
+        (Ok((repository, adopt)), Some(at)) => match vendored(&repository, at, &adopt, standards) {
+            Ok(vendored) => Reading::Read(vendored),
+            Err(err) => Reading::Unread(Unread::Unreadable { code: err.code() }),
+        },
+        (Ok(_), None) => Reading::Unread(Unread::RefUnavailable),
     };
-    match vendored(&repository, &commit, &adopt, standards) {
-        Ok(vendored) => entry(Some(commit), Reading::Read(vendored)),
-        Err(err) => unreadable(Some(commit), &err),
+    Adopter {
+        name: declared.name.clone(),
+        clone,
+        reference,
+        commit,
+        reading,
     }
 }
 

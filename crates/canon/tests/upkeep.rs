@@ -110,10 +110,15 @@ fn a_pass_lists_overlapping_pairs_and_never_reports_an_absent_source_as_empty() 
 
     let pass = upkeep(&fx, &dir, &[]);
 
-    for name in ["unused", "unproven", "contested", "missed"] {
+    for (name, missing) in [
+        ("unused", json!(["inbox", "adopters"])),
+        ("unproven", json!(["inbox", "adopters"])),
+        ("contested", json!(["inbox", "adopters"])),
+        ("missed", json!(["inbox"])),
+    ] {
         let selection = kind(&pass, name);
         assert_eq!(selection["computed"], false, "{name}");
-        assert_eq!(selection["missing"], json!(["inbox", "adopters"]), "{name}");
+        assert_eq!(selection["missing"], missing, "{name}");
         assert_eq!(selection["candidates"], json!([]), "{name}");
     }
     let overlapping = kind(&pass, "overlapping");
@@ -310,5 +315,64 @@ fn close_and_keep_refuse_a_directory_with_no_canon() {
             "{}",
             text(&out.stderr)
         );
+    }
+}
+
+#[test]
+fn with_clones_overlapping_adds_rules_cited_together_and_an_unread_adopter_is_listed() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "{config}\n[[canon.adopter]]\nname = \"user\"\nurl = \"https://example.invalid/user\"\nbranch = \"main\"\n\n[[canon.adopter]]\nname = \"absent\"\nurl = \"https://example.invalid/absent\"\n"
+        ),
+    )
+    .unwrap();
+    commit(&fx, &dir, "adopters");
+    let clones = fx.elsewhere("clones");
+    let user = clones.join("user");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    fx.git(&user, &["init", "-q", "-b", "main"]);
+    for round in 0..3 {
+        std::fs::write(user.join("notes.md"), format!("round {round}\n")).unwrap();
+        commit(
+            &fx,
+            &user,
+            &format!("fix: per STD-01 §R1 and §R2, round {round}"),
+        );
+    }
+    fx.git(&user, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let clones = clones.display().to_string();
+    let pass = upkeep(&fx, &dir, &["--clones", &clones]);
+
+    assert_eq!(
+        pass["unread"],
+        json!([{"name": "absent", "reason": "not_cloned", "error": null}])
+    );
+    let overlapping = kind(&pass, "overlapping");
+    assert_eq!(overlapping["missing"], json!([]));
+    let cited: Vec<&Value> = overlapping["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|pair| pair["by"] == "citation")
+        .collect();
+    assert_eq!(cited.len(), 1, "{overlapping}");
+    assert_eq!(cited[0]["first"]["rule"], "STD-01 §R1");
+    assert_eq!(cited[0]["second"]["rule"], "STD-01 §R2");
+    assert_eq!(
+        (&cited[0]["shared"], &cited[0]["union"]),
+        (&json!(3), &json!(3))
+    );
+    for name in ["unused", "unproven", "contested"] {
+        assert_eq!(kind(&pass, name)["missing"], json!(["inbox"]), "{name}");
     }
 }

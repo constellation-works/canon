@@ -1,9 +1,18 @@
 //! Overlap, rule ids and what a closed pass counts, on fixed inputs.
 
-use crate::app::upkeep::Counts;
-use crate::app::upkeep::rule::{Worded, counted, line, overlapping, rule_id, words};
-use crate::format::index::{self, Index};
-use std::collections::BTreeMap;
+use crate::app::upkeep::rule::{
+    Filed, Held, Item, Overlap, Ruled, Signal, Via, Worded, co_cited, contested, counted, day,
+    line, missed, overlapping, recent, rule_id, still_kept, unproven, unused, words,
+};
+use crate::app::upkeep::{Counts, RuleRef};
+use crate::format::index::{self, Check, Index, Origin};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Noon UTC on 2026-12-05, in seconds since the epoch.
+const DEC_5: i64 = 1_796_472_000;
+
+/// One day.
+const DAY: i64 = 86_400;
 
 fn worded(standard: &str, number: u32, text: &str) -> Worded {
     Worded {
@@ -195,5 +204,173 @@ fn the_closing_line_gives_the_date_and_each_count() {
     assert_eq!(
         line("2026-12-05", &counts),
         "- 2026-12-05 · 23 changes · retired 2 · merged 1 · gated 3 · kept 4"
+    );
+}
+
+fn ruled(number: u32, check: Check, origin: Origin, kept: Option<&str>) -> Ruled {
+    Ruled {
+        reference: RuleRef {
+            standard: "STD-01".to_owned(),
+            number,
+            check,
+            origin,
+        },
+        kept: kept.map(str::to_owned),
+    }
+}
+
+fn signal(number: u32, via: Via, time: Option<i64>) -> Signal {
+    Signal {
+        rule: ("STD-01".to_owned(), number),
+        via,
+        time,
+    }
+}
+
+fn item(number: u32, kind: Filed, held: Held, time: i64) -> Item {
+    Item {
+        rule: ("STD-01".to_owned(), number),
+        kind,
+        held,
+        time,
+    }
+}
+
+fn numbers(found: &[RuleRef]) -> Vec<u32> {
+    found.iter().map(|rule| rule.number).collect()
+}
+
+#[test]
+fn a_day_is_the_utc_date_of_a_time() {
+    assert_eq!(day(0), "1970-01-01");
+    assert_eq!(day(DEC_5), "2026-12-05");
+    assert_eq!(day(951_782_400), "2000-02-29");
+    assert_eq!(day(-1), "1969-12-31");
+}
+
+#[test]
+fn a_tree_citation_or_deviation_always_counts_and_a_message_only_after_the_pass() {
+    let pass = Some(DEC_5);
+    assert!(recent(&signal(1, Via::Tree, Some(0)), pass));
+    assert!(recent(&signal(1, Via::Deviation, None), pass));
+    assert!(recent(&signal(1, Via::Message, Some(DEC_5 + 1)), pass));
+    assert!(!recent(&signal(1, Via::Message, Some(DEC_5)), pass));
+    assert!(!recent(&signal(1, Via::Inbox, None), pass));
+    assert!(recent(&signal(1, Via::Inbox, Some(0)), None));
+}
+
+#[test]
+fn a_kept_rule_stays_skipped_until_a_signal_is_made_after_its_day() {
+    let old = signal(1, Via::Tree, Some(DEC_5));
+    let undated = signal(1, Via::Deviation, None);
+    let new = signal(1, Via::Message, Some(DEC_5 + DAY));
+    assert!(still_kept("2026-12-05", &[&old, &undated]));
+    assert!(!still_kept("2026-12-05", &[&old, &new]));
+}
+
+#[test]
+fn unused_is_a_review_rule_with_no_signal_since_the_pass_and_never_a_gated_one() {
+    let rules = [
+        ruled(1, Check::Review, Origin::Direction, None),
+        ruled(2, Check::Review, Origin::Direction, None),
+        ruled(3, Check::Portable, Origin::Direction, None),
+        ruled(4, Check::Local, Origin::Direction, None),
+        ruled(5, Check::Review, Origin::Direction, Some("2026-12-05")),
+        ruled(6, Check::Review, Origin::Direction, Some("2026-12-05")),
+        ruled(7, Check::Review, Origin::Direction, None),
+    ];
+    let signals = [
+        signal(2, Via::Tree, Some(0)),
+        signal(6, Via::Message, Some(0)),
+        signal(6, Via::Inbox, Some(DEC_5 + DAY)),
+        signal(7, Via::Message, Some(DEC_5 - DAY)),
+    ];
+    let found = unused(&rules, &signals, Some(DEC_5));
+    assert_eq!(
+        numbers(&found),
+        [1, 7],
+        "5 is kept; 6 has a new signal; 7's is old"
+    );
+    assert_eq!(numbers(&unused(&rules, &signals, None)), [1]);
+}
+
+#[test]
+fn unproven_is_a_seeded_or_unrecorded_rule_with_no_signal_ever() {
+    let rules = [
+        ruled(1, Check::Review, Origin::Seeded, None),
+        ruled(2, Check::Portable, Origin::Unrecorded, None),
+        ruled(3, Check::Review, Origin::Seeded, None),
+        ruled(4, Check::Review, Origin::Incident, None),
+    ];
+    let signals = [signal(3, Via::Message, Some(0))];
+    assert_eq!(numbers(&unproven(&rules, &signals)), [1, 2]);
+}
+
+#[test]
+fn contested_is_two_deviating_adopters_or_two_open_gaps() {
+    let rules = [
+        ruled(1, Check::Review, Origin::Direction, None),
+        ruled(2, Check::Review, Origin::Direction, None),
+        ruled(3, Check::Review, Origin::Direction, None),
+        ruled(4, Check::Review, Origin::Direction, None),
+    ];
+    let mut deviations = BTreeMap::new();
+    let adopters = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    deviations.insert(("STD-01".to_owned(), 1), adopters(&["orbit", "scribe"]));
+    deviations.insert(("STD-01".to_owned(), 2), adopters(&["orbit"]));
+    let items = [
+        item(3, Filed::Gap, Held::Open, 0),
+        item(3, Filed::Gap, Held::Open, 0),
+        item(4, Filed::Gap, Held::Open, 0),
+        item(4, Filed::Gap, Held::Closed, 0),
+        item(4, Filed::Miss, Held::Open, 0),
+    ];
+    assert_eq!(
+        numbers(&contested(&rules, &deviations, &items, &[])),
+        [1, 3]
+    );
+}
+
+#[test]
+fn missed_is_a_review_rule_with_a_miss_since_the_pass_not_rejected() {
+    let rules = [
+        ruled(1, Check::Review, Origin::Direction, None),
+        ruled(2, Check::Review, Origin::Direction, None),
+        ruled(3, Check::Local, Origin::Direction, None),
+        ruled(4, Check::Review, Origin::Direction, None),
+    ];
+    let items = [
+        item(1, Filed::Miss, Held::Closed, DEC_5 + 1),
+        item(2, Filed::Miss, Held::Rejected, DEC_5 + 1),
+        item(3, Filed::Miss, Held::Open, DEC_5 + 1),
+        item(4, Filed::Miss, Held::Open, DEC_5 - 1),
+    ];
+    assert_eq!(numbers(&missed(&rules, &items, &[], Some(DEC_5))), [1]);
+    assert_eq!(numbers(&missed(&rules, &items, &[], None)), [1, 4]);
+}
+
+#[test]
+fn rules_cited_together_in_half_the_messages_and_three_at_least_are_co_cited() {
+    let rule = |number: u32| ("STD-01".to_owned(), number);
+    let messages = vec![
+        vec![rule(1), rule(2)],
+        vec![rule(1), rule(2)],
+        vec![rule(1), rule(2), rule(3)],
+        vec![rule(1)],
+        vec![rule(3), rule(4)],
+        vec![rule(3), rule(4)],
+    ];
+    let found = co_cited(&messages);
+    assert_eq!(
+        found,
+        [Overlap {
+            first: rule(1),
+            second: rule(2),
+            shared: 3,
+            union: 4
+        }],
+        "3 and 4 share two messages only"
     );
 }

@@ -1,10 +1,11 @@
 //! What `upkeep` decides from what it read (design §8.2): which pairs of
-//! live rules overlap in wording, which rule a command names, and what a
-//! closed pass counts and the line it writes. Pure.
+//! live rules overlap in wording or are cited together, which signals count
+//! since the last pass and which keep a rule skipped, which rule a command
+//! names, and what a closed pass counts and the line it writes. Pure.
 
-use super::Counts;
+use super::{Counts, RuleRef};
 use crate::format::cite;
-use crate::format::index::{Check, Index, State};
+use crate::format::index::{Check, Index, Origin, State};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The share of words two rules hold in common, out of every word either
@@ -39,7 +40,10 @@ pub(crate) struct Worded {
     pub(crate) text: String,
 }
 
-/// Two rules whose wording overlaps.
+/// A rule's key, `(STD-nn, n)`.
+pub(crate) type Key = (String, u32);
+
+/// Two rules whose wording overlaps, or that commit messages cite together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Overlap {
     /// The first rule, `(STD-nn, n)`, in canon order.
@@ -50,6 +54,98 @@ pub(crate) struct Overlap {
     pub(crate) shared: u32,
     /// Words either holds.
     pub(crate) union: u32,
+}
+
+/// Evidence that a rule was used (design §8.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Signal {
+    /// `(STD-nn, n)`.
+    pub(crate) rule: (String, u32),
+    /// Where it came from.
+    pub(crate) via: Via,
+    /// When it was made, in seconds since the epoch: a message's or an
+    /// item's own time, a tree citation's file's last change, a
+    /// deviation's first commit. `None` when it cannot be dated.
+    pub(crate) time: Option<i64>,
+}
+
+/// Where a signal came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Via {
+    /// A citation in an adopter's tree at its ref: current use, counted
+    /// whenever present.
+    Tree,
+    /// A citation in a commit message: counted when made after the last
+    /// pass.
+    Message,
+    /// An inbox item naming the rule: counted when filed after the last
+    /// pass.
+    Inbox,
+    /// A declared deviation: counted while declared.
+    Deviation,
+}
+
+/// The kind of an inbox item, as upkeep's kinds read it; a correction
+/// counts only as a signal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Filed {
+    /// No rule covers a case, or a rule proved wrong.
+    Gap,
+    /// A rule was violated unpointed.
+    Miss,
+}
+
+/// Where an inbox item stands, as the kinds read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// `open` or `drafted`.
+    Open,
+    /// `applied` or `covered`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "made once the pass reads the inbox")
+    )]
+    Closed,
+    /// `rejected`.
+    Rejected,
+}
+
+/// An inbox item naming a rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Item {
+    /// `(STD-nn, n)`.
+    pub(crate) rule: (String, u32),
+    /// Its kind.
+    pub(crate) kind: Filed,
+    /// Where it stands.
+    pub(crate) held: Held,
+    /// When it was filed, in seconds since the epoch.
+    pub(crate) time: i64,
+}
+
+/// A live rule as the kinds read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Ruled {
+    /// The rule.
+    pub(crate) reference: RuleRef,
+    /// The day it was last kept, `YYYY-MM-DD`.
+    pub(crate) kept: Option<String>,
+}
+
+impl Ruled {
+    /// `(STD-nn, n)`.
+    pub(crate) fn key(&self) -> (String, u32) {
+        (self.reference.standard.clone(), self.reference.number)
+    }
+
+    /// Whether a pass skips it: kept, with no signal naming it made since.
+    pub(crate) fn skipped(&self, signals: &[Signal]) -> bool {
+        let key = self.key();
+        let naming: Vec<&Signal> = signals.iter().filter(|signal| signal.rule == key).collect();
+        self.kept
+            .as_deref()
+            .is_some_and(|kept| still_kept(kept, &naming))
+    }
 }
 
 /// The words of a rule's text the measure compares: lower-cased, with code
@@ -180,4 +276,161 @@ pub(crate) fn line(date: &str, counts: &Counts) -> String {
         "- {date} · {} changes · retired {} · merged {} · gated {} · kept {}",
         counts.changes, counts.retired, counts.merged, counts.gated, counts.kept
     )
+}
+
+/// Whether `signal` counts as use since the last pass, made at `since`
+/// (`None`: no pass yet, so everything counts).
+pub(crate) fn recent(signal: &Signal, since: Option<i64>) -> bool {
+    match signal.via {
+        Via::Tree | Via::Deviation => true,
+        Via::Message | Via::Inbox => match (since, signal.time) {
+            (None, _) => true,
+            (Some(pass), Some(time)) => time > pass,
+            (Some(_), None) => false,
+        },
+    }
+}
+
+/// Whether a rule kept on `kept` (`YYYY-MM-DD`) is still skipped: every
+/// signal naming it was made on or before that day, or cannot be dated.
+pub(crate) fn still_kept(kept: &str, signals: &[&Signal]) -> bool {
+    signals
+        .iter()
+        .all(|signal| signal.time.is_none_or(|time| day(time).as_str() <= kept))
+}
+
+/// The UTC day `time` (seconds since the epoch) falls on, `YYYY-MM-DD`.
+pub(crate) fn day(time: i64) -> String {
+    let days = time.div_euclid(86_400);
+    // Civil from days (Hinnant): the proleptic Gregorian calendar.
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * of_year + 2) / 153;
+    let date = of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{date:02}")
+}
+
+/// The pairs of rules cited together in at least half the commit messages
+/// citing either, with at least [`SHARED_LEAST`] such messages: each
+/// message given as the rules it cites, each pair's `shared` the messages
+/// citing both and its `union` those citing either.
+pub(crate) fn co_cited(messages: &[Vec<Key>]) -> Vec<Overlap> {
+    let mut alone: BTreeMap<Key, u32> = BTreeMap::new();
+    let mut together: BTreeMap<(Key, Key), u32> = BTreeMap::new();
+    for cited in messages {
+        let rules: BTreeSet<&Key> = cited.iter().collect();
+        for rule in &rules {
+            *alone.entry((*rule).clone()).or_default() += 1;
+        }
+        for (index, first) in rules.iter().enumerate() {
+            for second in rules.iter().skip(index + 1) {
+                *together
+                    .entry(((*first).clone(), (*second).clone()))
+                    .or_default() += 1;
+            }
+        }
+    }
+    together
+        .into_iter()
+        .filter_map(|((first, second), both)| {
+            let either = alone.get(&first)? + alone.get(&second)? - both;
+            (both >= SHARED_LEAST && both * 2 >= either).then_some(Overlap {
+                first,
+                second,
+                shared: both,
+                union: either,
+            })
+        })
+        .collect()
+}
+
+/// `review` rules with no signal since the last pass, made at `since`.
+pub(crate) fn unused(rules: &[Ruled], signals: &[Signal], since: Option<i64>) -> Vec<RuleRef> {
+    rules
+        .iter()
+        .filter(|rule| rule.reference.check == Check::Review)
+        .filter(|rule| {
+            let key = rule.key();
+            !signals
+                .iter()
+                .any(|signal| signal.rule == key && recent(signal, since))
+        })
+        .filter(|rule| !rule.skipped(signals))
+        .map(|rule| rule.reference.clone())
+        .collect()
+}
+
+/// `seeded` or `unrecorded` rules with no signal ever.
+pub(crate) fn unproven(rules: &[Ruled], signals: &[Signal]) -> Vec<RuleRef> {
+    rules
+        .iter()
+        .filter(|rule| matches!(rule.reference.origin, Origin::Seeded | Origin::Unrecorded))
+        .filter(|rule| {
+            let key = rule.key();
+            !signals.iter().any(|signal| signal.rule == key)
+        })
+        .filter(|rule| !rule.skipped(signals))
+        .map(|rule| rule.reference.clone())
+        .collect()
+}
+
+/// Rules with deviations in two or more adopters, at any version, or two
+/// or more gaps that are `open` or `drafted`; `deviations` gives each
+/// rule's adopters.
+pub(crate) fn contested(
+    rules: &[Ruled],
+    deviations: &BTreeMap<(String, u32), BTreeSet<String>>,
+    items: &[Item],
+    signals: &[Signal],
+) -> Vec<RuleRef> {
+    rules
+        .iter()
+        .filter(|rule| {
+            let key = rule.key();
+            let adopters = deviations.get(&key).map_or(0, BTreeSet::len);
+            let gaps = items
+                .iter()
+                .filter(|item| {
+                    item.rule == key && item.kind == Filed::Gap && item.held == Held::Open
+                })
+                .count();
+            adopters >= 2 || gaps >= 2
+        })
+        .filter(|rule| !rule.skipped(signals))
+        .map(|rule| rule.reference.clone())
+        .collect()
+}
+
+/// `review` rules with one or more misses filed since the last pass, made
+/// at `since`, in any state but `rejected`.
+pub(crate) fn missed(
+    rules: &[Ruled],
+    items: &[Item],
+    signals: &[Signal],
+    since: Option<i64>,
+) -> Vec<RuleRef> {
+    rules
+        .iter()
+        .filter(|rule| rule.reference.check == Check::Review)
+        .filter(|rule| {
+            let key = rule.key();
+            items.iter().any(|item| {
+                item.rule == key
+                    && item.kind == Filed::Miss
+                    && item.held != Held::Rejected
+                    && since.is_none_or(|pass| item.time > pass)
+            })
+        })
+        .filter(|rule| !rule.skipped(signals))
+        .map(|rule| rule.reference.clone())
+        .collect()
 }

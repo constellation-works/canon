@@ -150,7 +150,7 @@ app/                 Defines one app per subject; imports composition, foresight
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (nothing audited)
-    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref
+    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep
     rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
@@ -161,10 +161,10 @@ app/                 Defines one app per subject; imports composition, foresight
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
   upkeep/
     mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
-    read.rs          one flow: the canon at one commit, its live rules, then each candidate kind whose sources are present
+    read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, then each kind whose sources are present
     keep.rs          one flow: kept on one live rule in the working tree's rules.toml
     close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
-    rule.rs          pure: the wording overlap and its threshold, a rule id, a closed pass's counts and line
+    rule.rs          pure: each kind's selection, signals since a pass, kept skips, overlap by wording and citation, a rule id, a closed pass's line
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
@@ -184,6 +184,7 @@ foresight/           Holds the foresight questions the tool ships; imports no si
   questions.toml     the shipped question lists, one [[question]] per question
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
+  history.rs         citations in a tree and in commit messages, and when a commit, a file or a line was made
 script/              Runs an adopter's vendored check.sh under the kit's supervisor; imports no sibling modules.
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.

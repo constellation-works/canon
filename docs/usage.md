@@ -325,30 +325,63 @@ canon upkeep close
 
 `upkeep [DIR] [--rev <REV>] [--clones <DIR>]` lists the candidates of an
 upkeep pass (design §8.2). It reads the canon from git objects at `--rev`
-(default `HEAD`), as `status` does, writes nothing, is not audited and
-exits 0. Each kind is listed in order: `unused`, `unproven`, `contested`,
-`overlapping` and `missed`. A kind is computed only when every source it
-reads is present. The inbox is not built yet, so every kind that reads
-signals is `not computed`, never empty.
+(default `HEAD`), as `status` does, and each `[[canon.adopter]]` from its
+clone `<clones>/<name>` at `origin/<branch>`, also from git objects. It
+writes nothing, is not audited and exits 0.
 
-`overlapping` is computed from the canon alone. It pairs live rules whose
-wording shares at least a quarter of the words either holds, and at least
-3 words. Words are compared lower-cased, without code spans, citations,
-words of two letters or fewer, or the requirement keywords and common
-function words. The pairs cited together in the adopters' commit messages
-are not computed yet, so the kind lists `adopters` as missing.
+Each kind is listed in order:
+
+- `unused`: `review` rules with no signal since the last pass.
+- `unproven`: `seeded` or `unrecorded` rules with no signal ever.
+- `contested`: deviations in two or more adopters, or two or more `open`
+  or `drafted` gaps.
+- `overlapping`: pairs of live rules that overlap in wording or are cited
+  together.
+- `missed`: `review` rules with a miss filed since the last pass and not
+  rejected.
+
+A kind is computed only when every source it reads is present: the inbox
+for `missed`, and the inbox and the adopters for `unused`, `unproven` and
+`contested`. Otherwise the kind is `not computed`, never empty.
+
+A signal is evidence that a rule was used:
+
+- a citation `STD-nn §Rn` in an adopter's tracked text, outside its
+  vendored copy, which counts whenever present;
+- a citation in its commit messages, which counts when committed after the
+  last pass;
+- an inbox item naming the rule, which counts when filed after the last
+  pass;
+- a declared deviation.
+
+A rule kept with `upkeep keep` is left out of every kind until a signal
+naming it is made after the day it was kept. A tree citation is dated by
+its file's last change, and a deviation by the first commit whose
+`canon.toml` holds it. An adopter that cannot be read is listed with its
+reason, as in `status`, and the pass counts the others.
+
+`overlapping` pairs live rules in two ways:
+
+- **By wording.** The rules share at least a quarter of the words either
+  holds, and at least 3 words. Words are compared lower-cased, without
+  code spans, citations, words of two letters or fewer, or the
+  requirement keywords and common function words.
+- **By citation.** The rules are cited together in at least half the
+  adopters' commit messages that cite either, and in at least 3. Without
+  `--clones` these pairs are left out, and `missing` says `adopters`.
 
 The notice gives the commit, the count of candidates, the changes since
 the last pass, and the kinds not computed. With `--json`, the result is
-`{"dir", "commit", "since", "changes", "kinds"}`. `since` and `changes` are
-`status`'s: the last commit that changed `<path>/UPKEEP.md` and the
-version bumps since it. Each kind is `{"kind", "computed", "missing",
-"candidates"}`:
+`{"dir", "commit", "since", "changes", "unread", "kinds"}`:
 
-- `missing` lists the absent sources, `inbox` or `adopters`.
+- `since` and `changes` are `status`'s: the last commit that changed
+  `<path>/UPKEEP.md` and the version bumps since it.
+- Each unread adopter is `{"name", "reason", "error"}`.
+- Each kind is `{"kind", "computed", "missing", "candidates"}`. `missing`
+  lists the absent sources, `inbox` or `adopters`.
 - A rule candidate is `{"rule", "check", "origin"}`.
-- A pair is `{"first", "second", "by", "shared", "union"}`, with `by`
-  `wording`.
+- A pair is `{"first", "second", "by", "shared", "union"}`. `by` is
+  `wording`, counting words, or `citation`, counting commit messages.
 
 `upkeep keep <RULE> [DIR] --reason <WHY>` writes `kept = { date, reason }`
 on one live rule in the working tree's `rules.toml`, in the canon whose
