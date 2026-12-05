@@ -75,14 +75,14 @@ pub(super) fn filed(
 /// adopter with no lock yet.
 pub(super) fn canon_of(dir: &Path) -> Result<Option<String>, Error> {
     let worktree = Worktree::new(dir.to_path_buf());
-    let Some(config) = text(&worktree, CONFIG)? else {
+    let Some(config) = text(&worktree, CONFIG, "config_invalid")? else {
         return Ok(None);
     };
     match rule::named(&config)? {
         Named::Canon(name) => Ok(Some(name)),
         Named::Neither => Ok(None),
         Named::Adopter(path) => {
-            let Some(lock) = text(&worktree, &format!("{path}/{LOCK}"))? else {
+            let Some(lock) = text(&worktree, &format!("{path}/{LOCK}"), "lock_invalid")? else {
                 return Ok(None);
             };
             let lock = Lock::parse(&lock).map_err(|err| Error::Declaration {
@@ -106,12 +106,20 @@ fn repo_of(dir: &Path) -> Option<String> {
     root.file_name()?.to_str().map(str::to_owned)
 }
 
-/// The file at `path` as text, or `None` when it or the root is absent.
-fn text(worktree: &Worktree, path: &str) -> Result<Option<String>, Error> {
+/// The file at `path` as text, or `None` when it or the root is absent. A
+/// file that is not UTF-8 is refused with the declaration `code` its parse
+/// failure would carry, as `lint` does (docs/usage.md).
+fn text(worktree: &Worktree, path: &str, code: &'static str) -> Result<Option<String>, Error> {
     match worktree.read(path) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| Error::Invalid(format!("{path} is not UTF-8"))),
+            .map_err(|err| Error::Declaration {
+                code,
+                message: format!(
+                    "{path}: is not valid UTF-8 (invalid byte at offset {})",
+                    err.utf8_error().valid_up_to()
+                ),
+            }),
         Err(WorktreeError::NotFound { .. } | WorktreeError::NotDirectory { .. }) => Ok(None),
         Err(err) => Err(err.into()),
     }

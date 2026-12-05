@@ -453,6 +453,40 @@ fn an_adopter_files_for_the_canon_its_lock_names_and_the_repo_defaults_to_its_na
     assert_eq!(value["code"], "lock_invalid");
 }
 
+/// `gap` and `inbox list` refuse a declaration that is not UTF-8 by the
+/// declaration's own code, as `lint` does, and file or list nothing.
+#[test]
+fn a_non_utf8_declaration_is_refused_by_its_declaration_code() {
+    let fx = Fixture::new();
+    let adopter = fx.elsewhere("orbit");
+    std::fs::create_dir_all(adopter.join("docs/standards")).unwrap();
+    let config = "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n";
+    let lock = adopter.join("docs/standards/canon.lock");
+    std::fs::write(adopter.join("canon.toml"), config).unwrap();
+    std::fs::write(&lock, b"format = 1\nname = \"\xff\"\n").unwrap();
+    fx.git(&adopter, &["init", "-q"]);
+    let refused = |args: &[&str], want: &str| {
+        let (code, value) = json(&fx, &adopter, args);
+        assert_eq!(code, 1, "{args:?}: {value}");
+        assert_eq!(value["code"], want, "{args:?}: {value}");
+    };
+    refused(&["gap", "--rule", "new", "--text", "x"], "lock_invalid");
+    refused(&["inbox", "list", "."], "lock_invalid");
+
+    std::fs::write(adopter.join("canon.toml"), b"[adopt]\n# \xff\n").unwrap();
+    refused(&["gap", "--rule", "new", "--text", "x"], "config_invalid");
+    refused(&["inbox", "list", "."], "config_invalid");
+
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::write(adopter.join("canon.toml"), config).unwrap();
+    let (_, item) = json(
+        &fx,
+        &adopter,
+        &["gap", "--canon", "house", "--rule", "new", "--text", "x"],
+    );
+    assert_eq!(item["id"], "1", "nothing was filed by the refusals: {item}");
+}
+
 #[test]
 fn concurrent_gaps_each_get_their_own_id_in_an_owner_only_directory() {
     let fx = Fixture::new();
