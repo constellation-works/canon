@@ -213,10 +213,13 @@ The fields:
   rule's `why.md` entry: in a new reason when the change gives one, else in
   the entry already there. A rewording's reason also keeps the refs the rule
   already records, so it need not restate them. A `kind`, changed or restated,
-  keeps the compatible field when that field is not repeated (`script` when
-  the kind is `portable`, `partial` when it is `local`) and drops the field
-  the kind cannot hold; a `script` or `partial` given explicitly replaces
-  what is there.
+  drops the field the kind cannot hold (`script` unless the kind is
+  `portable`, `partial` unless it is `local`). A `script` or `partial` the
+  kind can hold is kept when the change omits it, and replaces what is there
+  when the change gives it. An explicit `script` the kind cannot hold, or a
+  `partial` of `true` it cannot hold, is refused: the kind is the change's,
+  or the rule's current one when the change gives none. Such a change fails
+  as `canon_invalid`, with the lint's problem, and writes nothing.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.

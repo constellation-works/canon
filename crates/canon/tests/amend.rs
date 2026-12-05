@@ -724,6 +724,92 @@ fn a_new_rule_must_say_its_origin_and_check_kind() {
     }
 }
 
+/// The `rules.toml` table of `rule` in `toml`: its `[Rn]` header and keys.
+fn rule_table(toml: &str, rule: &str) -> String {
+    let header = format!("[{rule}]");
+    let start = toml.find(&header).expect("the rule has a table");
+    let rest = &toml[start + header.len()..];
+    let end = rest.find("\n[").unwrap_or(rest.len());
+    rest[..end].to_owned()
+}
+
+#[test]
+fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let cluster = canon.cluster_of(id, 1).unwrap();
+    // A local rule with `partial`, the one kind that holds it.
+    let mut local = add(id, Some(&cluster), "Local.");
+    local["kind"] = json!("local");
+    local["check"] = json!("`cargo test`");
+    local["partial"] = json!(true);
+    canon.amend(local);
+    let rule = format!("R{}", canon.max_rule(id));
+    let facts = |canon: &Canon| rule_table(&canon.read(id, "rules.toml"), &rule);
+    assert!(facts(&canon).contains("partial = true"));
+
+    // An omitted compatible field is kept.
+    canon.amend(json!({
+        "op": "change", "standard": id, "rule": rule, "text": "Local, narrower.",
+        "changelog": "narrows the local rule.",
+    }));
+    assert!(
+        facts(&canon).contains("partial = true"),
+        "an omitted partial is kept"
+    );
+
+    // An explicit incompatible field is refused, writing nothing.
+    let error = canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
+        "script": "checks/todo-item.sh", "changelog": "x."}),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("only a portable rule names a script")),
+        "{error}"
+    );
+    let error = canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
+        "partial": true, "changelog": "x."}),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("partial is only for a local check")),
+        "{error}"
+    );
+    canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "local",
+        "script": "checks/todo-item.sh", "changelog": "x."}),
+    );
+    canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule,
+        "script": "checks/todo-item.sh", "changelog": "x."}),
+    );
+    canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "portable",
+        "script": "checks/todo-item.sh", "partial": true, "changelog": "x."}),
+    );
+    assert!(facts(&canon).contains("partial = true"));
+
+    // An explicit compatible field replaces what is there.
+    canon.amend(json!({
+        "op": "editorial", "standard": id, "rule": rule, "partial": false,
+        "changelog": "drops the partial.",
+    }));
+    assert!(
+        !facts(&canon).contains("partial = true"),
+        "an explicit partial replaces the one there"
+    );
+    canon.assert_lints();
+}
+
 #[test]
 fn refusals_write_nothing() {
     let canon = Canon::new();
