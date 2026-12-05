@@ -1,6 +1,6 @@
 use crate::format::Tree;
 use crate::format::config::{self, Canon};
-use crate::format::foresight::{Answer, lint, parse};
+use crate::format::foresight::{Answer, citing, lint, parse};
 use crate::format::lint::Severity;
 
 /// A canon with STD-05: R1 live, R2 retired and merged into R3, R3 live,
@@ -247,4 +247,15 @@ fn an_active_question_still_rejects_the_same_unresolved_rule_citation() {
             "foresight.toml: [Q-secrets-1] STD-05 §R99 names a rule STD-05 lacks".to_owned()
         )]
     );
+}
+
+#[test]
+fn citing_reads_the_valid_answers_beside_a_malformed_one() {
+    let (canon, tree) = canon();
+    let text = "[Q-secrets-1]\nrule = \"STD-05 §R2\"\n[Q-unshipped]\naccepted = false\n";
+    assert!(parse(text).is_err());
+    let cited = citing(text, &canon, &tree, "STD-05");
+    assert_eq!(cited.len(), 1);
+    assert_eq!(cited[0].code, "foresight_rule_retired");
+    assert!(citing("not toml [", &canon, &tree, "STD-05").is_empty());
 }

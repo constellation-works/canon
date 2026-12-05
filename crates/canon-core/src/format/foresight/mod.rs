@@ -33,6 +33,9 @@ pub enum Answer {
 /// Every answer in the file, by question id.
 pub type Answers = BTreeMap<String, Answer>;
 
+/// One table's question id and the answer it holds, or why it is malformed.
+type Read = (String, Result<Answer, String>);
+
 /// A citation error retains its identity independently of its rendered hint.
 pub(crate) struct CitationProblem {
     pub(crate) question: String,
@@ -48,34 +51,44 @@ pub(crate) struct CitationProblem {
 /// table with no answer or two, an unknown key, a reason that is not one
 /// non-empty line, or a rule that is not `STD-nn §Rn`.
 pub fn parse(text: &str) -> Result<Answers, String> {
+    let mut answers = Answers::new();
+    for (id, read) in read(text)? {
+        answers.insert(id, read?);
+    }
+    Ok(answers)
+}
+
+/// Each table of `text` by question id, in id order, as the answer it holds
+/// or the one line saying why it is malformed. Only a file that is not TOML
+/// fails as a whole.
+fn read(text: &str) -> Result<Vec<Read>, String> {
     let table: toml::Table = toml::from_str(text).map_err(|err| {
         let message = err.message().split_whitespace().collect::<Vec<_>>();
         format!("{FILE}: is not TOML: {}", message.join(" "))
     })?;
-    let mut answers = Answers::new();
+    let mut reads = Vec::new();
     for (id, value) in table {
-        let fields = match value {
-            toml::Value::Table(fields) => fields,
+        let read = match value {
+            toml::Value::Table(fields) => {
+                answer(&fields).map_err(|reason| format!("{FILE}: [{id}] {reason}"))
+            }
             toml::Value::Array(items)
                 if !items.is_empty() && items.iter().all(toml::Value::is_table) =>
             {
-                return Err(format!(
+                Err(format!(
                     "{FILE}: [[{id}]] is an array of tables; an answer is one [{id}] table"
-                ));
+                ))
             }
             toml::Value::String(_)
             | toml::Value::Integer(_)
             | toml::Value::Float(_)
             | toml::Value::Boolean(_)
             | toml::Value::Datetime(_)
-            | toml::Value::Array(_) => {
-                return Err(format!("{FILE}: {id} is a value outside a table"));
-            }
+            | toml::Value::Array(_) => Err(format!("{FILE}: {id} is a value outside a table")),
         };
-        let answer = answer(&fields).map_err(|reason| format!("{FILE}: [{id}] {reason}"))?;
-        answers.insert(id, answer);
+        reads.push((id, read));
     }
-    Ok(answers)
+    Ok(reads)
 }
 
 /// The problems of `text`, the canon's `foresight.toml`, against the canon
@@ -91,10 +104,10 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
 }
 
 /// The errors among `lint`'s problems for a `rule` answer that cites a rule
-/// of `standard`: the rule is gone, unknown or retired. A malformed file, a
-/// question this release does not ship and every other standard's citations
-/// are not looked at, so an amend of `standard` answers for its own rules
-/// alone.
+/// of `standard`: the rule is gone, unknown or retired. A file that is not
+/// TOML, a malformed answer table, a question this release does not ship and
+/// every other standard's citations are not looked at, so an amend of
+/// `standard` answers for its own rules alone.
 #[must_use]
 pub fn citing(text: &str, canon: &Canon, tree: &Tree, standard: &str) -> Vec<Problem> {
     citation_problems(text, canon, tree, standard)
@@ -130,8 +143,8 @@ fn check(
     only: Option<&str>,
 ) -> Vec<(Option<(String, Citation)>, Problem)> {
     let mut problems = Vec::new();
-    let answers = match parse(text) {
-        Ok(answers) => answers,
+    let reads = match read(text) {
+        Ok(reads) => reads,
         Err(message) => {
             if only.is_none() {
                 problems.push((None, problem("foresight_invalid", Severity::Error, message)));
@@ -139,6 +152,19 @@ fn check(
             return problems;
         }
     };
+    let mut answers = Vec::new();
+    for (id, read) in reads {
+        match read {
+            Ok(answer) => answers.push((id, answer)),
+            // The full lint reports the first malformed table alone; an
+            // amend looks at the answers that are well formed.
+            Err(message) if only.is_none() => {
+                problems.push((None, problem("foresight_invalid", Severity::Error, message)));
+                return problems;
+            }
+            Err(_) => {}
+        }
+    }
     let shipped: BTreeMap<String, Option<String>> = foresight::every()
         .into_iter()
         .map(|question| (question.id, question.merged_into))
