@@ -6,15 +6,16 @@
 
 use super::canon::{self, CONFIG};
 use super::change::{Change, Seed};
-use super::create::{check_lint, free_id, slug_free, write};
+use super::create::{check_lint, free_id, slug_free, staged, write};
 use super::edit::budget;
 use super::text::{self, template, why};
 use super::{Amended, Error, Op};
 use crate::composition::Ctx;
 use crate::format::config;
 use crate::format::index::{self, Check, Dated, Origin, Stamp, State};
-use crate::format::{Tree, standard_id};
+use crate::format::{FileKind, Tree, standard_id};
 use crate::git::{Error as GitError, Repository};
+use crate::worktree::Worktree;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -144,18 +145,31 @@ pub(super) fn seed(
             entry.retired = Some(added.clone());
         }
     }
-    for script in index
-        .values()
-        .filter(|entry| entry.check == Check::Portable)
-        .filter_map(|entry| entry.script.as_deref())
-    {
-        files.insert(script.to_owned(), read(script)?);
-    }
     let order: Vec<u32> = text::standard::rules(&main)
         .iter()
         .map(|rule| rule.number)
         .collect();
     files.insert("rules.toml".to_owned(), index::render(&index, &order));
+    let mut files = staged(&files);
+    // A check script is copied as its bytes, keeping its executable bit.
+    for script in index
+        .values()
+        .filter(|entry| entry.check == Check::Portable)
+        .filter_map(|entry| entry.script.as_deref())
+    {
+        let copy = source
+            .files
+            .files
+            .get(script)
+            .filter(|file| file.kind != FileKind::Other)
+            .ok_or_else(|| {
+                not_found(format!(
+                    "{}/{script} is not at {short}; from names a format 1 standard, copied whole",
+                    source.directory
+                ))
+            })?;
+        files.files.insert(script.to_owned(), copy.clone());
+    }
     let live = check_lint(&canon, &id, &name, &files, &[])?;
     write(&canon, &name, &files)?;
     let directory = canon.at(&name);
@@ -169,6 +183,7 @@ pub(super) fn seed(
         to_version: 1,
         pending: false,
         files: files
+            .files
             .keys()
             .map(|file| format!("{directory}/{file}"))
             .collect(),
@@ -185,16 +200,25 @@ pub(super) fn seed(
 }
 
 /// The standard `from` names, read from the other canon's git objects at
-/// its revision. A canon, revision or standard that is not there is
-/// `source_not_found`.
+/// its revision: only its own directory is read, so the size caps apply to
+/// that standard, not to the whole canon. A repository, revision or standard
+/// that is not there is `source_not_found`; any other failure keeps its own
+/// code.
 fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
     let root = dir.join(&from.canon);
+    if !Worktree::new(root.clone()).holds_git() {
+        return Err(not_found(format!(
+            "{}: is not a repository's root; from names a canon's root",
+            from.canon
+        )));
+    }
     let repository = Repository::new(root, ctx.state().search_path().cloned());
     let missing = |err: GitError| {
-        if matches!(err, GitError::Unavailable { .. }) {
-            return Error::Git(err);
+        if absent(&err) {
+            not_found(format!("{}: {err}", from.canon))
+        } else {
+            Error::Git(err)
         }
-        not_found(format!("{}: {err}", from.canon))
     };
     let commit = repository.commit(&from.rev).map_err(missing)?;
     let bytes = repository.read(&commit, CONFIG).map_err(missing)?;
@@ -208,29 +232,24 @@ fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
                 from.canon, from.rev
             ))
         })?;
-    let standards = repository
-        .tree(&commit, &declaration.path)
-        .map_err(missing)?;
-    let directory = standards
-        .files
-        .keys()
-        .filter_map(|path| path.split_once('/'))
-        .map(|(directory, _)| directory)
+    let directory = repository
+        .paths(&commit, &declaration.path)
+        .map_err(missing)?
+        .into_iter()
+        .filter_map(|path| {
+            path.split_once('/')
+                .map(|(directory, _)| directory.to_owned())
+        })
         .find(|directory| standard_id(directory).as_deref() == Some(from.standard.as_str()))
         .ok_or_else(|| {
             not_found(format!(
                 "{} is not a standard of {} at {}",
                 from.standard, from.canon, from.rev
             ))
-        })?
-        .to_owned();
-    let prefix = format!("{directory}/");
-    let mut files = Tree::default();
-    for (path, file) in standards.files {
-        if let Some(inside) = path.strip_prefix(&prefix) {
-            files.files.insert(inside.to_owned(), file);
-        }
-    }
+        })?;
+    let files = repository
+        .tree(&commit, &format!("{}/{directory}", declaration.path))
+        .map_err(missing)?;
     Ok(Source {
         name: declaration.name,
         commit,
@@ -238,6 +257,19 @@ fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
         directory,
         files,
     })
+}
+
+/// Whether `err` says the source is not there: no repository, revision,
+/// file or directory where `from` points. Anything else (a file past the
+/// cap, a timeout, `git` failing) is not an absence and keeps its code.
+fn absent(err: &GitError) -> bool {
+    matches!(
+        err,
+        GitError::RevUnknown { .. }
+            | GitError::NotFound { .. }
+            | GitError::NotDirectory { .. }
+            | GitError::NotRegular { .. }
+    )
 }
 
 /// `line` with the version after each `marker` (`… in v12`) made `1`: a

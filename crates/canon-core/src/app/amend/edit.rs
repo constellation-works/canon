@@ -556,8 +556,11 @@ fn absorb(
     retired: &Dated,
 ) -> Result<(), String> {
     let version = retired.version;
-    if let Some(rule) = rules.iter().find(|rule| rule.number == absorbed) {
-        let main = files.entry(read.main.clone()).or_default();
+    // Positions are read again from the file as it stands: an earlier
+    // replacement may have changed how many lines a bullet above spans.
+    let main = files.entry(read.main.clone()).or_default();
+    let current = standard::rules(main);
+    if let Some(rule) = current.iter().find(|rule| rule.number == absorbed) {
         let body = format!("*Retired in v{version}.* Merged into R{survivor}.");
         standard::replace(main, rule, &body);
     }

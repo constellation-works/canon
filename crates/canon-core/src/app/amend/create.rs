@@ -9,9 +9,9 @@ use super::text::template::{self, Draft, Rule};
 use super::text::{self, check, standard};
 use super::{Amended, Error};
 use crate::composition::Ctx;
-use crate::format::Tree;
 use crate::format::index::{self, Dated, Entry, Index, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
+use crate::format::{FileKind, Tree};
 use crate::worktree::{Error as WorktreeError, Mode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -74,6 +74,7 @@ pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Ame
         .iter()
         .map(|(_, rule)| rule.text.as_str())
         .collect();
+    let files = staged(&files);
     let live = check_lint(&canon, &id, &name, &files, &verbatim)?;
     write(&canon, &name, &files)?;
     let directory = canon.at(&name);
@@ -87,6 +88,7 @@ pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Ame
         to_version: 1,
         pending: false,
         files: files
+            .files
             .keys()
             .map(|file| format!("{directory}/{file}"))
             .collect(),
@@ -249,18 +251,26 @@ fn entry(rule: &NewRule, today: &str) -> Entry {
     }
 }
 
+/// The text files of a new standard as the files to write, each a plain
+/// regular file.
+pub(super) fn staged(files: &BTreeMap<String, String>) -> Tree {
+    files.iter().fold(Tree::default(), |tree, (file, content)| {
+        tree.with(file, content.as_bytes())
+    })
+}
+
 /// Lint the canon with the new standard and refuse when it fails or a
 /// rule's words did not land verbatim. Returns its live rules.
 pub(super) fn check_lint(
     canon: &Canon,
     id: &str,
     name: &str,
-    files: &BTreeMap<String, String>,
+    files: &Tree,
     verbatim: &[&str],
 ) -> Result<usize, Error> {
     let mut tree: Tree = canon.tree.clone();
-    for (file, content) in files {
-        tree = tree.with(&format!("{name}/{file}"), content.as_bytes());
+    for (file, content) in &files.files {
+        tree.files.insert(format!("{name}/{file}"), content.clone());
     }
     let report = lint::canon(&canon.config, &tree);
     let mut problems: Vec<Problem> = report
@@ -268,7 +278,7 @@ pub(super) fn check_lint(
         .into_iter()
         .filter(|problem| problem.standard == id && problem.severity == Severity::Error)
         .collect();
-    let main = files.get(&format!("{id}.md")).map_or("", String::as_str);
+    let main = files.text(&format!("{id}.md")).unwrap_or_default();
     if verbatim.iter().any(|text| !main.contains(text)) {
         problems.push(Problem {
             standard: id.to_owned(),
@@ -284,16 +294,13 @@ pub(super) fn check_lint(
             problems,
         });
     }
-    Ok(standard::rules(&text::lines(main)).len())
+    Ok(standard::rules(&text::lines(&main)).len())
 }
 
 /// Write the new directory beside the others under a temporary name, then
-/// rename it into place, so it appears whole or not at all.
-pub(super) fn write(
-    canon: &Canon,
-    name: &str,
-    files: &BTreeMap<String, String>,
-) -> Result<(), Error> {
+/// rename it into place, so it appears whole or not at all. Each file is
+/// written as its bytes, an executable one with the executable bit.
+pub(super) fn write(canon: &Canon, name: &str, files: &Tree) -> Result<(), Error> {
     let target = canon.at(name);
     if canon.worktree.exists(&target)? {
         return Err(canon::concurrent(&format!(
@@ -303,15 +310,18 @@ pub(super) fn write(
     let staging = canon.at(&format!(".{name}.amend"));
     canon.worktree.remove_dir(&staging)?;
     canon.worktree.create_dir(&staging)?;
-    let staged = files.iter().try_for_each(|(file, content)| {
+    let staged = files.files.iter().try_for_each(|(file, content)| {
         if let Some((parent, _)) = file.rsplit_once('/') {
             canon.worktree.create_dir(&format!("{staging}/{parent}"))?;
         }
-        canon.worktree.create(
-            &format!("{staging}/{file}"),
-            content.as_bytes(),
-            Mode::Plain,
-        )
+        let mode = if content.kind == FileKind::Executable {
+            Mode::Executable
+        } else {
+            Mode::Plain
+        };
+        canon
+            .worktree
+            .create(&format!("{staging}/{file}"), &content.bytes, mode)
     });
     let renamed = staged.and_then(|()| canon.worktree.rename_dir(&staging, &target));
     let Err(write) = renamed else {

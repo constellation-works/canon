@@ -135,7 +135,8 @@ The fields:
   one ref `<name>@<commit>` (the source's `[canon] name` and the commit's
   first 12 characters), cited in its `why.md` entry; the changelog is one
   `v1` entry ending `Seeded from <name>@<commit>.`; scripts a portable rule
-  names are copied. A rule retired there is copied retired, its bullet and
+  names are copied byte for byte, keeping the executable bit. Only that
+  standard's directory is read, so the read caps apply to it alone. A rule retired there is copied retired, its bullet and
   `checks.md` row stamped `v1`, keeping its number and `merged_into`. `slug` (default: the source's), `title` and `summary`
   override; `rules`, `intro`, `applies_to`, `tags`, `related` and `binds`
   do not apply.
@@ -154,8 +155,10 @@ used), `standard_exists`,
 `standard_retired` or `slug_exists`; `merge_invalid` for a merge whose
 rule or absorbed rules are not live rules of the standard, each named
 once; `source_not_found` for a `from` canon, revision or standard that is
-not there, or a source standard that is not format 1 (a file missing, an
-unreadable `rules.toml`); `cluster_required`,
+not there (a `canon` that is not a repository's root included), or a source
+standard that is not format 1 (a file missing, an unreadable `rules.toml`),
+while any other failure reading the source keeps its own code
+(`file_too_large`, `git_failed`, …); `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
 result would not lint clean (with each problem); `canon_not_found`,

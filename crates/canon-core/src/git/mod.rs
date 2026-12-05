@@ -59,6 +59,35 @@ impl Repository {
         Ok(self.object(rev)?.as_str().to_owned())
     }
 
+    /// The path of every entry beneath the directory `path` (`""` for the
+    /// root) at `commit`, relative to it, without reading a file: a caller
+    /// finds the one directory it needs before it reads it with
+    /// [`Repository::tree`], so the caps apply to that directory alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] as for [`Repository::tree`], except the size caps.
+    pub fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
+        let git = self.git("rev-parse")?;
+        let commit = object(&git, commit)?;
+        let prefix = plain(path)?;
+        let listed = git
+            .entries_limited(&commit, &prefix, LISTING_CAP)
+            .map_err(|err| listing(err, path))?;
+        if listed.is_empty() && !prefix.is_empty() {
+            return Err(Error::NotFound {
+                path: path.to_owned(),
+            });
+        }
+        let mut paths = Vec::with_capacity(listed.len());
+        for entry in listed {
+            if let Some(entry) = named(entry)? {
+                paths.push(entry.name);
+            }
+        }
+        Ok(paths)
+    }
+
     /// Every file beneath the directory `path` (`""` for the root) at
     /// `commit`, keyed relative to it, with its kind from the tree's mode: a
     /// link or a submodule is [`FileKind::Other`] and has no bytes.
