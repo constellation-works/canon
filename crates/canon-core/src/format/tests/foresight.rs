@@ -95,6 +95,14 @@ fn a_malformed_file_is_refused_with_the_reason() {
             "[Q-secrets-1]\naccepted = \"a\\nb\"\n",
             "not one non-empty line",
         ),
+        (
+            "[Q-secrets-1]\naccepted = \"a\\rb\"\n",
+            "not one non-empty line",
+        ),
+        (
+            "[Q-secrets-1]\nnot_applicable = \"a\\rb\"\n",
+            "not one non-empty line",
+        ),
         ("[Q-secrets-1]\naccepted = 3\n", "not one non-empty line"),
         (
             "[Q-secrets-1]\nrule = \"STD-05 R1\"\n",

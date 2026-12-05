@@ -125,6 +125,32 @@ fn a_malformed_file_lists_nothing_and_fails_the_lint() {
 }
 
 #[test]
+fn a_reason_with_carriage_return_fails_listing_and_lint() {
+    for kind in ["accepted", "not_applicable"] {
+        let answers = format!("[Q-secrets-1]\n{kind} = \"a\\rb\"\n");
+        let (fx, dir) = canon(Some(&answers));
+
+        let listed = run_in(&fx, &dir, &["foresight", "--json"]);
+        let lint = run_in(&fx, &dir, &["lint", "--json"]);
+        let listing_error: Value = serde_json::from_slice(&listed.stderr).unwrap_or(Value::Null);
+        let listing_code = listing_error["code"].as_str().unwrap_or("none");
+        let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+        let lint_code = report["problems"][0]["code"].as_str().unwrap_or("none");
+        assert_eq!(
+            (
+                listed.status.code(),
+                listing_code,
+                lint.status.code(),
+                lint_code
+            ),
+            (Some(1), "foresight_invalid", Some(1), "foresight_invalid"),
+            "{kind}: lint stderr {}",
+            text(&lint.stderr)
+        );
+    }
+}
+
+#[test]
 fn the_lint_fails_a_rule_answer_naming_a_rule_the_canon_lacks() {
     let (fx, dir) = canon(Some("[Q-secrets-1]\nrule = \"STD-01 §R9\"\n"));
     let lint = run_in(&fx, &dir, &["lint", "--json"]);
