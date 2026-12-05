@@ -36,6 +36,56 @@ const CHECK_TOOLS: &[&str] = &[
     "sh", "dirname", "find", "sed", "awk", "sort", "grep", "sleep",
 ];
 
+/// The checksum utilities the vendored check accepts: it prefers
+/// `sha256sum` and falls back to `shasum -a 256`.
+#[derive(Clone, Copy)]
+enum Checksum {
+    Sha256sum,
+    Shasum,
+}
+
+impl Checksum {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sha256sum => "sha256sum",
+            Self::Shasum => "shasum",
+        }
+    }
+
+    /// The program the pausing shim runs once released: the host's own tool
+    /// when it has one, else the other utility behind the same arguments, so
+    /// either variant runs on a host that carries only one of the two.
+    fn backing(self, fx: &Fixture) -> String {
+        let find = |tool: &str| {
+            let real = fx.command("which").arg(tool).output().unwrap();
+            real.status
+                .success()
+                .then(|| text(&real.stdout).trim().to_owned())
+        };
+        if let Some(real) = find(self.name()) {
+            return real;
+        }
+        let (other, args) = match self {
+            Self::Sha256sum => ("shasum", "-a 256 \"$@\""),
+            Self::Shasum => ("sha256sum", "\"$@\""),
+        };
+        let real = find(other).unwrap_or_else(|| panic!("the host has neither checksum tool"));
+        // `shasum` calls arrive as `-a 256 ...`; `sha256sum` takes the rest.
+        let drop_algorithm = match self {
+            Self::Sha256sum => "",
+            Self::Shasum => "shift 2\n",
+        };
+        let script = format!("#!/bin/sh\n{drop_algorithm}exec {real:?} {args}\n");
+        let path = fx.elsewhere(&format!("backing/{}", self.name()));
+        std::fs::write(&path, script).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path.display().to_string()
+    }
+}
+
 /// Release the shim even when an assertion unwinds. The release is a file, not
 /// a pipe: it stays once made, so a shim that starts its wait after the release
 /// finds it and goes on. A pipe would drop the token with its last descriptor
@@ -757,23 +807,28 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
     assert_eq!(error["code"], "concurrent_edit");
 }
 
-/// A `PATH` with `shasum` and no `sha256sum`, as on macOS: a folder that
-/// links the [`CHECK_TOOLS`] and a `shasum` which pauses the first script
-/// that calls it. The shim signals `ready`, waits for `release`, then runs
-/// the real `shasum`. The check takes its `shasum` fallback on every host.
-fn pausing_shasum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
+/// A `PATH` with only the chosen checksum tool, so the check takes that
+/// branch on every host: `sha256sum` alone is its first choice and `shasum`
+/// alone is its fallback, as on macOS. A folder that links the
+/// [`CHECK_TOOLS`] and a shim named for the tool which pauses the first
+/// script that calls it. The shim signals `ready`, waits for `release`, then
+/// runs the tool.
+fn pausing_checksum(
+    fx: &Fixture,
+    tool: Checksum,
+    ready: &Path,
+    release: &Path,
+) -> std::ffi::OsString {
     use std::os::unix::fs::symlink;
 
-    let shim = fx.elsewhere("tools/shasum");
+    let shim = fx.elsewhere(&format!("tools/{}", tool.name()));
     let dir = shim.parent().unwrap().to_path_buf();
     for tool in CHECK_TOOLS {
         let real = fx.command("which").arg(tool).output().unwrap();
         assert!(real.status.success(), "which {tool} failed");
         symlink(text(&real.stdout).trim(), dir.join(tool)).unwrap();
     }
-    let real = fx.command("which").arg("shasum").output().unwrap();
-    assert!(real.status.success(), "the overlap tests need shasum");
-    let real = text(&real.stdout).trim().to_owned();
+    let real = tool.backing(fx);
     let marker = fx.elsewhere("paused");
     pausing_shim(&shim, &real, ready, release, &marker);
     dir.into_os_string()
@@ -797,15 +852,14 @@ fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path
     child
 }
 
-#[test]
-fn overlapping_checks_both_run_the_script_without_a_writer_error() {
+fn overlapping_checks_both_run(tool: Checksum) {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&release);
-    let path = pausing_shasum(&fx, &ready, &release);
+    let path = pausing_checksum(&fx, tool, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let (code, payload, error) = check(&fx, &dir, &[]);
     release_guard.signal();
@@ -816,15 +870,14 @@ fn overlapping_checks_both_run_the_script_without_a_writer_error() {
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
 }
 
-#[test]
-fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
+fn sync_is_refused_while_a_check_verifies(tool: Checksum) {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&release);
-    let path = pausing_shasum(&fx, &ready, &release);
+    let path = pausing_checksum(&fx, tool, &ready, &release);
     let mut child = paused_check(&fx, &dir, path, &ready);
     let holder = child.child().id();
     let at = canon.display().to_string();
@@ -865,4 +918,24 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
     assert!(!adopt_error.contains("writer"), "{adopt_error}");
     assert_eq!(before, unchanged, "a refused sync wrote");
     assert_eq!(retried.status.code(), Some(0), "{}", text(&retried.stderr));
+}
+
+#[test]
+fn overlapping_checks_both_run_the_script_with_only_sha256sum() {
+    overlapping_checks_both_run(Checksum::Sha256sum);
+}
+
+#[test]
+fn overlapping_checks_both_run_the_script_with_only_shasum() {
+    overlapping_checks_both_run(Checksum::Shasum);
+}
+
+#[test]
+fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_sha256sum() {
+    sync_is_refused_while_a_check_verifies(Checksum::Sha256sum);
+}
+
+#[test]
+fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_shasum() {
+    sync_is_refused_while_a_check_verifies(Checksum::Shasum);
 }
