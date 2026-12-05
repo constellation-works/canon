@@ -70,7 +70,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "concurrent_edit",
-        "wait for any other writer to finish, review any intervening changes, then run the command again",
+        "wait for any other operation to finish, review any intervening changes, then run the command again",
     ),
     (
         "lint_failed",

@@ -513,8 +513,9 @@ order and layout everywhere else are kept, comments inside the list
 included. The new text is read back before it is written, and replaces
 `canon.toml` whole (staged and renamed, keeping its mode). Each `adopt`
 holds a lock on the repository directory from before it reads `canon.toml`
-through the write. A second `adopt` at the same directory fails immediately
-with `concurrent_edit`, even when it uses a different Canon data directory.
+through the write. An overlapping `adopt`, `sync`, or `check` at the same
+directory makes `adopt` fail immediately with `concurrent_edit`, even when
+the operations use different Canon data directories.
 A final byte check before rename also returns `concurrent_edit` if it
 detects an outside edit. Run the command again after the edit completes.
 
@@ -618,8 +619,8 @@ directory from before it reads the declaration until after it writes the files,
 even across different data directories, so overlapping syncs never mix pins;
 a check holds it shared while `check.sh` runs, so checks overlap but a sync is refused until they finish;
 the refused one writes nothing, run it again once the other
-finishes). On Linux the error includes the holder process ID when the kernel
-exposes it; the identity is diagnostic and can be unavailable or change as
+finishes). On Linux the error includes one shared or exclusive holder's process
+ID when the kernel exposes it; the identity is diagnostic and can be unavailable or change as
 the lock is released. Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 

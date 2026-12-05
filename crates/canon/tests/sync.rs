@@ -1227,7 +1227,7 @@ fn busy_sync_reports_holder_and_retry_hint() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("wait for any other writer to finish"),
+        stderr.contains("wait for any other operation to finish"),
         "{stderr}"
     );
     assert!(

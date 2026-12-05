@@ -825,10 +825,12 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&release);
     let path = pausing_shasum(&fx, &ready, &release);
-    let child = paused_check(&fx, &dir, path, &ready);
+    let mut child = paused_check(&fx, &dir, path, &ready);
+    let holder = child.child().id();
     let at = canon.display().to_string();
     let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    let adopt = run_in(&fx, &dir, &["adopt", "STD-02", "--json"]);
     let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     release_guard.signal();
     let first = child.finish();
@@ -841,6 +843,26 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
         "{}",
         text(&refused.stderr)
     );
+    let sync_error = text(&refused.stderr);
+    assert!(
+        sync_error.contains("wait for any other operation to finish"),
+        "{sync_error}"
+    );
+    #[cfg(target_os = "linux")]
+    assert!(
+        sync_error.contains(&format!("pid {holder}")),
+        "{sync_error}"
+    );
+    #[cfg(not(target_os = "linux"))]
+    let _ = holder;
+    let adopt_error = text(&adopt.stderr);
+    assert!(!adopt.status.success(), "{adopt_error}");
+    assert!(adopt_error.contains("concurrent_edit"), "{adopt_error}");
+    assert!(
+        adopt_error.contains("another operation holds the worktree lock"),
+        "{adopt_error}"
+    );
+    assert!(!adopt_error.contains("writer"), "{adopt_error}");
     assert_eq!(before, unchanged, "a refused sync wrote");
     assert_eq!(retried.status.code(), Some(0), "{}", text(&retried.stderr));
 }

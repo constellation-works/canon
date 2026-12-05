@@ -74,8 +74,8 @@ pub enum Error {
         /// The path as given.
         path: String,
     },
-    /// Another writer holds the worktree lock.
-    #[error("{path}: another writer holds the worktree lock; run the command again")]
+    /// Another operation holds the worktree lock.
+    #[error("{path}: another operation holds the worktree lock; run the command again")]
     Busy {
         /// The worktree root as given.
         path: String,
