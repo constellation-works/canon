@@ -1,12 +1,23 @@
 //! The writers on the forms a canon's files take that the fixtures of the
 //! integration tests do not all hold.
 
-use crate::app::amend::text::{Clusters, changelog, check, lines, why};
+use crate::app::amend::text::{Clusters, changelog, check, join, lines, standard, why};
 use std::collections::BTreeSet;
 
 /// Owned lines.
 fn owned(text: &[&str]) -> Vec<String> {
     text.iter().map(|line| (*line).to_owned()).collect()
+}
+
+#[test]
+fn a_rule_added_after_the_last_line_of_a_crlf_standard_keeps_crlf() {
+    let mut file = lines("## Rules\r\n\r\n- **R1.** one.\r\n- **R2.** two.\r\n");
+    let rules = standard::rules(&file);
+    standard::add(&mut file, &rules, 3, "three.", None).unwrap();
+    assert_eq!(
+        join(&file),
+        "## Rules\r\n\r\n- **R1.** one.\r\n- **R2.** two.\r\n- **R3.** three.\r\n"
+    );
 }
 
 #[test]

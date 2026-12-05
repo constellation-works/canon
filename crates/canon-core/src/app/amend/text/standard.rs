@@ -1,7 +1,7 @@
 //! `STD-nn.md`: its rule bullets under `## Rules`, the `version` and
 //! `updated_date` of its frontmatter, and its `binds`.
 
-use super::{Clusters, block_end, continued, section};
+use super::{Clusters, block_end, continued, section, splice};
 
 /// One rule bullet of `## Rules`, with the lines its block spans.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +95,7 @@ pub(in crate::app::amend) fn add(
         .map(|rule| rule.end)
         .max();
     if let Some(at) = last_in_cluster {
-        lines.splice(at..at, new);
+        splice(lines, at..at, new);
         return Ok(());
     }
     if let Some(name) = cluster {
@@ -107,17 +107,17 @@ pub(in crate::app::amend) fn add(
                     .is_some_and(|heading| heading.trim() == name)
             })
             .ok_or_else(|| format!("no ### {name} under ## Rules"))?;
-        lines.insert(heading + 1, String::new());
+        splice(lines, heading + 1..heading + 1, vec![String::new()]);
         let at = heading + 2;
         let mut new = new;
         if lines.get(at).is_some_and(|line| !line.trim().is_empty()) {
             new.push(String::new());
         }
-        lines.splice(at..at, new);
+        splice(lines, at..at, new);
         return Ok(());
     }
     let at = rules.iter().map(|rule| rule.end).max().unwrap_or(start);
-    lines.splice(at..at, new);
+    splice(lines, at..at, new);
     Ok(())
 }
 
@@ -130,7 +130,7 @@ pub(in crate::app::amend) fn replace(lines: &mut Vec<String>, rule: &Rule, body:
     if let Some(head) = new.first_mut() {
         *head = format!("{lead_text} {head}");
     }
-    lines.splice(rule.start..rule.end, new);
+    splice(lines, rule.start..rule.end, new);
 }
 
 /// Set the frontmatter's `version` to `version` and its `updated_date` to
@@ -143,7 +143,7 @@ pub(in crate::app::amend) fn stamp(
     let close = frontmatter_close(lines)?;
     for line in lines.iter_mut().take(close).skip(1) {
         if line.starts_with("version:") {
-            *line = format!("version: {version}");
+            *line = keep_line_ending(format!("version: {version}"), line);
         } else if let Some(value) = line.strip_prefix("updated_date:") {
             let space = &value[..value.len() - value.trim_start().len()];
             let space = if space.is_empty() { " " } else { space };
@@ -154,7 +154,7 @@ pub(in crate::app::amend) fn stamp(
                     trimmed.len() >= 2 && trimmed.starts_with(*quote) && trimmed.ends_with(*quote)
                 })
                 .map_or(String::new(), String::from);
-            *line = format!("updated_date:{space}{quote}{today}{quote}");
+            *line = keep_line_ending(format!("updated_date:{space}{quote}{today}{quote}"), line);
         }
     }
     Ok(())
@@ -187,10 +187,10 @@ pub(in crate::app::amend) fn set_binds(
             {
                 stop += 1;
             }
-            lines.splice(start..stop, rendered);
+            splice(lines, start..stop, rendered);
         }
         None => {
-            lines.splice(close..close, rendered);
+            splice(lines, close..close, rendered);
         }
     }
     Ok(())
@@ -241,12 +241,28 @@ pub(in crate::app::amend) fn bullet(number: u32, text: &str) -> Vec<String> {
 
 /// The line that closes the frontmatter.
 fn frontmatter_close(lines: &[String]) -> Result<usize, String> {
-    if lines.first().map(|line| line.trim_end_matches('\r')) != Some("---") {
+    if lines
+        .first()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        != Some("---")
+    {
         return Err("STD-nn.md has no frontmatter".to_owned());
     }
     (1..lines.len())
-        .find(|at| lines.get(*at).is_some_and(|line| line == "---"))
+        .find(|at| {
+            lines
+                .get(*at)
+                .is_some_and(|line| line.strip_suffix('\r').unwrap_or(line) == "---")
+        })
         .ok_or_else(|| "STD-nn.md frontmatter is not closed".to_owned())
+}
+
+/// Render `line`, preserving the original line's CRLF marker.
+fn keep_line_ending(mut line: String, original: &str) -> String {
+    if original.ends_with('\r') {
+        line.push('\r');
+    }
+    line
 }
 
 /// The byte length of a rule bullet's lead (`- **R12.**`, `**R3 (topic).**`)
