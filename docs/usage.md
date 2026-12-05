@@ -563,10 +563,12 @@ runs with your own git configuration and an allow-listed environment
 (`PATH`, `HOME`, the ssh agent, the proxies and the certificate variables),
 so your credential helpers and ssh keys apply. With `--json`, the result is
 `{"url", "mirror", "cloned", "commit"}`, `commit` being the commit a sync
-now vendors by default. When the remote has no default branch, both the
-initial fetch and later updates succeed with `commit: null`; an earlier
-default is cleared until the remote advertises one again. Transport failures
-still fail the fetch.
+now vendors by default. The default is the remote's `HEAD`: a symbolic one,
+or a detached one at the tip of exactly one branch, which Git infers. When
+the remote has none (empty, unborn or dangling, or detached at no branch tip
+or at several), both the initial fetch and later updates succeed with
+`commit: null`; an earlier default is cleared until the remote has one again.
+Transport failures still fail the fetch.
 
 `sync` makes the directory `[adopt] path` names (default `docs/standards`)
 equal to the declaration at one canon commit: the mirror's `origin/HEAD`,

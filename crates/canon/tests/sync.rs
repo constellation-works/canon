@@ -690,6 +690,56 @@ fn fetch_clears_a_stale_default_and_recovers_when_it_returns() {
     assert_eq!(payload["commit"], commit);
 }
 
+/// The JSON payload of a successful `canon fetch --json` in `dir`.
+fn fetched(fx: &Fixture, dir: &Path) -> serde_json::Value {
+    let out = run_in(fx, dir, &["fetch", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn fetch_keeps_a_detached_remote_head_at_one_branch_tip_across_fetches() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    for cloned in [true, false, false] {
+        let payload = fetched(&fx, &dir);
+        assert_eq!(payload["cloned"], cloned);
+        assert_eq!(payload["commit"], commit, "{payload}");
+    }
+    let out = run_in(&fx, &dir, &["sync", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(synced["commit"], commit);
+}
+
+#[test]
+fn fetch_reports_no_default_for_a_detached_remote_head_at_no_single_branch_tip() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], commit);
+
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let ambiguous = fetched(&fx, &dir);
+    assert!(ambiguous["commit"].is_null(), "{ambiguous}");
+
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    let single = fetched(&fx, &dir);
+    assert_eq!(single["commit"], commit, "{single}");
+
+    std::fs::write(upstream.join("note.txt"), "tip moved off every branch\n").unwrap();
+    fx.git(&upstream, &["add", "-A"]);
+    fx.git(&upstream, &["commit", "-q", "-m", "detached only"]);
+    let off = fetched(&fx, &dir);
+    assert!(off["commit"].is_null(), "{off}");
+}
+
 #[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();
