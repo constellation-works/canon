@@ -32,7 +32,8 @@ For the template's own example, start with
 ## Main modules
 
 - [app/](../../crates/canon-core/src/app/): one directory per app;
-  `adopt` edits the standards an adopter declares in `canon.toml`;
+  `adopt` edits the standards an adopter declares in `canon.toml` under an
+  advisory lock on the repository directory;
   `check` runs an adopter's `check.sh` and measures each pin against the
   canon;
   `fetch` clones or updates the mirror of the declared canon, and holds the

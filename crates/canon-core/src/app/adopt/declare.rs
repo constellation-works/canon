@@ -12,10 +12,9 @@ use std::path::PathBuf;
 const CONFIG: &str = "canon.toml";
 
 /// Change `ids` in the declaration at `root`. The new text is computed and
-/// read back before anything is written; then it replaces the file whole
-/// (staged and renamed, keeping its mode) only while the file still holds
-/// the bytes read, or is created new when there was no file. Nothing from
-/// a canon is read or vendored.
+/// read back before it replaces the file whole, keeping its mode, or is
+/// created new. The worktree lock covers the read and the durable write.
+/// Nothing from a canon is read or vendored.
 pub(super) fn declare(
     _ctx: &Ctx<'_>,
     root: PathBuf,
@@ -24,6 +23,7 @@ pub(super) fn declare(
     canon: Option<&str>,
 ) -> Result<Outcome, Error> {
     let worktree = Worktree::new(root.clone());
+    let _hold = worktree.hold_root()?;
     let refused = |refusal| Error::Refused {
         root: root.clone(),
         refusal,
@@ -43,8 +43,7 @@ pub(super) fn declare(
         .and_then(|parsed| parsed.adopt)
         .map(|declared| declared.standards)
         .unwrap_or_default();
-    // The file is written only while it still holds what was read, so a
-    // concurrent edit is refused (`concurrent_edit`), never lost.
+    // Check again for edits from writers that do not take the lock.
     let created = source.is_none();
     match &source {
         None => worktree
