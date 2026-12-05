@@ -76,14 +76,25 @@ pub(super) fn check(
             path: adopt.path.clone(),
         }));
     }
-    let pins = pins(&worktree, &adopt.path)?;
+    let pins = pins(&worktree, &adopt.path);
+    let (pins, pin_error) = match pins {
+        Ok(pins) => (pins, None),
+        Err(err) => (
+            Vec::new(),
+            Some(format!("canon.lock could not be read: {err}")),
+        ),
+    };
     let state = ctx.state();
     let explicit = to.is_some() || canon.is_some();
     let (canon, standards, unreachable) = match measured(ctx, adopt, &pins, to, canon) {
         Ok(Some((measured, standards))) => (Some(measured), standards, None),
         Ok(None) => (None, Vec::new(), None),
         Err(err) if explicit => return Err(err.into_error(root)),
-        Err(err) => (None, Vec::new(), Some(err.message())),
+        Err(err) => (
+            None,
+            Vec::new(),
+            Some(format!("the canon could not be read: {}", err.message())),
+        ),
     };
     let ran = Script::new(root.to_path_buf(), state.check_vars().to_vec()).run(&adopt.path)?;
     Ok(Outcome::Checked {
@@ -96,7 +107,11 @@ pub(super) fn check(
         unswept: ran.unswept,
         canon,
         standards,
-        unreachable,
+        unreachable: match (pin_error, unreachable) {
+            (Some(pin), Some(canon)) => Some(format!("{pin}; {canon}")),
+            (Some(reason), None) | (None, Some(reason)) => Some(reason),
+            (None, None) => None,
+        },
     })
 }
 

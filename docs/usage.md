@@ -402,8 +402,10 @@ or a mirror or canon it cannot read (a URL that names no mirror, no
 `origin/HEAD`, a `canon.toml` the format rejects), it leaves the distance
 out and says why in a notice, and the script still runs; with `--to` or
 `--canon`, the same failure refuses the check (`canon_not_fetched` with no
-mirror). Output past the cap, output whose tail may be missing, and
-processes the script left that could not be stopped are each a warning. With `--json`, the result is `{"root", "path", "exit",
+mirror). When `canon.lock` cannot be read for pin measurement, it reports
+that the pins are not measured and still runs the integrity script, including
+when `--canon` or `--to` is supplied. Output past the cap, output whose tail
+may be missing, and processes the script left that could not be stopped are each a warning. With `--json`, the result is `{"root", "path", "exit",
 "lines", "canon", "standards"}`: `exit` is `null` when the script did not
 exit on its own, `canon` is `{"url", "commit"}` or `null`, and each standard
 is `{"id", "pinned", "current", "distance"}`. A check writes nothing and is

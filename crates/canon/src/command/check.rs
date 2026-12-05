@@ -150,10 +150,8 @@ fn output(outcome: Outcome) -> Output {
                 ));
             }
             let notice = match (&canon, unreachable) {
-                (Some(_), _) => None,
-                (None, Some(why)) => Some(format!(
-                    "the canon could not be read, so the pins are not measured: {why}"
-                )),
+                (_, Some(why)) => Some(format!("the pins are not measured: {why}")),
+                (Some(_), None) => None,
                 (None, None) => Some(
                     "no canon to measure the pins against: run canon fetch, or pass --canon \
                      <dir>"
