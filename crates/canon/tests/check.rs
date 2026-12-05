@@ -30,36 +30,58 @@ use support::{ChildGuard, Fixture};
 /// A bounded wait leaves time for fixture setup under the nextest deadline.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// The utilities the vendored check calls besides its checksum tool.
-const CHECK_TOOLS: &[&str] = &["sh", "dirname", "find", "sed", "awk", "sort", "grep"];
+/// The utilities the vendored check calls besides its checksum tool, and the
+/// `sleep` a pausing shim polls with.
+const CHECK_TOOLS: &[&str] = &[
+    "sh", "dirname", "find", "sed", "awk", "sort", "grep", "sleep",
+];
 
-/// Release the shim even when an assertion unwinds. Opening the FIFO for both
-/// reading and writing never waits for a peer, including after an early exit.
-struct Release(std::fs::File);
+/// Release the shim even when an assertion unwinds. The release is a file, not
+/// a pipe: it stays once made, so a shim that starts its wait after the release
+/// finds it and goes on. A pipe would drop the token with its last descriptor
+/// and leave a late shim blocked for good.
+struct Release(PathBuf);
 
 impl Release {
-    fn new(fx: &Fixture, path: &Path) -> Self {
-        assert!(fx.command("mkfifo").arg(path).status().unwrap().success());
-        Self(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .unwrap(),
-        )
+    fn new(path: &Path) -> Self {
+        Self(path.to_path_buf())
     }
 
     fn signal(&mut self) {
-        use std::io::Write;
-        self.0.write_all(b"go\n").unwrap();
+        std::fs::write(&self.0, b"go\n").unwrap();
     }
 }
 
 impl Drop for Release {
     fn drop(&mut self) {
-        use std::io::Write;
-        let _ = self.0.write_all(b"go\n");
+        let _ = std::fs::write(&self.0, b"go\n");
     }
+}
+
+/// Write an executable `#!/bin/sh` shim at `path`. On its first call (the
+/// `marker` is absent) it signals `ready`, waits until `release` exists, then
+/// runs `real`; every later call runs `real` at once. The wait polls for the
+/// file, so it ends whether the release came before or after the wait began.
+/// The release lives in the fixture's folder, which a teardown removes with the
+/// release in it; a shim still waiting then exits rather than poll forever.
+fn pausing_shim(path: &Path, real: &str, ready: &Path, release: &Path, marker: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = release.parent().unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
+             while [ ! -e {release:?} ]; do [ -d {folder:?} ] || exit 1; sleep 0.05; done\n\
+             fi\nexec {real:?} \"$@\"\n",
+            marker = marker.display().to_string(),
+            ready = ready.display().to_string(),
+            release = release.display().to_string(),
+            folder = folder.display().to_string(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Wait for the shim's marker while watching the real CLI for an early exit.
@@ -92,7 +114,7 @@ fn an_early_cli_exit_is_reported_without_waiting_for_the_barrier() {
     let fx = Fixture::new();
     let ready = fx.elsewhere("never-ready");
     let release = fx.elsewhere("release");
-    let _release_guard = Release::new(&fx, &release);
+    let _release_guard = Release::new(&release);
     let mut child = ChildGuard::new(
         fx.cmd(&["check", "--unknown-option"])
             .stdout(Stdio::piped())
@@ -106,6 +128,73 @@ fn an_early_cli_exit_is_reported_without_waiting_for_the_barrier() {
     assert!(started.elapsed() < Duration::from_secs(5), "{error}");
     let output = child.finish();
     assert!(!output.status.success());
+}
+
+/// A shim whose release came first, as when an assertion unwinds between the
+/// ready marker and the shim's wait: it signals ready, finds the release already
+/// made and runs on. Ordered by construction, with no sleep or load.
+#[test]
+fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let marker = fx.elsewhere("paused");
+    let shim = fx.elsewhere("bin/shim");
+    pausing_shim(&shim, "/bin/true", &ready, &release, &marker);
+    drop(Release::new(&release));
+    assert!(!ready.exists(), "the shim has not started yet");
+
+    let mut child = ChildGuard::new(
+        std::process::Command::new(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = child.child().try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the late shim stayed blocked");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "{status}");
+    assert!(ready.exists());
+}
+
+/// An unwind writes the release and then removes the fixture, so a shim still
+/// waiting by then must stop rather than poll for a file the removal took.
+#[test]
+fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let marker = fx.elsewhere("paused");
+    let shim = fx.elsewhere("bin/shim");
+    pausing_shim(&shim, "/bin/true", &ready, &release, &marker);
+    let mut child = ChildGuard::new(
+        std::process::Command::new(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    within_wait(&mut child, &ready).unwrap();
+    drop(Release::new(&release));
+    std::fs::remove_dir_all(release.parent().unwrap()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while child.child().try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the shim kept polling a fixture that was removed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The goldens folder.
@@ -553,7 +642,6 @@ fn a_vendored_path_that_starts_with_a_dash_is_a_path_not_an_option() {
 
 #[test]
 fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
     let fx = Fixture::new();
@@ -565,18 +653,13 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
     commit(&fx, &canon, "version 2");
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
+    let mut release_guard = Release::new(&release);
     let bin = fx.elsewhere("bin/git");
     let real_git = fx.command("which").arg("git").output().unwrap();
     assert!(real_git.status.success());
     let real_git = text(&real_git.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
-    std::fs::write(&bin, format!(
-        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
-        marker = marker.display().to_string(), ready = ready.display().to_string(),
-        release = release.display().to_string(),
-    )).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    pausing_shim(&bin, &real_git, &ready, &release, &marker);
     let inherited = fx
         .command("true")
         .get_envs()
@@ -611,7 +694,6 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
 
 #[test]
 fn check_rejects_an_oversized_lock_restored_during_measurement() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
     let fx = Fixture::new();
@@ -621,18 +703,13 @@ fn check_rejects_an_oversized_lock_restored_during_measurement() {
     std::fs::write(&lock, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
+    let mut release_guard = Release::new(&release);
     let bin = fx.elsewhere("bin/git");
     let real_git = fx.command("which").arg("git").output().unwrap();
     assert!(real_git.status.success());
     let real_git = text(&real_git.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
-    std::fs::write(&bin, format!(
-        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
-        marker = marker.display().to_string(), ready = ready.display().to_string(),
-        release = release.display().to_string(),
-    )).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    pausing_shim(&bin, &real_git, &ready, &release, &marker);
     let inherited = fx
         .command("true")
         .get_envs()
@@ -685,7 +762,7 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
 /// that calls it. The shim signals `ready`, waits for `release`, then runs
 /// the real `shasum`. The check takes its `shasum` fallback on every host.
 fn pausing_shasum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
     let shim = fx.elsewhere("tools/shasum");
     let dir = shim.parent().unwrap().to_path_buf();
@@ -698,18 +775,7 @@ fn pausing_shasum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsStr
     assert!(real.status.success(), "the overlap tests need shasum");
     let real = text(&real.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
-    std::fs::write(
-        &shim,
-        format!(
-            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
-             read -r ignored < {release:?}\nfi\nexec {real:?} \"$@\"\n",
-            marker = marker.display().to_string(),
-            ready = ready.display().to_string(),
-            release = release.display().to_string(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+    pausing_shim(&shim, &real, ready, release, &marker);
     dir.into_os_string()
 }
 
@@ -738,7 +804,7 @@ fn overlapping_checks_both_run_the_script_without_a_writer_error() {
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
+    let mut release_guard = Release::new(&release);
     let path = pausing_shasum(&fx, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let (code, payload, error) = check(&fx, &dir, &[]);
@@ -757,7 +823,7 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
+    let mut release_guard = Release::new(&release);
     let path = pausing_shasum(&fx, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let at = canon.display().to_string();
