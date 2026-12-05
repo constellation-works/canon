@@ -146,6 +146,27 @@ impl Store {
             .map_err(|Failed(err)| err)
     }
 
+    /// Take the exclusive lock `name` in the data directory without
+    /// waiting, creating the directory `0700` when absent: `None` while
+    /// another process or thread holds it. The lock is the kit's advisory
+    /// lock on `<root>/<name>.lock`, a file never deleted, so a holder that
+    /// dies releases it (STD-03 R4). Released when the [`Hold`] drops.
+    ///
+    /// # Errors
+    ///
+    /// The store's typed [`Error`], translated: the data directory or the
+    /// lock file is refused (a link, another user's, open to others), or
+    /// cannot be created or locked.
+    pub fn try_hold(&self, name: &str) -> std::result::Result<Option<Hold>, cw_base::Error> {
+        self.prepare_root()?;
+        let path = self.root.join(format!("{name}.lock"));
+        match cw_fs::Lock::acquire(&path, name, Duration::ZERO) {
+            Ok(lock) => Ok(Some(Hold { _lock: lock })),
+            Err(cw_fs::Error::Locked { .. }) => Ok(None),
+            Err(err) => Err(Error::Fs(err).into()),
+        }
+    }
+
     /// Check the data directory (a link, another user's, open to others)
     /// before anything is created in it, so a refused root gains nothing
     /// (STD-02 R34), and create it `0700` when absent.
@@ -180,6 +201,13 @@ impl Store {
             Err(err) => Err(err.into()),
         }
     }
+}
+
+/// An exclusive lock [`Store::try_hold`] took; released when dropped.
+#[must_use = "the lock is released as soon as it is dropped"]
+#[derive(Debug)]
+pub struct Hold {
+    _lock: cw_fs::Lock,
 }
 
 /// How a snapshot is opened.

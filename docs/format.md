@@ -202,6 +202,13 @@ merged_into = "R12"
 Dates are `YYYY-MM-DD`. A version in `added`, `changed` or `retired` is at most the standard's
 `version`.
 
+`amend` writes the table of the rule it changes: `add` a new one with `added` and the facts given;
+`change` sets `changed`, unless the rule was added in the same version; `retire` sets `state` and
+`retired`; any op sets the facts it is given, `refs` adding to those already there, and a new
+`check` drops a `script` or `partial` it was not given again. When it writes the file it writes
+every table in the order of the rule bullets and each table's keys in the order of the table above,
+so its first write reorders a hand-ordered file.
+
 ## 5. `checks/`
 
 A standard MAY hold `checks/`, holding only POSIX `sh` scripts named `<name>.sh`. Each script

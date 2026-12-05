@@ -1,0 +1,284 @@
+//! The `amend` app: write one change across a standard's files in a canon's
+//! working tree (docs/design/canon/2_design.md §4). Audited, since it
+//! writes; it never commits.
+//!
+//! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
+//! app's. The change and the checks of its shape are `change.rs`; reading
+//! the canon, its version at `HEAD` and the lock are `canon.rs`; the flows
+//! are `edit.rs` (add, change, retire, editorial) and `create.rs`; the
+//! prose writers are the pure `text/`, and `rules.toml` is written through
+//! `format::index`.
+
+mod canon;
+
+mod change;
+
+mod create;
+
+mod edit;
+
+mod text;
+
+pub use change::{Binds, Change, NewRule, Op};
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::lint::Problem;
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::{Path, PathBuf};
+
+/// What the `amend` app can be asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Write `change` into the canon whose `canon.toml` is in `dir`, the
+    /// root of its git checkout.
+    Apply {
+        /// The canon's root.
+        dir: PathBuf,
+        /// The change.
+        input: Input,
+    },
+}
+
+impl Command {
+    /// What the audit log records: the command, never its arguments.
+    /// Exhaustive, so a new command decides (STD-02 R27).
+    pub(crate) fn audit(&self) -> Option<AuditMeta> {
+        match self {
+            Self::Apply { .. } => Some(AuditMeta::new("amend")),
+        }
+    }
+}
+
+/// Where the change comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// A JSON file.
+    File(PathBuf),
+    /// JSON already read, from standard input or a tool's argument.
+    Json(Vec<u8>),
+}
+
+/// What an `amend` command produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The change was written; nothing was committed.
+    Amended(Amended),
+}
+
+/// A change written to the working tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Amended {
+    /// The canon's root, as given.
+    pub dir: PathBuf,
+    /// The standard, `STD-nn`.
+    pub standard: String,
+    /// What was done.
+    pub op: Op,
+    /// The rules the change wrote: the one rule of a rule op, every rule of
+    /// a `create`, none for an editorial change of `binds` alone.
+    pub rules: Vec<String>,
+    /// The standard's directory, relative to the root.
+    pub directory: String,
+    /// The version at `HEAD`; `0` for a standard not committed yet.
+    pub from_version: u32,
+    /// The version the working tree now holds.
+    pub to_version: u32,
+    /// Whether the change joined a version the working tree already held
+    /// uncommitted.
+    pub pending: bool,
+    /// Every file written, relative to the root, in file order.
+    pub files: Vec<String>,
+    /// Warnings the change was still written with.
+    pub warnings: Vec<Warning>,
+    /// What is owed once the change is reviewed.
+    pub follow_up: Vec<String>,
+}
+
+/// A warning the change was written with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Warning {
+    /// The standard has more live rules than its `[canon.budget]` line.
+    OverBudget {
+        /// Its live rules after the change.
+        live: usize,
+        /// Its line.
+        line: u32,
+    },
+}
+
+impl Warning {
+    /// The stable code.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::OverBudget { .. } => "over_budget",
+        }
+    }
+}
+
+/// Why an `amend` command wrote nothing.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The change is refused; `code` says why (docs/usage.md lists them).
+    #[error("{message}")]
+    Refused {
+        /// The stable code.
+        code: &'static str,
+        /// One line saying why.
+        message: String,
+    },
+    /// The amended standard would not pass `lint`. A surface reads the
+    /// problems back from the error to show them.
+    #[error("the amended {standard} would fail the canon lint, so nothing was written: {first}")]
+    Unclean {
+        /// `STD-nn`.
+        standard: String,
+        /// The first problem's message.
+        first: String,
+        /// Every error the lint found in the standard.
+        problems: Vec<Problem>,
+    },
+    /// `dir` holds no `canon.toml`.
+    #[error("{dir}: no canon.toml; amend writes into a canon's root", dir = dir.display())]
+    NoConfig {
+        /// The directory as given.
+        dir: PathBuf,
+    },
+    /// The working tree could not be read or written.
+    #[error(transparent)]
+    Worktree(#[from] crate::worktree::Error),
+    /// `HEAD` could not be read.
+    #[error(transparent)]
+    Git(#[from] crate::git::Error),
+    /// The data directory's lock could not be taken.
+    #[error(transparent)]
+    Store(cw_base::Error),
+    /// A write failed and putting back what this run wrote also failed.
+    #[error(
+        "amend failed while writing ({write}); restoring failed: {cleanup:?}; may differ: {remaining:?}"
+    )]
+    Rollback {
+        /// The write failure that started the restore.
+        write: crate::worktree::Error,
+        /// Every failure while restoring.
+        cleanup: Vec<crate::worktree::Error>,
+        /// Paths that may hold this run's bytes, relative to the root.
+        remaining: Vec<String>,
+    },
+}
+
+impl Error {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused { code, .. } => code,
+            Self::Unclean { .. } => "canon_invalid",
+            Self::NoConfig { .. } => "canon_not_found",
+            Self::Worktree(err) | Self::Rollback { write: err, .. } => err.code(),
+            Self::Git(err) => err.code(),
+            Self::Store(err) => err.code(),
+        }
+    }
+
+    /// How this failure is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Refused { code, .. } => match *code {
+                "invalid_input" => Kind::Usage,
+                "unknown_standard" | "unknown_rule" | "unknown_cluster" => Kind::NotFound,
+                "concurrent_edit" => Kind::Busy,
+                "format_unsupported" => Kind::Incompatible,
+                _ => Kind::Refused,
+            },
+            Self::Unclean { .. } => Kind::Refused,
+            Self::NoConfig { .. } => Kind::NotFound,
+            Self::Worktree(err) | Self::Rollback { write: err, .. } => err.kind(),
+            Self::Git(err) => err.kind(),
+            Self::Store(err) => err.kind(),
+        }
+    }
+}
+
+/// The `amend` app's one translator into the workspace's error type
+/// (STD-02 R12): a read or write failure crosses as its reader's own error.
+impl From<Error> for cw_base::Error {
+    fn from(err: Error) -> Self {
+        match err {
+            Error::Worktree(read) => read.into(),
+            Error::Git(read) => read.into(),
+            Error::Store(store) => store,
+            err @ (Error::Refused { .. }
+            | Error::Unclean { .. }
+            | Error::NoConfig { .. }
+            | Error::Rollback { .. }) => {
+                let kind = err.kind();
+                let code = err.code();
+                Self::new(kind, code, err)
+            }
+        }
+    }
+}
+
+/// The `amend` app as the kit's chokepoint sees it.
+#[derive(Debug)]
+pub(crate) struct AmendApp;
+
+impl App for AmendApp {
+    type State = State;
+    type Command = Command;
+    type Outcome = Outcome;
+    type Error = Error;
+
+    fn audit(command: &Command) -> Option<AuditMeta> {
+        command.audit()
+    }
+
+    /// Dispatch only: the audit record and the error translation are the
+    /// chokepoint's.
+    fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
+        match command {
+            Command::Apply { dir, input } => {
+                let change = change::read(&input)?;
+                let op = change.op()?;
+                change.check_shape(op)?;
+                let amended = if op == Op::Create {
+                    create::create(ctx, dir, &change)?
+                } else {
+                    edit::edit(ctx, dir, op, &change)?
+                };
+                Ok(Outcome::Amended(amended))
+            }
+        }
+    }
+
+    fn target(outcome: &Outcome) -> Option<String> {
+        match outcome {
+            Outcome::Amended(amended) => Some(amended.standard.clone()),
+        }
+    }
+}
+
+/// The name of the lock an amend of the canon in `dir` holds in the data
+/// directory while it reads and writes; a second amend of the same canon
+/// meanwhile is refused as `concurrent_edit` and writes nothing.
+///
+/// # Errors
+///
+/// The working tree's error when `dir` cannot be resolved.
+pub fn lock_name(dir: &Path) -> Result<String, Error> {
+    canon::lock_name(&crate::worktree::Worktree::new(dir.to_path_buf()))
+}
+
+/// Run one `amend` command through the kit's chokepoint, for the client
+/// `origin`. Its audit record starts before it runs, as a failure, and is
+/// settled by the caller once the outcome is shown.
+pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
+    cw_app::exec::<AmendApp>(runtime, origin, command)
+}
+
+#[cfg(test)]
+mod tests;

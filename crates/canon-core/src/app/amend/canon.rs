@@ -1,0 +1,230 @@
+//! What every `amend` flow reads first and writes last: the canon's
+//! declaration, its standards in the working tree and at `HEAD`, the lock
+//! that keeps two amends of one canon apart, and the guarded write of the
+//! files a change produced.
+
+use super::Error;
+use crate::composition::Ctx;
+use crate::format::config::{self, Refusal};
+use crate::format::{Tree, standard_id};
+use crate::git::{Error as GitError, Repository};
+use crate::worktree::{Error as WorktreeError, Mode, Worktree};
+use canon_store::Hold;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The file a canon's root holds its declaration in.
+pub(super) const CONFIG: &str = "canon.toml";
+
+/// A file to write: its path beneath the standards directory, the bytes it
+/// held when read (`None` for a new file), and its new bytes.
+pub(super) type Write = (String, Option<Vec<u8>>, Vec<u8>);
+
+/// A canon opened for one change, holding its lock until dropped.
+pub(super) struct Canon {
+    /// The canon's root.
+    pub(super) worktree: Worktree,
+    /// The text of `canon.toml`.
+    pub(super) config: String,
+    /// Its `[canon]` table.
+    pub(super) declaration: config::Canon,
+    /// The standards directory, beneath the root.
+    pub(super) path: String,
+    /// The standards directory's files in the working tree.
+    pub(super) tree: Tree,
+    /// The standards directory's files at `HEAD`; empty when `HEAD` has
+    /// none.
+    pub(super) head: Tree,
+    /// The lock, released when the canon is dropped.
+    _hold: Hold,
+}
+
+impl Canon {
+    /// Every standard directory, `STD-nn` to its directory name, in the
+    /// working tree and at `HEAD`.
+    pub(super) fn directories(&self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+        (directories(&self.tree), directories(&self.head))
+    }
+
+    /// Whether `id` is retired in `[canon] retired`.
+    pub(super) fn retired(&self, id: &str) -> bool {
+        self.declaration
+            .retired
+            .iter()
+            .any(|retired| retired.id == id)
+    }
+
+    /// Write `files` (each relative to the standards directory, with the
+    /// bytes it held when read, `None` for a new file, and its new bytes).
+    /// A file that changed since it was read is refused as
+    /// `concurrent_edit`, writing nothing; a failed write puts back what
+    /// this call wrote.
+    pub(super) fn write(&self, files: &[Write]) -> Result<(), Error> {
+        for (file, before, _) in files {
+            let at = self.at(file);
+            let now = match self.worktree.read(&at) {
+                Ok(bytes) => Some(bytes),
+                Err(WorktreeError::NotFound { .. }) => None,
+                Err(other) => return Err(other.into()),
+            };
+            if now != *before {
+                return Err(concurrent(&format!(
+                    "{at} changed while the change was prepared; nothing was written, retry"
+                )));
+            }
+        }
+        let mut done: Vec<(String, Option<&Vec<u8>>)> = Vec::new();
+        for (file, before, after) in files {
+            let at = self.at(file);
+            let written = match before {
+                Some(_) => self.worktree.write(&at, after, Mode::Plain),
+                None => self.worktree.create(&at, after, Mode::Plain),
+            };
+            if let Err(write) = written {
+                return Err(self.restore(write, &done));
+            }
+            done.push((at, before.as_ref()));
+        }
+        Ok(())
+    }
+
+    /// A path beneath the standards directory, relative to the root.
+    pub(super) fn at(&self, file: &str) -> String {
+        format!("{}/{file}", self.path)
+    }
+
+    /// Put back each file in `done`, newest first, after `write` failed.
+    fn restore(&self, write: WorktreeError, done: &[(String, Option<&Vec<u8>>)]) -> Error {
+        let mut cleanup = Vec::new();
+        let mut remaining = Vec::new();
+        for (at, before) in done.iter().rev() {
+            let undone = match before {
+                Some(bytes) => self.worktree.write(at, bytes, Mode::Plain),
+                None => self.worktree.remove_file(at),
+            };
+            if let Err(error) = undone {
+                remaining.push(at.clone());
+                cleanup.push(error);
+            }
+        }
+        if cleanup.is_empty() {
+            return write.into();
+        }
+        Error::Rollback {
+            write,
+            cleanup,
+            remaining,
+        }
+    }
+}
+
+/// Open the canon whose `canon.toml` is in `dir` for one change: take its
+/// lock, then read its declaration, its standards and its `HEAD`.
+pub(super) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
+    let worktree = Worktree::new(dir.clone());
+    let lock = lock_name(&worktree)?;
+    let hold = ctx
+        .state()
+        .store()
+        .try_hold(&lock)
+        .map_err(Error::Store)?
+        .ok_or_else(|| {
+            concurrent(&format!(
+                "another amend of {} is running; nothing was written, retry",
+                dir.display()
+            ))
+        })?;
+    let bytes = match worktree.read(CONFIG) {
+        Ok(bytes) => bytes,
+        Err(WorktreeError::NotFound { .. }) => return Err(Error::NoConfig { dir }),
+        Err(other) => return Err(other.into()),
+    };
+    let config = String::from_utf8(bytes).map_err(|_| Error::Refused {
+        code: "config_invalid",
+        message: format!("{CONFIG}: is not valid UTF-8"),
+    })?;
+    let declaration = match config::parse(&config) {
+        Ok(parsed) => parsed.canon.ok_or_else(|| Error::Refused {
+            code: "vendored_copy",
+            message: format!(
+                "{}: canon.toml has no [canon]; amend writes the canon itself, then adopters sync",
+                dir.display()
+            ),
+        })?,
+        Err(refusal @ (Refusal::FormatUnsupported(_) | Refusal::Invalid(_))) => {
+            return Err(Error::Refused {
+                code: refusal.code(),
+                message: refusal.message(),
+            });
+        }
+    };
+    let path = declaration.path.clone();
+    let repository = Repository::new(dir.clone(), ctx.state().search_path().cloned());
+    let commit = repository.commit("HEAD").map_err(|err| {
+        if matches!(err, GitError::Unavailable { .. }) {
+            return Error::Git(err);
+        }
+        Error::Refused {
+            code: "workspace_not_a_checkout",
+            message: format!(
+                "{}: not a git checkout with a commit at HEAD to compare the canon against ({err})",
+                dir.display()
+            ),
+        }
+    })?;
+    let head = match repository.tree(&commit, &path) {
+        Ok(tree) => tree,
+        Err(GitError::NotFound { .. }) => Tree::default(),
+        Err(other) => return Err(other.into()),
+    };
+    let tree = match worktree.tree(&path) {
+        Ok(tree) => tree,
+        Err(WorktreeError::NotFound { .. }) => Tree::default(),
+        Err(other) => return Err(other.into()),
+    };
+    Ok(Canon {
+        worktree,
+        config,
+        declaration,
+        path,
+        tree,
+        head,
+        _hold: hold,
+    })
+}
+
+/// The data-directory lock an amend of the canon in `worktree` holds:
+/// `amend-` and a hash of the root's resolved path, so every spelling of
+/// the root names one lock.
+pub(super) fn lock_name(worktree: &Worktree) -> Result<String, Error> {
+    let resolved = worktree.resolved()?;
+    Ok(format!(
+        "amend-{:016x}",
+        fnv(resolved.to_string_lossy().as_bytes())
+    ))
+}
+
+/// The `concurrent_edit` refusal.
+pub(super) fn concurrent(message: &str) -> Error {
+    Error::Refused {
+        code: "concurrent_edit",
+        message: message.to_owned(),
+    }
+}
+
+/// Each standard directory of `tree`: `STD-nn` to its name.
+fn directories(tree: &Tree) -> BTreeMap<String, String> {
+    tree.files
+        .keys()
+        .filter_map(|path| path.split_once('/'))
+        .filter_map(|(directory, _)| Some((standard_id(directory)?, directory.to_owned())))
+        .collect()
+}
+
+/// The 64-bit FNV-1a hash of `bytes`: stable across builds, so every
+/// version of the tool names one canon's lock alike.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}

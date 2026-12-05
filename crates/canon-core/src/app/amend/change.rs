@@ -1,0 +1,552 @@
+//! The change `amend` is asked to write, as its input file spells it
+//! (docs/usage.md), and the checks of its shape made before anything is
+//! read.
+
+use super::Error;
+use crate::format::index::{Check, Origin};
+use serde::Deserialize;
+
+/// What a change does to a standard.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    /// A new standard from `_template/`, at version 1.
+    Create,
+    /// A new rule.
+    Add,
+    /// New text for a rule.
+    Change,
+    /// A rule retired in place.
+    Retire,
+    /// Wording, `binds` or an example; the version stays.
+    Editorial,
+}
+
+impl Op {
+    /// Whether the op bumps the version.
+    #[must_use]
+    pub fn normative(self) -> bool {
+        matches!(self, Self::Add | Self::Change | Self::Retire)
+    }
+
+    /// The op's name, as the input spells it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Add => "add",
+            Self::Change => "change",
+            Self::Retire => "retire",
+            Self::Editorial => "editorial",
+        }
+    }
+}
+
+/// One change to one standard.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    /// What it does.
+    pub op: Option<Op>,
+    /// `STD-nn`; for `create`, the id to take instead of the next free one.
+    pub standard: Option<String>,
+    /// The version at `HEAD` the change was prepared against; `0` for a
+    /// standard not committed yet. `create` takes none.
+    pub expect_version: Option<u32>,
+    /// `Rn`: the rule changed, or for `add` the number to take.
+    pub rule: Option<String>,
+    /// `add`: the `###` cluster the rule goes under.
+    pub cluster: Option<String>,
+    /// The rule's words, without its `- **Rn.**` lead.
+    pub text: Option<String>,
+    /// Its reason, for `why.md`.
+    pub why: Option<String>,
+    /// Its `checks.md` gate cell: the gate, or `review-only`.
+    pub check: Option<String>,
+    /// What enforces it, for `rules.toml`.
+    pub kind: Option<Check>,
+    /// A portable rule's script, `checks/<name>.sh`.
+    pub script: Option<String>,
+    /// A local gate covers only part of the rule.
+    pub partial: Option<bool>,
+    /// Why the rule exists.
+    pub origin: Option<Origin>,
+    /// The records behind its origin, cited in its reason.
+    pub refs: Option<Vec<String>>,
+    /// A pointer for `exemplars.md`.
+    pub exemplar: Option<String>,
+    /// `editorial` and `create`: the frontmatter `binds`.
+    pub binds: Option<Binds>,
+    /// The changelog entry's text.
+    pub changelog: Option<String>,
+    /// Where the owner asked for the change, written into the changelog
+    /// entry.
+    pub source: Option<String>,
+    /// `create`: the directory's slug, `STD-nn-<slug>`.
+    pub slug: Option<String>,
+    /// `create`: the title, `<name> — <scope>`.
+    pub title: Option<String>,
+    /// `create`: the one-line summary.
+    pub summary: Option<String>,
+    /// `create`: a paragraph before the standard's opening one.
+    pub intro: Option<String>,
+    /// `create`: the `Applies to` items.
+    pub applies_to: Option<Vec<String>>,
+    /// `create`: frontmatter tags after `standard`.
+    pub tags: Option<Vec<String>>,
+    /// `create`: frontmatter `related`.
+    pub related: Option<Vec<String>>,
+    /// `create`: the rules, in the order given; grouped by cluster in the
+    /// order each cluster first appears.
+    pub rules: Option<Vec<NewRule>>,
+}
+
+impl Change {
+    /// The op, refused as `invalid_input` when absent.
+    pub(super) fn op(&self) -> Result<Op, Error> {
+        self.op.ok_or_else(|| invalid("op is required"))
+    }
+
+    /// The citations a reason and the changelog entry carry: the rule's
+    /// `refs`.
+    pub(super) fn refs(&self) -> Vec<String> {
+        self.refs.clone().unwrap_or_default()
+    }
+
+    /// The changelog text with its citations and its source.
+    pub(super) fn changelog_text(&self, cites: &[String]) -> String {
+        let text = super::text::cite(self.changelog.as_deref().unwrap_or_default(), cites);
+        match &self.source {
+            Some(source) => with_source(&text, source),
+            None => text,
+        }
+    }
+
+    /// Check what each op needs, before anything is read.
+    pub(super) fn check_shape(&self, op: Op) -> Result<(), Error> {
+        if op == Op::Create {
+            return self.check_create();
+        }
+        let create_only = [
+            ("slug", self.slug.is_some()),
+            ("title", self.title.is_some()),
+            ("summary", self.summary.is_some()),
+            ("intro", self.intro.is_some()),
+            ("applies_to", self.applies_to.is_some()),
+            ("tags", self.tags.is_some()),
+            ("related", self.related.is_some()),
+            ("rules", self.rules.is_some()),
+        ];
+        if let Some((key, _)) = create_only.iter().find(|(_, given)| *given) {
+            return Err(invalid(&format!("{key} applies to create only")));
+        }
+        if op != Op::Editorial && self.binds.is_some() {
+            return Err(invalid(
+                "binds is editorial metadata and applies to editorial or create only; use op editorial",
+            ));
+        }
+        if let Some(binds) = &self.binds {
+            binds.check()?;
+        }
+        let rule_field = self.text.is_some()
+            || self.why.is_some()
+            || self.check.is_some()
+            || self.exemplar.is_some()
+            || self.facts_given();
+        let mut missing = Vec::new();
+        if self.standard.as_deref().is_none_or(str::is_empty) {
+            missing.push("standard");
+        }
+        if self.expect_version.is_none() {
+            missing.push("expect_version");
+        }
+        if op.normative() && self.text.as_deref().is_none_or(str::is_empty) {
+            missing.push("text");
+        }
+        if self.changelog.as_deref().is_none_or(str::is_empty) {
+            missing.push("changelog");
+        }
+        if op != Op::Add
+            && (op != Op::Editorial || rule_field)
+            && self.rule.as_deref().is_none_or(str::is_empty)
+        {
+            missing.push("rule");
+        }
+        if !missing.is_empty() {
+            return Err(invalid(&format!(
+                "{} needs {}",
+                op.name(),
+                missing.join(", ")
+            )));
+        }
+        if op == Op::Add {
+            self.check_new_rule()?;
+        }
+        if op == Op::Editorial && !rule_field && self.binds.is_none() {
+            return Err(invalid(
+                "editorial needs at least one of binds, text, why, check, exemplar or a rules.toml fact to change",
+            ));
+        }
+        if op != Op::Add && self.cluster.is_some() {
+            return Err(invalid(
+                "cluster applies to add only; a rule keeps its cluster",
+            ));
+        }
+        if op == Op::Retire && self.facts_given() {
+            return Err(invalid(
+                "retire takes no kind, script, partial, origin or refs; a retired rule keeps its facts",
+            ));
+        }
+        if let Some(rule) = &self.rule
+            && crate::format::rule::parse_rule_number(rule).is_none()
+        {
+            return Err(invalid(&format!("rule {rule:?} is not a rule such as R12")));
+        }
+        for (key, value) in [
+            ("text", &self.text),
+            ("why", &self.why),
+            ("changelog", &self.changelog),
+            ("check", &self.check),
+            ("source", &self.source),
+            ("script", &self.script),
+        ] {
+            one_line(key, value.as_deref(), false)?;
+        }
+        one_line("exemplar", self.exemplar.as_deref(), true)?;
+        for reference in self.refs.iter().flatten() {
+            one_line("refs entry", Some(reference), false)?;
+        }
+        if self.text.as_deref().is_some_and(has_lead) {
+            return Err(invalid(
+                "text is the rule's words only; the tool writes the `- **Rn.**` lead",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether a `rules.toml` fact is given: kind, script, partial, origin
+    /// or refs.
+    fn facts_given(&self) -> bool {
+        self.kind.is_some()
+            || self.script.is_some()
+            || self.partial.is_some()
+            || self.origin.is_some()
+            || self.refs.is_some()
+    }
+
+    /// What a new rule needs: an origin, a check kind, a reason and a gate.
+    fn check_new_rule(&self) -> Result<(), Error> {
+        new_rule_facts(
+            "add",
+            self.origin,
+            self.kind,
+            self.why.as_deref(),
+            self.check.as_deref(),
+        )
+    }
+
+    /// What `create` needs.
+    fn check_create(&self) -> Result<(), Error> {
+        if self.expect_version.is_some_and(|version| version != 0) {
+            return Err(invalid(
+                "create takes no expect_version (or 0); a new standard starts at version 1",
+            ));
+        }
+        let single = [
+            ("rule", self.rule.is_some()),
+            ("cluster", self.cluster.is_some()),
+            ("text", self.text.is_some()),
+            ("why", self.why.is_some()),
+            ("check", self.check.is_some()),
+            ("exemplar", self.exemplar.is_some()),
+            ("kind", self.kind.is_some()),
+            ("script", self.script.is_some()),
+            ("partial", self.partial.is_some()),
+            ("origin", self.origin.is_some()),
+            ("refs", self.refs.is_some()),
+        ];
+        if let Some((key, _)) = single.iter().find(|(_, given)| *given) {
+            return Err(invalid(&format!(
+                "create takes rules[], slug, title and summary instead of single-rule field {key}"
+            )));
+        }
+        if let Some(id) = &self.standard
+            && canonical_id(id).is_none()
+        {
+            return Err(invalid(&format!(
+                "standard {id:?} must be canonical, such as STD-13"
+            )));
+        }
+        let missing: Vec<&str> = [
+            ("slug", self.slug.as_deref().is_none_or(str::is_empty)),
+            ("title", self.title.as_deref().is_none_or(str::is_empty)),
+            ("summary", self.summary.as_deref().is_none_or(str::is_empty)),
+            ("rules", self.rules.as_ref().is_none_or(Vec::is_empty)),
+            (
+                "changelog",
+                self.changelog.as_deref().is_none_or(str::is_empty),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, absent)| absent.then_some(key))
+        .collect();
+        if !missing.is_empty() {
+            return Err(invalid(&format!("create needs {}", missing.join(", "))));
+        }
+        if let Some(slug) = &self.slug
+            && crate::format::standard_id(&format!("STD-01-{slug}")).is_none()
+        {
+            return Err(invalid(&format!(
+                "slug {slug:?} is not lowercase letters, digits and hyphens"
+            )));
+        }
+        for (key, value) in [
+            ("title", &self.title),
+            ("summary", &self.summary),
+            ("intro", &self.intro),
+            ("changelog", &self.changelog),
+            ("source", &self.source),
+        ] {
+            one_line(key, value.as_deref(), false)?;
+        }
+        for item in self.applies_to.iter().flatten() {
+            one_line("applies_to entry", Some(item), false)?;
+        }
+        if let Some(binds) = &self.binds {
+            binds.check()?;
+        }
+        let rules = self.rules.as_deref().unwrap_or_default();
+        let clustered = rules.iter().filter(|rule| rule.cluster.is_some()).count();
+        if clustered != 0 && clustered != rules.len() {
+            return Err(invalid(
+                "either every rule in rules[] carries a cluster or none does",
+            ));
+        }
+        for (at, rule) in rules.iter().enumerate() {
+            rule.check(at)?;
+        }
+        Ok(())
+    }
+}
+
+/// One rule of a `create`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NewRule {
+    /// Its `###` cluster.
+    pub cluster: Option<String>,
+    /// Its words.
+    pub text: String,
+    /// Its reason.
+    pub why: Option<String>,
+    /// A topic for its `why.md` lead.
+    pub topic: Option<String>,
+    /// Its `checks.md` gate cell.
+    pub check: Option<String>,
+    /// What enforces it.
+    pub kind: Option<Check>,
+    /// A portable rule's script.
+    pub script: Option<String>,
+    /// A local gate covers only part of it.
+    pub partial: Option<bool>,
+    /// Why it exists.
+    pub origin: Option<Origin>,
+    /// The records behind its origin.
+    pub refs: Option<Vec<String>>,
+    /// A pointer for `exemplars.md`.
+    pub exemplar: Option<String>,
+}
+
+impl NewRule {
+    /// Check rule `at` of `rules[]`.
+    fn check(&self, at: usize) -> Result<(), Error> {
+        new_rule_facts(
+            &format!("rules[{at}]"),
+            self.origin,
+            self.kind,
+            self.why.as_deref(),
+            self.check.as_deref(),
+        )?;
+        for (key, value) in [
+            ("cluster", self.cluster.as_deref()),
+            ("text", Some(self.text.as_str())),
+            ("why", self.why.as_deref()),
+            ("topic", self.topic.as_deref()),
+            ("check", self.check.as_deref()),
+            ("script", self.script.as_deref()),
+            ("exemplar", self.exemplar.as_deref()),
+        ] {
+            one_line(&format!("rules[{at}].{key}"), value, false)?;
+        }
+        for reference in self.refs.iter().flatten() {
+            one_line(&format!("rules[{at}].refs entry"), Some(reference), false)?;
+        }
+        if self.text.is_empty() || has_lead(&self.text) {
+            return Err(invalid(&format!(
+                "rules[{at}].text is the rule's words only; the tool writes the `- **Rn.**` lead"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The frontmatter `binds`: task tags and path globs. An absent list is
+/// empty.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Binds {
+    /// Task tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Path globs.
+    #[serde(default)]
+    pub globs: Vec<String>,
+}
+
+impl Binds {
+    /// Refuse a tag with whitespace or an empty or multi-line glob.
+    fn check(&self) -> Result<(), Error> {
+        if self
+            .tags
+            .iter()
+            .any(|tag| tag.is_empty() || tag.contains(char::is_whitespace))
+        {
+            return Err(invalid(
+                "binds.tags must be a list of non-empty tag strings without whitespace",
+            ));
+        }
+        if self
+            .globs
+            .iter()
+            .any(|glob| glob.trim().is_empty() || glob.contains(['\n', '\r']))
+        {
+            return Err(invalid(
+                "binds.globs must be a list of non-empty single-line glob strings",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Read the change from `input`: a JSON object of the fields above, no
+/// other key.
+pub(super) fn read(input: &super::Input) -> Result<Change, Error> {
+    let bytes = match input {
+        super::Input::Json(bytes) => bytes.clone(),
+        super::Input::File(path) => {
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map_or_else(
+                    || std::path::PathBuf::from("."),
+                    std::path::Path::to_path_buf,
+                );
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .ok_or_else(|| invalid(&format!("{} names no file", path.display())))?;
+            crate::worktree::Worktree::new(parent).read(&name)?
+        }
+    };
+    serde_json::from_slice(&bytes).map_err(|err| {
+        invalid(&format!(
+            "the change is not a JSON object of amend's fields: {err}"
+        ))
+    })
+}
+
+/// `STD-nn` in its canonical form: two digits at least, no leading zero
+/// past them, above zero.
+pub(super) fn canonical_id(id: &str) -> Option<u32> {
+    let digits = id.strip_prefix("STD-")?;
+    let number: u32 = digits.parse().ok()?;
+    (number > 0
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && id == format!("STD-{number:02}"))
+    .then_some(number)
+}
+
+/// The `invalid_input` refusal.
+fn invalid(message: &str) -> Error {
+    Error::Refused {
+        code: "invalid_input",
+        message: message.to_owned(),
+    }
+}
+
+/// What a new rule must say: where it came from, how it is checked, why,
+/// and its gate.
+fn new_rule_facts(
+    owner: &str,
+    origin: Option<Origin>,
+    kind: Option<Check>,
+    why: Option<&str>,
+    gate: Option<&str>,
+) -> Result<(), Error> {
+    if origin.is_none() {
+        return Err(Error::Refused {
+            code: "origin_required",
+            message: format!(
+                "{owner} needs origin (incident, direction, foresight, seeded or unrecorded): a rule enters saying where it came from"
+            ),
+        });
+    }
+    if kind.is_none() {
+        return Err(Error::Refused {
+            code: "check_required",
+            message: format!(
+                "{owner} needs kind (portable, local or review): a rule enters saying how it is checked"
+            ),
+        });
+    }
+    let missing: Vec<&str> = [("why", why.is_none()), ("check", gate.is_none())]
+        .into_iter()
+        .filter_map(|(key, absent)| absent.then_some(key))
+        .collect();
+    if !missing.is_empty() {
+        return Err(Error::Refused {
+            code: "rule_incomplete",
+            message: format!(
+                "{owner} needs {}: a rule is never left without its text, a why.md entry and a checks.md row",
+                missing.join(", ")
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Refuse a value with whitespace at its ends or a blank line, and, unless
+/// `multiline`, any line break: one value is one block on one line.
+fn one_line(key: &str, value: Option<&str>, multiline: bool) -> Result<(), Error> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value.trim() != value {
+        return Err(invalid(&format!(
+            "{key} has leading or trailing whitespace; pass the words only"
+        )));
+    }
+    if value.contains("\n\n") {
+        return Err(invalid(&format!(
+            "{key} holds a blank line; one entry is one paragraph"
+        )));
+    }
+    if !multiline && value.contains(['\n', '\r']) {
+        return Err(invalid(&format!("{key} is one line")));
+    }
+    Ok(())
+}
+
+/// Whether a rule's text starts with a bullet or a lead the tool writes.
+fn has_lead(text: &str) -> bool {
+    text.starts_with("- ") || text.starts_with("**R") || text.starts_with("* ")
+}
+
+/// `text` naming `source`, before a closing full stop when it ends with
+/// one.
+fn with_source(text: &str, source: &str) -> String {
+    match text.strip_suffix('.') {
+        Some(stem) => format!("{stem} (source: {source})."),
+        None => format!("{text} (source: {source})"),
+    }
+}

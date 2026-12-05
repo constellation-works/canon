@@ -218,6 +218,45 @@ Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired
 `unknown_rule`, `unknown_cluster`, `canon_invalid`, `concurrent_edit` and the rest). New ones:
 `origin_required`, `check_required`, `merge_invalid` and `format_unsupported`.
 
+**The change.** One JSON object; an unknown field is `invalid_input`.
+
+```json
+{
+  "op": "add",
+  "standard": "STD-nn", "expect_version": 4, "rule": "Rn", "cluster": "Layout",
+  "text": "…", "why": "…", "check": "<checks.md cell>", "exemplar": "…",
+  "kind": "review", "script": "checks/x.sh", "partial": false,
+  "origin": "incident", "refs": ["…"],
+  "binds": {"tags": [], "globs": []},
+  "changelog": "…", "source": "…",
+  "slug": "…", "title": "…", "summary": "…", "intro": "…",
+  "applies_to": [], "tags": [], "related": [], "rules": [{"cluster": "…", "text": "…", "…": "…"}]
+}
+```
+
+- `kind` is the `rules.toml` `check`; `check` is the `checks.md` cell.
+- `refs` are generic record ids. They replace `standards.amend`'s `tasks`, `frictions` and
+  `scribe_entries`; the Orbit adapter translates those (section 12).
+- `rule`, `cluster` and the rule fields apply to the rule ops; `slug` through `rules` to
+  `create` only, each entry of `rules` taking the rule fields plus `topic`.
+- `binds` applies to `editorial` and `create`.
+- [usage.md](../../usage.md#amend) lists what each op needs.
+
+**The result.** With `--json`, and as the MCP tool's result:
+
+```json
+{
+  "dir": "…", "standard": "STD-nn", "op": "add", "rules": ["R9"],
+  "directory": "docs/standards/STD-nn-<slug>",
+  "from_version": 4, "to_version": 5, "pending": false,
+  "files": ["…/STD-nn.md", "…/why.md", "…/checks.md", "…/CHANGELOG.md", "…/rules.toml"],
+  "warnings": [{"code": "over_budget", "live": 13, "line": 12}],
+  "follow_up": ["…"]
+}
+```
+
+`pending` is true when the change joined a version not yet committed: one bump per commit.
+
 **Approval.** The tool writes; the owner's commit to the canon is the approval. Run alone, the
 tool cannot prove that the owner said the words in `source`; it records the claim and leaves
 the proof to whoever reviews the diff. With the scribe adapter the quote is checked against the

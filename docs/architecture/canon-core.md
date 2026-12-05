@@ -36,7 +36,10 @@ For the template's own example, start with
   `init` starts a canon (its `canon.toml` and the shipped template);
   `lint` reads a canon from its working tree or a commit and lints it;
   `migrate` gives a canon in the old layout its `canon.toml` and each
-  standard its `rules.toml`, read from the prose by its pure `rule.rs`.
+  standard its `rules.toml`, read from the prose by its pure `rule.rs`;
+  `amend` writes one change (create, add, change, retire or editorial) to
+  a standard's files in the working tree, linted first, under a lock in the
+  data directory; its pure `text/` writers edit the prose.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule, and
@@ -87,6 +90,13 @@ app/                 Defines one app per subject; imports composition, format, g
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
     canon.rs         one flow: a canon's canon.toml and standards, from its working tree or a commit, linted
+  amend/
+    mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
+    change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with
+    canon.rs         the canon being amended: its lock, config, HEAD, trees, and the all-or-nothing write
+    edit.rs          one flow: add, change, retire or editorial on one standard, linted, then written
+    create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
+    text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
 format/              Defines the canon format 1 and its lint; imports nothing from the apps.
   config.rs          canon.toml: [canon] and [adopt]
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list

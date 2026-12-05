@@ -66,6 +66,20 @@ pub enum Origin {
     Unrecorded,
 }
 
+impl Origin {
+    /// The name `rules.toml` spells it with.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Incident => "incident",
+            Self::Direction => "direction",
+            Self::Foresight => "foresight",
+            Self::Seeded => "seeded",
+            Self::Unrecorded => "unrecorded",
+        }
+    }
+}
+
 /// What enforces a rule.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +90,18 @@ pub enum Check {
     Local,
     /// A reviewer.
     Review,
+}
+
+impl Check {
+    /// The name `rules.toml` spells it with.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Portable => "portable",
+            Self::Local => "local",
+            Self::Review => "review",
+        }
+    }
 }
 
 /// A version with its date.
@@ -136,4 +162,108 @@ pub fn parse(text: &str) -> Result<Index, String> {
         index.insert(number, entry);
     }
     Ok(index)
+}
+
+/// The text of `rules.toml` for `index`: one table per rule, the rules in
+/// `order` first (the order of their bullets), then any others by number.
+/// Each table lists its keys in the order of docs/format.md §4.
+#[must_use]
+pub fn render(index: &Index, order: &[u32]) -> String {
+    let mut numbers: Vec<u32> = order
+        .iter()
+        .copied()
+        .filter(|number| index.contains_key(number))
+        .collect();
+    numbers.extend(index.keys().filter(|number| !order.contains(number)));
+    let mut tables = Vec::with_capacity(numbers.len());
+    for number in numbers {
+        if let Some(entry) = index.get(&number) {
+            tables.push(table(number, entry));
+        }
+    }
+    tables.join("\n")
+}
+
+/// One rule's table.
+fn table(number: u32, entry: &Entry) -> String {
+    let mut out = format!("[R{number}]\n");
+    let state = match entry.state {
+        State::Live => "live",
+        State::Retired => "retired",
+    };
+    let mut line = |key: &str, value: String| {
+        out.push_str(key);
+        out.push_str(" = ");
+        out.push_str(&value);
+        out.push('\n');
+    };
+    line("state", quoted(state));
+    if let Some(cluster) = &entry.cluster {
+        line("cluster", quoted(cluster));
+    }
+    line(
+        "added",
+        match &entry.added {
+            Stamp::Known(added) => dated(added),
+            Stamp::Unknown(_) => quoted("unknown"),
+        },
+    );
+    if let Some(changed) = &entry.changed {
+        line("changed", dated(changed));
+    }
+    if let Some(retired) = &entry.retired {
+        line("retired", dated(retired));
+    }
+    if let Some(merged_into) = &entry.merged_into {
+        line("merged_into", quoted(merged_into));
+    }
+    line("origin", quoted(entry.origin.name()));
+    if !entry.refs.is_empty() {
+        let refs: Vec<String> = entry.refs.iter().map(|value| quoted(value)).collect();
+        line("refs", format!("[{}]", refs.join(", ")));
+    }
+    line("check", quoted(entry.check.name()));
+    if entry.partial {
+        line("partial", "true".to_owned());
+    }
+    if let Some(script) = &entry.script {
+        line("script", quoted(script));
+    }
+    if let Some(kept) = &entry.kept {
+        line(
+            "kept",
+            format!(
+                "{{ date = {}, reason = {} }}",
+                quoted(&kept.date),
+                quoted(&kept.reason)
+            ),
+        );
+    }
+    out
+}
+
+/// A dated stamp as an inline table.
+fn dated(stamp: &Dated) -> String {
+    format!(
+        "{{ version = {}, date = {} }}",
+        stamp.version,
+        quoted(&stamp.date)
+    )
+}
+
+/// `text` as a TOML basic string.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            control if control.is_control() => {
+                out.push_str(&format!("\\u{:04X}", u32::from(control)));
+            }
+            plain => out.push(plain),
+        }
+    }
+    out.push('"');
+    out
 }

@@ -428,7 +428,33 @@ fn documented_examples_run_through_the_binary() {
     // The lint examples read a canon: the fixture's, committed, as the
     // working directory, and a copy beside it at `../my-canon`.
     let work = fx.canon("work");
-    fx.canon("my-canon");
+    let mine = fx.canon("my-canon");
+    // The amend examples read their change from the working directory and
+    // write to a committed canon: an editorial change to it, which any
+    // number of runs repeat, and a new rule for `../my-canon`, which a
+    // second run joins to the uncommitted version.
+    std::fs::write(
+        work.join("change.json"),
+        concat!(
+            r#"{"op":"editorial","standard":"STD-01","expect_version":1,"rule":"R2","#,
+            r#""text":"A TODO SHOULD say, in one sentence, what is left.","#,
+            r#""changelog":"reworded R2."}"#,
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        work.join("add-rule.json"),
+        concat!(
+            r#"{"op":"add","standard":"STD-01","expect_version":1,"cluster":"Form","#,
+            r#""text":"A TODO MUST NOT outlive its item.","why":"A stale TODO points nowhere.","#,
+            r#""check":"review-only","kind":"review","origin":"direction","#,
+            r#""changelog":"adds a rule."}"#,
+        ),
+    )
+    .unwrap();
+    fx.git(&mine, &["init", "-q"]);
+    fx.git(&mine, &["add", "-A"]);
+    fx.git(&mine, &["commit", "-q", "-m", "canon"]);
     // The migrate examples each turn a copy of the legacy canon.
     for legacy in [
         "work/old-canon",

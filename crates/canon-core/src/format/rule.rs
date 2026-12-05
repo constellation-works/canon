@@ -243,7 +243,8 @@ fn first_date(text: &str) -> Option<String> {
 }
 
 /// The version a changelog line's entry is for: `- v3`, `- 3`, `- **v3`.
-fn version_entry(line: &str) -> Option<u32> {
+#[must_use]
+pub fn version_entry(line: &str) -> Option<u32> {
     let rest = line.strip_prefix("- ")?;
     let rest = rest.strip_prefix("**").unwrap_or(rest);
     let rest = rest.strip_prefix('v').unwrap_or(rest);
