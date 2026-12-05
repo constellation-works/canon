@@ -24,6 +24,9 @@ pub const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
 
+/// The most `ls-remote` output read: a remote may hold many branches.
+const LISTING: usize = 16 << 20;
+
 /// A canon's mirror.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mirror {
@@ -107,21 +110,9 @@ impl Mirror {
                     .flag("--prune")
                     .flag("origin"),
             )?;
-            // A reachable remote may have no advertised default branch.
+            // A reachable remote may have no default branch Git can name.
             // Keep transport failures distinct from that successful result.
-            let refs = git
-                .run(
-                    &Call::new("ls-remote")
-                        .flag("--symref")
-                        .flag("origin")
-                        .flag("HEAD"),
-                )
-                .map_err(|err| translate(err, ""))?;
-            if refs
-                .stdout
-                .split(|byte| *byte == b'\n')
-                .any(|line| line.starts_with(b"ref: ") && line.ends_with(b"\tHEAD"))
-            {
+            if inferable_head(&git)? {
                 run(
                     &git,
                     &Call::new("remote")
@@ -184,6 +175,52 @@ pub enum Fetched {
     Cloned,
     /// An existing mirror was updated.
     Updated,
+}
+
+/// Whether the remote advertises a `HEAD` that `remote set-head --auto` can
+/// resolve: a symbolic `HEAD`, or a detached one that is the tip of exactly
+/// one branch, which Git infers. An empty or unborn remote, a dangling
+/// `HEAD` and a detached one at no branch tip or at several advertise no
+/// default. A transport failure is an error, never `false`.
+fn inferable_head(git: &Git) -> Result<bool, Error> {
+    let head = git
+        .run(
+            &Call::new("ls-remote")
+                .flag("--symref")
+                .flag("origin")
+                .flag("HEAD"),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let mut detached = None;
+    for line in head.stdout.split(|byte| *byte == b'\n') {
+        let Some(name) = line.strip_suffix(b"\tHEAD") else {
+            continue;
+        };
+        if name.starts_with(b"ref: ") {
+            return Ok(true);
+        }
+        detached = Some(name);
+    }
+    let Some(tip) = detached else {
+        return Ok(false);
+    };
+    let heads = git
+        .run(
+            &Call::new("ls-remote")
+                .flag("origin")
+                .flag("refs/heads/*")
+                .stdout_cap(LISTING),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let at_tip = heads
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| {
+            line.strip_prefix(tip)
+                .is_some_and(|rest| rest.starts_with(b"\trefs/heads/"))
+        })
+        .count();
+    Ok(at_tip == 1)
 }
 
 /// Run `call`, translating the kit's failure.
