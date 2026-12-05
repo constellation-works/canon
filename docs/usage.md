@@ -46,8 +46,13 @@ segment and no control character), or when DIR is a file
 to a target is refused (`path_link`), including a dangling link.
 The template is staged and renamed into place before `canon.toml` is written,
 and a failure on the way removes everything that run created, so `init` can
-simply be run again. Each `init` appends one line to `audit.jsonl` in the data
-directory. A started canon has no standards, and `canon lint` passes on it.
+simply be run again. Each `init` writes two audit lines to `audit.jsonl` in
+the data directory: a `started` line before it runs and an `outcome` line
+after it finishes, sharing one id. If the `started` line cannot be written,
+`init` runs nothing and fails with `audit_start_failed`. If the `outcome` line
+cannot be written, `init` has already run and succeeds or fails on its own,
+then prints a warning on stderr after its output. A started canon has no
+standards, and `canon lint` passes on it.
 
 ## Lint
 
@@ -175,7 +180,12 @@ may hold some of the change. A standard whose live rules pass its line in
 `[canon.budget]` gets an `over_budget` warning, and the change is still written.
 With `--json`, the result is `{"dir", "standard", "op", "rules",
 "directory", "from_version", "to_version", "pending", "files", "warnings",
-"follow_up"}`. Each `amend` appends one line to `audit.jsonl`.
+"follow_up"}`. Each `amend` writes two audit lines to `audit.jsonl` in the
+data directory: a `started` line before it runs and an `outcome` line after
+it finishes, sharing one id. If the `started` line cannot be written,
+`amend` runs nothing and fails with `audit_start_failed`. If the `outcome` line
+cannot be written, `amend` has already run and succeeds or fails on its own,
+then prints a warning on stderr after its output.
 
 ## Foresight
 
@@ -231,7 +241,7 @@ into a format 1 canon, once: it writes `canon.toml` with `[canon]` in DIR
 
 It builds everything in memory and lints the result first. When the
 migrated canon would not pass `canon lint`, it prints the lint's rows,
-writes nothing and exits 1 with `migrate_unclean`, which the audit line
+writes nothing and exits 1 with `migrate_unclean`, which the outcome line
 records. It refuses, writing
 nothing, when `canon.toml` or any `rules.toml` is already there
 (`canon_exists`), when `--path` holds no standard (`standards_missing`), or
@@ -239,9 +249,13 @@ when the name or path is not one the format accepts (`config_invalid`). The
 indexes are written first and `canon.toml` last, each created new so a file
 that appears meanwhile is refused, never replaced; a failure on the way
 removes what that run wrote, and any rollback failures are reported with the
-write failure. Each `migrate` appends one line to
-`audit.jsonl` in the data directory. Review the result as one editorial
-change per standard, with no version bump.
+write failure. Each `migrate` writes two audit lines to `audit.jsonl` in the
+data directory: a `started` line before it runs and an `outcome` line after
+it finishes, sharing one id. If the `started` line cannot be written,
+`migrate` runs nothing and fails with `audit_start_failed`. If the `outcome`
+line cannot be written, `migrate` has already run and succeeds or fails on its
+own, then prints a warning on stderr after its output. Review the result as
+one editorial change per standard, with no version bump.
 
 ## Adopt
 
@@ -272,10 +286,14 @@ with `--remove`, one not declared (`standard_not_adopted`). A `canon.toml`
 that does not parse is refused with its lint code, and a link at
 `canon.toml` with `path_link`. With `--json`, the result is
 `{"root", "change", "ids", "standards"}`, `standards` being the declared set
-afterwards. Each `adopt` appends one line to `audit.jsonl` in the data
-directory. Run `canon lint` next: in an adopter it validates the
-declaration (format.md §2.2). Whether an id names a standard of the canon is
-checked by `sync`.
+afterwards. Each `adopt` writes two audit lines to `audit.jsonl` in the data
+directory: a `started` line before it runs and an `outcome` line after it
+finishes, sharing one id. If the `started` line cannot be written,
+`adopt` runs nothing and fails with `audit_start_failed`. If the `outcome`
+line cannot be written, `adopt` has already run and succeeds or fails on its
+own, then prints a warning on stderr after its output. Run `canon lint` next:
+in an adopter it validates the declaration (format.md §2.2). Whether an id
+names a standard of the canon is checked by `sync`.
 
 ## Fetch and sync
 
@@ -318,8 +336,13 @@ added or changed, and each `[[adopt.deviation]]` whose rule changed after
 the version it cites. With `--json`, the result is `{"root", "url",
 "name", "commit", "path", "instruction_file", "standards", "removed",
 "written", "changelog", "scripts", "deviations"}`, each standard as
-`{"id", "version", "from"}`. Each `fetch` and `sync` appends one line to
-`audit.jsonl` in the data directory.
+`{"id", "version", "from"}`. Each `fetch` and `sync` writes two audit lines
+to `audit.jsonl` in the data directory: a `started` line before it runs and
+an `outcome` line after it finishes, sharing one id. If the `started` line
+cannot be written, the command runs nothing and fails with
+`audit_start_failed`. If the `outcome` line cannot be written, the command
+has already run and succeeds or fails on its own, then prints a warning on
+stderr after its output.
 
 `sync` refuses, writing nothing: a declaration `canon lint` rejects (its
 code), a standard the canon does not have (`standard_unknown`) or has twice
@@ -426,10 +449,11 @@ reported once as a warning and logging stays at `warn`.
 The environment is read once at start. An empty variable counts as unset
 (`CANON_LOG=` logs at `warn`).
 
-The data directory holds the audit log, `audit.jsonl`, to which a
-mutating command appends one line with its outcome; `.audit.lock` is its
-lock file. Every file is `0600` and the directory `0700` on Unix. Reading
-commands (`lint`, and its MCP tool) create and change no file there
+The data directory holds the audit log, `audit.jsonl`; a mutating command
+appends a `started` line before it runs and an `outcome` line after it
+finishes. `.audit.lock` is its lock file. Every file is `0600` and the
+directory `0700` on Unix. Reading commands (`lint`, and its MCP tool) create
+and change no file there
 (STD-01 R31). No command keeps records in the directory's SQLite store,
 `store.db`, yet; the inbox will be its first record.
 
