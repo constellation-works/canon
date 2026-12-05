@@ -227,7 +227,8 @@ pub fn vendor(
     }
     let readme = readme::text(source, &standards, adopt);
     let lock = lock::Lock::new(source, &standards, tool).text();
-    let script = check::script(&adopt.path, &adopt.instruction_file);
+    let block = block::text(source.name, &standards, adopt)?;
+    let script = check::script(&adopt.path, &adopt.instruction_file, &block);
     files
         .files
         .insert(README.to_owned(), regular(readme.into_bytes()));
@@ -245,7 +246,6 @@ pub fn vendor(
     files
         .files
         .insert(SUMS.to_owned(), regular(sums.into_bytes()));
-    let block = block::text(source.name, &standards, adopt)?;
     Ok(Vendored {
         standards,
         files,

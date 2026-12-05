@@ -359,6 +359,39 @@ fn sync_runs_nothing_and_check_sh_runs_the_checks_only_when_intact() {
 }
 
 #[test]
+fn check_rejects_a_stale_block_until_sync_retries() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let old_guide = std::fs::read(dir.join("AGENTS.md")).unwrap();
+    let rules = canon.join("standards/STD-01-todo-comments/STD-01.md");
+    let rule_text = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, rule_text.replace("version: 1", "version: 2")).unwrap();
+    commit(&fx, &canon, "advance pin");
+    sync(&fx, &dir, &canon);
+    std::fs::write(dir.join("AGENTS.md"), old_guide).unwrap();
+    std::fs::remove_file(dir.join("ran-a-canon-script")).ok();
+
+    let interrupted = check(&fx, &dir);
+    assert_eq!(
+        interrupted.status.code(),
+        Some(1),
+        "{}",
+        text(&interrupted.stderr)
+    );
+    assert!(!dir.join("ran-a-canon-script").exists());
+    sync(&fx, &dir, &canon);
+    let repaired = check(&fx, &dir);
+    assert_eq!(
+        repaired.status.code(),
+        Some(0),
+        "{}",
+        text(&repaired.stderr)
+    );
+}
+
+#[test]
 fn fetch_fills_the_mirror_and_sync_reports_what_changed_between_pins() {
     let fx = Fixture::new();
     let (canon, first) = canon(&fx);

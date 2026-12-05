@@ -299,7 +299,8 @@ stays, and `check.sh` reports it as unlisted.
 `check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and can be run from anywhere. It
 checks integrity first: every file matches `SHA256SUMS`, no file is unlisted (`.DS_Store`
 aside, which a sync never vendors), and the
-instruction file holds the managed block. Only when all of that holds does it run each adopted
+instruction file holds the exact managed block generated for that copy, whose SHA-256 is
+embedded in `check.sh`. Only when all of that holds does it run each adopted
 standard's `checks/*.sh` from the repository root, so a changed inner script never runs.
 That ordering holds when `check.sh` itself is the generated copy: `canon check` runs the
 file in the working tree without verifying it, so the caller must trust that script and

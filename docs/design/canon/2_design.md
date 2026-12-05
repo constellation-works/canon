@@ -418,7 +418,7 @@ Generated, POSIX `sh`, with no dependency on the tool, so an adopter's CI needs 
 installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working unchanged.
 
 1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
-   file holds the managed block.
+   file holds the generated managed block matching the digest embedded in `check.sh`.
 2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
 
 `.DS_Store`, which macOS writes and a sync's tree read skips, is never reported as unlisted.
