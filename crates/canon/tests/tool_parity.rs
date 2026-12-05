@@ -5,8 +5,12 @@
 //! A case runs on twin fixtures, built the same way: the tool on one, the
 //! command line on the other, so neither sees the other's writes. Git
 //! commits are made at a fixed time by a fixed author, so the twins' commits
-//! are the same. Before comparing, each twin's directory is replaced with
-//! one placeholder and each time with one instant.
+//! are the same. Each answer is compared, then each twin's effects: its
+//! files, its inbox rows and its audit lines, whose surface and actor are
+//! the one expected difference. Before comparing, each twin's directory is
+//! replaced with one placeholder, a commit's time with `<committed>` and
+//! every other time with `<now>`. A tool `tools/list` gives without a
+//! success case and a refusal case fails the tests.
 #![cfg_attr(
     test,
     allow(
@@ -31,6 +35,369 @@ use support::{CommandDeadline as _, Fixture};
 
 /// When every fixture commit is made.
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
+
+/// One success case per tool: its twin and its inputs.
+const ANSWERS: [(&str, Setup, Args); 20] = [
+    (
+        "init",
+        |fx| Ready::at(fx.elsewhere("new")),
+        |ready| {
+            (
+                json!({"name": "my-rules", "dir": ready.dir()}),
+                words(&["init", "my-rules", ready.dir()]),
+            )
+        },
+    ),
+    (
+        "lint",
+        |fx| Ready::at(canon(fx)),
+        |ready| (json!({"dir": ready.dir()}), words(&["lint", ready.dir()])),
+    ),
+    (
+        "migrate",
+        |fx| Ready::at(fx.legacy("legacy")),
+        |ready| {
+            (
+                json!({"name": "example", "dir": ready.dir()}),
+                words(&["migrate", "example", ready.dir()]),
+            )
+        },
+    ),
+    (
+        "status",
+        |fx| Ready::at(canon(fx)),
+        |ready| (json!({"dir": ready.dir()}), words(&["status", ready.dir()])),
+    ),
+    (
+        "upkeep",
+        |fx| Ready::at(canon(fx)),
+        |ready| (json!({"dir": ready.dir()}), words(&["upkeep", ready.dir()])),
+    ),
+    (
+        "upkeep_keep",
+        |fx| Ready::at(canon(fx)),
+        |ready| {
+            (
+                json!({"rule": "STD-01 §R1", "reason": "still argued", "dir": ready.dir()}),
+                words(&[
+                    "upkeep",
+                    "keep",
+                    "STD-01 §R1",
+                    "--reason",
+                    "still argued",
+                    ready.dir(),
+                ]),
+            )
+        },
+    ),
+    (
+        "upkeep_close",
+        |fx| Ready::at(canon(fx)),
+        |ready| {
+            (
+                json!({"dir": ready.dir()}),
+                words(&["upkeep", "close", ready.dir()]),
+            )
+        },
+    ),
+    ("adopt", adopter, |ready| {
+        (
+            json!({"ids": ["STD-02"], "dir": ready.dir()}),
+            words(&["adopt", "STD-02", "--dir", ready.dir()]),
+        )
+    }),
+    ("amend", with_change, |ready| {
+        (
+            json!({"change": change(), "dir": ready.dir()}),
+            words(&["amend", "--input", ready.other(), ready.dir()]),
+        )
+    }),
+    ("fetch", adopter, |ready| {
+        (
+            json!({"dir": ready.dir()}),
+            words(&["fetch", "--dir", ready.dir()]),
+        )
+    }),
+    ("sync", adopter, |ready| {
+        (
+            json!({"canon": ready.other(), "dir": ready.dir()}),
+            words(&["sync", "--canon", ready.other(), "--dir", ready.dir()]),
+        )
+    }),
+    (
+        "foresight",
+        |fx| Ready::at(canon(fx)),
+        |ready| {
+            (
+                json!({"dir": ready.dir()}),
+                words(&["foresight", ready.dir()]),
+            )
+        },
+    ),
+    ("check", synced, |ready| {
+        (
+            json!({"canon": ready.other(), "dir": ready.dir()}),
+            words(&["check", "--canon", ready.other(), "--dir", ready.dir()]),
+        )
+    }),
+    ("resolve", synced, |ready| {
+        (
+            json!({"standard": "STD-01", "dir": ready.dir()}),
+            words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
+        )
+    }),
+    (
+        "gap",
+        |fx| Ready::at(canon(fx)),
+        |ready| {
+            (
+                json!({"rule": "new", "text": "no rule says", "dir": ready.dir()}),
+                words(&[
+                    "gap",
+                    "--rule",
+                    "new",
+                    "--text",
+                    "no rule says",
+                    ready.dir(),
+                ]),
+            )
+        },
+    ),
+    ("inbox_list", filed, |ready| {
+        (
+            json!({"dir": ready.dir()}),
+            words(&["inbox", "list", ready.dir()]),
+        )
+    }),
+    ("inbox_show", filed, |_| {
+        (json!({"id": "1"}), words(&["inbox", "show", "1"]))
+    }),
+    ("inbox_draft", filed, |ready| {
+        (
+            json!({"id": "1", "change": change()}),
+            words(&["inbox", "draft", "1", "--input", ready.other()]),
+        )
+    }),
+    ("inbox_resolve", drafted, |_| {
+        (
+            json!({"id": "1", "applied": "STD-01@2"}),
+            words(&["inbox", "resolve", "1", "--applied", "STD-01@2"]),
+        )
+    }),
+    ("inbox_import", scribed, |ready| {
+        (
+            json!({"from": "scribe", "dir": ready.dir()}),
+            words(&["inbox", "import", "--from", "scribe", ready.dir()]),
+        )
+    }),
+];
+
+/// One refusal per tool: its twin, its inputs and the code it must give,
+/// each from the command's own logic, not from parsing its input.
+const REFUSALS: [(&str, Setup, Args, &str); 20] = [
+    (
+        "init",
+        nothing,
+        |ready| {
+            (
+                json!({"name": "Bad Name", "dir": ready.dir()}),
+                words(&["init", "Bad Name", ready.dir()]),
+            )
+        },
+        "config_invalid",
+    ),
+    (
+        "lint",
+        nothing,
+        |ready| (json!({"dir": ready.dir()}), words(&["lint", ready.dir()])),
+        "canon_not_found",
+    ),
+    (
+        "migrate",
+        nothing,
+        |ready| {
+            (
+                json!({"name": "example", "dir": ready.dir()}),
+                words(&["migrate", "example", ready.dir()]),
+            )
+        },
+        "standards_missing",
+    ),
+    (
+        "status",
+        nothing,
+        |ready| (json!({"dir": ready.dir()}), words(&["status", ready.dir()])),
+        "git_failed",
+    ),
+    (
+        "upkeep",
+        nothing,
+        |ready| (json!({"dir": ready.dir()}), words(&["upkeep", ready.dir()])),
+        "git_failed",
+    ),
+    (
+        "upkeep_keep",
+        nothing,
+        |ready| {
+            (
+                json!({"rule": "STD-01 §R1", "reason": "r", "dir": ready.dir()}),
+                words(&["upkeep", "keep", "STD-01 §R1", "--reason", "r", ready.dir()]),
+            )
+        },
+        "canon_not_found",
+    ),
+    (
+        "upkeep_close",
+        nothing,
+        |ready| {
+            (
+                json!({"dir": ready.dir()}),
+                words(&["upkeep", "close", ready.dir()]),
+            )
+        },
+        "canon_not_found",
+    ),
+    (
+        "adopt",
+        nothing,
+        |ready| {
+            (
+                json!({"ids": ["STD-01"], "dir": ready.dir()}),
+                words(&["adopt", "STD-01", "--dir", ready.dir()]),
+            )
+        },
+        "adopt_not_declared",
+    ),
+    (
+        "amend",
+        nothing,
+        |ready| {
+            (
+                json!({"change": change(), "dir": ready.dir()}),
+                words(&["amend", "--input", ready.other(), ready.dir()]),
+            )
+        },
+        "canon_not_found",
+    ),
+    (
+        "fetch",
+        nothing,
+        |ready| {
+            (
+                json!({"dir": ready.dir()}),
+                words(&["fetch", "--dir", ready.dir()]),
+            )
+        },
+        "adopt_not_declared",
+    ),
+    (
+        "sync",
+        nothing,
+        |ready| {
+            (
+                json!({"canon": ready.dir(), "dir": ready.dir()}),
+                words(&["sync", "--canon", ready.dir(), "--dir", ready.dir()]),
+            )
+        },
+        "adopt_not_declared",
+    ),
+    (
+        "foresight",
+        nothing,
+        |ready| {
+            (
+                json!({"dir": ready.dir()}),
+                words(&["foresight", ready.dir()]),
+            )
+        },
+        "canon_not_found",
+    ),
+    (
+        "check",
+        nothing,
+        |ready| {
+            (
+                json!({"canon": ready.dir(), "dir": ready.dir()}),
+                words(&["check", "--canon", ready.dir(), "--dir", ready.dir()]),
+            )
+        },
+        "adopt_not_declared",
+    ),
+    (
+        "resolve",
+        nothing,
+        |ready| {
+            (
+                json!({"standard": "STD-01", "dir": ready.dir()}),
+                words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
+            )
+        },
+        "adopt_not_declared",
+    ),
+    (
+        "gap",
+        nothing,
+        |ready| {
+            (
+                json!({"rule": "new", "text": "t", "dir": ready.dir()}),
+                words(&["gap", "--rule", "new", "--text", "t", ready.dir()]),
+            )
+        },
+        "canon_unknown",
+    ),
+    // With no canon named, a listing is every canon's items; a file where
+    // the directory goes is refused.
+    (
+        "inbox_list",
+        nothing,
+        |ready| {
+            (
+                json!({"dir": ready.other()}),
+                words(&["inbox", "list", ready.other()]),
+            )
+        },
+        "path_not_regular",
+    ),
+    (
+        "inbox_show",
+        nothing,
+        |_| (json!({"id": "9"}), words(&["inbox", "show", "9"])),
+        "item_not_found",
+    ),
+    (
+        "inbox_draft",
+        nothing,
+        |ready| {
+            (
+                json!({"id": "9", "change": change()}),
+                words(&["inbox", "draft", "9", "--input", ready.other()]),
+            )
+        },
+        "item_not_found",
+    ),
+    (
+        "inbox_resolve",
+        nothing,
+        |_| {
+            (
+                json!({"id": "9", "rejected": "no"}),
+                words(&["inbox", "resolve", "9", "--rejected", "no"]),
+            )
+        },
+        "item_not_found",
+    ),
+    (
+        "inbox_import",
+        no_scribe,
+        |ready| {
+            (
+                json!({"from": "scribe", "dir": ready.dir()}),
+                words(&["inbox", "import", "--from", "scribe", ready.dir()]),
+            )
+        },
+        "scribe_failed",
+    ),
+];
 
 /// A twin's directories: the one a command is pointed at, and a second
 /// one some need (the canon to sync from, a change's file), with the
@@ -64,6 +431,9 @@ impl Ready {
 /// A case's inputs for one twin: the tool's JSON and the command line's
 /// words.
 type Args = fn(&Ready) -> (Value, Vec<String>);
+
+/// How a case's twin is built.
+type Setup = fn(&Fixture) -> Ready;
 
 /// What a surface answered: the payload, or the code of its refusal.
 #[derive(Debug, PartialEq, Eq)]
@@ -110,7 +480,71 @@ fn parity(
         }
     };
     assert_eq!(tool_answer, cli_answer, "{tool} against {words:?}");
+    let (left, right) = (effects(&by_tool), effects(&by_cli));
+    for key in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
+        assert_eq!(left.get(key), right.get(key), "{tool}: the effect on {key}");
+    }
     tool_answer
+}
+
+/// What a twin holds after a call: each file under its directory, by its
+/// path, as normalized text (or its size, when it is not text). A git
+/// directory's internals and the inbox database are left out; the database
+/// is read through `inbox list`, and the audit log's surface and actor,
+/// the one difference a tool makes, are masked.
+fn effects(fx: &Fixture) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut pending = vec![fx.base().to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name == ".git" || name.starts_with("store.db") {
+                continue;
+            }
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let mut key = path.strip_prefix(fx.base()).unwrap().display().to_string();
+            // A lock is named by a hash of the path it guards.
+            if let Some((stem, _)) = key.rsplit_once('-').filter(|_| key.ends_with(".lock")) {
+                key = format!("{stem}-<hash>.lock");
+            }
+            let value = match std::fs::read_to_string(&path) {
+                Ok(text) if name == "audit.jsonl" => text
+                    .lines()
+                    .map(|line| {
+                        let mut line: Value = serde_json::from_str(line).unwrap();
+                        line["surface"] = json!("<surface>");
+                        line["self_reported_actor"] = json!("<actor>");
+                        line["id"] = json!("<id>");
+                        if !line["duration_ms"].is_null() {
+                            line["duration_ms"] = json!("<ms>");
+                        }
+                        normal(fx, &line)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Ok(text) => normal(fx, &Value::String(text)),
+                Err(_) => format!("{} bytes", std::fs::metadata(&path).unwrap().len()),
+            };
+            out.insert(key, value);
+        }
+    }
+    let listed = fx
+        .cmd(&[
+            "inbox",
+            "list",
+            "--all",
+            "--json",
+            fx.base().to_str().unwrap(),
+        ])
+        .output_with_deadline()
+        .unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    out.insert(String::from("<inbox>"), normal(fx, &Value::String(listed)));
+    out
 }
 
 /// `value` as text, with the fixture's directory as `<fixture>` (in either
@@ -125,31 +559,81 @@ fn normal(fx: &Fixture, value: &Value) -> String {
     fixed_times(&text)
 }
 
-/// `text` with every RFC 3339 UTC time, to the second, as one instant.
+/// `text` with each RFC 3339 time (any fraction, `Z` or an offset) as
+/// `<committed>` when it is [`COMMITTED`], the instant every fixture commit
+/// is made, and as `<now>` otherwise. A field read from a commit must still
+/// read `<committed>`, so the twins agreeing cannot hide one that drifted
+/// to the clock.
 fn fixed_times(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("20") {
-        let candidate = rest.get(at..at + 20).unwrap_or_default();
-        let bytes = candidate.as_bytes();
-        let time = bytes.len() == 20
-            && bytes[4] == b'-'
-            && bytes[10] == b'T'
-            && bytes[19] == b'Z'
-            && candidate.chars().enumerate().all(|(index, char)| {
-                [4, 7, 10, 13, 16, 19].contains(&index) || char.is_ascii_digit()
-            });
         out.push_str(&rest[..at]);
-        if time {
-            out.push_str("2026-01-01T00:00:00Z");
-            rest = &rest[at + 20..];
-        } else {
-            out.push_str("20");
-            rest = &rest[at + 2..];
+        rest = &rest[at..];
+        match time_len(rest) {
+            Some((len, instant)) => {
+                out.push_str(if instant == COMMITTED {
+                    "<committed>"
+                } else {
+                    "<now>"
+                });
+                rest = &rest[len..];
+            }
+            None => {
+                out.push_str("20");
+                rest = &rest[2..];
+            }
         }
     }
     out.push_str(rest);
     out
+}
+
+/// The length of the RFC 3339 time `text` starts with, and the time to the
+/// second in UTC spelling when its offset is zero (else as written).
+fn time_len(text: &str) -> Option<(usize, String)> {
+    let bytes = text.as_bytes();
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
+    };
+    let shape = bytes.len() >= 19
+        && digits(0..4)
+        && bytes[4] == b'-'
+        && digits(5..7)
+        && bytes[7] == b'-'
+        && digits(8..10)
+        && bytes[10] == b'T'
+        && digits(11..13)
+        && bytes[13] == b':'
+        && digits(14..16)
+        && bytes[16] == b':'
+        && digits(17..19);
+    if !shape {
+        return None;
+    }
+    let mut len = 19;
+    if bytes.get(len) == Some(&b'.') {
+        len += 1;
+        while bytes.get(len).is_some_and(u8::is_ascii_digit) {
+            len += 1;
+        }
+    }
+    let second = &text[..19];
+    match bytes.get(len) {
+        Some(b'Z') => Some((len + 1, format!("{second}Z"))),
+        Some(b'+' | b'-') if digits(len + 1..len + 3) && digits(len + 4..len + 6) => {
+            let offset = &text[len..len + 6];
+            let instant = if offset == "+00:00" {
+                format!("{second}Z")
+            } else {
+                format!("{second}{offset}")
+            };
+            Some((len + 6, instant))
+        }
+        _ => None,
+    }
 }
 
 /// Run git in `dir` as a fixed author at [`COMMITTED`], and require exit 0.
@@ -280,15 +764,6 @@ fn nothing(fx: &Fixture) -> Ready {
     }
 }
 
-/// [`parity`], requiring a payload.
-fn answers(
-    tool: &str,
-    setup: impl Fn(&Fixture) -> Ready,
-    args: impl Fn(&Ready) -> (Value, Vec<String>),
-) -> Value {
-    payload(&parity(tool, setup, args))
-}
-
 /// Words as owned strings.
 fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -301,330 +776,81 @@ fn payload(answer: &Answer) -> Value {
     }
 }
 
-#[test]
-fn init_lint_and_migrate_answer_as_their_commands() {
-    let init = answers(
-        "init",
-        |fx| Ready::at(fx.elsewhere("new")),
-        |ready| {
-            (
-                json!({"name": "my-rules", "dir": ready.dir()}),
-                words(&["init", "my-rules", ready.dir()]),
-            )
-        },
-    );
-    assert!(init["files"].is_array());
-    answers(
-        "lint",
-        |fx| Ready::at(canon(fx)),
-        |ready| (json!({"dir": ready.dir()}), words(&["lint", ready.dir()])),
-    );
-    answers(
-        "migrate",
-        |fx| Ready::at(fx.legacy("legacy")),
-        |ready| {
-            (
-                json!({"name": "example", "dir": ready.dir()}),
-                words(&["migrate", "example", ready.dir()]),
-            )
-        },
-    );
-}
-
-#[test]
-fn the_canon_tools_answer_as_their_commands() {
-    answers(
-        "status",
-        |fx| Ready::at(canon(fx)),
-        |ready| (json!({"dir": ready.dir()}), words(&["status", ready.dir()])),
-    );
-    answers(
-        "foresight",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["foresight", ready.dir()]),
-            )
-        },
-    );
-    answers("amend", with_change, |ready| {
-        (
-            json!({"change": change(), "dir": ready.dir()}),
-            words(&["amend", "--input", ready.other(), ready.dir()]),
-        )
-    });
-}
-
-#[test]
-fn the_upkeep_tools_answer_as_their_commands() {
-    answers(
-        "upkeep",
-        |fx| Ready::at(canon(fx)),
-        |ready| (json!({"dir": ready.dir()}), words(&["upkeep", ready.dir()])),
-    );
-    answers(
-        "upkeep_keep",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"rule": "STD-01 §R1", "reason": "still argued", "dir": ready.dir()}),
-                words(&[
-                    "upkeep",
-                    "keep",
-                    "STD-01 §R1",
-                    "--reason",
-                    "still argued",
-                    ready.dir(),
-                ]),
-            )
-        },
-    );
-    answers(
-        "upkeep_close",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["upkeep", "close", ready.dir()]),
-            )
-        },
-    );
-}
-
-#[test]
-fn the_adopter_tools_answer_as_their_commands() {
-    answers("adopt", adopter, |ready| {
-        (
-            json!({"ids": ["STD-02"], "dir": ready.dir()}),
-            words(&["adopt", "STD-02", "--dir", ready.dir()]),
-        )
-    });
-    answers("fetch", adopter, |ready| {
-        (
-            json!({"dir": ready.dir()}),
-            words(&["fetch", "--dir", ready.dir()]),
-        )
-    });
-    answers("sync", adopter, |ready| {
-        (
-            json!({"canon": ready.other(), "dir": ready.dir()}),
-            words(&["sync", "--canon", ready.other(), "--dir", ready.dir()]),
-        )
-    });
-    answers("check", synced, |ready| {
-        (
-            json!({"canon": ready.other(), "dir": ready.dir()}),
-            words(&["check", "--canon", ready.other(), "--dir", ready.dir()]),
-        )
-    });
-    answers("resolve", synced, |ready| {
-        (
-            json!({"standard": "STD-01", "dir": ready.dir()}),
-            words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
-        )
-    });
-}
-
-#[test]
-fn the_inbox_tools_answer_as_their_commands() {
-    answers(
-        "gap",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"rule": "new", "text": "no rule says", "dir": ready.dir()}),
-                words(&[
-                    "gap",
-                    "--rule",
-                    "new",
-                    "--text",
-                    "no rule says",
-                    ready.dir(),
-                ]),
-            )
-        },
-    );
-    answers("inbox_list", filed, |ready| {
-        (
-            json!({"dir": ready.dir()}),
-            words(&["inbox", "list", ready.dir()]),
-        )
-    });
-    answers("inbox_show", filed, |_| {
-        (json!({"id": "1"}), words(&["inbox", "show", "1"]))
-    });
-    answers("inbox_draft", filed, |ready| {
-        (
-            json!({"id": "1", "change": change()}),
-            words(&["inbox", "draft", "1", "--input", ready.other()]),
-        )
-    });
-    answers("inbox_resolve", drafted, |_| {
-        (
-            json!({"id": "1", "applied": "STD-01@2"}),
-            words(&["inbox", "resolve", "1", "--applied", "STD-01@2"]),
-        )
-    });
-    let imported = answers(
-        "inbox_import",
-        |fx| {
-            let mut ready = Ready::at(canon(fx));
-            ready.path = Some(fx.fake_scribe(&json!({
-                "entries": [{
-                    "id": "standard-1", "content": "Name the item a TODO is for.",
-                    "said": "#scribe standard", "quote": null, "project": "global",
-                    "cite": {"session": "s-1"}, "author": {"kind": "user"},
-                    "action": {"picked_up": false, "past_cancel_window": true}
-                }],
-                "truncated": false
-            })));
-            ready
-        },
-        |ready| {
-            (
-                json!({"from": "scribe", "dir": ready.dir()}),
-                words(&["inbox", "import", "--from", "scribe", ready.dir()]),
-            )
-        },
-    );
-    assert_eq!(imported["filed"].as_array().unwrap().len(), 1);
-}
-
-// The health tool arrives with its command: its parity case goes here.
-
-#[test]
-fn each_tool_refuses_with_its_commands_code() {
-    // STD-01 R19: one refusal per tool, on a directory with no canon and no
-    // declaration, or an id that names no item.
-    let cases: [(&str, Args); 20] = [
-        ("init", |ready| {
-            (
-                json!({"name": "Bad Name", "dir": ready.dir()}),
-                words(&["init", "Bad Name", ready.dir()]),
-            )
-        }),
-        ("lint", |ready| {
-            (json!({"dir": ready.dir()}), words(&["lint", ready.dir()]))
-        }),
-        ("migrate", |ready| {
-            (
-                json!({"name": "example", "dir": ready.dir()}),
-                words(&["migrate", "example", ready.dir()]),
-            )
-        }),
-        ("status", |ready| {
-            (json!({"dir": ready.dir()}), words(&["status", ready.dir()]))
-        }),
-        ("upkeep", |ready| {
-            (json!({"dir": ready.dir()}), words(&["upkeep", ready.dir()]))
-        }),
-        ("upkeep_keep", |ready| {
-            (
-                json!({"rule": "STD-01 §R1", "reason": "r", "dir": ready.dir()}),
-                words(&["upkeep", "keep", "STD-01 §R1", "--reason", "r", ready.dir()]),
-            )
-        }),
-        ("upkeep_close", |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["upkeep", "close", ready.dir()]),
-            )
-        }),
-        ("adopt", |ready| {
-            (
-                json!({"ids": ["STD-01"], "dir": ready.dir()}),
-                words(&["adopt", "STD-01", "--dir", ready.dir()]),
-            )
-        }),
-        ("amend", |ready| {
-            (
-                json!({"change": change(), "dir": ready.dir()}),
-                words(&["amend", "--input", ready.other(), ready.dir()]),
-            )
-        }),
-        ("fetch", |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["fetch", "--dir", ready.dir()]),
-            )
-        }),
-        ("sync", |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["sync", "--dir", ready.dir()]),
-            )
-        }),
-        ("foresight", |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["foresight", ready.dir()]),
-            )
-        }),
-        ("check", |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["check", "--dir", ready.dir()]),
-            )
-        }),
-        ("resolve", |ready| {
-            (
-                json!({"standard": "STD-01", "dir": ready.dir()}),
-                words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
-            )
-        }),
-        ("gap", |ready| {
-            (
-                json!({"rule": "new", "text": "t", "dir": ready.dir()}),
-                words(&["gap", "--rule", "new", "--text", "t", ready.dir()]),
-            )
-        }),
-        // With no canon named, a listing is every canon's items; a file
-        // where the directory goes is refused.
-        ("inbox_list", |ready| {
-            (
-                json!({"dir": ready.other()}),
-                words(&["inbox", "list", ready.other()]),
-            )
-        }),
-        ("inbox_show", |_| {
-            (json!({"id": "9"}), words(&["inbox", "show", "9"]))
-        }),
-        ("inbox_draft", |ready| {
-            (
-                json!({"id": "9", "change": change()}),
-                words(&["inbox", "draft", "9", "--input", ready.other()]),
-            )
-        }),
-        ("inbox_resolve", |_| {
-            (
-                json!({"id": "9", "rejected": "no"}),
-                words(&["inbox", "resolve", "9", "--rejected", "no"]),
-            )
-        }),
-        ("inbox_import", |ready| {
-            (
-                json!({"from": "scribe", "dir": ready.dir()}),
-                words(&["inbox", "import", "--from", "scribe", ready.dir()]),
-            )
-        }),
-    ];
-    for (tool, args) in cases {
-        let answer = parity(tool, nothing, args);
-        assert!(matches!(answer, Answer::Refused(_)), "{tool}: {answer:?}");
-    }
-
-    // Every tool the server lists has its case here, and none is extra.
+/// The names `tools/list` gives, in order.
+fn listed() -> BTreeSet<String> {
     let fx = Fixture::new();
     let mut session = Session::start(&fx);
-    let listed: BTreeSet<String> = session
-        .tools()
+    let tools = session.tools();
+    session.close();
+    tools
         .as_array()
         .unwrap()
         .iter()
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The canon, with a fake scribe holding one owner's entry first on `PATH`.
+fn scribed(fx: &Fixture) -> Ready {
+    let mut ready = Ready::at(canon(fx));
+    ready.path = Some(fx.fake_scribe(&json!({
+        "entries": [{
+            "id": "standard-1", "content": "Name the item a TODO is for.",
+            "said": "#scribe standard", "quote": null, "project": "global",
+            "cite": {"session": "s-1"}, "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        }],
+        "truncated": false
+    })));
+    ready
+}
+
+/// The canon, with a `PATH` that finds no scribe.
+fn no_scribe(fx: &Fixture) -> Ready {
+    let mut ready = Ready::at(canon(fx));
+    ready.path = Some(OsString::from("/usr/bin:/bin"));
+    ready
+}
+
+#[test]
+fn each_tool_answers_as_its_command_with_the_same_effects() {
+    // STD-01 R6, R10: the payload `--json` prints, and the same files, inbox
+    // rows and audit lines afterwards.
+    let mut payloads = std::collections::BTreeMap::new();
+    for (tool, setup, args) in ANSWERS {
+        let answer = parity(tool, setup, args);
+        payloads.insert(tool, payload(&answer));
+    }
+    assert!(payloads["init"]["files"].is_array());
+    assert_eq!(
+        payloads["inbox_import"]["filed"].as_array().unwrap().len(),
+        1
+    );
+    // The health tool arrives with its command: its case joins ANSWERS and
+    // REFUSALS, or this fails.
+    let covered: BTreeSet<String> = ANSWERS
+        .iter()
+        .map(|(tool, ..)| (*tool).to_owned())
         .collect();
-    session.close();
-    let covered: BTreeSet<String> = cases.iter().map(|(tool, _)| (*tool).to_owned()).collect();
-    assert_eq!(listed, covered);
+    assert_eq!(listed(), covered, "a success case per listed tool");
+}
+
+#[test]
+fn each_tool_refuses_with_its_commands_code() {
+    // STD-01 R19: the code the command line reports, from the command's own
+    // logic, with the same effects.
+    let mut wrong = Vec::new();
+    for (tool, setup, args, code) in REFUSALS {
+        match parity(tool, setup, args) {
+            Answer::Refused(got) if got == code => {}
+            Answer::Refused(got) => wrong.push(format!("{tool}: refused with {got}")),
+            Answer::Payload(payload) => wrong.push(format!("{tool}: answered {payload}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let covered: BTreeSet<String> = REFUSALS
+        .iter()
+        .map(|(tool, ..)| (*tool).to_owned())
+        .collect();
+    assert_eq!(listed(), covered, "a refusal case per listed tool");
 }
