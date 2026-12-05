@@ -155,7 +155,9 @@ pub enum Error {
     /// The data directory's lock could not be taken.
     #[error(transparent)]
     Store(cw_base::Error),
-    /// A write failed and putting back what this run wrote also failed.
+    /// A write failed and putting back what this run wrote also failed:
+    /// unlike every other failure, the tree may hold some of this run's
+    /// bytes, at the paths in `remaining`.
     #[error(
         "amend failed while writing ({write}); restoring failed: {cleanup:?}; may differ: {remaining:?}"
     )]
@@ -177,7 +179,8 @@ impl Error {
             Self::Refused { code, .. } => code,
             Self::Unclean { .. } => "canon_invalid",
             Self::NoConfig { .. } => "canon_not_found",
-            Self::Worktree(err) | Self::Rollback { write: err, .. } => err.code(),
+            Self::Worktree(err) => err.code(),
+            Self::Rollback { .. } => "rollback_failed",
             Self::Git(err) => err.code(),
             Self::Store(err) => err.code(),
         }
@@ -196,7 +199,8 @@ impl Error {
             },
             Self::Unclean { .. } => Kind::Refused,
             Self::NoConfig { .. } => Kind::NotFound,
-            Self::Worktree(err) | Self::Rollback { write: err, .. } => err.kind(),
+            Self::Worktree(err) => err.kind(),
+            Self::Rollback { .. } => Kind::Io,
             Self::Git(err) => err.kind(),
             Self::Store(err) => err.kind(),
         }

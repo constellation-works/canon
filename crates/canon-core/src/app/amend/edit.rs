@@ -334,6 +334,15 @@ fn target(
                 ),
             ));
         }
+        if number <= highest {
+            return Err(refused(
+                "rule_number_used",
+                format!(
+                    "R{number} is at or below R{highest}, the highest number this standard has used; a number is never reused (next free: R{})",
+                    highest + 1
+                ),
+            ));
+        }
         return Ok(number);
     }
     let number = wanted.unwrap_or_default();
@@ -422,6 +431,15 @@ fn write_rule(
             &text::cite(reason, edit.cites),
             edit.cluster,
             edit.clusters,
+        );
+    }
+    // The lint reads a rule's refs from its why.md lead, so refs a change
+    // records without a reason are cited in the entry already there.
+    if edit.op != Op::Add && !edit.cites.is_empty() {
+        why::cite_refs(
+            files.entry("why.md".to_owned()).or_default(),
+            edit.number,
+            edit.cites,
         );
     }
     let gate = match (&change.check, edit.op) {

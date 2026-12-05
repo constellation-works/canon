@@ -168,8 +168,13 @@ impl Canon {
         std::fs::read_to_string(self.standard_dir(id).join(file)).unwrap()
     }
 
-    /// Overwrite a file of standard `id`.
+    /// Overwrite a file of standard `id`; `main` for `STD-nn.md`.
     fn write(&self, id: &str, file: &str, content: &str) {
+        let file = if file == "main" {
+            format!("{id}.md")
+        } else {
+            file.to_owned()
+        };
         std::fs::write(self.standard_dir(id).join(file), content).unwrap();
     }
 
@@ -1074,4 +1079,80 @@ fn amend_output_matches_goldens_and_is_audited() {
         })
         .count();
     assert_eq!(outcomes, 2, "{audit}");
+}
+
+#[test]
+fn refs_without_a_reason_are_cited_in_the_entry_already_there() {
+    let canon = Canon::new();
+    for id in FORMS {
+        canon.amend(json!({
+            "op": "change", "standard": id, "rule": "R1", "text": "Narrower.",
+            "refs": ["note-change"], "changelog": "narrows R1.",
+        }));
+        canon.amend(json!({
+            "op": "editorial", "standard": id, "rule": "R2", "refs": ["note-editorial"],
+            "changelog": "cites R2's record.",
+        }));
+        // The lint reads each rule's refs from its why.md entry's lead
+        // line, so it passing shows both were cited where it looks.
+        let why = canon.read(id, "why.md");
+        assert!(
+            why.contains("note-change") && why.contains("note-editorial"),
+            "{id}"
+        );
+        assert!(
+            canon.read(id, "rules.toml").contains("\"note-editorial\""),
+            "{id}"
+        );
+        canon.assert_lints();
+    }
+}
+
+#[test]
+fn an_explicit_number_at_or_below_the_highest_used_is_refused() {
+    let canon = Canon::new();
+    let id = "STD-01";
+    let top = canon.max_rule(id);
+    let cluster = canon.cluster_of(id, top - 1);
+    // An owner removed R(top - 1) by hand and committed it: the number is
+    // free in every file, below the highest used.
+    let gone = top - 1;
+    let starts = |line: &str, prefixes: &[String]| prefixes.iter().any(|at| line.starts_with(at));
+    for (file, prefixes) in [
+        ("main", vec![format!("- **R{gone}.**")]),
+        (
+            "why.md",
+            vec![format!("- **R{gone}.**"), format!("- **R{gone} (")],
+        ),
+        ("checks.md", vec![format!("| R{gone} |")]),
+    ] {
+        let content = canon.read(id, file);
+        let kept: Vec<&str> = content
+            .lines()
+            .filter(|line| !starts(line, &prefixes))
+            .collect();
+        canon.write(id, file, &format!("{}\n", kept.join("\n")));
+    }
+    let index = canon.read(id, "rules.toml");
+    let table = format!("[R{gone}]\n");
+    let from = index.find(&table).unwrap();
+    let to = index[from + table.len()..]
+        .find("\n[")
+        .map_or(index.len(), |end| from + table.len() + end + 1);
+    canon.write(
+        id,
+        "rules.toml",
+        &format!("{}{}", &index[..from], &index[to..]),
+    );
+    canon.commit("remove a rule by hand");
+    let mut gap = add(id, cluster.as_deref(), "Fills the gap.");
+    gap["rule"] = json!(format!("R{gone}"));
+    let error = canon.refused("rule_number_used", gap);
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("next free: R{}", top + 1)),
+        "{error}"
+    );
 }

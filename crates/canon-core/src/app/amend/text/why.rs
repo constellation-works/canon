@@ -2,7 +2,7 @@
 //! paragraphs (`**Rn.** …`), maybe grouped under `##` cluster sections, and
 //! maybe followed by unindented `Changed in vN:` addenda.
 
-use super::{Clusters, block_end, continued, insertion_point, numbers, section, trim_back};
+use super::{Clusters, block_end, cite, continued, insertion_point, numbers, section, trim_back};
 use std::collections::BTreeSet;
 
 /// What the reason is written for.
@@ -113,6 +113,25 @@ pub(in crate::app::amend) fn write(
         entry.insert(0, String::new());
     }
     lines.splice(at..at, entry);
+}
+
+/// Cite `refs` in rule `number`'s entry: each one its lead line, the line
+/// the lint reads, does not name yet is added to it. An entry of its own is
+/// preferred; with none, the last entry naming the rule. Nothing changes
+/// when no entry names it.
+pub(in crate::app::amend) fn cite_refs(lines: &mut [String], number: u32, refs: &[String]) {
+    let entries = entries(lines);
+    let own = entries
+        .iter()
+        .rfind(|entry| entry.numbers.len() == 1 && entry.numbers.contains(&number))
+        .or_else(|| {
+            entries
+                .iter()
+                .rfind(|entry| entry.numbers.contains(&number))
+        });
+    if let Some(lead) = own.and_then(|entry| lines.get_mut(entry.start)) {
+        *lead = cite(lead, refs);
+    }
 }
 
 /// The lines of a reason: a bullet's later lines are indented.

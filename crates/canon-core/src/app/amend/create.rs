@@ -12,7 +12,7 @@ use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::index::{self, Dated, Entry, Index, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
-use crate::worktree::Mode;
+use crate::worktree::{Error as WorktreeError, Mode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -300,15 +300,20 @@ fn write(canon: &Canon, name: &str, files: &BTreeMap<String, String>) -> Result<
         )
     });
     let renamed = staged.and_then(|()| canon.worktree.rename_dir(&staging, &target));
-    if let Err(write) = renamed {
-        return match canon.worktree.remove_dir(&staging) {
-            Ok(()) => Err(write.into()),
-            Err(cleanup) => Err(Error::Rollback {
-                write,
-                cleanup: vec![cleanup],
-                remaining: vec![staging],
-            }),
-        };
+    let Err(write) = renamed else {
+        return Ok(());
+    };
+    // With the staging directory gone, the rename landed before the
+    // failure: the new standard is in place and comes out again.
+    let landed = !matches!(write, WorktreeError::Exists { .. })
+        && matches!(canon.worktree.exists(&staging), Ok(false));
+    let leftover = if landed { target } else { staging };
+    match canon.worktree.remove_dir(&leftover) {
+        Ok(()) => Err(write.into()),
+        Err(cleanup) => Err(Error::Rollback {
+            write,
+            cleanup: vec![cleanup],
+            remaining: vec![leftover],
+        }),
     }
-    Ok(())
 }

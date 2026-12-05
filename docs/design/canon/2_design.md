@@ -216,7 +216,10 @@ What is new against `standards.amend`:
 
 Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired`,
 `unknown_rule`, `unknown_cluster`, `canon_invalid`, `concurrent_edit` and the rest). New ones:
-`origin_required`, `check_required`, `merge_invalid` and `format_unsupported`.
+`origin_required`, `check_required`, `merge_invalid`, `format_unsupported`, `rule_number_used`
+(an explicit number on `add` at or below the highest used) and `rollback_failed` (a write failed
+and putting back failed too, so the tree may hold part of the change; every other failure leaves
+it byte-identical).
 
 **The change.** One JSON object; an unknown field is `invalid_input`.
 

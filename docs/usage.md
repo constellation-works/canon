@@ -110,7 +110,9 @@ The fields:
 - The `rules.toml` facts ([format.md](format.md) §4): `kind` (`portable`,
   `local` or `review`, written as `check`), `script`, `partial`, `origin`
   and `refs`. A new rule needs `origin` (`origin_required`) and `kind`
-  (`check_required`); `refs` are cited in its reason and changelog entry.
+  (`check_required`); `refs` are cited in the changelog entry and in the
+  rule's `why.md` entry: in a new reason when the change gives one, else in
+  the entry already there.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.
@@ -128,7 +130,9 @@ version, with one changelog entry, and the output's `pending` is `true`.
 `amend` builds the result in memory and lints it first. It refuses,
 writing nothing, with `invalid_input` for a change it cannot read or
 whose fields do not fit the op; `unknown_standard`, `unknown_rule` or
-`unknown_cluster`; `rule_exists`, `rule_retired`, `standard_exists`,
+`unknown_cluster`; `rule_exists`, `rule_retired`, `rule_number_used` (an
+explicit `rule` on `add` at or below the highest number the standard has
+used), `standard_exists`,
 `standard_retired` or `slug_exists`; `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
@@ -136,8 +140,10 @@ result would not lint clean (with each problem); `canon_not_found`,
 `config_invalid` or `vendored_copy` for DIR's `canon.toml`;
 `workspace_not_a_checkout`; `format_unsupported` for a `canon.toml` of a
 format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a
-file it writes changed while it ran. A failure while writing restores
-every file it had written. A standard whose live rules pass its line in
+file it writes changed while it ran. A failure while writing puts back
+every file it had written, so the tree is as it was; only when putting
+back also fails does it exit with `rollback_failed`, naming the files that
+may hold some of the change. A standard whose live rules pass its line in
 `[canon.budget]` gets an `over_budget` warning, and the change is still written.
 With `--json`, the result is `{"dir", "standard", "op", "rules",
 "directory", "from_version", "to_version", "pending", "files", "warnings",

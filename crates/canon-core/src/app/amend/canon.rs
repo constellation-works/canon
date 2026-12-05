@@ -57,8 +57,10 @@ impl Canon {
     /// Write `files` (each relative to the standards directory, with the
     /// bytes it held when read, `None` for a new file, and its new bytes).
     /// A file that changed since it was read is refused as
-    /// `concurrent_edit`, writing nothing; a failed write puts back what
-    /// this call wrote.
+    /// `concurrent_edit`: before anything is written, or, for an edit in the
+    /// window, by the replace itself (STD-03 R5). A failed write puts back
+    /// every file this call wrote, the failed one included when its rename
+    /// happened before the failure.
     pub(super) fn write(&self, files: &[Write]) -> Result<(), Error> {
         for (file, before, _) in files {
             let at = self.at(file);
@@ -73,17 +75,25 @@ impl Canon {
                 )));
             }
         }
-        let mut done: Vec<(String, Option<&Vec<u8>>)> = Vec::new();
+        let mut touched: Vec<Touched<'_>> = Vec::new();
         for (file, before, after) in files {
             let at = self.at(file);
             let written = match before {
-                Some(_) => self.worktree.write(&at, after, Mode::Plain),
+                Some(expected) => self.worktree.replace_unchanged(&at, expected, after),
                 None => self.worktree.create(&at, after, Mode::Plain),
             };
-            if let Err(write) = written {
-                return Err(self.restore(write, &done));
+            match written {
+                Ok(()) => touched.push((at, before.as_deref(), after)),
+                // Someone else's bytes are there: this write never landed.
+                Err(write @ (WorktreeError::Changed { .. } | WorktreeError::Exists { .. })) => {
+                    return Err(self.restore(write, &touched));
+                }
+                // The rename may have landed before the failure.
+                Err(write) => {
+                    touched.push((at, before.as_deref(), after));
+                    return Err(self.restore(write, &touched));
+                }
             }
-            done.push((at, before.as_ref()));
         }
         Ok(())
     }
@@ -93,13 +103,27 @@ impl Canon {
         format!("{}/{file}", self.path)
     }
 
-    /// Put back each file in `done`, newest first, after `write` failed.
-    fn restore(&self, write: WorktreeError, done: &[(String, Option<&Vec<u8>>)]) -> Error {
+    /// Put back each file in `touched` that holds this run's bytes, newest
+    /// first, after `write` failed. A file holding anything else holds
+    /// nothing of this run and is left alone.
+    fn restore(&self, write: WorktreeError, touched: &[Touched<'_>]) -> Error {
         let mut cleanup = Vec::new();
         let mut remaining = Vec::new();
-        for (at, before) in done.iter().rev() {
+        for (at, before, after) in touched.iter().rev() {
+            let current = match self.worktree.read(at) {
+                Ok(bytes) => Some(bytes),
+                Err(WorktreeError::NotFound { .. }) => None,
+                Err(error) => {
+                    remaining.push(at.clone());
+                    cleanup.push(error);
+                    continue;
+                }
+            };
+            if current.as_deref() != Some(*after) {
+                continue;
+            }
             let undone = match before {
-                Some(bytes) => self.worktree.write(at, bytes, Mode::Plain),
+                Some(bytes) => self.worktree.replace_unchanged(at, after, bytes),
                 None => self.worktree.remove_file(at),
             };
             if let Err(error) = undone {
@@ -118,10 +142,19 @@ impl Canon {
     }
 }
 
+/// A file a write may have changed: its path relative to the root, the
+/// bytes to put back (`None`: remove it), and the bytes this run wrote.
+type Touched<'files> = (String, Option<&'files [u8]>, &'files [u8]);
+
 /// Open the canon whose `canon.toml` is in `dir` for one change: take its
 /// lock, then read its declaration, its standards and its `HEAD`.
 pub(super) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
     let worktree = Worktree::new(dir.clone());
+    // A missing root or `canon.toml` is `canon_not_found`, before the lock
+    // resolves the root's path; the file is read again under the lock.
+    if !worktree.exists(CONFIG)? {
+        return Err(Error::NoConfig { dir });
+    }
     let lock = lock_name(&worktree)?;
     let hold = ctx
         .state()
