@@ -1,6 +1,6 @@
 //! `resolve`: read the declaration and each adopted standard's vendored
-//! copy, then say which standards the change's tags, paths and citations
-//! bind, with each one's rule index.
+//! copy, then return the standards the change binds or the explicitly
+//! selected standard, with each one's rule index.
 
 use super::rule::{self, INDEX_RULE_LIMIT, Selector};
 use super::{
@@ -126,6 +126,11 @@ pub(super) fn resolve(
         if !found.is_empty() {
             reasons.insert(id.clone(), found);
         }
+    }
+    if let Some(wanted) = wanted
+        && vendored.contains_key(wanted)
+    {
+        reasons.entry(wanted.to_owned()).or_default();
     }
     let mut citations = Vec::new();
     for (id, digits) in rule::citations(text) {

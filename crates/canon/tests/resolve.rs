@@ -4,7 +4,7 @@
 //! citation is returned as cited, a retired rule with the live rule it was
 //! merged into, and a rule the pin lacks or a standard not adopted is an
 //! error entry; over the limit each index is its cluster headings, and
-//! naming one standard lists it whole.
+//! naming one standard lists it whole even without binding inputs.
 #![cfg_attr(
     test,
     allow(
@@ -217,6 +217,27 @@ fn no_tag_path_or_citation_binds_nothing_with_a_notice() {
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["standards"], json!([]));
     assert!(text(&out.stderr).contains("no adopted standard binds"));
+}
+
+#[test]
+fn a_standalone_standard_selection_returns_its_full_index() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    let out = run_in(&fx, &dir, &["--standard", "STD-02", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stderr).contains("no adopted standard binds"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ids(&value), ["STD-02"]);
+    assert_eq!(value["standards"][0]["reasons"], json!([]));
+    assert_eq!(value["standards"][0]["index"]["form"], "full");
+    let rules = &value["standards"][0]["index"]["clusters"][0]["rules"];
+    assert_eq!(rules.as_array().unwrap().len(), 40);
+    assert_eq!(rules[39]["id"], "R40");
 }
 
 #[test]
@@ -477,15 +498,20 @@ fn a_path_outside_the_root_or_naming_nothing_is_an_error_entry() {
 fn standard_reads_its_id_like_a_citation_and_reports_one_it_cannot_answer() {
     let fx = Fixture::new();
     let dir = adopter(&fx, "");
-    let out = resolve(&fx, &dir, &["--tags", "ui", "--standard", "std-7"]);
+    let out = resolve(&fx, &dir, &["--standard", "std-7"]);
     assert_eq!(ids(&out), ["STD-07"]);
-    let out = resolve(&fx, &dir, &["--tags", "ui", "--standard", "STD-9"]);
+    let out = resolve(&fx, &dir, &["--standard", "STD-9"]);
     assert_eq!(out["standards"], json!([]));
     assert_eq!(out["errors"][0]["code"], "standard_not_adopted");
     assert_eq!(out["errors"][0]["standard"], "STD-09");
-    let out = resolve(&fx, &dir, &["--tags", "ui", "--standard", "ui"]);
+    let out = resolve(&fx, &dir, &["--standard", "ui"]);
     assert_eq!(out["standards"], json!([]));
     assert_eq!(out["errors"][0]["code"], "standard_id_invalid");
+
+    std::fs::remove_dir_all(dir.join("docs/standards/STD-03-big")).unwrap();
+    let out = resolve(&fx, &dir, &["--standard", "STD-03"]);
+    assert_eq!(out["standards"], json!([]));
+    assert_eq!(out["errors"][0]["code"], "standard_not_vendored");
 }
 
 #[test]
