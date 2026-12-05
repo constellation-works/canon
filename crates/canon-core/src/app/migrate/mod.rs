@@ -134,13 +134,19 @@ pub enum Error {
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
-    /// A write failed and removing one or more files from this run also failed.
-    #[error("migration failed while writing ({write}); rollback failed: {cleanup:?}")]
+    /// A write failed and removing what this run left also failed, including
+    /// a file just linked whose removal failed before it was recorded.
+    #[error(
+        "migration failed while writing ({write}); rollback failed: {cleanup:?}; may remain: {remaining:?}"
+    )]
     Rollback {
-        /// The write failure that started rollback.
+        /// The write failure that started rollback. A failed create-undo
+        /// contributes its post-link failure, not a cleanup failure.
         write: crate::worktree::Error,
-        /// Every failure while removing files written by this run.
+        /// Every failure while removing files this run left behind.
         cleanup: Vec<crate::worktree::Error>,
+        /// Paths that may still be present, relative to the root.
+        remaining: Vec<String>,
     },
 }
 

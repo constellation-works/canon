@@ -34,11 +34,13 @@ pub const TREE_CAP: u64 = 64 << 20;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // A unit test on this thread replaces the linked target after the link and
-// before rollback unlinks it. Production builds omit it. It is thread-local
-// so another test cannot observe it (STD-04 R6).
+// before rollback unlinks it, or supplies the post-link failure. Production
+// builds omit both. They are thread-local so another test cannot observe
+// them (STD-04 R6).
 #[cfg(test)]
 thread_local! {
     static AFTER_LINK: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+    static POST_LINK_ERROR: Cell<Option<std::io::Error>> = const { Cell::new(None) };
 }
 
 /// A repository's working tree, beneath an absolute root.
@@ -426,6 +428,8 @@ impl Worktree {
     /// when the path leaves the root, crosses a link, or the write fails. If
     /// a step after the link fails, that link is removed only while the path
     /// still names the file this call linked; a replacement is left in place.
+    /// When that cleanup also fails, [`Error::Undo`] keeps the post-link
+    /// failure, each cleanup failure, and any path that may still be present.
     pub fn create(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
         let full = self.contained(path)?;
         let (parent, temp) = staged(&full, path, new_permissions(mode), bytes)?;
@@ -444,6 +448,9 @@ impl Worktree {
         let linked = std::fs::hard_link(&temp, &full);
         match linked {
             Ok(()) => {
+                if let Some(source) = take_post_link_error() {
+                    return Err(undo_create(path, &full, &temp, parent, identity, source));
+                }
                 if let Err(source) = std::fs::remove_file(&temp) {
                     return Err(undo_create(path, &full, &temp, parent, identity, source));
                 }
@@ -590,6 +597,23 @@ pub enum Error {
         /// The underlying error.
         source: std::io::Error,
     },
+    /// A new file was linked, a later step failed, and undoing that link
+    /// also failed. `cause` is the later step. `cleanup` names every failed
+    /// undo step by the path it touched. `remaining` lists paths that may
+    /// still be present.
+    #[error(
+        "{cause}; cleanup failed: {cleanup_text}; may remain: {remaining_text}",
+        cleanup_text = show_cleanup(cleanup),
+        remaining_text = show_remaining(remaining)
+    )]
+    Undo {
+        /// The post-link failure, named with the destination path.
+        cause: Box<Error>,
+        /// Each cleanup failure, in the order attempted.
+        cleanup: Vec<Error>,
+        /// Paths that may still be present, relative to the root.
+        remaining: Vec<String>,
+    },
 }
 
 impl Error {
@@ -606,6 +630,7 @@ impl Error {
             Self::NotFound { .. } => "file_not_found",
             Self::NameInvalid { .. } => "path_name_invalid",
             Self::Io { .. } => "io_failed",
+            Self::Undo { .. } => "create_undo_failed",
         }
     }
 
@@ -621,7 +646,48 @@ impl Error {
             | Self::TooLarge { .. }
             | Self::NameInvalid { .. } => Kind::Refused,
             Self::NotFound { .. } => Kind::NotFound,
-            Self::Io { .. } => Kind::Io,
+            Self::Io { .. } | Self::Undo { .. } => Kind::Io,
+        }
+    }
+
+    /// The path and operating-system error, when this is [`Error::Io`].
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn io(&self) -> Option<(&str, &std::io::Error)> {
+        match self {
+            Self::Io { path, source } => Some((path.as_str(), source)),
+            Self::OutsideRoot { .. }
+            | Self::Link { .. }
+            | Self::NotRegular { .. }
+            | Self::TooLarge { .. }
+            | Self::NotDirectory { .. }
+            | Self::Exists { .. }
+            | Self::NotFound { .. }
+            | Self::NameInvalid { .. }
+            | Self::Undo { .. } => None,
+        }
+    }
+
+    /// The post-link failure, each cleanup failure, and any path that may
+    /// remain, when this is a failed create-undo. Any other error is
+    /// returned unchanged, with no cleanup.
+    #[must_use]
+    pub(crate) fn into_create_undo(self) -> (Self, Vec<Self>, Vec<String>) {
+        match self {
+            Self::Undo {
+                cause,
+                cleanup,
+                remaining,
+            } => (*cause, cleanup, remaining),
+            other @ (Self::OutsideRoot { .. }
+            | Self::Link { .. }
+            | Self::NotRegular { .. }
+            | Self::TooLarge { .. }
+            | Self::NotDirectory { .. }
+            | Self::Exists { .. }
+            | Self::NotFound { .. }
+            | Self::NameInvalid { .. }
+            | Self::Io { .. }) => (other, Vec::new(), Vec::new()),
         }
     }
 }
@@ -713,8 +779,9 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 ///
 /// The target is removed only while it is still `identity`. A missing,
 /// replaced or unreadable name is kept (STD-03 R29). The staged name is
-/// always removed; it is a unique name this call created. The original
-/// `cause` is returned unless cleanup itself fails.
+/// always removed; it is a unique name this call created. The returned
+/// error keeps `cause`. When cleanup fails, it also names each cleanup
+/// failure and every path that may still be present.
 fn undo_create(
     path: &str,
     full: &Path,
@@ -724,22 +791,81 @@ fn undo_create(
     cause: std::io::Error,
 ) -> Error {
     before_rollback(full);
-    let mut cleanup_error = None;
+    let mut cleanup = Vec::new();
+    let mut remaining = Vec::new();
     if let Err(source) = remove_if_owned(full, identity) {
-        cleanup_error = Some(source);
+        cleanup.push(Error::Io {
+            path: path.to_owned(),
+            source,
+        });
+        remaining.push(path.to_owned());
     }
-    if let Err(source) = remove_ignoring_missing(temp)
-        && cleanup_error.is_none()
-    {
-        cleanup_error = Some(source);
+    if let Err(source) = remove_ignoring_missing(temp) {
+        let staged = staged_label(path, temp);
+        cleanup.push(Error::Io {
+            path: staged.clone(),
+            source,
+        });
+        remaining.push(staged);
     }
-    match sync_dir(parent) {
-        Err(source) if cleanup_error.is_none() => cleanup_error = Some(source),
-        _ => {}
+    if let Err(source) = sync_dir(parent) {
+        cleanup.push(Error::Io {
+            path: parent_label(path),
+            source,
+        });
     }
-    Error::Io {
+    let cause = Error::Io {
         path: path.to_owned(),
-        source: cleanup_error.map_or(cause, |source| source),
+        source: cause,
+    };
+    if cleanup.is_empty() {
+        return cause;
+    }
+    Error::Undo {
+        cause: Box::new(cause),
+        cleanup,
+        remaining,
+    }
+}
+
+/// The directory of `path`, or `.` when the file sits at the root.
+fn parent_label(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_owned(),
+        _ => ".".to_owned(),
+    }
+}
+
+/// The staged file's name in the same directory as `path`.
+fn staged_label(path: &str, temp: &Path) -> String {
+    let name = temp
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match path.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => format!("{dir}/{name}"),
+        _ => name,
+    }
+}
+
+/// Each cleanup failure, separated for the error text.
+fn show_cleanup(cleanup: &[Error]) -> String {
+    let mut text = String::new();
+    for (index, error) in cleanup.iter().enumerate() {
+        if index > 0 {
+            text.push_str("; ");
+        }
+        text.push_str(&error.to_string());
+    }
+    text
+}
+
+/// Paths that may remain, or `none` when cleanup left nothing uncertain.
+fn show_remaining(remaining: &[String]) -> String {
+    if remaining.is_empty() {
+        "none".to_owned()
+    } else {
+        remaining.join(", ")
     }
 }
 
@@ -756,11 +882,30 @@ fn before_rollback(full: &Path) {
 #[cfg(not(test))]
 fn before_rollback(_full: &Path) {}
 
+/// The post-link failure a test injected for the next link, if any.
+fn take_post_link_error() -> Option<std::io::Error> {
+    #[cfg(test)]
+    {
+        POST_LINK_ERROR.with(Cell::take)
+    }
+    #[cfg(not(test))]
+    {
+        None
+    }
+}
+
 /// Install `probe` for the next failed-create rollback on this thread.
-/// `None` clears it. Only a unit test calls this.
+/// `None` clears it. Only a test calls this.
 #[cfg(test)]
-fn install_after_link(probe: Option<fn(&Path)>) {
+pub(crate) fn install_after_link(probe: Option<fn(&Path)>) {
     AFTER_LINK.with(|slot| slot.set(probe));
+}
+
+/// Make the next successful link fail with `source` before its staged name
+/// is removed, so rollback runs. `None` clears it. Only a test calls this.
+#[cfg(test)]
+pub(crate) fn fail_next_create_after_link(source: Option<std::io::Error>) {
+    POST_LINK_ERROR.with(|slot| slot.set(source));
 }
 
 /// Unlink `path` only when it still names `identity`.

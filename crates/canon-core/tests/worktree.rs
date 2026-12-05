@@ -325,7 +325,17 @@ fn a_failed_directory_sync_after_link_removes_rules_and_config_files() {
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(original_mode))
             .unwrap();
 
-        assert_eq!(error.code(), "io_failed", "{path}");
+        assert_eq!(error.code(), "create_undo_failed", "{path}");
+        assert_eq!(error.kind(), canon_core::Kind::Io, "{path}");
+        let message = error.to_string();
+        assert!(
+            message.contains(path) && message.contains("cleanup failed"),
+            "{path}: {message}"
+        );
+        assert!(
+            message.contains("may remain: none"),
+            "{path} was removed, so no path may remain: {message}"
+        );
         assert!(
             !tree.root().join(path).exists(),
             "{path} remained after failure"

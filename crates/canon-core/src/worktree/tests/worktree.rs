@@ -18,6 +18,7 @@ struct ClearAfterLink;
 impl Drop for ClearAfterLink {
     fn drop(&mut self) {
         crate::worktree::install_after_link(None);
+        crate::worktree::fail_next_create_after_link(None);
     }
 }
 
@@ -59,8 +60,33 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
 
     assert_eq!(
         error.code(),
-        "io_failed",
-        "failed create must still be reported"
+        "create_undo_failed",
+        "failed create and failed cleanup must both be reported"
+    );
+    let crate::worktree::Error::Undo {
+        cause,
+        cleanup,
+        remaining,
+    } = error
+    else {
+        panic!("a failed undo must keep the create failure and the cleanup failure");
+    };
+    let crate::worktree::Error::Io { path, source } = cause.as_ref() else {
+        panic!("the create failure must name the destination, got {cause:?}");
+    };
+    assert_eq!(path, "docs/rules.toml");
+    assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(
+        cleanup.iter().any(|error| matches!(
+            error,
+            crate::worktree::Error::Io { path, source }
+                if path == "docs" && source.kind() == std::io::ErrorKind::PermissionDenied
+        )),
+        "directory sync cleanup must be named by the directory, got {cleanup:?}"
+    );
+    assert!(
+        remaining.is_empty(),
+        "a replaced target is kept, not reported as a failed removal"
     );
     assert_eq!(
         std::fs::read(tree.root().join("docs/rules.toml")).unwrap(),
@@ -68,6 +94,35 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
         "replacement must survive failed-create cleanup"
     );
     let leftovers: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with('.'))
+        .collect();
+    assert_eq!(leftovers, Vec::<String>::new());
+}
+
+#[test]
+fn a_post_link_failure_whose_undo_succeeds_reports_only_that_failure() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    let tree = Worktree::new(root);
+    let _clear = ClearAfterLink;
+    crate::worktree::fail_next_create_after_link(Some(std::io::Error::new(
+        std::io::ErrorKind::QuotaExceeded,
+        "post-link directory sync failed",
+    )));
+    let error = tree
+        .create("docs/rules.toml", b"created\n", Mode::Plain)
+        .unwrap_err();
+    assert_eq!(error.code(), "io_failed");
+    let crate::worktree::Error::Io { path, source } = error else {
+        panic!("successful undo must keep only the post-link failure, got {error:?}");
+    };
+    assert_eq!(path, "docs/rules.toml");
+    assert_eq!(source.kind(), std::io::ErrorKind::QuotaExceeded);
+    assert!(!tree.root().join("docs/rules.toml").exists());
+    let leftovers: Vec<_> = std::fs::read_dir(tree.root().join("docs"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|name| name.starts_with('.'))
