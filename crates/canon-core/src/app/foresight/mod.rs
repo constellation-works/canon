@@ -2,14 +2,14 @@
 //! answer to it. Read-only, so never audited (STD-01 R31).
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
-//! app's. The one flow is `list.rs`; the questions are `crate::foresight`
+//! app's. The one flow is `list.rs`; the questions are `crate::format::foresight::question`
 //! and the file's parse is `format::foresight`.
 
 mod list;
 
 use crate::composition::{Ctx, Runtime, State};
-use crate::foresight::Question;
 use crate::format::foresight::Answer;
+use crate::format::foresight::question::Question;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;

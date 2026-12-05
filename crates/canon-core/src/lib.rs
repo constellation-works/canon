@@ -45,8 +45,6 @@
 
 pub mod app;
 
-pub mod foresight;
-
 pub mod format;
 
 pub mod git;

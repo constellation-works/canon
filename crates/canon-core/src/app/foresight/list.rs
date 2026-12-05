@@ -2,8 +2,8 @@
 //! with its answer.
 
 use super::{Error, Outcome};
-use crate::foresight;
 use crate::format::config;
+use crate::format::foresight::question as foresight;
 use crate::format::foresight::{self as answers, FILE};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;

@@ -1,4 +1,4 @@
-//! Defines the canon format 1 and its lint; imports foresight, never the apps.
+//! Defines the canon format 1 and its lint; imports no sibling modules.
 //!
 //! The canon format, version 1 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
