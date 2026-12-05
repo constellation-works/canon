@@ -105,8 +105,8 @@ pub(super) fn vendor(
     // write depends on, and every write, happen under it, so a second sync
     // of the same repository never sees or replaces half of this one's.
     let _hold = worktree.hold_root().map_err(|err| {
-        if matches!(err, WorktreeError::Busy { .. }) {
-            refused(Refusal::Busy)
+        if let WorktreeError::Busy { holder, .. } = &err {
+            refused(Refusal::Busy { holder: *holder })
         } else {
             Error::Worktree(err)
         }

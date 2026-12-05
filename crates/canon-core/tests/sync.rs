@@ -195,6 +195,12 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
         let (refused, _) = sync::exec(&runtime, &origin, command(to)).into_parts();
         let err = refused.expect_err("an overlapping sync is refused");
         assert_eq!(err.code(), "concurrent_edit", "{err}");
+        #[cfg(target_os = "linux")]
+        assert!(
+            err.to_string()
+                .contains(&format!("pid {}", std::process::id())),
+            "{err}"
+        );
         assert_eq!(files(&adopter), pinned, "the refused sync wrote");
     }
 

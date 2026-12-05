@@ -121,7 +121,10 @@ pub enum Refusal {
         path: String,
     },
     /// Another sync of the same adopter holds its lock.
-    Busy,
+    Busy {
+        /// Process reported as holding the lock, if available.
+        holder: Option<u32>,
+    },
 }
 
 impl Refusal {
@@ -139,7 +142,7 @@ impl Refusal {
             Self::Vendor(refusal) => refusal.code(),
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
-            Self::Busy => "concurrent_edit",
+            Self::Busy { .. } => "concurrent_edit",
         }
     }
 
@@ -162,9 +165,14 @@ impl Refusal {
                 "{path:?} is a link, special file or unsafe name where sync writes or removes; \
                  remove it by hand, then sync again"
             ),
-            Self::Busy => "another sync of this repository is running; nothing was written, \
-                 run sync again once it finishes"
-                .to_owned(),
+            Self::Busy { holder } => {
+                let identity = holder
+                    .map(|pid| format!(" (pid {pid})"))
+                    .unwrap_or_default();
+                format!(
+                    "another sync of this repository is running{identity}; nothing was written, wait for it to finish and run sync again"
+                )
+            }
         }
     }
 
@@ -179,7 +187,7 @@ impl Refusal {
             | Self::Vendor(_)
             | Self::Block { .. }
             | Self::Link { .. } => Kind::Refused,
-            Self::Busy => Kind::Busy,
+            Self::Busy { .. } => Kind::Busy,
         }
     }
 }
