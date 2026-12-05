@@ -1,0 +1,155 @@
+//! The `adopt` app: edit the standards an adopter's `[adopt]` declares in
+//! its `canon.toml`. Audited, since it writes. It vendors nothing: `sync`
+//! does that.
+//!
+//! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
+//! app's. The one flow is `declare.rs`; the edit itself is
+//! `format::adopt::change`, a pure function over the file's text.
+
+mod declare;
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::adopt::Refusal;
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
+
+pub use crate::format::adopt::Change;
+
+/// What the `adopt` app can be asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Add `ids` to, or remove them from, `[adopt] standards` in the
+    /// `canon.toml` at `root`.
+    Declare {
+        /// The repository's root, where `canon.toml` is.
+        root: PathBuf,
+        /// Whether the ids are added or removed.
+        change: Change,
+        /// The standard ids, `STD-nn`; all change or none.
+        ids: Vec<String>,
+        /// The canon's URL, to start an `[adopt]` table when there is none.
+        canon: Option<String>,
+    },
+}
+
+impl Command {
+    /// What the audit log records: the command, never its arguments.
+    /// Exhaustive, so a new command decides (STD-02 R27).
+    pub(crate) fn audit(&self) -> Option<AuditMeta> {
+        match self {
+            Self::Declare { .. } => Some(AuditMeta::new("adopt")),
+        }
+    }
+}
+
+/// What an `adopt` command produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The declaration was rewritten.
+    Declared {
+        /// The root, as given.
+        root: PathBuf,
+        /// Whether the ids were added or removed.
+        change: Change,
+        /// The ids changed, in the order given.
+        ids: Vec<String>,
+        /// The declared standards afterwards, in their order in the file.
+        standards: Vec<String>,
+        /// Whether this run created `canon.toml`.
+        created: bool,
+    },
+}
+
+/// Why an `adopt` command wrote nothing.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The change is not one the declaration accepts; nothing was written.
+    #[error("{root}: {message}", root = root.display(), message = refusal.message())]
+    Refused {
+        /// The root, as given.
+        root: PathBuf,
+        /// Why.
+        refusal: Refusal,
+    },
+    /// The working tree could not be read or written.
+    #[error(transparent)]
+    Worktree(#[from] crate::worktree::Error),
+}
+
+impl Error {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused { refusal, .. } => refusal.code(),
+            Self::Worktree(err) => err.code(),
+        }
+    }
+
+    /// How this failure is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Refused { refusal, .. } => match refusal {
+                Refusal::Config(_) | Refusal::Unsupported(_) => Kind::Config,
+                Refusal::Invalid(_) => Kind::Usage,
+                Refusal::NotDeclared | Refusal::Duplicate(_) | Refusal::NotAdopted(_) => {
+                    Kind::Refused
+                }
+            },
+            Self::Worktree(err) => err.kind(),
+        }
+    }
+}
+
+/// The `adopt` app's one translator into the workspace's error type
+/// (STD-02 R12): a working-tree failure crosses as its own error.
+impl From<Error> for cw_base::Error {
+    fn from(err: Error) -> Self {
+        match err {
+            Error::Worktree(write) => write.into(),
+            Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
+        }
+    }
+}
+
+/// The `adopt` app as the kit's chokepoint sees it.
+#[derive(Debug)]
+pub(crate) struct AdoptApp;
+
+impl App for AdoptApp {
+    type State = State;
+    type Command = Command;
+    type Outcome = Outcome;
+    type Error = Error;
+
+    fn audit(command: &Command) -> Option<AuditMeta> {
+        command.audit()
+    }
+
+    /// Dispatch only: the audit record and the error translation are the
+    /// chokepoint's.
+    fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
+        match command {
+            Command::Declare {
+                root,
+                change,
+                ids,
+                canon,
+            } => declare::declare(ctx, root, change, ids, canon.as_deref()),
+        }
+    }
+
+    fn target(_outcome: &Outcome) -> Option<String> {
+        None
+    }
+}
+
+/// Run one `adopt` command through the kit's chokepoint, for the client
+/// `origin`. Its audit record starts before it runs, as a failure, and is
+/// settled by the caller once the outcome is shown.
+pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
+    cw_app::exec::<AdoptApp>(runtime, origin, command)
+}

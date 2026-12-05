@@ -8,6 +8,8 @@
 //! behaviour (the audit log) attaches once, in the kit's chokepoint that
 //! every app's `exec` forwards to (STD-02 R24), not here.
 
+mod adopt;
+
 mod init;
 
 mod lint;
@@ -18,6 +20,7 @@ use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
 
+pub(crate) use adopt::AdoptArgs;
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
@@ -34,6 +37,9 @@ pub(crate) enum Command {
     /// Give a canon in the old layout its canon.toml and rules.toml, once
     #[command(after_help = migrate::MIGRATE_EXAMPLES)]
     Migrate(MigrateArgs),
+    /// Add standards to, or remove them from, this repository's declared set
+    #[command(after_help = adopt::ADOPT_EXAMPLES)]
+    Adopt(AdoptArgs),
 }
 
 /// Run one command against `runtime` for the client `origin`, render its
@@ -49,5 +55,6 @@ pub(crate) fn run<R>(
         Command::Init(args) => init::run(args, runtime, origin, finish),
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
+        Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
     }
 }

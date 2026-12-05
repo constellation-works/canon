@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
 created_date: 2026-11-25
-updated_date: 2026-12-03
+updated_date: 2026-12-05
 ---
 
 # canon-core
@@ -32,6 +32,7 @@ For the template's own example, start with
 ## Main modules
 
 - [app/](../../crates/canon-core/src/app/): one directory per app;
+  `adopt` edits the standards an adopter declares in `canon.toml`;
   `init` starts a canon (its `canon.toml` and the shipped template);
   `lint` reads a canon from its working tree or a commit and lints it;
   `migrate` gives a canon in the old layout its `canon.toml` and each
@@ -76,6 +77,9 @@ and touches no terminal; the full list is the table in
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
 app/                 Defines one app per subject; imports composition, format, git and worktree.
+  adopt/
+    mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
+    declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
   init/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
     create.rs        one flow: canon.toml and the template, validated in memory, then written
@@ -85,6 +89,7 @@ app/                 Defines one app per subject; imports composition, format, g
     canon.rs         one flow: a canon's canon.toml and standards, from its working tree or a commit, linted
 format/              Defines the canon format 1 and its lint; imports nothing from the apps.
   config.rs          canon.toml: [canon] and [adopt]
+  adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   frontmatter.rs     a rules file's frontmatter fields and binds
   rule.rs            the rule bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name
   index.rs           rules.toml, the facts of each rule

@@ -7,6 +7,9 @@ Canon:
   lint     Check that a canon follows the format
   migrate  Give a canon in the old layout its canon.toml and rules.toml, once
 
+Adopter:
+  adopt    Add standards to, or remove them from, this repository's declared set
+
 Agents:
   mcp      Serve every command as an MCP tool on stdin and stdout
 

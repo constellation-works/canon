@@ -20,6 +20,7 @@ impl Drop for ClearAfterLink {
         crate::worktree::install_after_link(None);
         crate::worktree::fail_next_create_after_link(None);
         crate::worktree::fail_undo_cleanup_when(None);
+        crate::worktree::install_before_compare(None);
     }
 }
 
@@ -129,4 +130,57 @@ fn a_post_link_failure_whose_undo_succeeds_reports_only_that_failure() {
         .filter(|name| name.starts_with('.'))
         .collect();
     assert_eq!(leftovers, Vec::<String>::new());
+}
+
+/// A peer's edit of `canon.toml`, between the reader's read and its rename.
+fn peer_edits(full: &Path) {
+    std::fs::write(full, b"[adopt]\ncanon = \"u\"\nstandards = [\"STD-09\"]\n").unwrap();
+}
+
+#[test]
+fn a_file_changed_after_the_read_is_refused_and_the_peers_edit_kept() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    let read = b"[adopt]\ncanon = \"u\"\nstandards = []\n";
+    std::fs::write(root.join("canon.toml"), read).unwrap();
+    let tree = Worktree::new(root.clone());
+    let _clear = ClearAfterLink;
+    crate::worktree::install_before_compare(Some(peer_edits));
+
+    let error = tree
+        .replace_unchanged("canon.toml", read, b"mine\n")
+        .unwrap_err();
+
+    assert_eq!(error.code(), "concurrent_edit");
+    assert_eq!(
+        std::fs::read(root.join("canon.toml")).unwrap(),
+        b"[adopt]\ncanon = \"u\"\nstandards = [\"STD-09\"]\n"
+    );
+    let names: Vec<_> = std::fs::read_dir(&root).unwrap().collect();
+    assert_eq!(names.len(), 1, "nothing staged is left: {names:?}");
+}
+
+#[test]
+fn an_unchanged_file_is_replaced_keeping_its_mode() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("canon.toml"), b"old\n").unwrap();
+    std::fs::set_permissions(
+        root.join("canon.toml"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let tree = Worktree::new(root.clone());
+
+    tree.replace_unchanged("canon.toml", b"old\n", b"new\n")
+        .unwrap();
+
+    assert_eq!(std::fs::read(root.join("canon.toml")).unwrap(), b"new\n");
+    let mode = std::fs::metadata(root.join("canon.toml"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
 }

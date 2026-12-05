@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 status: Accepted
 feature: canon
 type: design
@@ -249,7 +249,27 @@ Today the adopted set exists only as the `--adopt` flags of the last sync and as
 result, and an adopter's extra binds live in the plugin's configuration on one host. The
 declaration puts what a repository intends in the repository, where a PR reviews it.
 
-`canon adopt STD-05` edits the list. It vendors nothing.
+`canon adopt STD-05` edits the list. It vendors nothing. Its grammar is
+`canon adopt <STD-nn>... [--remove] [--canon-url <url>] [--dir <dir>]`: the ids are added,
+or with `--remove` dropped, all of them or none, as one audited change. Only the list's bytes
+change (an id is appended after the last element; a removed one goes with its comma), so
+comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, or no
+`canon.toml`, `--canon-url <url>` starts the table; `--canon` always means a local clone, as on
+`sync`. Until `fetch` exists, an id is checked for its form, not against the canon. Refusals,
+each writing nothing: `adopt_not_declared` (no table and no `--canon-url`), `standard_invalid`
+(not `STD-nn`, a usage error), `standard_duplicate` (already declared, or named twice) and
+`standard_not_adopted` (`--remove` of an id not declared), and `concurrent_edit` when
+`canon.toml` changed between the read and the write. Decided in formation request
+req-g-11-991e6853.
+
+`canon lint` checks the declaration, alone or beside `[canon]` in one report, under the
+standard `adopt`: `standard_invalid` (an id in `standards` or a `binds` key not `STD-nn`),
+`standard_duplicate`, `gate_invalid` (a `gates` key not `STD-nn §Rn`, or no command),
+`deviation_invalid` (a `rule` not `STD-nn@<version> §Rn`, or a `decision` not a path beneath
+the root), `config_invalid` (an unknown key, an unsafe `path` or `instruction_file`, an empty
+`canon` or glob), and the warning `not_adopted` (a bind, gate or deviation naming a standard
+`standards` does not list). The vendored copy is checked against `canon.lock` once `sync`
+writes one.
 
 ### 5.2 `canon sync`
 
@@ -496,9 +516,9 @@ The command line:
 | Command | Does |
 |---|---|
 | `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
-| `canon lint` | Validates a canon, or an adopter's vendored copy and declaration |
+| `canon lint` | Validates a canon, or an adopter's vendored copy and declaration; the declaration's codes are in section 5.1 |
 | `canon amend` | Writes one rule change into the canon's working tree |
-| `canon adopt` | Edits the adopter's declared set |
+| `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
 | `canon fetch` | Updates the local mirror of a canon |
 | `canon sync` | Vendors the declared set at one canon commit |
 | `canon check` | Runs integrity and the portable checks |

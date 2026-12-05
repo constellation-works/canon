@@ -6,6 +6,7 @@
 //! or retyping one is a breaking change, pinned by the output goldens. This
 //! shape is deliberately separate from the store's persisted document.
 
+use crate::output::adopt::AdoptPayload;
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
@@ -70,6 +71,8 @@ pub(crate) enum Payload {
     Init(InitPayload),
     /// The files a migration wrote.
     Migrate(MigratePayload),
+    /// A changed adopter declaration.
+    Adopt(AdoptPayload),
 }
 
 impl Payload {
@@ -80,6 +83,7 @@ impl Payload {
             Self::Lint(lint) => Json::Lint(lint),
             Self::Init(init) => Json::Init(init),
             Self::Migrate(migrate) => Json::Migrate(migrate),
+            Self::Adopt(adopt) => Json::Adopt(adopt),
         }
     }
 }
@@ -94,4 +98,6 @@ pub(crate) enum Json<'a> {
     Init(&'a InitPayload),
     /// The standards a migration wrote an index for.
     Migrate(&'a MigratePayload),
+    /// The standards an adopter declares after the change.
+    Adopt(&'a AdoptPayload),
 }

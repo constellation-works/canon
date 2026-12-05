@@ -21,12 +21,20 @@ pub(crate) const TOOL_PANICKED: &str = "tool_panicked";
 /// the same data directory.
 const HINTS: &[(&str, &str)] = &[
     (
+        "adopt_not_declared",
+        "pass --canon-url <url> with the canon's repository URL to start [adopt]",
+    ),
+    (
         "canon_exists",
         "pass another directory, or move the entry it names out of the way",
     ),
     (
         "canon_not_found",
         "pass the directory that holds canon.toml; with --rev, the repository's root",
+    ),
+    (
+        "concurrent_edit",
+        "another edit changed the file since it was read; run the command again",
     ),
     (
         "lint_failed",
@@ -39,6 +47,18 @@ const HINTS: &[(&str, &str)] = &[
     (
         "rev_unknown",
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
+    ),
+    (
+        "standard_duplicate",
+        "name each id once; 'canon lint' lists the declared set's problems",
+    ),
+    (
+        "standard_invalid",
+        "pass standard ids as STD-nn, such as STD-01",
+    ),
+    (
+        "standard_not_adopted",
+        "pass only ids listed in [adopt] standards in canon.toml",
     ),
     (
         "store_wal_unavailable",

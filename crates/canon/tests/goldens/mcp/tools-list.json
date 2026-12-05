@@ -93,5 +93,47 @@
       "type": "object"
     },
     "name": "migrate"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Add standards to, or remove them from, this repository's declared set",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "canon_url": {
+          "default": null,
+          "description": "The canon's repository URL, to start [adopt] when canon.toml has none\n[default: none; required to start it]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "ids": {
+          "description": "The standard ids to add, or with --remove to drop, as STD-nn",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remove": {
+          "default": false,
+          "description": "Drop the ids from the declared set instead of adding them [default:\nadd]",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "name": "adopt"
   }
 ]

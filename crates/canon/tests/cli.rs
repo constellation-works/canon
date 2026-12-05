@@ -355,7 +355,8 @@ fn every_command_and_flag_has_help_text_and_every_flag_its_default() {
 }
 
 /// The first word in `text` shaped like a tracker id: `ABC-123` or
-/// `F2026-09-042`.
+/// `F2026-09-042`. A standard id, `STD-nn`, is canon's own subject, as a
+/// command's argument or a citation, not a tracker id.
 fn tracker_id(text: &str) -> Option<String> {
     text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
         .find(|word| {
@@ -369,7 +370,7 @@ fn tracker_id(text: &str) -> Option<String> {
             let digits = |text: &str| {
                 !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit() || ch == '-')
             };
-            (prefix_ok || dated) && digits(rest)
+            (prefix_ok || dated) && prefix != "STD" && digits(rest)
         })
         .map(str::to_owned)
 }

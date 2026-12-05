@@ -126,6 +126,29 @@ fn an_unknown_format_is_refused_naming_the_one_needed() {
 }
 
 #[test]
+fn an_adopter_declaration_alone_lints_clean_and_beside_a_canon_in_one_report() {
+    let (config, tree) = example();
+    let adopt = "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n";
+    let broken = "[adopt]\ncanon = \"u\"\nstandards = [\"STD-1\"]\n";
+
+    let alone = lint::canon(adopt, &Tree::default());
+    let both = lint::canon(&format!("{config}\n{broken}"), &tree);
+
+    assert!(alone.problems.is_empty(), "{:?}", alone.problems);
+    assert_eq!(
+        both.problems
+            .iter()
+            .map(|problem| (problem.standard.as_str(), problem.code))
+            .collect::<Vec<_>>(),
+        [("adopt", "standard_invalid")]
+    );
+    assert!(
+        !both.standards.is_empty(),
+        "the canon's standards are still read"
+    );
+}
+
+#[test]
 fn a_config_problem_is_config_invalid() {
     let (config, tree) = example();
     for broken in [
@@ -133,7 +156,7 @@ fn a_config_problem_is_config_invalid() {
         config.replace("name = \"example\"", "name = \"Example Canon\""),
         config.replace("name = \"example\"\n", ""),
         "not = [toml".to_owned(),
-        "[adopt]\ncanon = \"x\"\nstandards = []\n".to_owned(),
+        "# neither table\n".to_owned(),
     ] {
         assert_eq!(
             error_codes(&broken, &tree),

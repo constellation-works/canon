@@ -1,6 +1,7 @@
 //! The lint of a canon (docs/format.md §8): every problem in `canon.toml`
 //! and in each standard, as one line with a stable code.
 
+use super::adopt;
 use super::config::{self, Canon};
 use super::index::{self, Check, Entry, Index, Stamp, State};
 use super::rule::{self, Bullet};
@@ -109,28 +110,46 @@ impl Findings<'_> {
     }
 }
 
-/// Lint a canon: `config` is the text of `canon.toml`, `tree` the files of
-/// the directory its `[canon] path` names.
+/// Lint a repository's `canon.toml`: `config` is its text, `tree` the
+/// files of the directory its `[canon] path` names. A `[canon]` table is
+/// linted with its standards; an `[adopt]` table's declaration is linted
+/// under `adopt`; a file may hold both, and must hold one.
 #[must_use]
 pub fn canon(config: &str, tree: &Tree) -> Report {
     let mut report = Report::default();
-    let canon = match config::parse(config) {
-        Ok(parsed) => match parsed.canon {
-            Some(canon) => canon,
-            None => {
-                report.findings("canon").error(
-                    "config_invalid",
-                    "canon.toml: there is no [canon] table".to_owned(),
-                );
-                return report;
-            }
-        },
+    let parsed = match config::parse(config) {
+        Ok(parsed) => parsed,
         Err(refusal) => {
             let message = refusal.message();
             report.findings("canon").error(refusal.code(), message);
             return report;
         }
     };
+    if parsed.canon.is_none() && parsed.adopt.is_none() {
+        report.findings("canon").error(
+            "config_invalid",
+            "canon.toml: there is neither a [canon] nor an [adopt] table".to_owned(),
+        );
+    }
+    if let Some(canon) = &parsed.canon {
+        lint_canon(canon, tree, &mut report);
+    }
+    if let Some(adopt) = &parsed.adopt {
+        let mut findings = report.findings("adopt");
+        for finding in adopt::lint(adopt) {
+            let severity = if finding.warning {
+                Severity::Warning
+            } else {
+                Severity::Error
+            };
+            findings.push(finding.code, severity, finding.message);
+        }
+    }
+    report
+}
+
+/// Lint the canon `[canon]` declares and the standards in `tree`.
+fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
     let retired: BTreeSet<&str> = canon
         .retired
         .iter()
@@ -180,7 +199,7 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
             );
         }
         for directory in directories {
-            let standard = lint_standard(&canon, tree, id, directory, &mut report);
+            let standard = lint_standard(canon, tree, id, directory, report);
             report.standards.push(standard);
         }
     }
@@ -218,7 +237,6 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
             );
         }
     }
-    report
 }
 
 /// `(STD-nn, nn)` for a directory named `STD-nn-<slug>`, when `nn` fits in `u32`.
