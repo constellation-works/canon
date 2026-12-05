@@ -57,7 +57,7 @@ pub(crate) use migrate::MigrateArgs;
 pub(crate) use resolve::ResolveArgs;
 pub(crate) use status::StatusArgs;
 pub(crate) use sync::SyncArgs;
-pub(crate) use upkeep::UpkeepArgs;
+pub(crate) use upkeep::{Action as UpkeepAction, CloseArgs, KeepArgs, PassArgs, UpkeepArgs};
 
 /// Top-level nouns.
 #[derive(Debug, Subcommand)]

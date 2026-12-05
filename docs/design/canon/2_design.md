@@ -616,9 +616,11 @@ without it.
 
 - **Surface.**
   - `canon upkeep [DIR] [--rev] [--clones]` reads the canon from git objects at `--rev`, as
-    `status` does. It is not audited, and not an MCP tool.
+    `status` does. It is not audited. It is the read-only MCP tool `upkeep`.
   - `canon upkeep keep <STD-nn §Rn> [DIR] --reason` and `canon upkeep close [DIR]` write
-    the working tree under `amend`'s lock and are audited.
+    the working tree under `amend`'s lock and are audited. They are the mutating MCP tools
+    `upkeep_keep` and `upkeep_close`: every command is an MCP tool, and these write only the
+    working tree, as `amend` does (formation request req-g-11-f6b2b8826, option a).
   - A kind is computed only when every source it reads is present at run time. Otherwise it
     is `not computed`, with the absent sources listed, never empty. An adopter that cannot be
     read is listed and does not stop the pass.
@@ -758,9 +760,10 @@ Both commands read; neither files anything. Both take `--json`.
   and is mirrored to each provider's plugin as scribe's is.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
-- **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint` and
-  `foresight` as read tools; `gap`, `inbox draft` and `inbox resolve` write, and `inbox list`
-  and `inbox show` read. As every command, each inbox verb is a tool.
+- **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint`,
+  `foresight` and `upkeep` as read tools; `gap`, `inbox draft`, `inbox resolve`,
+  `upkeep keep` and `upkeep close` write, and `inbox list` and `inbox show` read. As every
+  command, each inbox and upkeep verb is a tool.
 
 The command line:
 

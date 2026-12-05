@@ -101,7 +101,12 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
     let declared: BTreeSet<(String, BTreeSet<String>)> = canon::every_command()
         .into_iter()
         .filter(|(path, cmd)| {
-            path != "canon" && path != "canon mcp" && cmd.get_subcommands().next().is_none()
+            // A command with subcommands is a tool too when it runs on
+            // its own, as `upkeep` lists a pass's candidates.
+            path != "canon"
+                && path != "canon mcp"
+                && (cmd.get_subcommands().next().is_none()
+                    || cmd.is_args_conflicts_with_subcommands_set())
         })
         .map(|(path, cmd)| {
             let name = path.trim_start_matches("canon ").replace(' ', "_");

@@ -10,6 +10,8 @@ use crate::output::{
 use canon_core::app::upkeep::{self, Candidate, Outcome, RuleRef, Selection};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand};
+use cw_mcp::schemars::JsonSchema;
+use serde::Deserialize;
 use std::path::PathBuf;
 
 pub(super) const UPKEEP_EXAMPLES: &str = "\
@@ -51,16 +53,43 @@ pub(crate) struct UpkeepArgs {
     /// Keep a rule, or close the pass; with neither, list the candidates
     #[command(subcommand)]
     pub(crate) action: Option<Action>,
+    /// The pass's own arguments, read when there is no action.
+    #[command(flatten)]
+    pub(crate) pass: PassArgs,
+}
+
+impl UpkeepArgs {
+    /// The arguments that run `action`, the pass's own at their defaults.
+    pub(crate) fn of(action: Action) -> Self {
+        Self {
+            action: Some(action),
+            pass: PassArgs {
+                dir: here(),
+                rev: None,
+                clones: None,
+            },
+        }
+    }
+}
+
+/// Arguments to `upkeep` with no action, and the `upkeep` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct PassArgs {
     /// The canon repository's root
     #[arg(value_name = "DIR", default_value = ".")]
+    #[serde(default = "here")]
     pub(crate) dir: PathBuf,
     /// Read the canon at this commit: a branch, a tag or a commit id
     /// [default: HEAD]
     #[arg(long, value_name = "REV")]
+    #[serde(default)]
     pub(crate) rev: Option<String>,
     /// The directory holding the adopters' clones, each at <DIR>/<name>
     /// [default: none; the kinds that read adopters are not computed]
     #[arg(long, value_name = "DIR")]
+    #[serde(default)]
     pub(crate) clones: Option<PathBuf>,
 }
 
@@ -75,8 +104,10 @@ pub(crate) enum Action {
     Close(CloseArgs),
 }
 
-/// Arguments to `upkeep keep`.
-#[derive(Debug, Args)]
+/// Arguments to `upkeep keep`, and the `upkeep_keep` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct KeepArgs {
     /// The rule, as one argument: STD-nn §Rn, the § optional
     #[arg(value_name = "RULE")]
@@ -86,15 +117,24 @@ pub(crate) struct KeepArgs {
     pub(crate) reason: String,
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
+    #[serde(default = "here")]
     pub(crate) dir: PathBuf,
 }
 
-/// Arguments to `upkeep close`.
-#[derive(Debug, Args)]
+/// Arguments to `upkeep close`, and the `upkeep_close` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct CloseArgs {
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
+    #[serde(default = "here")]
     pub(crate) dir: PathBuf,
+}
+
+/// The default directory: the one the command runs in.
+fn here() -> PathBuf {
+    PathBuf::from(".")
 }
 
 /// Run `upkeep` through the `upkeep` app against `runtime` for `origin`,
@@ -107,9 +147,9 @@ pub(super) fn run<R>(
 ) -> (R, Option<AuditWarning>) {
     let command = match args.action {
         None => upkeep::Command::Pass {
-            dir: args.dir,
-            rev: args.rev,
-            clones: args.clones,
+            dir: args.pass.dir,
+            rev: args.pass.rev,
+            clones: args.pass.clones,
         },
         Some(Action::Keep(keep)) => upkeep::Command::Keep {
             dir: keep.dir,

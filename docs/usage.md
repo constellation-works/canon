@@ -423,7 +423,9 @@ With `--json`: `{"dir", "file", "line", "changes", "retired", "merged",
 A shallow clone is refused (`shallow_clone`): its history stops at the
 graft, so the last pass cannot be found. Both writes refuse a directory
 with no `canon.toml` (`canon_not_found`), and another amend or upkeep write
-of the same canon running (`concurrent_edit`). Upkeep is not an MCP tool.
+of the same canon running (`concurrent_edit`). As MCP tools, the pass is
+`upkeep`, which reads only, and the writes are `upkeep_keep` and
+`upkeep_close`, each taking the subcommand's arguments as JSON fields.
 
 ## Migrate
 

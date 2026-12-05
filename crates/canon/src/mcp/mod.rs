@@ -25,9 +25,10 @@
 
 use crate::cli::Cli;
 use crate::command::{
-    self, AdoptArgs, AmendArgs, CheckArgs, Command, FetchArgs, ForesightArgs, GapArgs, InboxArgs,
-    InboxCommand, InboxDraftArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs,
-    LintArgs, MigrateArgs, ResolveArgs, StatusArgs, SyncArgs,
+    self, AdoptArgs, AmendArgs, CheckArgs, CloseArgs, Command, FetchArgs, ForesightArgs, GapArgs,
+    InboxArgs, InboxCommand, InboxDraftArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs,
+    InitArgs, KeepArgs, LintArgs, MigrateArgs, PassArgs, ResolveArgs, StatusArgs, SyncArgs,
+    UpkeepAction, UpkeepArgs,
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -61,6 +62,15 @@ fn tools() -> Vec<Tool<State>> {
         tool::<LintArgs>(&["lint"], Access::ReadOnly, Command::Lint),
         tool::<MigrateArgs>(&["migrate"], Access::Mutating, Command::Migrate),
         tool::<StatusArgs>(&["status"], Access::ReadOnly, Command::Status),
+        tool::<PassArgs>(&["upkeep"], Access::ReadOnly, |pass| {
+            Command::Upkeep(UpkeepArgs { action: None, pass })
+        }),
+        tool::<KeepArgs>(&["upkeep", "keep"], Access::Mutating, |keep| {
+            Command::Upkeep(UpkeepArgs::of(UpkeepAction::Keep(keep)))
+        }),
+        tool::<CloseArgs>(&["upkeep", "close"], Access::Mutating, |close| {
+            Command::Upkeep(UpkeepArgs::of(UpkeepAction::Close(close)))
+        }),
         tool::<AdoptArgs>(&["adopt"], Access::Mutating, Command::Adopt),
         tool::<AmendArgs>(&["amend"], Access::Mutating, Command::Amend),
         tool::<FetchArgs>(&["fetch"], Access::Mutating, Command::Fetch),
