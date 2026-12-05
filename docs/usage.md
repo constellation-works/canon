@@ -1041,6 +1041,7 @@ The tools, in the order `tools/list` gives them:
 | `upkeep` | `canon upkeep` | reads |
 | `upkeep_keep` | `canon upkeep keep` | writes |
 | `upkeep_close` | `canon upkeep close` | writes |
+| `health` | `canon health` | reads |
 | `adopt` | `canon adopt` | writes |
 | `amend` | `canon amend` | writes |
 | `fetch` | `canon fetch` | writes |
