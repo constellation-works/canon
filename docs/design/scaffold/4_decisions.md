@@ -166,8 +166,9 @@ line within one deadline.
 - Update (2026-12-03): the pinned kit (`cw-app` at `99619ff`) writes a
   `started` line before the command runs and an `outcome` line once the
   surface settles it, paired by `id`, in audit format 6. A command that panics
-  or returns early keeps its started line at `unknown` with no outcome line, so
-  the early-return consequence above is not a logged failure.
+  before returning leaves its started line at `unknown` with no outcome line.
+  A handler error that returns is marked as `failure` with its stable error
+  code and is written as an outcome line when the surface settles the record.
 - Cost: every audited command pays a second lock and an `fsync`; a command
   that cannot write its line still succeeds, so the log can miss entries,
   and it grows without rotation.
