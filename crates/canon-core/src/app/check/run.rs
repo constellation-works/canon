@@ -103,8 +103,13 @@ pub(super) fn check(
     // ensure the pin distances still describe the lock observed before
     // measuring the canon.
     let _hold = worktree.hold_root_shared()?;
-    if pin_error.is_none() && pins != self::pins(&worktree, &adopt.path)? {
-        return Err(refused(Refusal::Changed));
+    match (pin_error.is_some(), self::pins(&worktree, &adopt.path)) {
+        (true, Err(WorktreeError::TooLarge { .. })) => {}
+        (false, Ok(current)) if pins == current => {}
+        (_, Ok(_)) | (false, Err(WorktreeError::TooLarge { .. })) => {
+            return Err(refused(Refusal::Changed));
+        }
+        (_, Err(err)) => return Err(err.into()),
     }
     let ran = Script::new(root.to_path_buf(), state.check_vars().to_vec()).run(&adopt.path)?;
     Ok(Outcome::Checked {
