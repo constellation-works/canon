@@ -58,8 +58,12 @@ For the template's own example, start with
   `foresight` lists each shipped foresight question with the canon's
   answer from its foresight.toml;
   `resolve` says which adopted standards bind a change, read from the
-  declaration and the vendored copy, its pure `rule.rs` matching globs,
-  reading citations and summarising rules.
+  declaration and the vendored copy, its pure `rule.rs` matching globs
+  and summarising rules;
+  `upkeep` computes an upkeep pass's candidates from the canon at one
+  commit, read as `status` reads it, with the inbox's items through the
+  inbox app's list read, and writes `kept` and the line that
+  closes a pass under `amend`'s lock and through its guarded write.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
@@ -147,7 +151,7 @@ app/                 Defines one app per subject; imports composition, foresight
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (nothing audited)
-    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref
+    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep
     rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
@@ -155,13 +159,20 @@ app/                 Defines one app per subject; imports composition, foresight
   resolve/
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
-    rule.rs          pure: path selectors, bind globs, citations in text, rule summaries, rule ranges
+    rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
+  upkeep/
+    mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
+    read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, the inbox's items, then each kind whose sources are present
+    keep.rs          one flow: kept on one live rule in the working tree's rules.toml
+    close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
+    rule.rs          pure: each kind's selection, signals since a pass, kept skips, overlap by wording and citation, a rule id, a closed pass's line
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
 format/              Defines the canon format 1 and its lint; imports foresight, never the apps.
   config.rs          canon.toml: [canon] and [adopt]
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
+  cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, and a standard id alone
   frontmatter.rs     a rules file's frontmatter fields and binds
   rule.rs            the rule bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name
   index.rs           rules.toml, the facts of each rule
@@ -174,6 +185,7 @@ foresight/           Holds the foresight questions the tool ships; imports no si
   questions.toml     the shipped question lists, one [[question]] per question
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
+  history.rs         citations in a tree and in commit messages, and when a commit, a file or a line was made
 script/              Runs an adopter's vendored check.sh under the kit's supervisor; imports no sibling modules.
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.

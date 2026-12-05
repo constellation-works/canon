@@ -131,6 +131,91 @@
   },
   {
     "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Compute an upkeep pass's candidates, keep a rule, or close the pass",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "clones": {
+          "default": null,
+          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; the kinds that read adopters are not computed]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The canon repository's root",
+          "type": "string"
+        },
+        "rev": {
+          "default": null,
+          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "upkeep"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Record that the owner keeps a rule, so later passes skip it",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The canon's root, which holds canon.toml and is a git checkout",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the owner keeps it, one line [default: none; required]",
+          "type": "string"
+        },
+        "rule": {
+          "description": "The rule, as one argument: STD-nn §Rn, the § optional",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "name": "upkeep_keep"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Append the line that closes the pass to UPKEEP.md",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The canon's root, which holds canon.toml and is a git checkout",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "upkeep_close"
+  },
+  {
+    "annotations": {
       "readOnlyHint": false
     },
     "description": "Add standards to, or remove them from, this repository's declared set",

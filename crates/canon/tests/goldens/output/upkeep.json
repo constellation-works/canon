@@ -1,0 +1,79 @@
+{
+  "changes": 1,
+  "commit": "<commit>",
+  "dir": "<canon>",
+  "inbox_bad": 0,
+  "kinds": [
+    {
+      "candidates": [],
+      "computed": false,
+      "kind": "unused",
+      "missing": [
+        "adopters"
+      ]
+    },
+    {
+      "candidates": [],
+      "computed": false,
+      "kind": "unproven",
+      "missing": [
+        "adopters"
+      ]
+    },
+    {
+      "candidates": [],
+      "computed": false,
+      "kind": "contested",
+      "missing": [
+        "adopters"
+      ]
+    },
+    {
+      "candidates": [
+        {
+          "by": "wording",
+          "first": {
+            "check": "portable",
+            "origin": "foresight",
+            "rule": "STD-01 §R1"
+          },
+          "second": {
+            "check": "review",
+            "origin": "direction",
+            "rule": "STD-01 §R3"
+          },
+          "shared": 5,
+          "union": 7
+        },
+        {
+          "by": "wording",
+          "first": {
+            "check": "review",
+            "origin": "seeded",
+            "rule": "STD-01 §R2"
+          },
+          "second": {
+            "check": "review",
+            "origin": "direction",
+            "rule": "STD-01 §R3"
+          },
+          "shared": 3,
+          "union": 9
+        }
+      ],
+      "computed": true,
+      "kind": "overlapping",
+      "missing": [
+        "adopters"
+      ]
+    },
+    {
+      "candidates": [],
+      "computed": true,
+      "kind": "missed",
+      "missing": []
+    }
+  ],
+  "since": null,
+  "unread": []
+}

@@ -9,6 +9,7 @@ Canon:
   migrate    Give a canon in the old layout its canon.toml and rules.toml, once
   amend      Write one change to a standard in the working tree; commits nothing
   foresight  List the foresight questions and the canon's answer to each
+  upkeep     Compute an upkeep pass's candidates, keep a rule, or close the pass
 
 Adopter:
   adopt      Add standards to, or remove them from, this repository's declared set

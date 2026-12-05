@@ -1,0 +1,24 @@
+Append the line that closes the pass to UPKEEP.md
+
+Usage: canon upkeep close [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The canon's root, which holds canon.toml and is a git checkout [default: .]
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon upkeep close
+  canon upkeep close ../my-canon --json
+
+It appends one line to UPKEEP.md under the canon's path: the date, the
+changes since the last pass, and how many rules were retired, merged, gated
+and kept. It commits nothing; commit the line with the pass's amends, and
+that commit marks the pass.

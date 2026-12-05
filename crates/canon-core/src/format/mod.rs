@@ -13,6 +13,8 @@
 
 pub mod adopt;
 
+pub mod cite;
+
 pub mod config;
 
 pub mod date;

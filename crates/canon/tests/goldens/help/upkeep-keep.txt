@@ -1,0 +1,25 @@
+Record that the owner keeps a rule, so later passes skip it
+
+Usage: canon upkeep keep [OPTIONS] --reason <WHY> <RULE> [DIR]
+
+Arguments:
+  <RULE>  The rule, as one argument: STD-nn §Rn, the § optional
+  [DIR]   The canon's root, which holds canon.toml and is a git checkout [default: .]
+
+Options:
+      --reason <WHY>  Why the owner keeps it, one line [default: none; required]
+  -h, --help          Print help
+  -V, --version       Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon upkeep keep 'STD-01 §R2' --reason 'still argued in reviews'
+  canon upkeep keep 'std-1 r2' ../my-canon --reason 'kept for the next release'
+
+It writes kept = { date, reason } on the rule in the working tree's
+rules.toml and commits nothing. Later passes skip the rule until a new
+signal names it.

@@ -314,6 +314,133 @@ names a live rule is `canon lint`'s check, not this command's. Each question ask
 has decided and offers no rule text. As an MCP tool, `foresight` reads the directory it is
 given, relative to the server's working directory, with the access of the user running it.
 
+## Upkeep
+
+```sh
+canon upkeep
+canon upkeep --clones .. --json
+canon upkeep keep 'STD-01 §R2' --reason 'still argued in reviews'
+canon upkeep close
+```
+
+`upkeep [DIR] [--rev <REV>] [--clones <DIR>]` lists the candidates of an
+upkeep pass (design §8.2). It reads the canon from git objects at `--rev`
+(default `HEAD`), as `status` does, and each `[[canon.adopter]]` from its
+clone `<clones>/<name>` at `origin/<branch>`, also from git objects. It
+writes nothing, is not audited and exits 0.
+
+Each kind is listed in order:
+
+- `unused`: `review` rules with no signal since the last pass.
+- `unproven`: `seeded` or `unrecorded` rules with no signal ever.
+- `contested`: deviations in two or more adopters, or two or more `open`
+  or `drafted` gaps.
+- `overlapping`: pairs of live rules that overlap in wording or are cited
+  together.
+- `missed`: `review` rules with a miss filed since the last pass and not
+  rejected.
+
+A kind is computed only when every source it reads is present: the inbox
+for `missed`, and the inbox and the adopters for `unused`, `unproven` and
+`contested`. Otherwise the kind is `not computed`, never empty. The inbox
+is the canon's items in the local store, read as `inbox list --all` reads
+them, so it is always present; an inbox that cannot be read fails the pass
+with `inbox list`'s code. The adopters are absent without `--clones`.
+
+A signal is evidence that a rule was used:
+
+- a citation `STD-nn §Rn` in an adopter's tracked text, outside its
+  vendored copy and its `canon.toml`, which counts whenever present;
+- a citation in its commit messages, which counts when committed after the
+  last pass;
+- an inbox item naming the rule, a gap, miss or correction in any state,
+  which counts when filed after the last pass;
+- a declared deviation.
+
+A rule kept with `upkeep keep` is left out of every kind while every signal
+naming it is older than the day it was kept. A tree citation is dated by
+its file's last change, and a deviation by the first commit whose
+`canon.toml` holds it, at any version. A file whose date cannot be read
+is undated, so old. An adopter that cannot be read is listed with its
+reason, as in `status`, and the pass counts the others; an `[adopt] path`
+that is no plain path beneath its root makes it `unreadable` with
+`adopt_path_invalid`.
+
+`overlapping` pairs live rules in two ways:
+
+- **By wording.** The rules share at least a quarter of the words either
+  holds, and at least 3 words. Words are compared lower-cased, without
+  code spans, citations, words of two letters or fewer, or the
+  requirement keywords and common function words.
+- **By citation.** The rules are cited together in at least half the
+  adopters' commit messages that cite either, and in at least 3. Without
+  `--clones` these pairs are left out, and `missing` says `adopters`.
+
+A pair found both ways is listed once, by wording.
+
+The notice gives the commit, the count of candidates, the changes since
+the last pass, the kinds not computed, and the inbox rows that could not
+be read. With `--json`, the result is
+`{"dir", "commit", "since", "changes", "unread", "inbox_bad", "kinds"}`:
+
+- `since` and `changes` are `status`'s: the last commit that changed
+  `<path>/UPKEEP.md` and the version bumps since it.
+- Each unread adopter is `{"name", "reason", "error"}`.
+- `inbox_bad` counts the inbox rows that could not be read, left out of
+  the signals; `inbox list` shows them.
+- Each kind is `{"kind", "computed", "missing", "candidates"}`. `missing`
+  lists the absent sources: `adopters`.
+- A rule candidate is `{"rule", "check", "origin"}`.
+- A pair is `{"first", "second", "by", "shared", "union"}`. `by` is
+  `wording`, counting words, or `citation`, counting commit messages.
+
+`upkeep keep <RULE> [DIR] --reason <WHY>` writes `kept = { date, reason }`
+on one live rule in the working tree's `rules.toml`, in the canon whose
+`canon.toml` is in DIR. `RULE` is one argument, `STD-nn §Rn`, with the `§`
+optional and the case ignored. It runs under `amend`'s lock, so the two
+never interleave, commits nothing, changes no version and is audited.
+Keeping a rule again replaces its `kept` (`replaced` in the result). It is
+refused with:
+
+- `invalid_input` (exit 2) for an empty or multi-line reason, or a `RULE`
+  that names no rule;
+- `unknown_standard` or `unknown_rule` (exit 1);
+- `rule_retired` (exit 1) for a retired rule;
+- `rules_invalid` (exit 1) for a `rules.toml` that does not parse.
+
+With `--json`: `{"dir", "rule", "date", "reason", "replaced", "file"}`.
+
+`upkeep close [DIR]` appends one line to `<path>/UPKEEP.md` in the working
+tree, creating the file under a `# Upkeep passes` heading. It commits
+nothing and is audited. The line is:
+
+```text
+- 2026-12-05 · 23 changes · retired 2 · merged 1 · gated 3 · kept 4
+```
+
+It counts the changes between the last pass, the last commit that changed
+`UPKEEP.md`, and the working tree, so the line can be committed with the
+pass's amends; that commit marks the pass. Closing again before that
+commit replaces the uncommitted line, so a pass gets one line; any other
+uncommitted change to `UPKEEP.md` is refused (`upkeep_uncommitted`, exit
+1).
+
+- `changes` is the version bumps.
+- `retired` and `merged` are the rules retired since, with `merged_into`
+  for `merged`.
+- `gated` is the `review` rules now `portable` or `local`.
+- `kept` is the rules whose `kept` changed.
+
+With `--json`: `{"dir", "file", "line", "changes", "retired", "merged",
+"gated", "kept"}`.
+
+A shallow clone is refused (`shallow_clone`): its history stops at the
+graft, so the last pass cannot be found. Both writes refuse a directory
+with no `canon.toml` (`canon_not_found`), and another amend or upkeep write
+of the same canon running (`concurrent_edit`). As MCP tools, the pass is
+`upkeep`, which reads only, and the writes are `upkeep_keep` and
+`upkeep_close`, each taking the subcommand's arguments as JSON fields.
+
 ## Migrate
 
 ```sh

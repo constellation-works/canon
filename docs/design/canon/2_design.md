@@ -603,12 +603,66 @@ The owner and an agent go through the candidates in a session. Every outcome is 
 `amend` (`retire`, `merge`, `change`). For a candidate the owner keeps, `canon upkeep keep
 STD-nn §Rn --reason <why>` writes `kept` on the rule in `rules.toml`, and the next passes skip
 it until a new signal against it arrives. That is what stops the same rule from being argued
-at every pass. `canon upkeep close` appends one line to `UPKEEP.md` at the canon's root: the
-date, the change count, and how many rules were retired, merged, gated and kept.
+at every pass. `canon upkeep close` appends one line to `UPKEEP.md` in the canon's `path`
+directory: the date, the change count, and how many rules were retired, merged, gated and
+kept.
 
 The overlap threshold is set by the build task from a run over the constellation canon, and
 the task reports the pairs it finds. The measure is lexical. Whether two rules are one
 principle is the owner's judgement.
+
+**As built.** The owner settled the surface and eight choices in formation request
+req-g-11-22daf5e7 (option a). The build waited for the inbox (section 7), so no pass
+shipped without it. A pass reads the canon's items through the inbox app's list read, every
+state included. The inbox is therefore always present: a store with no items reads as
+empty, and one that cannot be read fails the pass with the inbox's code, as `inbox list`
+does. An item naming no rule (`new`, or a new rule in a standard) is not a signal.
+
+- **Surface.**
+  - `canon upkeep [DIR] [--rev] [--clones]` reads the canon from git objects at `--rev`, as
+    `status` does. It is not audited. It is the read-only MCP tool `upkeep`.
+  - `canon upkeep keep <STD-nn §Rn> [DIR] --reason` and `canon upkeep close [DIR]` write
+    the working tree under `amend`'s lock and are audited. They are the mutating MCP tools
+    `upkeep_keep` and `upkeep_close`: every command is an MCP tool, and these write only the
+    working tree, as `amend` does (formation request req-g-11-f6b2b8826, option a).
+  - A kind is computed only when every source it reads is present at run time. Otherwise it
+    is `not computed`, with the absent sources listed, never empty. An adopter that cannot be
+    read is listed and does not stop the pass.
+- **Signals and "since the last pass".**
+  - A citation in an adopter's tree at its ref counts whenever present. The tree excludes
+    the vendored copy.
+  - A citation in a commit message counts when its committer date is after the date of the
+    `since` commit, the one `status` names. An inbox item counts when it was filed after
+    that date.
+  - A deviation counts while it is declared.
+  - Unproven reads the whole history.
+- **`kept`.** A rule is skipped while every signal naming it is older than `kept.date`. A
+  tree citation is dated by its file's last change, and a deviation by the first adopter
+  commit whose `canon.toml` holds it.
+- **Thresholds.**
+  - Contested: deviations in two or more adopters at any version, or two or more gaps that
+    are `open` or `drafted`.
+  - Missed: one or more misses since the last pass, in any state but `rejected`.
+  - Co-cited: in at least half the commit messages that cite either rule, with at least
+    three such commits.
+  - Wording: the Jaccard measure over each bullet's words, lower-cased, without code spans,
+    citations, words of two letters or fewer, the requirement keywords and the commonest
+    function words. A pair overlaps at 0.25 or more with at least three shared words.
+    - The run over the constellation canon read 340 live rules. Pairs had a median of 0,
+      p99 of 0.078 and p99.9 of 0.134.
+    - At 0.25 it found 8 pairs. Seven read as one principle stated twice, and STD-12 R13 and
+      R16 share only the wording of a check script.
+    - Without the three-word floor, a pair of two-word rules passed on noise.
+- **`UPKEEP.md`.** Each line is `- <date> · <n> changes · retired <n> · merged <n> · gated
+  <n> · kept <n>`, under a `# Upkeep passes` heading.
+  - `close` counts `rules.toml` at the `since` commit against the working tree, so the line
+    can be committed with the pass's amends. Closing again before that commit replaces the
+    uncommitted line, so a pass gets one line. Any other uncommitted change to `UPKEEP.md` is
+    refused (`upkeep_uncommitted`).
+  - It counts `kept` when a rule's `kept` value changed since the last pass, so it needs no
+    commit date. This refines the proposal's comparison of dates, and was accepted after the
+    settlement.
+  - A shallow clone is refused.
 
 ## 9. Foresight questions
 
@@ -712,9 +766,10 @@ Both commands read; neither files anything. Both take `--json`.
   and is mirrored to each provider's plugin as scribe's is.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
-- **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint` and
-  `foresight` as read tools; `gap`, `inbox draft` and `inbox resolve` write, and `inbox list`
-  and `inbox show` read. As every command, each inbox verb is a tool.
+- **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint`,
+  `foresight` and `upkeep` as read tools; `gap`, `inbox draft`, `inbox resolve`,
+  `upkeep keep` and `upkeep close` write, and `inbox list` and `inbox show` read. As every
+  command, each inbox and upkeep verb is a tool.
 
 The command line:
 
