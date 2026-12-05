@@ -788,7 +788,8 @@ host. With `--json`, an item is `{"id", "canon", "kind", "rule", "repo",
 "updated"}`: `id` is a string, `outcome` is an end state's `STD-nn@version`,
 reason or `STD-nn §Rn`, `draft` the change, and the times RFC 3339 UTC. A
 listing is `{"canon", "items", "bad"}`. A stored row the store's checks
-refuse (written by hand or by another tool) is a bad row: listed in `bad`
+refuse (written by hand or by another tool, including a `drafted` or
+`applied` row with no draft) is a bad row: listed in `bad`
 as `{"id", "reason"}` and as a warning, whatever the filter, and refused by
 every command that names it (`item_bad`); the other items work as before.
 `gap`, `inbox draft`, `inbox resolve`, `inbox import` and `amend --item`
