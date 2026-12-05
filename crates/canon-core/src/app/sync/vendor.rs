@@ -17,6 +17,17 @@ use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_OBSERVATION: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn install_after_observation(probe: impl FnOnce() + 'static) {
+    AFTER_OBSERVATION.with(|slot| slot.set(Some(Box::new(probe))));
+}
+
 /// The tool that writes a lock.
 const TOOL: &str = concat!("canon ", env!("CARGO_PKG_VERSION"));
 
@@ -78,22 +89,28 @@ pub(super) fn vendor(
         refusal,
     };
     let worktree = Worktree::new(root.to_path_buf());
+    // An absent declaration is refused on this observation, without a
+    // second read that could see a newly created file outside the lock.
+    let exists = worktree.exists(CONFIG)?;
+    #[cfg(test)]
+    if let Some(probe) = AFTER_OBSERVATION.with(std::cell::Cell::take) {
+        probe();
+    }
+    if !exists {
+        return Err(refused(Refusal::Declaration(
+            crate::app::fetch::Refusal::NotDeclared,
+        )));
+    }
     // Held until this function returns: every read of the adopter that a
     // write depends on, and every write, happen under it, so a second sync
     // of the same repository never sees or replaces half of this one's.
-    // Without a `canon.toml` there is nothing to vendor and the declaration
-    // read below refuses.
-    let _hold = if worktree.exists(CONFIG)? {
-        Some(worktree.hold_root().map_err(|err| {
-            if matches!(err, WorktreeError::Busy { .. }) {
-                refused(Refusal::Busy)
-            } else {
-                Error::Worktree(err)
-            }
-        })?)
-    } else {
-        None
-    };
+    let _hold = worktree.hold_root().map_err(|err| {
+        if matches!(err, WorktreeError::Busy { .. }) {
+            refused(Refusal::Busy)
+        } else {
+            Error::Worktree(err)
+        }
+    })?;
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;
