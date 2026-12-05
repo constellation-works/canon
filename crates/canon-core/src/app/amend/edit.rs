@@ -28,6 +28,14 @@ const INDEX: &str = "rules.toml";
 /// A standard's files, by name, as lines.
 type Files = BTreeMap<String, Vec<String>>;
 
+#[cfg(test)]
+type WriteProbe = std::cell::Cell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_WRITE: WriteProbe = const { std::cell::Cell::new(None) };
+}
+
 /// The standard a change names, as read.
 struct Standard {
     /// `STD-nn`.
@@ -204,6 +212,12 @@ pub(super) fn edit(
     }
     let verbatim = change.text.as_deref().filter(|_| op != Op::Editorial);
     let live = check_lint(&canon, &read, &after, verbatim)?;
+    #[cfg(test)]
+    BEFORE_WRITE.with(|slot| {
+        if let Some(probe) = slot.take() {
+            probe();
+        }
+    });
     let changed: Vec<canon::Write> = after
         .iter()
         .filter(|(name, content)| read.before.get(*name) != Some(*content))
