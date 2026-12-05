@@ -80,10 +80,11 @@ pub(super) fn check(
     let pins = pins(&worktree, &adopt.path);
     let (pins, pin_error) = match pins {
         Ok(pins) => (pins, None),
-        Err(err) => (
+        Err(err @ WorktreeError::TooLarge { .. }) => (
             Vec::new(),
             Some(format!("canon.lock could not be read: {err}")),
         ),
+        Err(err) => return Err(err.into()),
     };
     let state = ctx.state();
     let explicit = to.is_some() || canon.is_some();
@@ -145,7 +146,10 @@ fn measured(
 }
 
 /// The pins in `<path>/canon.lock`; none when it is missing or not a lock,
-/// which `check.sh` reports as a failed integrity check.
+/// which `check.sh` reports as a failed integrity check. A path the
+/// worktree refuses (a link, a special file) is an error, and so is any
+/// other read failure; the caller treats only [`WorktreeError::TooLarge`]
+/// as an unavailable distance.
 fn pins(worktree: &Worktree, path: &str) -> Result<Vec<Pin>, WorktreeError> {
     let bytes = match worktree.read(&format!("{path}/{LOCK}")) {
         Ok(bytes) => bytes,

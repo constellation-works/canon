@@ -216,6 +216,39 @@ fn an_oversized_lock_still_reports_script_integrity_and_unavailable_distance() {
 }
 
 #[test]
+fn a_symlinked_lock_is_refused_not_reported_clean() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let lock = dir.join("docs/standards/canon.lock");
+    let copy = fx.elsewhere("canon.lock.copy");
+    std::fs::copy(&lock, &copy).unwrap();
+    std::fs::remove_file(&lock).unwrap();
+    std::os::unix::fs::symlink(&copy, &lock).unwrap();
+    let at = canon.display().to_string();
+    let (code, payload, error) = check(&fx, &dir, &["--canon", &at]);
+
+    assert_ne!(code, Some(0), "{payload} {error}");
+    assert_eq!(error["code"], "path_link", "{payload} {error}");
+}
+
+#[test]
+fn a_special_file_lock_is_refused_not_reported_clean() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let lock = dir.join("docs/standards/canon.lock");
+    std::fs::remove_file(&lock).unwrap();
+    let made = fx.command("mkfifo").arg(&lock).status().unwrap();
+    assert!(made.success());
+    let at = canon.display().to_string();
+    let (code, payload, error) = check(&fx, &dir, &["--canon", &at]);
+
+    assert_ne!(code, Some(0), "{payload} {error}");
+    assert_eq!(error["code"], "path_not_regular", "{payload} {error}");
+}
+
+#[test]
 fn check_without_a_canon_omits_the_distance_and_never_fetches() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
