@@ -1,0 +1,26 @@
+List the foresight questions and the canon's answer to each
+
+Usage: canon foresight [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The directory holding the canon's canon.toml [default: .]
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon foresight
+  canon foresight ../my-canon
+  canon foresight --json | jq '.questions[] | select(.answer == "unanswered")'
+  canon foresight --json | jq '.questions[] | select(.topic == "secrets")'
+
+Each question is one row: its id, the answer (rule, not_applicable, accepted
+or unanswered), the rules or the reason, and the question. Answers live in
+foresight.toml beside the standards; canon lint checks the rules they name.
+Exits 0 whatever is answered.

@@ -1,0 +1,36 @@
+ID               ANSWER          DETAIL                                               QUESTION
+Q-secrets-1      rule            STD-01 §R1                                           What stops an agent from printing, logging or committing a credential it can read?
+Q-secrets-2      unanswered                                                           Which writers persist free text (logs, audit records, stored errors, artifacts), and what masks a secret before each one writes?
+Q-secrets-3      unanswered                                                           How does a process the project starts receive the secrets it needs, and which of the parent's secrets can it see?
+Q-secrets-4      unanswered                                                           Where does the project read the operator's credentials from, and does it ever keep a copy of its own?
+Q-secrets-5      unanswered                                                           Which state files grant authority or hold secrets, and what is checked about their owner and permissions before they are used?
+Q-destructive-1  unanswered                                                           Which operations cannot be undone, and who confirms each one?
+Q-destructive-2  unanswered                                                           Before code deletes, resets or overwrites something, how does it establish that it owns the target and that nothing unrecoverable is inside?
+Q-destructive-3  unanswered                                                           When a run fails partway, what happens to the work it completed before cleanup removes its working directory?
+Q-destructive-4  unanswered                                                           Which commands can rewrite or force-update a shared branch or ref, and what does each compare before it writes?
+Q-durability-1   unanswered                                                           How is a file that must survive a crash replaced, and what is left if the process dies mid-write?
+Q-durability-2   unanswered                                                           When more than one process changes the same on-disk state, what serializes them, and what happens to a lock whose holder died?
+Q-durability-3   unanswered                                                           When a release changes the persisted format, what does an older binary do with state a newer one wrote?
+Q-durability-4   unanswered                                                           When one change spans more than one store, what decides that it happened, and how is an interrupted one finished?
+Q-durability-5   unanswered                                                           Which state cannot be rebuilt from anything else, where is it kept, and how would it be recovered?
+Q-publishing-1   unanswered                                                           Which actions send, post or publish on the owner's behalf, and who approves each before it leaves?
+Q-publishing-2   unanswered                                                           What content can reach a public place (a repository, a release, a package, an issue), and what is checked before it does?
+Q-publishing-3   unanswered                                                           When a request that changes remote state times out, how does the project learn whether it happened, and what keeps a retry from doing it twice?
+Q-publishing-4   accepted        The release check calls home until a mirror exists.  Which network requests does the tool make that the operator did not start or configure?
+Q-spending-1     not_applicable  The project spends nothing.                          Which actions spend money or a metered quota, and what limit or confirmation applies to each?
+Q-spending-2     unanswered                                                           What stops an unattended job or agent from running, and spending, without end?
+Q-spending-3     unanswered                                                           Who can raise a spending limit, and where is a raised limit recorded?
+Q-installing-1   unanswered                                                           What may an agent install or run without asking, and who decides that list?
+Q-installing-2   unanswered                                                           How are build, CI and install inputs pinned, and what is checked when they are fetched?
+Q-installing-3   unanswered                                                           When the owner approves a plugin, script or extension, what does the approval bind to if its content later changes?
+Q-installing-4   unanswered                                                           What environment does a process the project starts begin from, and which variables can it see?
+Q-installing-5   unanswered                                                           What may a check, hook or script written by someone else run on the owner's machine?
+Q-concurrency-1  unanswered                                                           When two agents work in one checkout, what keeps one from overwriting or discarding the other's uncommitted changes?
+Q-concurrency-2  unanswered                                                           When two runs write the same store or file, what refuses the second, and what does it report about the first?
+Q-concurrency-3  unanswered                                                           How does a long run fix the branches, tags and other moving names it depends on, so another agent's push cannot change them mid-run?
+Q-concurrency-4  unanswered                                                           What reclaims the processes an agent started when its run ends, crashes or is cancelled?
+Q-concurrency-5  unanswered                                                           What does a guard against concurrent change compare, and can unrelated work by another agent trip it?
+Q-people-1       unanswered                                                           Which published files may name a person, and who decides that?
+Q-people-2       unanswered                                                           How does public text record the owner's approvals and directions without quoting their words?
+Q-people-3       unanswered                                                           Where do quotes, attributions and other private records live, and what keeps them out of published files?
+Q-people-4       unanswered                                                           When an incident behind a rule involved a person, how does the rule's public reason describe it?

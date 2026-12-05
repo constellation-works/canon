@@ -1,8 +1,9 @@
-//! Defines the canon format 1 and its lint; imports nothing from the apps.
+//! Defines the canon format 1 and its lint; imports foresight, never the apps.
 //!
 //! The canon format, version 1 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
-//! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), a
+//! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), the owner's answers to
+//! the foresight questions ([`foresight`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
 //! one-line-per-block rule ([`wrap`]), the lint that holds them together
@@ -15,6 +16,8 @@ pub mod adopt;
 pub mod config;
 
 pub mod date;
+
+pub mod foresight;
 
 pub mod frontmatter;
 

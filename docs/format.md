@@ -234,7 +234,40 @@ The canon's root is the directory `path` names. Beside the standards it holds:
 | `UPKEEP.md` | One line per upkeep pass |
 
 Any other file at the root (a program document, notes) is the owner's and is not read. The
-shapes of `foresight.toml` and `UPKEEP.md` are given with the commands that write them.
+shape of `UPKEEP.md` is given with the command that writes it.
+
+### 6.1 `foresight.toml`
+
+The tool ships lists of foresight questions, one list per topic: `secrets`, `destructive`,
+`durability`, `publishing`, `spending`, `installing`, `concurrency` and `people`. Each question
+has a stable id `Q-<topic>-<n>`, numbered from 1 within its topic; an id is never reused or
+renumbered. `canon foresight` lists them. A canon MAY answer each question once, in
+`foresight.toml` at its root, with one table per question id:
+
+```toml
+[Q-secrets-1]
+rule = "STD-05 §R13"
+
+[Q-concurrency-2]
+rule = ["STD-03 §R1", "STD-03 §R4"]
+
+[Q-spending-1]
+not_applicable = "The project spends nothing; no paid API is called."
+
+[Q-publishing-4]
+accepted = "The release check calls home until a mirror exists."
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `rule` | string `"STD-nn §Rn"`, or a non-empty list of them | Live rules of this canon cover the question |
+| `not_applicable` | string, one non-empty line | Why the project cannot fail this way |
+| `accepted` | string, one non-empty line | The risk the owner knows of and takes, and why |
+
+A table holds exactly one of the three keys and nothing else, and the file holds nothing but
+tables. A rule is cited without a version, and a list names a rule once. A shipped question with
+no table is unanswered. A table for an id the tool does not ship (a later release's question, or
+a typo) is reported and otherwise ignored. A canon with no `foresight.toml` answers nothing.
 
 ## 7. An adopter's vendored copy
 
@@ -326,3 +359,9 @@ lint.
 | `gate_invalid` | error | An `[adopt.gates]` key is not `STD-nn §Rn`, or its command is empty |
 | `deviation_invalid` | error | An `[[adopt.deviation]]` rule is not `STD-nn@<version> §Rn`, or its decision is not a path beneath the root |
 | `not_adopted` | warning | A bind, gate or deviation names a standard that `[adopt] standards` does not list |
+| `foresight_invalid` | error | `foresight.toml` is not UTF-8, not a regular file or not TOML, or breaks section 6.1: a value outside a table, a table with no answer or two, an unknown key, a reason that is not one non-empty line, or a `rule` that is not `STD-nn §Rn` or names a rule twice |
+| `foresight_rule_unknown` | error | A `rule` answer names a standard the canon lacks, or a rule its standard does not define |
+| `foresight_rule_retired` | error | A `rule` answer names a retired rule (its message names the live rule a `merged_into` chain ends at), or a rule of a standard `retired` lists |
+| `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship |
+
+The `foresight_*` codes are reported under the standard `foresight.toml`.

@@ -2,4 +2,6 @@
 
 mod adopt;
 
+mod foresight;
+
 mod format;

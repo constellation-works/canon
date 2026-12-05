@@ -2,9 +2,10 @@
 
 use super::{Error, Outcome};
 use crate::composition::Ctx;
-use crate::format::Tree;
 use crate::format::config;
+use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::lint::{self, Problem, Report, Severity};
+use crate::format::{FileKind, Tree};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ enum Read {
 /// `canon.toml` cannot be parsed, the standards are not read and the lint
 /// reports the declaration's problem alone. A well-formed `path` that names
 /// no directory beneath the root is a problem in the report, not a failure.
+/// The `foresight.toml` in that directory is linted with the standards.
 pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<Outcome, Error> {
     let (commit, config, read) = match rev {
         None => {
@@ -107,7 +109,11 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
     };
     let report = match read {
         Read::Nothing => lint::canon(&config, &Tree::default()),
-        Read::Tree(tree) => lint::canon(&config, &tree),
+        Read::Tree(tree) => {
+            let mut report = lint::canon(&config, &tree);
+            report.problems.extend(answers(&config, &tree));
+            report
+        }
         Read::Missing(path) => {
             let mut report = lint::canon(&config, &Tree::default());
             report.problems.push(missing(&path));
@@ -129,6 +135,34 @@ fn missing(path: &str) -> Problem {
         code: "layout_missing",
         severity: Severity::Error,
         message: format!("canon.toml: path {path:?} names no directory beneath the canon root"),
+    }
+}
+
+/// The problems of the canon's `foresight.toml`, when it has one.
+fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
+    let Some(canon) = config::parse(config).ok().and_then(|parsed| parsed.canon) else {
+        return Vec::new();
+    };
+    let Some(file) = tree.files.get(FORESIGHT) else {
+        return Vec::new();
+    };
+    let invalid = |message: String| {
+        vec![Problem {
+            standard: FORESIGHT.to_owned(),
+            code: "foresight_invalid",
+            severity: Severity::Error,
+            message,
+        }]
+    };
+    if file.kind == FileKind::Other {
+        return invalid(format!("{FORESIGHT}: is not a regular file"));
+    }
+    match std::str::from_utf8(&file.bytes) {
+        Ok(text) => foresight::lint(text, &canon, tree),
+        Err(err) => invalid(format!(
+            "{FORESIGHT}: is not valid UTF-8 (invalid byte at offset {})",
+            err.valid_up_to()
+        )),
     }
 }
 

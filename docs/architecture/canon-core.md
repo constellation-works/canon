@@ -42,12 +42,17 @@ For the template's own example, start with
   `amend` writes one change (create, add, change, retire, merge or editorial) to
   a standard's files in the working tree, linted first, under a lock in the
   data directory; its pure `text/` writers edit the prose;
-  `sync` vendors the declared standards at one canon commit.
+  `sync` vendors the declared standards at one canon commit;
+  `foresight` lists each shipped foresight question with the canon's
+  answer from its foresight.toml.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
-  `lint::canon`, which reports every problem as a stable code, and
-  `vendor`, every byte a sync writes.
+  foresight.toml and the lint of its answers, `lint::canon`, which reports
+  every problem as a stable code, and `vendor`, every byte a sync writes.
+- [foresight/](../../crates/canon-core/src/foresight/): the foresight
+  questions the tool ships, compiled in from `questions.toml`, each with a
+  stable id `Q-<topic>-<n>`.
 - [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
   module that touches a file (STD-02 R47): reads, mode-keeping writes and
   `tree`, refusing a path that leaves the root, crosses a link or names
@@ -74,7 +79,9 @@ and touches no terminal; the full list is the table in
 ## Entry points
 
 - `capture_env()`: the process environment, once, for `main`.
-- `format::lint::canon(config, tree)`: the lint of a canon.
+- `format::lint::canon(config, tree)`: the lint of a canon, and
+  `format::foresight::lint(text, canon, tree)` the lint of its answers.
+- `foresight::questions()`: the shipped questions, in order.
 - `worktree::Worktree::new(root)` and `git::Repository::new(root, path)`:
   a repository's files, from a root composition resolved.
 - `start(env, root)`: the runtime for a surface.
@@ -85,7 +92,7 @@ and touches no terminal; the full list is the table in
 
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
-app/                 Defines one app per subject; imports composition, format, git and worktree.
+app/                 Defines one app per subject; imports composition, foresight, format, git and worktree.
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
@@ -98,7 +105,7 @@ app/                 Defines one app per subject; imports composition, format, g
     template/        the five files a new standard starts from, shipped in the binary
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
-    canon.rs         one flow: a canon's canon.toml and standards, from its working tree or a commit, linted
+    canon.rs         one flow: a canon's canon.toml, standards and foresight.toml, from its working tree or a commit, linted
   amend/
     mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
     change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with
@@ -110,7 +117,10 @@ app/                 Defines one app per subject; imports composition, format, g
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block
-format/              Defines the canon format 1 and its lint; imports nothing from the apps.
+  foresight/
+    mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
+    list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
+format/              Defines the canon format 1 and its lint; imports foresight, never the apps.
   config.rs          canon.toml: [canon] and [adopt]
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   frontmatter.rs     a rules file's frontmatter fields and binds
@@ -119,6 +129,10 @@ format/              Defines the canon format 1 and its lint; imports nothing fr
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint.rs            the lint of a canon: every problem as a stable code and one line
   vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report
+  foresight.rs       foresight.toml: the answers, parsed, and the lint of the rules they name
+foresight/           Holds the foresight questions the tool ships; imports no sibling modules.
+  mod.rs             Question, TOPICS, questions(), parsed from the file below
+  questions.toml     the shipped question lists, one [[question]] per question
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.

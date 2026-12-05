@@ -13,6 +13,7 @@ mod adopt;
 mod amend;
 
 mod fetch;
+mod foresight;
 
 mod init;
 
@@ -29,6 +30,7 @@ use clap::Subcommand;
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
 pub(crate) use fetch::FetchArgs;
+pub(crate) use foresight::ForesightArgs;
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
@@ -58,6 +60,9 @@ pub(crate) enum Command {
     /// Vendor the declared standards at one canon commit
     #[command(after_help = sync::SYNC_EXAMPLES)]
     Sync(SyncArgs),
+    /// List the foresight questions and the canon's answer to each
+    #[command(after_help = foresight::FORESIGHT_EXAMPLES)]
+    Foresight(ForesightArgs),
 }
 
 impl Command {
@@ -71,6 +76,7 @@ impl Command {
             Self::Amend(_) => "amend",
             Self::Fetch(_) => "fetch",
             Self::Sync(_) => "sync",
+            Self::Foresight(_) => "foresight",
         }
     }
 }
@@ -92,5 +98,6 @@ pub(crate) fn run<R>(
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),
         Command::Sync(args) => sync::run(args, runtime, origin, finish),
+        Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
     }
 }
