@@ -619,3 +619,16 @@ fn a_merged_into_with_a_leading_zero_is_merge_invalid() {
         );
     }
 }
+
+#[test]
+fn an_overflowing_standard_number_is_reported_as_layout_extra() {
+    let (config, mut tree) = example();
+    tree = tree.with("STD-99999999999-x/STD-99999999999.md", b"# x\n");
+    let problems = lint::canon(&config, &tree).problems;
+    assert!(
+        problems.iter().any(|problem| {
+            problem.code == "layout_extra" && problem.message.contains("STD-99999999999-x")
+        }),
+        "{problems:?}"
+    );
+}

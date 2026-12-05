@@ -142,7 +142,7 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
         let Some((directory, _)) = path.split_once('/') else {
             // The tree holds no directory, so a first-level entry named like a
             // standard is a link, a fifo or a file where the directory belongs.
-            if standard_id(path).is_some() {
+            if numbered_id(path).is_some() {
                 report.findings("canon").error(
                     "layout_extra",
                     format!("{path} is not a directory, so it is not read as a standard"),
@@ -150,7 +150,7 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
             }
             continue;
         };
-        if let Some((id, number)) = standard_id(directory) {
+        if let Some((id, number)) = numbered_id(directory) {
             let dirs = by_id.entry((number, id)).or_default();
             if !dirs.iter().any(|known| known == directory) {
                 dirs.push(directory.to_owned());
@@ -186,7 +186,7 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
     }
     for (path, file) in &tree.files {
         let is_index = path.split_once('/').is_some_and(|(directory, rel)| {
-            standard_id(directory).is_some() && rel == "rules.toml"
+            numbered_id(directory).is_some() && rel == "rules.toml"
         });
         let is_prose = path.ends_with(".md");
         if file.kind == FileKind::Other || !(is_prose || is_index) {
@@ -194,7 +194,7 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
         }
         let owner = path
             .split_once('/')
-            .and_then(|(directory, _)| standard_id(directory))
+            .and_then(|(directory, _)| numbered_id(directory))
             .map_or_else(|| "canon".to_owned(), |(id, _)| id);
         if let Err(err) = std::str::from_utf8(&file.bytes) {
             report.findings(&owner).error(
@@ -221,20 +221,11 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
     report
 }
 
-/// `(STD-nn, nn)` for a directory named `STD-nn-<slug>`.
-fn standard_id(directory: &str) -> Option<(String, u32)> {
-    let rest = directory.strip_prefix("STD-")?;
-    let (digits, slug) = rest.split_once('-')?;
-    let valid = digits.len() >= 2
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-        && !slug.is_empty()
-        && slug
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-    if !valid {
-        return None;
-    }
-    Some((format!("STD-{digits}"), digits.parse().ok()?))
+/// `(STD-nn, nn)` for a directory named `STD-nn-<slug>`, when `nn` fits in `u32`.
+fn numbered_id(directory: &str) -> Option<(String, u32)> {
+    let id = super::standard_id(directory)?;
+    let number = id[4..].parse().ok()?;
+    Some((id, number))
 }
 
 /// Lint one standard directory.

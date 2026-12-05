@@ -77,3 +77,19 @@ pub enum FileKind {
     /// A symbolic link, a submodule or anything else.
     Other,
 }
+
+/// The id `STD-nn` of a standard directory named `STD-nn-<slug>` (docs/format.md §3).
+pub(crate) fn standard_id(directory: &str) -> Option<String> {
+    let rest = directory.strip_prefix("STD-")?;
+    let (digits, slug) = rest.split_once('-')?;
+    let valid = digits.len() >= 2
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    valid.then(|| format!("STD-{digits}"))
+}
+
+#[cfg(test)]
+mod tests;

@@ -196,3 +196,21 @@ fn a_cluster_with_a_quote_is_written_as_valid_toml() {
         Some("The \"quoted\" \\ cluster")
     );
 }
+
+#[test]
+fn an_overflowing_standard_number_is_still_migrated() {
+    let rules_file = concat!(
+        "---\nid: STD-99999999999-x\ntitle: Overflow — test\n",
+        "summary: \"x\"\ntags: [standard]\nversion: 1\n",
+        "created_date: 2026-01-01\nupdated_date: 2026-01-01\n",
+        "last_validated: 2026-01-01\n---\n\n## Rules\n\n- **R1.** One.\n",
+    );
+    let tree = Tree::default().with(
+        "STD-99999999999-x/STD-99999999999.md",
+        rules_file.as_bytes(),
+    );
+    let migrated = rule::standards(&tree);
+    assert_eq!(migrated.len(), 1);
+    assert_eq!(migrated[0].id, "STD-99999999999");
+    assert_eq!(migrated[0].directory, "STD-99999999999-x");
+}
