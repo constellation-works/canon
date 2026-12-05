@@ -517,7 +517,23 @@ impl Binds {
 /// Read the change from `input`: a JSON object of the fields above, no
 /// other key.
 pub(super) fn read(input: &super::Input) -> Result<Change, Error> {
-    let bytes = match input {
+    let bytes = bytes(input)?;
+    serde_json::from_slice(&bytes).map_err(|err| {
+        invalid(&format!(
+            "the change is not a JSON object of amend's fields: {err}"
+        ))
+    })
+}
+
+/// The change `input` holds, as plain JSON.
+pub(super) fn value(input: &super::Input) -> Result<serde_json::Value, Error> {
+    serde_json::from_slice(&bytes(input)?)
+        .map_err(|err| invalid(&format!("the change is not JSON: {err}")))
+}
+
+/// The bytes `input` holds.
+fn bytes(input: &super::Input) -> Result<Vec<u8>, Error> {
+    Ok(match input {
         super::Input::Json(bytes) => bytes.clone(),
         super::Input::File(path) => {
             let parent = path
@@ -533,11 +549,6 @@ pub(super) fn read(input: &super::Input) -> Result<Change, Error> {
                 .ok_or_else(|| invalid(&format!("{} names no file", path.display())))?;
             crate::worktree::Worktree::new(parent).read(&name)?
         }
-    };
-    serde_json::from_slice(&bytes).map_err(|err| {
-        invalid(&format!(
-            "the change is not a JSON object of amend's fields: {err}"
-        ))
     })
 }
 

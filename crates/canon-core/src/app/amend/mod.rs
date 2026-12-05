@@ -249,17 +249,7 @@ impl App for AmendApp {
     /// chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Apply { dir, input } => {
-                let change = change::read(&input)?;
-                let op = change.op()?;
-                change.check_shape(op)?;
-                let amended = match (op, &change.from) {
-                    (Op::Create, Some(from)) => seed::seed(ctx, dir, &change, from)?,
-                    (Op::Create, None) => create::create(ctx, dir, &change)?,
-                    _ => edit::edit(ctx, dir, op, &change)?,
-                };
-                Ok(Outcome::Amended(amended))
-            }
+            Command::Apply { dir, input } => Ok(Outcome::Amended(apply(ctx, dir, &input)?)),
         }
     }
 
@@ -268,6 +258,36 @@ impl App for AmendApp {
             Outcome::Amended(amended) => Some(amended.standard.clone()),
         }
     }
+}
+
+/// Read `input` and write the change into the canon whose root is `dir`:
+/// the whole of an `amend`, for the inbox app's `amend --item`, which
+/// audits it as `amend` itself.
+pub(crate) fn apply(ctx: &Ctx<'_>, dir: PathBuf, input: &Input) -> Result<Amended, Error> {
+    let change = change::read(input)?;
+    let op = change.op()?;
+    change.check_shape(op)?;
+    match (op, &change.from) {
+        (Op::Create, Some(from)) => seed::seed(ctx, dir, &change, from),
+        (Op::Create, None) => create::create(ctx, dir, &change),
+        _ => edit::edit(ctx, dir, op, &change),
+    }
+}
+
+/// Read `input` and run the checks a change passes before any canon is
+/// read: it parses as amend's fields, names one op, and has that op's
+/// shape. Returns the change as the JSON it was given, for the inbox to
+/// keep as a draft.
+///
+/// # Errors
+///
+/// `invalid_input` when the change fails a check; the working tree's error
+/// when its file cannot be read.
+pub(crate) fn checked(input: &Input) -> Result<serde_json::Value, Error> {
+    let change = change::read(input)?;
+    let op = change.op()?;
+    change.check_shape(op)?;
+    change::value(input)
 }
 
 /// The name of the lock an amend of the canon in `dir` holds in the data

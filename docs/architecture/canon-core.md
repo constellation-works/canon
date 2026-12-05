@@ -42,7 +42,11 @@ For the template's own example, start with
   `lint` reads a canon from its working tree or a commit and lints it, and
   holds the missing-directory problem `status` shares;
   `status` reads a canon at one commit and each adopter's clone at its ref,
-  for the pins' distance, the copy's integrity, the block and the upkeep;
+  for the pins' distance, the copy's integrity, the block and the upkeep,
+  and the inbox's unresolved items;
+  `inbox` files, lists, shows, drafts and resolves inbox items in the
+  store, with bad rows isolated and refused by id, and writes a drafted
+  change through `amend` (`canon amend --item`);
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
   `amend` writes one change (create, add, change, retire, merge or editorial) to
@@ -133,6 +137,14 @@ app/                 Defines one app per subject; imports composition, foresight
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
+  inbox/
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve and amend --item audited); unresolved() for status
+    file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write
+    read.rs          list and show: read-only, bad rows returned beside the items
+    draft.rs         one flow: the change checked by amend's own checks, the item's transition checked, then stored
+    resolve.rs       one flow: the transition checked before the store is created, then decided again inside the write
+    write.rs         one flow: a drafted item's change handed to amend; the item does not change
+    rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (nothing audited)
     read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref

@@ -1,0 +1,37 @@
+//! Drafting through the app: the amend app's checks of a change's shape.
+
+use super::resolve::{file, fixture};
+use crate::app::amend::Input;
+use crate::app::inbox::{self, Command, Outcome};
+use canon_store::contract::{Kind, StateName};
+
+#[test]
+fn a_draft_is_checked_as_an_amend_input_and_can_be_replaced() {
+    let (_temp, runtime, origin) = fixture();
+    let id = file(&runtime, &origin, Kind::Gap);
+    let draft = |json: &str| Command::Draft {
+        id,
+        input: Input::Json(json.as_bytes().to_vec()),
+    };
+    for bad in [
+        "[]",
+        "{\"op\":\"teleport\"}",
+        "{\"op\":\"change\"}",
+        "not json",
+    ] {
+        let (outcome, _) = inbox::exec(&runtime, &origin, draft(bad)).into_parts();
+        assert_eq!(outcome.unwrap_err().code(), "invalid_input", "{bad}");
+    }
+    let good = concat!(
+        r#"{"op":"change","standard":"STD-02","expect_version":1,"rule":"R1","#,
+        r#""text":"A TODO MUST name its item.","why":"Narrower.","changelog":"R1 narrowed."}"#,
+    );
+    for _ in 0..2 {
+        let (outcome, _) = inbox::exec(&runtime, &origin, draft(good)).into_parts();
+        let Ok(Outcome::Changed { item, .. }) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(item.state.name(), StateName::Drafted);
+        assert_eq!(item.draft.unwrap().as_map()["op"], "change");
+    }
+}
