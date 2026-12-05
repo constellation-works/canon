@@ -66,7 +66,13 @@ pub enum Error {
         /// The directory as given.
         dir: PathBuf,
     },
-    /// `canon.toml` does not parse; `code` is the lint's.
+    /// `[canon] path` names no directory beneath the root.
+    #[error("canon.toml: path {path:?} names no directory beneath the canon root")]
+    NoStandards {
+        /// The path as declared.
+        path: String,
+    },
+    /// `canon.toml` is not UTF-8 or does not parse; `code` is the lint's.
     #[error("{message}")]
     Config {
         /// `config_invalid` or `format_unsupported`.
@@ -88,6 +94,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NoConfig { .. } | Self::NoCanon { .. } => "canon_not_found",
+            Self::NoStandards { .. } => "layout_missing",
             Self::Config { code, .. } => code,
             Self::Invalid(_) => "foresight_invalid",
             Self::Worktree(err) => err.code(),
@@ -98,7 +105,9 @@ impl Error {
     #[must_use]
     pub fn kind(&self) -> Kind {
         match self {
-            Self::NoConfig { .. } | Self::NoCanon { .. } => Kind::NotFound,
+            Self::NoConfig { .. } | Self::NoCanon { .. } | Self::NoStandards { .. } => {
+                Kind::NotFound
+            }
             Self::Config { .. } | Self::Invalid(_) => Kind::Config,
             Self::Worktree(err) => err.kind(),
         }
@@ -112,6 +121,7 @@ impl From<Error> for cw_base::Error {
         match err {
             Error::NoConfig { .. }
             | Error::NoCanon { .. }
+            | Error::NoStandards { .. }
             | Error::Config { .. }
             | Error::Invalid(_) => Self::new(err.kind(), err.code(), err),
             Error::Worktree(read) => read.into(),

@@ -249,7 +249,7 @@ lists the questions asked. A canon MAY answer each question once, in
 [Q-secrets-1]
 rule = "STD-05 §R13"
 
-[Q-concurrency-2]
+[Q-durability-2]
 rule = ["STD-03 §R1", "STD-03 §R4"]
 
 [Q-spending-1]

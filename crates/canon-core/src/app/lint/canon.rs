@@ -5,7 +5,7 @@ use crate::composition::Ctx;
 use crate::format::config;
 use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::lint::{self, Problem, Report, Severity};
-use crate::format::{FileKind, Tree};
+use crate::format::{File, FileKind, Tree};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;
@@ -52,7 +52,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             let read = match standards(&config) {
                 None => Read::Nothing,
                 Some(path) => match worktree.tree(&path) {
-                    Ok(tree) => Read::Tree(tree),
+                    Ok(tree) => Read::Tree(probed(&worktree, &path, tree)?),
                     Err(
                         WorktreeError::OutsideRoot { .. }
                         | WorktreeError::Link { .. }
@@ -138,13 +138,38 @@ fn missing(path: &str) -> Problem {
     }
 }
 
-/// The problems of the canon's `foresight.toml`, when it has one.
+/// `tree` with an entry that is not a regular file at `foresight.toml` when
+/// the working tree has one the tree cannot show: an empty directory holds
+/// no file, so the tree leaves it out. A commit holds no empty directory.
+fn probed(worktree: &Worktree, path: &str, mut tree: Tree) -> Result<Tree, Error> {
+    let nested = format!("{FORESIGHT}/");
+    let seen =
+        tree.files.contains_key(FORESIGHT) || tree.files.keys().any(|key| key.starts_with(&nested));
+    if !seen && worktree.exists(&format!("{path}/{FORESIGHT}"))? {
+        let other = File {
+            kind: FileKind::Other,
+            bytes: Vec::new(),
+        };
+        tree.files.insert(FORESIGHT.to_owned(), other);
+    }
+    Ok(tree)
+}
+
+/// The problems of the canon's `foresight.toml`, when it has one. A
+/// directory or a link at that name is not a regular file.
 fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
     let Some(canon) = config::parse(config).ok().and_then(|parsed| parsed.canon) else {
         return Vec::new();
     };
-    let Some(file) = tree.files.get(FORESIGHT) else {
-        return Vec::new();
+    let nested = format!("{FORESIGHT}/");
+    let directory = File {
+        kind: FileKind::Other,
+        bytes: Vec::new(),
+    };
+    let file = match tree.files.get(FORESIGHT) {
+        Some(file) => file,
+        None if tree.files.keys().any(|key| key.starts_with(&nested)) => &directory,
+        None => return Vec::new(),
     };
     let invalid = |message: String| {
         vec![Problem {

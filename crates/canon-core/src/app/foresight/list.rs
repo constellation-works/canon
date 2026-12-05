@@ -13,11 +13,20 @@ const CONFIG: &str = "canon.toml";
 
 /// List every shipped question with the answer the canon in `dir` gives it,
 /// from the `foresight.toml` in the directory `[canon] path` names. A canon
-/// with no `foresight.toml` answers nothing; a malformed one lists nothing.
+/// with no `foresight.toml` answers nothing; a malformed one, or one that is
+/// not a regular file, lists nothing, and so does a `path` that names no
+/// directory. A file past the read cap fails as the read's own error, as
+/// in `lint`.
 pub(super) fn list(dir: PathBuf) -> Result<Outcome, Error> {
     let worktree = Worktree::new(dir.clone());
     let config = match worktree.read(CONFIG) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Ok(bytes) => String::from_utf8(bytes).map_err(|err| Error::Config {
+            code: "config_invalid",
+            message: format!(
+                "{CONFIG}: is not valid UTF-8 (invalid byte at offset {})",
+                err.utf8_error().valid_up_to()
+            ),
+        })?,
         Err(WorktreeError::NotFound { .. }) => return Err(Error::NoConfig { dir }),
         Err(other) => return Err(other.into()),
     };
@@ -28,7 +37,11 @@ pub(super) fn list(dir: PathBuf) -> Result<Outcome, Error> {
         })?
         .canon
         .ok_or_else(|| Error::NoCanon { dir: dir.clone() })?;
-    let mut given = match worktree.read(&format!("{}/{FILE}", canon.path)) {
+    let path = canon.path;
+    if !worktree.exists(&path)? {
+        return Err(Error::NoStandards { path });
+    }
+    let mut given = match worktree.read(&format!("{path}/{FILE}")) {
         Ok(bytes) => {
             let text = String::from_utf8(bytes).map_err(|err| {
                 let offset = err.utf8_error().valid_up_to();
@@ -39,6 +52,10 @@ pub(super) fn list(dir: PathBuf) -> Result<Outcome, Error> {
             answers::parse(&text).map_err(Error::Invalid)?
         }
         Err(WorktreeError::NotFound { .. }) => answers::Answers::new(),
+        Err(WorktreeError::NotDirectory { .. }) => return Err(Error::NoStandards { path }),
+        Err(WorktreeError::Link { .. } | WorktreeError::NotRegular { .. }) => {
+            return Err(Error::Invalid(format!("{FILE}: is not a regular file")));
+        }
         Err(other) => return Err(other.into()),
     };
     let questions = foresight::questions()

@@ -45,8 +45,23 @@ pub fn parse(text: &str) -> Result<Answers, String> {
     })?;
     let mut answers = Answers::new();
     for (id, value) in table {
-        let toml::Value::Table(fields) = value else {
-            return Err(format!("{FILE}: {id} is a value outside a table"));
+        let fields = match value {
+            toml::Value::Table(fields) => fields,
+            toml::Value::Array(items)
+                if !items.is_empty() && items.iter().all(toml::Value::is_table) =>
+            {
+                return Err(format!(
+                    "{FILE}: [[{id}]] is an array of tables; an answer is one [{id}] table"
+                ));
+            }
+            toml::Value::String(_)
+            | toml::Value::Integer(_)
+            | toml::Value::Float(_)
+            | toml::Value::Boolean(_)
+            | toml::Value::Datetime(_)
+            | toml::Value::Array(_) => {
+                return Err(format!("{FILE}: {id} is a value outside a table"));
+            }
         };
         let answer = answer(&fields).map_err(|reason| format!("{FILE}: [{id}] {reason}"))?;
         answers.insert(id, answer);

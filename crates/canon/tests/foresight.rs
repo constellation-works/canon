@@ -11,6 +11,7 @@
         reason = "integration tests assert fixture setup"
     )
 )]
+#![cfg(unix)]
 #![expect(
     clippy::disallowed_methods,
     reason = "a test copies the fixture canon, writes foresight.toml and runs the binary"
@@ -149,4 +150,78 @@ fn a_directory_without_a_canon_is_named() {
     let error: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "canon_not_found");
     assert_eq!(error["error"], ".: holds no canon.toml");
+}
+
+/// The `code` of the JSON error a failed command printed.
+fn code(out: &Output) -> String {
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    error["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_declaration_foresight_cannot_read_keeps_its_own_code() {
+    let (fx, dir) = canon(Some(ANSWERS));
+    let config = dir.join("canon.toml");
+    let cases: [(&[u8], &str); 5] = [
+        (
+            b"[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = []\n",
+            "canon_not_found",
+        ),
+        (b"[canon\n", "config_invalid"),
+        (
+            b"[canon]\nformat = 99\nname = \"x\"\n",
+            "format_unsupported",
+        ),
+        (b"[canon]\nformat = 1\nname = \"\xff\"\n", "config_invalid"),
+        (
+            b"[canon]\nformat = 1\nname = \"x\"\npath = \"standardz\"\n",
+            "layout_missing",
+        ),
+    ];
+    for (bytes, expected) in cases {
+        std::fs::write(&config, bytes).unwrap();
+        let out = run_in(&fx, &dir, &["foresight", "--json"]);
+        assert_eq!(code(&out), expected, "{}", String::from_utf8_lossy(bytes));
+        assert_eq!(text(&out.stdout), "");
+    }
+}
+
+#[test]
+fn a_foresight_toml_that_is_not_a_regular_file_fails_both_commands() {
+    let (fx, dir) = canon(None);
+    let answers = dir.join("standards/foresight.toml");
+    let check = |what: &str| {
+        let listed = run_in(&fx, &dir, &["foresight", "--json"]);
+        assert_eq!(code(&listed), "foresight_invalid", "{what}");
+        let lint = run_in(&fx, &dir, &["lint", "--json"]);
+        assert_eq!(lint.status.code(), Some(1), "{what}");
+        let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+        let problem = &report["problems"][0];
+        assert_eq!(problem["code"], "foresight_invalid", "{what}: {report}");
+        assert_eq!(problem["message"], "foresight.toml: is not a regular file");
+    };
+    std::fs::create_dir(&answers).unwrap();
+    check("an empty directory");
+    std::fs::write(answers.join("inside.md"), "# Inside\n").unwrap();
+    check("a directory with a file");
+    std::fs::remove_dir_all(&answers).unwrap();
+    std::fs::write(dir.join("elsewhere.toml"), ANSWERS).unwrap();
+    std::os::unix::fs::symlink(dir.join("elsewhere.toml"), &answers).unwrap();
+    check("a link");
+}
+
+#[test]
+fn a_value_outside_a_table_is_named_by_both_commands() {
+    let (fx, dir) = canon(Some("Q-secrets-1 = \"STD-01 §R1\"\n"));
+    let listed = run_in(&fx, &dir, &["foresight", "--json"]);
+    assert_eq!(code(&listed), "foresight_invalid");
+    let error: Value = serde_json::from_slice(&listed.stderr).unwrap();
+    assert_eq!(
+        error["error"],
+        "foresight.toml: Q-secrets-1 is a value outside a table"
+    );
+    let lint = run_in(&fx, &dir, &["lint", "--json"]);
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    assert_eq!(report["problems"][0]["message"], error["error"]);
 }

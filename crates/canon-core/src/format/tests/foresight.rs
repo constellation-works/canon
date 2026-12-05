@@ -4,7 +4,8 @@ use crate::format::foresight::{Answer, lint, parse};
 use crate::format::lint::Severity;
 
 /// A canon with STD-05: R1 live, R2 retired and merged into R3, R3 live,
-/// R4 retired and merged into nothing; STD-07 retired into STD-05.
+/// R4 retired and merged into nothing, R5 and R6 retired and merged into
+/// each other; STD-07 retired into STD-05.
 fn canon() -> (Canon, Tree) {
     let main = "\
 ## Rules
@@ -13,13 +14,17 @@ fn canon() -> (Canon, Tree) {
 - **R2.** *Retired in v2.* Two.
 - **R3.** Three.
 - **R4.** *Retired in v2.* Four.
+- **R5.** *Retired in v2.* Five.
+- **R6.** *Retired in v2.* Six.
 ";
     let facts = "added = \"unknown\"\norigin = \"unrecorded\"\ncheck = \"review\"\n";
     let live = format!("state = \"live\"\n{facts}");
     let retired =
         format!("state = \"retired\"\n{facts}retired = {{ version = 2, date = \"2026-12-01\" }}\n");
-    let index =
-        format!("[R1]\n{live}[R2]\n{retired}merged_into = \"R3\"\n[R3]\n{live}[R4]\n{retired}");
+    let index = format!(
+        "[R1]\n{live}[R2]\n{retired}merged_into = \"R3\"\n[R3]\n{live}[R4]\n{retired}\
+         [R5]\n{retired}merged_into = \"R6\"\n[R6]\n{retired}merged_into = \"R5\"\n"
+    );
     let tree = Tree::default()
         .with("STD-05-security/STD-05.md", main.as_bytes())
         .with("STD-05-security/rules.toml", index.as_bytes());
@@ -68,6 +73,14 @@ fn a_malformed_file_is_refused_with_the_reason() {
     for (text, reason) in [
         ("[Q-secrets-1\n", "is not TOML"),
         ("note = \"x\"\n", "note is a value outside a table"),
+        (
+            "Q-secrets-1 = []\n",
+            "Q-secrets-1 is a value outside a table",
+        ),
+        (
+            "[[Q-secrets-1]]\nrule = \"STD-05 §R1\"\n",
+            "[[Q-secrets-1]] is an array of tables; an answer is one [Q-secrets-1] table",
+        ),
         ("[Q-secrets-1]\n", "needs exactly one of"),
         (
             "[Q-secrets-1]\nrule = \"STD-05 §R1\"\naccepted = \"x\"\n",
@@ -133,6 +146,12 @@ fn a_rule_answer_must_name_a_live_rule_of_the_canon() {
             "STD-05 §R4",
             "foresight_rule_retired",
             "STD-05 §R4 is retired",
+        ),
+        // A chain that loops ends at no live rule, so none is named.
+        (
+            "STD-05 §R5",
+            "foresight_rule_retired",
+            "STD-05 §R5 is retired",
         ),
         (
             "STD-07 §R1",

@@ -593,8 +593,9 @@ file (`foresight_invalid`) and a rule answer naming a rule the canon lacks
 (`foresight_rule_unknown`) or has retired (`foresight_rule_retired`): for a merged rule the
 message names the live rule its `merged_into` chain ends at, and for a retired standard the
 standard its rules went to. `canon foresight` fails as `foresight_invalid` on a malformed file,
-`canon_not_found` when `canon.toml` is missing or declares no `[canon]`, and with the
-declaration's own lint code when `canon.toml` does not parse.
+`canon_not_found` when `canon.toml` is missing or declares no `[canon]`, `layout_missing` when
+`path` names no directory, and with the declaration's own lint code when `canon.toml` is not
+UTF-8 or does not parse.
 
 ## 10. Status and health
 
