@@ -297,14 +297,15 @@ stays, and `check.sh` reports it as unlisted.
 | `SHA256SUMS` | A `sha256sum` line, `<hex>  <path>`, for every other file in the directory, sorted by path bytes |
 
 `check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and can be run from anywhere. It
-checks integrity first: every file matches `SHA256SUMS`, no file is unlisted (`.DS_Store`
-aside, which a sync never vendors), and the
-instruction file holds the exact managed block generated for that copy, whose SHA-256 is
-embedded in `check.sh`. Only when all of that holds does it run each adopted
-standard's `checks/*.sh` from the repository root, so a changed inner script never runs.
-That ordering holds when `check.sh` itself is the generated copy: `canon check` runs the
-file in the working tree without verifying it, so the caller must trust that script and
-the checkout (usage.md §Check). It exits 0
+checks integrity first: every vendored file matches its digest in the working tree's
+`SHA256SUMS` manifest, no file is unlisted (`.DS_Store` aside, which a sync never vendors), and
+the instruction file holds the exact managed block generated for that copy, whose SHA-256 is
+embedded in `check.sh`. Only when all of those checks pass does it run each adopted standard's
+`checks/*.sh` from the repository root. This is a consistency check against a local manifest,
+not provenance verification: if an inner script and its manifest entry are changed together,
+that script can pass the check and run. `canon check` runs the working-tree `check.sh` without
+authenticating it, so the caller must trust the checkout and its manifest, as well as the
+entrypoint, for provenance (usage.md §Check). It exits 0
 (intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
 or 2 (no SHA-256 tool, or a check that could not run and none that found something).
 
