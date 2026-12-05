@@ -326,6 +326,64 @@ fn an_owners_entry_quotes_its_content_and_a_draft_copying_it_is_refused() {
 }
 
 #[test]
+fn a_separate_quote_inside_its_statement_refuses_the_statement_draft() {
+    let fake = Fake::new();
+    let mut contained = entry("standard-8", "agent", false);
+    contained["content"] = serde_json::json!("We should NEVER   SKIP THE GATES, as agreed.");
+    contained["quote"] = serde_json::json!("never skip the gates");
+    let mut excluded = entry("standard-9", "agent", false);
+    excluded["content"] = serde_json::json!("Every PR states the gates it ran.");
+    excluded["quote"] = serde_json::json!("always run the gates first");
+    fake.list(&[contained, excluded]);
+    let imported = fake.import().unwrap();
+    assert_eq!(imported.filed.len(), 2);
+    let change = |text: &str| {
+        serde_json::json!({
+            "op": "change", "standard": "STD-02", "expect_version": 1, "rule": "R1",
+            "text": text, "why": "As asked.", "changelog": "R1 restated."
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let origin = Origin::new(Surface::CLI, None);
+
+    // The statement holds the separate quote once case and whitespace are
+    // folded, so drafting either the statement or the quote is refused.
+    let contained = &imported.filed[0];
+    let statement = "We should NEVER   SKIP THE GATES, as agreed.";
+    let quote = "never skip the gates";
+    assert_eq!(contained.item.text.as_str(), statement);
+    assert_eq!(contained.item.said.as_ref().unwrap().quote.as_str(), quote);
+    for text in [statement, quote] {
+        let command = Command::Draft {
+            id: contained.item.id.clone(),
+            input: Input::Json(change(text)),
+        };
+        let outcome = inbox::exec(&fake.runtime, &origin, command).into_parts().0;
+        assert_eq!(
+            outcome.unwrap_err().code(),
+            "item_quote_in_draft",
+            "a draft copying {text:?} of {}",
+            contained.entry
+        );
+    }
+
+    // A statement that excludes its separate quote drafts successfully.
+    let excluded = &imported.filed[1];
+    let command = Command::Draft {
+        id: excluded.item.id.clone(),
+        input: Input::Json(change(excluded.item.text.as_str())),
+    };
+    let outcome = inbox::exec(&fake.runtime, &origin, command).into_parts().0;
+    let Ok(Outcome::Changed { .. }) = outcome else {
+        panic!(
+            "a draft copying the statement of {}: {outcome:?}",
+            excluded.entry
+        );
+    };
+}
+
+#[test]
 fn an_entry_the_owner_can_still_cancel_is_deferred_and_not_picked_up() {
     let fake = Fake::new();
     let mut open = entry("standard-8", "user", false);
