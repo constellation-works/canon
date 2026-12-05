@@ -487,9 +487,13 @@ ranges, and `--standard <id>` answers for one standard with its whole index. An 
 live rules only, each with `check` from the vendored `rules.toml` (`null` when the copy has
 none). A cited retired rule is still a citation, carrying `retired`, `retired_in` and
 `merged_into`, with the chain followed to a live rule. A declared standard with no vendored
-copy, two vendored copies, no version, a `binds` the format rejects or a `rules.toml` that
-does not parse are error entries (`standard_not_vendored`, `standard_ambiguous`,
-`standard_invalid`, `binds_invalid`, `rules_invalid`); the rest is answered. Retired state is
+copy, two vendored copies, or a vendored version that is not a canonical positive `u32`
+decimal (ASCII digits from `1` through `4294967295`, with no sign or leading zero; missing,
+zero, non-digits and out-of-range values are rejected), a `binds` the format rejects or a
+`rules.toml` that does not parse are error entries (`standard_not_vendored`,
+`standard_ambiguous`, `standard_invalid`, `binds_invalid`, `rules_invalid`); the rest is
+answered. A rejected vendored version produces `standard_invalid` for that standard while
+results for the other standards are still returned. Retired state is
 read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
 one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
 `rule_not_defined`. The plugin's `workspace` input is gone: the adopter

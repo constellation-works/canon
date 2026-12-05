@@ -556,11 +556,14 @@ ended in (`merged_into`, following a chain of merges). A rule the vendored
 copy lacks, a number too large to be a rule included (`rule_not_defined`,
 with `pin`), a standard not adopted (`standard_not_adopted`), a declared
 standard not vendored (`standard_not_vendored`) or vendored twice
-(`standard_ambiguous`), a vendored copy with no positive integer version
-(`standard_invalid`, version zero included), a `binds` the format rejects
+(`standard_ambiguous`), a vendored version that is not a canonical positive
+`u32` decimal (`standard_invalid`; ASCII digits from `1` through `4294967295`,
+with no sign or leading zero, so `03`, `+3`, `-1`, `0`, non-digits and values
+above `u32::MAX` are rejected), a `binds` the format rejects
 (`binds_invalid`) and a `rules.toml` that does not parse (`rules_invalid`; the standard still
 answers, its rules with no check kind) are error entries, each also a
-warning on stderr; the rest is still answered and the command exits 0.
+warning on stderr; `standard_invalid` rejects that standard, while the rest are still
+answered and the command exits 0.
 `resolve` prints text in the table and auto modes, and JSON with
 `--json`. In the MCP tool, `paths` and `tags` are arrays whose elements
 are one value each; only the command line splits on commas. With `--json`, the result
