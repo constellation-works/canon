@@ -1498,6 +1498,17 @@ fn an_invalid_merge_is_refused_and_writes_nothing() {
     );
 }
 
+#[test]
+fn amendment_ignores_a_foresight_directory() {
+    let canon = Canon::new();
+    std::fs::create_dir(canon.dir.join("docs/standards/foresight.toml")).unwrap();
+    canon.amend(json!({
+        "op": "change", "standard": "STD-11", "rule": "R1",
+        "text": "A context file MUST state its purpose.", "why": "Clarifies purpose.",
+        "changelog": "clarifies R1."
+    }));
+}
+
 /// Write `answers` as the canon's `foresight.toml` and commit it.
 fn answer(canon: &Canon, answers: &str) {
     std::fs::write(canon.dir.join("docs/standards/foresight.toml"), answers).unwrap();

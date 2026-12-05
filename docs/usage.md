@@ -282,7 +282,7 @@ finding outside the amended standard); `canon_not_found`,
 `config_invalid` or `vendored_copy` for DIR's `canon.toml`;
 `workspace_not_a_checkout`; `format_unsupported` for a `canon.toml` of a
 format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a
-file it writes or its foresight answers changed while it ran. The answers
+file it writes or the foresight answers it used for citation validation changed while it ran. The answers
 are checked before standard files are written and are never overwritten by
 the amendment. A failure while writing puts back
 every file it had written, so the tree is as it was; only when putting
