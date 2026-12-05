@@ -9,6 +9,9 @@
 
 mod vendor;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) use vendor::{Failure, Head, Located, head, locate};
 
 use crate::app::fetch::Refusal as Declaration;
