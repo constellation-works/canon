@@ -103,11 +103,15 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
         .collect()
 }
 
-/// The errors among `lint`'s problems for a `rule` answer that cites a rule
-/// of `standard`: the rule is gone, unknown or retired. A file that is not
-/// TOML, a malformed answer table, a question this release does not ship and
-/// every other standard's citations are not looked at, so an amend of
-/// `standard` answers for its own rules alone.
+/// The citation errors for a `rule` answer that cites a rule of `standard`:
+/// the rule is gone, unknown or retired.
+///
+/// This is a citation-only scan over the well-formed answers, not the subset
+/// of `lint`'s problems for that standard: it still reports a valid citation
+/// beside a malformed answer table, where `lint` reports only the malformed
+/// table as `foresight_invalid`. A file that is not TOML, a question this
+/// release does not ship and every other standard's citations are not looked
+/// at, so an amend of `standard` answers for its own rules alone.
 #[must_use]
 pub fn citing(text: &str, canon: &Canon, tree: &Tree, standard: &str) -> Vec<Problem> {
     citation_problems(text, canon, tree, standard)
