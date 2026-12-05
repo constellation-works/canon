@@ -137,22 +137,23 @@ impl Repository {
     }
 
     /// The committer time of the first commit at or before `commit` that
-    /// added `needle` to `path`; `None` when none did.
+    /// changed how many matches of the extended `pattern` `path` holds;
+    /// `None` when none did.
     ///
     /// # Errors
     ///
     /// As for [`Repository::changed_at`].
-    pub fn added_at(&self, commit: &str, path: &str, needle: &str) -> Result<Option<i64>, Error> {
-        self.time_of(commit, path, Some(needle))
+    pub fn added_at(&self, commit: &str, path: &str, pattern: &str) -> Result<Option<i64>, Error> {
+        self.time_of(commit, path, Some(pattern))
     }
 
-    /// The time of the last commit changing `path`, or with `needle`, of
-    /// the first changing how often `path` holds it.
+    /// The time of the last commit changing `path`, or with `pattern`, of
+    /// the first changing how often `path` matches it.
     fn time_of(
         &self,
         commit: &str,
         path: &str,
-        needle: Option<&str>,
+        pattern: Option<&str>,
     ) -> Result<Option<i64>, Error> {
         const CALL: &str = "log";
         let git = self.git(CALL)?;
@@ -160,8 +161,11 @@ impl Repository {
         let path = plain(path)?;
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
         let mut call = Call::new(CALL).flag("--format=%ct");
-        call = match needle {
-            Some(needle) => call.value("-S", needle).flag("--reverse"),
+        call = match pattern {
+            Some(pattern) => call
+                .value("-S", pattern)
+                .flag("--pickaxe-regex")
+                .flag("--reverse"),
             None => call.flag("-1"),
         };
         let reply = git

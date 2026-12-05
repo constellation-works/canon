@@ -29,6 +29,6 @@ Examples:
 
 A pass reads the canon at one commit and lists the candidates of each kind:
 unused, unproven, contested, overlapping and missed. It decides nothing and
-writes nothing. A kind whose sources are absent (the inbox, or the adopters'
-clones) is listed as not computed, never as empty. Go through the
-candidates with the owner; each outcome is an ordinary canon amend.
+writes nothing. A kind whose source is absent (the adopters' clones) is
+listed as not computed, never as empty. Go through the candidates with the
+owner; each outcome is an ordinary canon amend.

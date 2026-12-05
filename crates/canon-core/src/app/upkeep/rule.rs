@@ -8,6 +8,9 @@ use crate::format::cite;
 use crate::format::index::{Check, Index, Origin, State};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The first line of a new `UPKEEP.md`.
+pub(crate) const HEADING: &str = "# Upkeep passes";
+
 /// The share of words two rules hold in common, out of every word either
 /// holds, at which they overlap: `25 / 100`, set from a run over the
 /// constellation canon, whose pairs at or past it each read as one
@@ -267,6 +270,28 @@ pub(crate) fn counted(then: &BTreeMap<String, Index>, now: &BTreeMap<String, Ind
     counts
 }
 
+/// The `UPKEEP.md` text a close appends to, given the file at `HEAD` and
+/// in the working tree: the working text when the two agree, the
+/// committed text when the working one only adds one closing line (a
+/// close not yet committed, which a new close replaces), else `None`.
+pub(crate) fn reclosed(committed: Option<&str>, working: Option<&str>) -> Option<Option<String>> {
+    if committed == working {
+        return Some(working.map(str::to_owned));
+    }
+    let working = working?;
+    let added = match committed {
+        None => working.strip_prefix(HEADING)?.strip_prefix("\n\n")?,
+        Some(text) if text.is_empty() || text.ends_with('\n') => working.strip_prefix(text)?,
+        Some(text) => working.strip_prefix(text)?.strip_prefix('\n')?,
+    };
+    let line = added.strip_suffix('\n')?;
+    let closing = !line.contains('\n')
+        && line.starts_with("- ")
+        && line.contains(" changes · retired ")
+        && line.contains(" · kept ");
+    closing.then(|| committed.map(str::to_owned))
+}
+
 /// The `UPKEEP.md` line of a pass closed on `date`:
 /// `- 2026-12-05 · 23 changes · retired 2 · merged 1 · gated 3 · kept 4`.
 pub(crate) fn line(date: &str, counts: &Counts) -> String {
@@ -290,11 +315,11 @@ pub(crate) fn recent(signal: &Signal, since: Option<i64>) -> bool {
 }
 
 /// Whether a rule kept on `kept` (`YYYY-MM-DD`) is still skipped: every
-/// signal naming it was made on or before that day, or cannot be dated.
+/// signal naming it is older than that day, or cannot be dated.
 pub(crate) fn still_kept(kept: &str, signals: &[&Signal]) -> bool {
     signals
         .iter()
-        .all(|signal| signal.time.is_none_or(|time| day(time).as_str() <= kept))
+        .all(|signal| signal.time.is_none_or(|time| day(time).as_str() < kept))
 }
 
 /// The UTC day `time` (seconds since the epoch) falls on, `YYYY-MM-DD`.

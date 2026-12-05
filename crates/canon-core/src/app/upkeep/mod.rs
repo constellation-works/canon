@@ -94,6 +94,9 @@ pub struct Pass {
     /// Each declared adopter that could not be read, and why; the pass
     /// still counts the others.
     pub unread: Vec<(String, Unread)>,
+    /// The inbox rows that could not be read, left out of the signals, as
+    /// `inbox list` reports them.
+    pub inbox_bad: usize,
     /// Each candidate kind, in the design's order.
     pub kinds: Vec<Selection>,
 }

@@ -350,18 +350,21 @@ with `inbox list`'s code. The adopters are absent without `--clones`.
 A signal is evidence that a rule was used:
 
 - a citation `STD-nn §Rn` in an adopter's tracked text, outside its
-  vendored copy, which counts whenever present;
+  vendored copy and its `canon.toml`, which counts whenever present;
 - a citation in its commit messages, which counts when committed after the
   last pass;
-- an inbox item naming the rule, which counts when filed after the last
-  pass;
+- an inbox item naming the rule, a gap, miss or correction in any state,
+  which counts when filed after the last pass;
 - a declared deviation.
 
-A rule kept with `upkeep keep` is left out of every kind until a signal
-naming it is made after the day it was kept. A tree citation is dated by
+A rule kept with `upkeep keep` is left out of every kind while every signal
+naming it is older than the day it was kept. A tree citation is dated by
 its file's last change, and a deviation by the first commit whose
-`canon.toml` holds it. An adopter that cannot be read is listed with its
-reason, as in `status`, and the pass counts the others.
+`canon.toml` holds it, at any version. A file whose date cannot be read
+is undated, so old. An adopter that cannot be read is listed with its
+reason, as in `status`, and the pass counts the others; an `[adopt] path`
+that is no plain path beneath its root makes it `unreadable` with
+`adopt_path_invalid`.
 
 `overlapping` pairs live rules in two ways:
 
@@ -373,13 +376,18 @@ reason, as in `status`, and the pass counts the others.
   adopters' commit messages that cite either, and in at least 3. Without
   `--clones` these pairs are left out, and `missing` says `adopters`.
 
+A pair found both ways is listed once, by wording.
+
 The notice gives the commit, the count of candidates, the changes since
-the last pass, and the kinds not computed. With `--json`, the result is
-`{"dir", "commit", "since", "changes", "unread", "kinds"}`:
+the last pass, the kinds not computed, and the inbox rows that could not
+be read. With `--json`, the result is
+`{"dir", "commit", "since", "changes", "unread", "inbox_bad", "kinds"}`:
 
 - `since` and `changes` are `status`'s: the last commit that changed
   `<path>/UPKEEP.md` and the version bumps since it.
 - Each unread adopter is `{"name", "reason", "error"}`.
+- `inbox_bad` counts the inbox rows that could not be read, left out of
+  the signals; `inbox list` shows them.
 - Each kind is `{"kind", "computed", "missing", "candidates"}`. `missing`
   lists the absent sources: `adopters`.
 - A rule candidate is `{"rule", "check", "origin"}`.
@@ -412,7 +420,10 @@ nothing and is audited. The line is:
 
 It counts the changes between the last pass, the last commit that changed
 `UPKEEP.md`, and the working tree, so the line can be committed with the
-pass's amends; that commit marks the pass.
+pass's amends; that commit marks the pass. Closing again before that
+commit replaces the uncommitted line, so a pass gets one line; any other
+uncommitted change to `UPKEEP.md` is refused (`upkeep_uncommitted`, exit
+1).
 
 - `changes` is the version bumps.
 - `retired` and `merged` are the rules retired since, with `merged_into`

@@ -17,6 +17,8 @@ pub(crate) struct UpkeepPayload {
     pub(crate) changes: Option<u32>,
     /// Each declared adopter not read, and why.
     pub(crate) unread: Vec<UpkeepUnread>,
+    /// Inbox rows that could not be read and were left out.
+    pub(crate) inbox_bad: usize,
     /// Each kind, in the design's order.
     pub(crate) kinds: Vec<UpkeepKind>,
 }

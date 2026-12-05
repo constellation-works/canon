@@ -603,8 +603,9 @@ The owner and an agent go through the candidates in a session. Every outcome is 
 `amend` (`retire`, `merge`, `change`). For a candidate the owner keeps, `canon upkeep keep
 STD-nn §Rn --reason <why>` writes `kept` on the rule in `rules.toml`, and the next passes skip
 it until a new signal against it arrives. That is what stops the same rule from being argued
-at every pass. `canon upkeep close` appends one line to `UPKEEP.md` at the canon's root: the
-date, the change count, and how many rules were retired, merged, gated and kept.
+at every pass. `canon upkeep close` appends one line to `UPKEEP.md` in the canon's `path`
+directory: the date, the change count, and how many rules were retired, merged, gated and
+kept.
 
 The overlap threshold is set by the build task from a run over the constellation canon, and
 the task reports the pairs it finds. The measure is lexical. Whether two rules are one
@@ -655,7 +656,9 @@ does. An item naming no rule (`new`, or a new rule in a standard) is not a signa
 - **`UPKEEP.md`.** Each line is `- <date> · <n> changes · retired <n> · merged <n> · gated
   <n> · kept <n>`, under a `# Upkeep passes` heading.
   - `close` counts `rules.toml` at the `since` commit against the working tree, so the line
-    can be committed with the pass's amends.
+    can be committed with the pass's amends. Closing again before that commit replaces the
+    uncommitted line, so a pass gets one line. Any other uncommitted change to `UPKEEP.md` is
+    refused (`upkeep_uncommitted`).
   - It counts `kept` when a rule's `kept` value changed since the last pass, so it needs no
     commit date. This refines the proposal's comparison of dates, and was accepted after the
     settlement.

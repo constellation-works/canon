@@ -2,6 +2,7 @@
   "changes": 1,
   "commit": "<commit>",
   "dir": "<canon>",
+  "inbox_bad": 0,
   "kinds": [
     {
       "candidates": [],

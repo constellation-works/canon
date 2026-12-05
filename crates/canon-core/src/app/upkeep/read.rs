@@ -24,6 +24,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// The code of an adopter whose `[adopt] path` is no plain path beneath
+/// its root, so its vendored copy cannot be told apart.
+const ADOPT_PATH_INVALID: &str = "adopt_path_invalid";
+
 /// The adopter's declaration file, whose history dates a deviation.
 const CONFIG: &str = "canon.toml";
 
@@ -85,11 +89,8 @@ pub(super) fn pass(
         state: None,
         all: true,
     };
-    let items: Vec<Item> = inbox::list(ctx, &filter)?
-        .items
-        .iter()
-        .filter_map(item)
-        .collect();
+    let listed = inbox::list(ctx, &filter)?;
+    let items: Vec<Item> = listed.items.iter().filter_map(item).collect();
     let absent: &[Source] = if clones.is_none() {
         &[Source::Adopters]
     } else {
@@ -105,6 +106,7 @@ pub(super) fn pass(
         since: count.since,
         changes: count.changes,
         unread: evidence.unread,
+        inbox_bad: listed.bad.len(),
         kinds,
     })
 }
@@ -211,6 +213,14 @@ fn overlapping(live: &[Live], evidence: &Evidence, signals: &[Signal], without: 
             let (Some(first), Some(second)) = (find(&pair.first), find(&pair.second)) else {
                 continue;
             };
+            // A pair the wording already found is listed once.
+            let listed = candidates.iter().any(|candidate| {
+                matches!(candidate, Candidate::Pair { first: one, second: two, .. }
+                    if (one, two) == (&first, &second) || (one, two) == (&second, &first))
+            });
+            if listed {
+                continue;
+            }
             candidates.push(Candidate::Pair {
                 first,
                 second,
@@ -243,6 +253,13 @@ fn adopters(
     for adopter in declared {
         let Located { commit, found, .. } = locate(Some(clones), search_path.clone(), adopter);
         let read = match (found, commit) {
+            (Ok((_, adopt)), Some(_))
+                if !config::beneath(&adopt.path) || adopt.path.contains('\\') =>
+            {
+                Err(Unread::Unreadable {
+                    code: ADOPT_PATH_INVALID,
+                })
+            }
             (Ok((repository, adopt)), Some(commit)) => {
                 read_adopter(&repository, &commit, &adopt, &adopter.name, &mut evidence)
                     .map_err(|err| Unread::Unreadable { code: err.code() })
@@ -271,7 +288,9 @@ fn read_adopter(
     let vendored = format!("{}/", adopt.path);
     let mut changed: BTreeMap<String, Option<i64>> = BTreeMap::new();
     for cited in repository.cited_lines(commit)? {
-        if cited.path.starts_with(&vendored) {
+        // The declaration's deviations come in below, dated by when each
+        // was added; a citation there is no use of the rule.
+        if cited.path.starts_with(&vendored) || cited.path == CONFIG {
             continue;
         }
         let rules = rules(&cited.line);
@@ -281,7 +300,9 @@ fn read_adopter(
         let time = match changed.get(&cited.path) {
             Some(time) => *time,
             None => {
-                let time = repository.changed_at(commit, &cited.path)?;
+                // A file whose date cannot be read is undated, so old;
+                // the adopter's other signals still count.
+                let time = repository.changed_at(commit, &cited.path).ok().flatten();
                 changed.insert(cited.path.clone(), time);
                 time
             }
@@ -304,8 +325,8 @@ fn read_adopter(
         evidence.messages.push(rules);
     }
     for deviation in &adopt.deviation {
+        let time = repository.added_at(commit, CONFIG, &unversioned(&deviation.rule))?;
         for rule in rules(&deviation.rule) {
-            let time = repository.added_at(commit, CONFIG, &deviation.rule)?;
             evidence
                 .deviations
                 .entry(rule.clone())
@@ -321,9 +342,29 @@ fn read_adopter(
     Ok(())
 }
 
+/// An extended pattern matching `text` with any version or none in place
+/// of each `@v`, so a deviation re-pinned to a new version keeps the date
+/// it was first declared.
+pub(super) fn unversioned(text: &str) -> String {
+    let mut pattern = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(next) = chars.next() {
+        if next == '@' && chars.peek().is_some_and(char::is_ascii_digit) {
+            while chars.next_if(char::is_ascii_digit).is_some() {}
+            pattern.push_str("(@[0-9]+)?");
+        } else if "\\.[](){}*+?|^$".contains(next) {
+            pattern.push('\\');
+            pattern.push(next);
+        } else {
+            pattern.push(next);
+        }
+    }
+    pattern
+}
+
 /// An inbox item as the kinds read it; `None` for one that names no rule
 /// of a standard.
-fn item(stored: &Stored) -> Option<Item> {
+pub(super) fn item(stored: &Stored) -> Option<Item> {
     let StoredRule::Rule { pin, rule } = &stored.rule else {
         return None;
     };

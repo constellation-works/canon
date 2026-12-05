@@ -23,9 +23,9 @@ Examples:
 
 A pass reads the canon at one commit and lists the candidates of each kind:
 unused, unproven, contested, overlapping and missed. It decides nothing and
-writes nothing. A kind whose sources are absent (the inbox, or the adopters'
-clones) is listed as not computed, never as empty. Go through the
-candidates with the owner; each outcome is an ordinary canon amend.";
+writes nothing. A kind whose source is absent (the adopters' clones) is
+listed as not computed, never as empty. Go through the candidates with the
+owner; each outcome is an ordinary canon amend.";
 
 const KEEP_EXAMPLES: &str = "\
 Examples:
@@ -186,6 +186,12 @@ fn output(outcome: Outcome) -> Output {
             if !skipped.is_empty() {
                 notice.push_str(&format!("; not computed: {}", skipped.join(", ")));
             }
+            if pass.inbox_bad > 0 {
+                notice.push_str(&format!(
+                    "; {} inbox row(s) unreadable and left out (see inbox list)",
+                    pass.inbox_bad
+                ));
+            }
             let mut output = Output::new(Payload::Upkeep(UpkeepPayload {
                 dir: pass.dir.display().to_string(),
                 commit: pass.commit,
@@ -200,6 +206,7 @@ fn output(outcome: Outcome) -> Output {
                         error: why.code(),
                     })
                     .collect(),
+                inbox_bad: pass.inbox_bad,
                 kinds,
             }));
             output.notice = Some(notice);

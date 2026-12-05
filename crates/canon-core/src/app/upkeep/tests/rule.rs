@@ -2,7 +2,7 @@
 
 use crate::app::upkeep::rule::{
     Filed, Held, Item, Overlap, Ruled, Signal, Via, Worded, co_cited, contested, counted, day,
-    line, missed, overlapping, recent, rule_id, still_kept, unproven, unused, words,
+    line, missed, overlapping, recent, reclosed, rule_id, still_kept, unproven, unused, words,
 };
 use crate::app::upkeep::{Counts, RuleRef};
 use crate::format::index::{self, Check, Index, Origin};
@@ -193,6 +193,31 @@ script = "checks/x.sh"
 }
 
 #[test]
+fn a_close_not_yet_committed_is_replaced_and_any_other_change_refused() {
+    let closing = "- 2026-12-05 · 1 changes · retired 0 · merged 0 · gated 0 · kept 0";
+    let committed =
+        "# Upkeep passes\n\n- 2026-11-01 · 2 changes · retired 0 · merged 0 · gated 0 · kept 0\n";
+    let closed = format!("{committed}{closing}\n");
+    assert_eq!(
+        reclosed(Some(committed), Some(committed)),
+        Some(Some(committed.to_owned()))
+    );
+    assert_eq!(reclosed(None, None), Some(None));
+    assert_eq!(
+        reclosed(Some(committed), Some(&closed)),
+        Some(Some(committed.to_owned())),
+        "one closing line added: closed again from HEAD's text"
+    );
+    let fresh = format!("# Upkeep passes\n\n{closing}\n");
+    assert_eq!(reclosed(None, Some(&fresh)), Some(None));
+    let edited = format!("{committed}a note\n");
+    assert_eq!(reclosed(Some(committed), Some(&edited)), None);
+    let twice = format!("{closed}{closing}\n");
+    assert_eq!(reclosed(Some(committed), Some(&twice)), None);
+    assert_eq!(reclosed(Some(committed), Some("# Upkeep passes\n")), None);
+}
+
+#[test]
 fn the_closing_line_gives_the_date_and_each_count() {
     let counts = Counts {
         changes: 23,
@@ -260,11 +285,16 @@ fn a_tree_citation_or_deviation_always_counts_and_a_message_only_after_the_pass(
 }
 
 #[test]
-fn a_kept_rule_stays_skipped_until_a_signal_is_made_after_its_day() {
-    let old = signal(1, Via::Tree, Some(DEC_5));
+fn a_kept_rule_stays_skipped_while_every_signal_is_older_than_its_day() {
+    let old = signal(1, Via::Tree, Some(DEC_5 - DAY));
     let undated = signal(1, Via::Deviation, None);
+    let same_day = signal(1, Via::Message, Some(DEC_5));
     let new = signal(1, Via::Message, Some(DEC_5 + DAY));
     assert!(still_kept("2026-12-05", &[&old, &undated]));
+    assert!(
+        !still_kept("2026-12-05", &[&old, &same_day]),
+        "older than, not on"
+    );
     assert!(!still_kept("2026-12-05", &[&old, &new]));
 }
 
