@@ -308,8 +308,10 @@ comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, 
 `canon.toml`, `--canon-url <url>` starts the table; `--canon` always means a local clone, as on
 `sync`. Until `fetch` exists, an id is checked for its form, not against the canon. Refusals,
 each writing nothing: `adopt_not_declared` (no table and no `--canon-url`), `standard_invalid`
-(not `STD-nn`, a usage error), `standard_duplicate` (already declared, or named twice) and
-`standard_not_adopted` (`--remove` of an id not declared). `adopt` takes an advisory
+(not `STD-nn`, a usage error), `standard_duplicate` (already declared, or named twice),
+`standard_not_adopted` (`--remove` of an id not declared), `adopt_ids_empty` (the MCP tool's
+`ids` list is empty), and `adopt_remove_canon_url_conflict` (`remove` and `canon_url` are both
+set in an MCP request). `adopt` takes an advisory
 lock on the repository directory before reading `canon.toml` and holds it through
 the durable write. The lock follows the directory inode, so path aliases and
 separate data directories coordinate without adding a file. `concurrent_edit`

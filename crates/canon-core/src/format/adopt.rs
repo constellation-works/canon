@@ -21,6 +21,10 @@ pub mod code {
     pub const ADOPT_NOT_DECLARED: &str = "adopt_not_declared";
     /// `canon adopt --remove` named an id not declared.
     pub const STANDARD_NOT_ADOPTED: &str = "standard_not_adopted";
+    /// `canon adopt` needs at least one id to change.
+    pub const ADOPT_IDS_EMPTY: &str = "adopt_ids_empty";
+    /// `--canon-url` cannot be combined with `--remove`.
+    pub const ADOPT_REMOVE_CANON_URL_CONFLICT: &str = "adopt_remove_canon_url_conflict";
 }
 
 use super::config::{self, Adopt};
@@ -87,6 +91,10 @@ pub enum Refusal {
     Config(config::Refusal),
     /// There is no `[adopt]` table and no canon URL to start one with.
     NotDeclared,
+    /// There are no standard ids to add or remove.
+    NoIds,
+    /// A canon URL was supplied with a remove request.
+    CanonUrlWithRemove,
     /// An id is not `STD-nn`.
     Invalid(String),
     /// An id to add is already declared, or named twice.
@@ -104,6 +112,8 @@ impl Refusal {
         match self {
             Self::Config(refusal) => refusal.code(),
             Self::NotDeclared => code::ADOPT_NOT_DECLARED,
+            Self::NoIds => code::ADOPT_IDS_EMPTY,
+            Self::CanonUrlWithRemove => code::ADOPT_REMOVE_CANON_URL_CONFLICT,
             Self::Invalid(_) => code::STANDARD_INVALID,
             Self::Duplicate(_) => code::STANDARD_DUPLICATE,
             Self::NotAdopted(_) => code::STANDARD_NOT_ADOPTED,
@@ -119,6 +129,8 @@ impl Refusal {
             Self::NotDeclared => {
                 "canon.toml has no [adopt] table; pass --canon-url <url> to start one".to_owned()
             }
+            Self::NoIds => "at least one standard id is required".to_owned(),
+            Self::CanonUrlWithRemove => "--canon-url cannot be used with --remove".to_owned(),
             Self::Invalid(id) => format!("{id:?} is not a standard id STD-nn"),
             Self::Duplicate(id) => format!("{id} is already in [adopt] standards"),
             Self::NotAdopted(id) => format!("{id} is not in [adopt] standards"),
@@ -310,6 +322,13 @@ pub fn change(
     ids: &[String],
     canon: Option<&str>,
 ) -> Result<String, Refusal> {
+    if ids.is_empty() {
+        return Err(Refusal::NoIds);
+    }
+    if change == Change::Remove && canon.is_some() {
+        return Err(Refusal::CanonUrlWithRemove);
+    }
+
     let mut seen = BTreeSet::new();
     for id in ids {
         if !is_standard_id(id) {

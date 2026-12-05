@@ -25,6 +25,14 @@ const HINTS: &[(&str, &str)] = &[
         "pass --canon-url <url> with the canon's repository URL to start [adopt]",
     ),
     (
+        "adopt_ids_empty",
+        "pass one or more standard ids as STD-nn, such as STD-01",
+    ),
+    (
+        "adopt_remove_canon_url_conflict",
+        "drop --canon-url when removing ids, or drop --remove to add ids",
+    ),
+    (
         "block_malformed",
         "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
     ),

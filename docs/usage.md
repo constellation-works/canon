@@ -524,6 +524,10 @@ own, then prints a warning on stderr after its output. Run `canon lint` next:
 in an adopter it validates the declaration (format.md §2.2). Whether an id
 names a standard of the canon is checked by `sync`.
 
+The MCP `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and
+`remove: true` together with a non-null `canon_url`
+(`adopt_remove_canon_url_conflict`), before writing `canon.toml`.
+
 ## Fetch and sync
 
 ```sh

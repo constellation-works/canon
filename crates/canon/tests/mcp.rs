@@ -296,6 +296,89 @@ fn a_failing_call_is_a_tool_error_with_the_command_lines_code() {
 }
 
 #[test]
+fn adopt_rejects_an_empty_id_list_without_writing() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(&dir).unwrap();
+    let before = "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n";
+    std::fs::write(dir.join("canon.toml"), before).unwrap();
+    let mut session = Session::start(&fx);
+
+    let result = session.call("adopt", &json!({"ids": [], "dir": dir.to_str().unwrap()}));
+
+    assert_eq!(result["isError"], json!(true), "{result}");
+    assert_eq!(
+        result["structuredContent"]["code"], "adopt_ids_empty",
+        "{result}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("canon.toml")).unwrap(),
+        before
+    );
+    session.close();
+}
+
+#[test]
+fn adopt_rejects_remove_with_canon_url_without_writing() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(&dir).unwrap();
+    let before = "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n";
+    std::fs::write(dir.join("canon.toml"), before).unwrap();
+    let mut session = Session::start(&fx);
+
+    let result = session.call(
+        "adopt",
+        &json!({
+            "ids": ["STD-01"],
+            "remove": true,
+            "canon_url": "https://example.invalid/other",
+            "dir": dir.to_str().unwrap()
+        }),
+    );
+
+    assert_eq!(result["isError"], json!(true), "{result}");
+    assert_eq!(
+        result["structuredContent"]["code"], "adopt_remove_canon_url_conflict",
+        "{result}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("canon.toml")).unwrap(),
+        before
+    );
+    session.close();
+}
+
+#[test]
+fn valid_adopt_call_keeps_its_result_shape() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    let mut session = Session::start(&fx);
+
+    let result = structured(&session.call(
+        "adopt",
+        &json!({"ids": ["STD-03"], "dir": dir.to_str().unwrap()}),
+    ));
+
+    assert_eq!(
+        result,
+        json!({
+            "root": dir.to_str().unwrap(),
+            "change": "add",
+            "ids": ["STD-03"],
+            "standards": ["STD-01", "STD-03"]
+        })
+    );
+    session.close();
+}
+
+#[test]
 fn init_refuses_when_its_audit_line_cannot_be_started() {
     // The kit's write-ahead audit: a mutating command whose started line
     // cannot be appended runs nothing and fails closed (STD-02 R31).
