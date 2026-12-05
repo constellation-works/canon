@@ -73,7 +73,10 @@ A directory with no `canon.toml` fails with `canon_not_found`; a well-formed
 unsafe `path` (a `.`, `..` or `.git` segment, an absolute path, empty, or a
 control character) is a `config_invalid` row. A `canon.toml` that is not UTF-8 is a
 `config_invalid` row and its standards are not read; a `.md` file or `rules.toml` that is not
-UTF-8 is a `utf8_invalid` row. `lint` reads only.
+UTF-8 is a `utf8_invalid` row. The canon's `foresight.toml`, beside its standards, is linted
+too, under the standard `foresight.toml`: a malformed file is `foresight_invalid`, a `rule`
+answer naming a rule the canon lacks is `foresight_rule_unknown` and one naming a retired rule
+is `foresight_rule_retired` (format.md §6.1, §8). `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
@@ -173,6 +176,33 @@ may hold some of the change. A standard whose live rules pass its line in
 With `--json`, the result is `{"dir", "standard", "op", "rules",
 "directory", "from_version", "to_version", "pending", "files", "warnings",
 "follow_up"}`. Each `amend` appends one line to `audit.jsonl`.
+
+## Foresight
+
+```sh
+canon foresight
+canon foresight ../my-canon
+canon foresight --json | jq '.questions[] | select(.answer == "unanswered")'
+```
+
+`foresight [DIR]` lists every foresight question the tool asks, in topic order (a question
+merged into another is not listed), with the
+canon's answer from the `foresight.toml` beside its standards (format.md §6.1): one row per
+question with its id, the answer (`rule`, `not_applicable`, `accepted` or `unanswered`), the
+rules or the reason, and the question. A notice on stderr counts the unanswered questions. It
+exits 0 whatever is answered; a canon with no `foresight.toml` answers nothing. With `--json`,
+the result is `{"dir", "questions", "answered", "unanswered"}`, each question
+`{"id", "topic", "text", "answer", "rules", "reason"}`, with `rules` empty and `reason` `null`
+where the answer has none. It reads the working tree only. A malformed `foresight.toml`, or
+one that is a directory or a link, fails with `foresight_invalid` and lists nothing; a directory
+with no `canon.toml`, or one whose `canon.toml` declares no `[canon]`, fails with
+`canon_not_found`; a `canon.toml` that is not UTF-8 or does not parse fails with the code `lint`
+reports for it (`config_invalid` or `format_unsupported`); and a `path` that names no directory
+fails with `layout_missing`, so a mistyped path is not read as a canon that answers nothing. A
+`foresight.toml` past the read cap fails with `file_too_large`, as in `lint`. That a rule answer
+names a live rule is `canon lint`'s check, not this command's. Each question asks what the owner
+has decided and offers no rule text. As an MCP tool, `foresight` reads the directory it is
+given, relative to the server's working directory, with the access of the user running it.
 
 ## Migrate
 

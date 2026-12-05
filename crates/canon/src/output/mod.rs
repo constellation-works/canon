@@ -19,6 +19,8 @@ mod common;
 
 mod fetch;
 
+mod foresight;
+
 mod init;
 
 mod lint;
@@ -34,6 +36,7 @@ pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
 pub(crate) use fetch::FetchPayload;
+pub(crate) use foresight::ForesightPayload;
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
 pub(crate) use migrate::MigratePayload;

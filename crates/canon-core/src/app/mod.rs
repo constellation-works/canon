@@ -1,4 +1,4 @@
-//! Defines one app per subject; imports composition, format, git and worktree.
+//! Defines one app per subject; imports composition, foresight, format, git and worktree.
 //!
 //! The apps: one per subject a user names on the command line.
 //!
@@ -15,6 +15,8 @@ pub mod adopt;
 pub mod amend;
 
 pub mod fetch;
+
+pub mod foresight;
 
 pub mod init;
 

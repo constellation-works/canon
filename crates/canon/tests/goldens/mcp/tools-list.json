@@ -212,5 +212,24 @@
       "type": "object"
     },
     "name": "sync"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "List the foresight questions and the canon's answer to each",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The directory holding the canon's canon.toml",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "foresight"
   }
 ]

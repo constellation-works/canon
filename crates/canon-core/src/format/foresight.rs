@@ -1,0 +1,246 @@
+//! `foresight.toml` (docs/format.md §6.1): the owner's answer to each shipped
+//! foresight question, parsed, and the lint of those answers against the
+//! canon.
+
+use super::adopt::{self, Citation};
+use super::config::Canon;
+use super::lint::{Problem, Severity};
+use super::{Tree, index, rule, standard_id};
+use crate::foresight;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The file's name in the canon's root (the directory `[canon] path`
+/// names), and the `standard` its problems are
+/// reported under.
+pub const FILE: &str = "foresight.toml";
+
+/// The keys an answer table may hold, one of them.
+const KINDS: [&str; 3] = ["rule", "not_applicable", "accepted"];
+
+/// The owner's answer to one question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The rules that hold the decision, each `STD-nn §Rn`, in file order.
+    Rule(Vec<Citation>),
+    /// Why the question does not apply.
+    NotApplicable(String),
+    /// The risk the owner takes, and why.
+    Accepted(String),
+}
+
+/// Every answer in the file, by question id.
+pub type Answers = BTreeMap<String, Answer>;
+
+/// Parse `foresight.toml`.
+///
+/// # Errors
+///
+/// One line saying what is malformed: not TOML, a value outside a table, a
+/// table with no answer or two, an unknown key, a reason that is not one
+/// non-empty line, or a rule that is not `STD-nn §Rn`.
+pub fn parse(text: &str) -> Result<Answers, String> {
+    let table: toml::Table = toml::from_str(text).map_err(|err| {
+        let message = err.message().split_whitespace().collect::<Vec<_>>();
+        format!("{FILE}: is not TOML: {}", message.join(" "))
+    })?;
+    let mut answers = Answers::new();
+    for (id, value) in table {
+        let fields = match value {
+            toml::Value::Table(fields) => fields,
+            toml::Value::Array(items)
+                if !items.is_empty() && items.iter().all(toml::Value::is_table) =>
+            {
+                return Err(format!(
+                    "{FILE}: [[{id}]] is an array of tables; an answer is one [{id}] table"
+                ));
+            }
+            toml::Value::String(_)
+            | toml::Value::Integer(_)
+            | toml::Value::Float(_)
+            | toml::Value::Boolean(_)
+            | toml::Value::Datetime(_)
+            | toml::Value::Array(_) => {
+                return Err(format!("{FILE}: {id} is a value outside a table"));
+            }
+        };
+        let answer = answer(&fields).map_err(|reason| format!("{FILE}: [{id}] {reason}"))?;
+        answers.insert(id, answer);
+    }
+    Ok(answers)
+}
+
+/// The problems of `text`, the canon's `foresight.toml`, against the canon
+/// `[canon]` declares and the standards in `tree`: a malformed file, a rule
+/// answer naming a rule the canon lacks or has retired, and a table for a
+/// question this release does not ship.
+#[must_use]
+pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let answers = match parse(text) {
+        Ok(answers) => answers,
+        Err(message) => {
+            problems.push(problem("foresight_invalid", Severity::Error, message));
+            return problems;
+        }
+    };
+    let shipped: BTreeMap<String, Option<String>> = foresight::every()
+        .into_iter()
+        .map(|question| (question.id, question.merged_into))
+        .collect();
+    for (id, answer) in &answers {
+        let unasked = match shipped.get(id) {
+            None => Some("answers no question this release ships".to_owned()),
+            Some(Some(target)) => Some(format!(
+                "answers a question merged into {target}; answer {target} instead"
+            )),
+            Some(None) => None,
+        };
+        if let Some(why) = unasked {
+            problems.push(problem(
+                "foresight_question_unknown",
+                Severity::Warning,
+                format!("{FILE}: [{id}] {why}"),
+            ));
+        }
+        let Answer::Rule(citations) = answer else {
+            continue;
+        };
+        for citation in citations {
+            let cited = format!("{} §R{}", citation.id, citation.rule);
+            if let Some((code, why)) = resolve(canon, tree, citation) {
+                problems.push(problem(
+                    code,
+                    Severity::Error,
+                    format!("{FILE}: [{id}] {cited} {why}"),
+                ));
+            }
+        }
+    }
+    problems
+}
+
+/// The answer one table holds.
+fn answer(fields: &toml::Table) -> Result<Answer, String> {
+    if let Some(key) = fields.keys().find(|key| !KINDS.contains(&key.as_str())) {
+        return Err(format!(
+            "has {key:?}; an answer is one of rule, not_applicable, accepted"
+        ));
+    }
+    let mut given = fields.iter();
+    let (Some((kind, value)), None) = (given.next(), given.next()) else {
+        return Err("needs exactly one of rule, not_applicable, accepted".to_owned());
+    };
+    match kind.as_str() {
+        "rule" => citations(value).map(Answer::Rule),
+        "not_applicable" => reason(value).map(Answer::NotApplicable),
+        _ => reason(value).map(Answer::Accepted),
+    }
+}
+
+/// The rules a `rule` value names: one string or a non-empty list of them.
+fn citations(value: &toml::Value) -> Result<Vec<Citation>, String> {
+    let malformed = || "rule is not a rule such as \"STD-05 §R3\" or a list of them".to_owned();
+    let texts: Vec<&toml::Value> = match value.as_array() {
+        Some(items) if !items.is_empty() => items.iter().collect(),
+        Some(_) => return Err(malformed()),
+        None if value.is_str() => vec![value],
+        None => return Err(malformed()),
+    };
+    let mut citations: Vec<Citation> = Vec::new();
+    for value in texts {
+        let text = value.as_str().map_or_else(
+            || "that is not a string".to_owned(),
+            |text| format!("{text:?}"),
+        );
+        let citation = value
+            .as_str()
+            .and_then(adopt::parse_citation)
+            .filter(|citation| citation.version.is_none())
+            .ok_or_else(|| format!("rule {text} is not a rule such as \"STD-05 §R3\""))?;
+        if citations.contains(&citation) {
+            return Err(format!("rule {text} is named twice"));
+        }
+        citations.push(citation);
+    }
+    Ok(citations)
+}
+
+/// The reason a `not_applicable` or `accepted` value gives: one non-empty
+/// line.
+fn reason(value: &toml::Value) -> Result<String, String> {
+    match value.as_str().map(str::trim) {
+        Some(text) if !text.is_empty() && !text.contains('\n') => Ok(text.to_owned()),
+        Some(_) | None => Err("the reason is not one non-empty line of text".to_owned()),
+    }
+}
+
+/// Why the canon cannot hold `citation`, as its code and the rest of the
+/// message, or `None` when it names a live rule.
+fn resolve(canon: &Canon, tree: &Tree, citation: &Citation) -> Option<(&'static str, String)> {
+    let id = &citation.id;
+    if let Some(retired) = canon.retired.iter().find(|retired| retired.id == *id) {
+        let into = retired
+            .into
+            .as_ref()
+            .map_or_else(String::new, |into| format!("; its rules went to {into}"));
+        return Some((
+            "foresight_rule_retired",
+            format!("names a rule of {id}, which is retired{into}"),
+        ));
+    }
+    let Some(directory) = tree.files.keys().find_map(|path| {
+        let (directory, _) = path.split_once('/')?;
+        (standard_id(directory).as_ref() == Some(id)).then_some(directory)
+    }) else {
+        return Some((
+            "foresight_rule_unknown",
+            "names a standard the canon lacks".to_owned(),
+        ));
+    };
+    let rules_file = format!("{directory}/STD-{}.md", &id[4..]);
+    let bullets = rule::bullets(&tree.text(&rules_file).unwrap_or_default());
+    let number = citation.rule;
+    let bullet = bullets.iter().find(|bullet| bullet.number == number);
+    match bullet {
+        None => Some(("foresight_rule_unknown", format!("names a rule {id} lacks"))),
+        Some(bullet) if bullet.retired => {
+            let index = tree
+                .text(&format!("{directory}/rules.toml"))
+                .and_then(|text| index::parse(&text).ok())
+                .unwrap_or_default();
+            let merged = merged_into(&index, number).map_or_else(String::new, |live| {
+                format!("; it was merged into {id} §R{live}")
+            });
+            Some(("foresight_rule_retired", format!("is retired{merged}")))
+        }
+        Some(_) => None,
+    }
+}
+
+/// The live rule `number`'s `merged_into` chain ends at, when it ends at
+/// one.
+fn merged_into(index: &index::Index, number: u32) -> Option<u32> {
+    let mut visited = BTreeSet::from([number]);
+    let mut current = number;
+    loop {
+        let entry = index.get(&current)?;
+        if entry.state == index::State::Live {
+            return (current != number).then_some(current);
+        }
+        let next = rule::parse_rule_number(entry.merged_into.as_ref()?)?;
+        if !visited.insert(next) {
+            return None;
+        }
+        current = next;
+    }
+}
+
+/// A problem in `foresight.toml`.
+fn problem(code: &'static str, severity: Severity, message: String) -> Problem {
+    Problem {
+        standard: FILE.to_owned(),
+        code,
+        severity,
+        message,
+    }
+}

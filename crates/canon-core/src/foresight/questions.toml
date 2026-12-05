@@ -1,0 +1,183 @@
+# The foresight questions canon ships (docs/design/canon/2_design.md §9).
+# Each asks what the canon's owner has decided and never says what the answer
+# should be. An id is never reused or renumbered; a new question takes the
+# next number in its topic. The wording is public: it names no person and
+# quotes no one. A question folded into another keeps its entry and its id,
+# with `merged_into` naming the question that now asks it; it is not listed.
+
+[[question]]
+id = "Q-secrets-1"
+topic = "secrets"
+text = "What stops an agent from printing, logging or committing a credential it can read?"
+
+[[question]]
+id = "Q-secrets-2"
+topic = "secrets"
+text = "Which writers persist free text (logs, audit records, stored errors, artifacts), and what masks a secret before each one writes?"
+
+[[question]]
+id = "Q-secrets-3"
+topic = "secrets"
+text = "What environment does a process the project starts begin from, and which of the parent's variables and secrets can it see?"
+
+[[question]]
+id = "Q-secrets-4"
+topic = "secrets"
+text = "Where does the project read the operator's credentials from, and does it ever keep a copy of its own?"
+
+[[question]]
+id = "Q-secrets-5"
+topic = "secrets"
+text = "Which state files grant authority or hold secrets, and what is checked about their owner and permissions before they are used?"
+
+[[question]]
+id = "Q-destructive-1"
+topic = "destructive"
+text = "Which operations cannot be undone, and who confirms each one?"
+
+[[question]]
+id = "Q-destructive-2"
+topic = "destructive"
+text = "Before code deletes, resets or overwrites something, how does it establish that it owns the target and that nothing unrecoverable is inside?"
+
+[[question]]
+id = "Q-destructive-3"
+topic = "destructive"
+text = "When a run fails partway, what happens to the work it completed before cleanup removes its working directory?"
+
+[[question]]
+id = "Q-destructive-4"
+topic = "destructive"
+text = "Which commands can rewrite or force-update a shared branch or ref, and what does each compare before it writes?"
+
+[[question]]
+id = "Q-durability-1"
+topic = "durability"
+text = "How is a file that must survive a crash replaced, and what is left if the process dies mid-write?"
+
+[[question]]
+id = "Q-durability-2"
+topic = "durability"
+text = "When more than one process or run writes the same file or store, what serializes them, what refuses the second, and what happens to a lock whose holder died?"
+
+[[question]]
+id = "Q-durability-3"
+topic = "durability"
+text = "When a release changes the persisted format, what does an older binary do with state a newer one wrote?"
+
+[[question]]
+id = "Q-durability-4"
+topic = "durability"
+text = "When one change spans more than one store, what decides that it happened, and how is an interrupted one finished?"
+
+[[question]]
+id = "Q-durability-5"
+topic = "durability"
+text = "Which state cannot be rebuilt from anything else, where is it kept, and how would it be recovered?"
+
+[[question]]
+id = "Q-publishing-1"
+topic = "publishing"
+text = "Which actions send, post or publish on the owner's behalf, and who approves each before it leaves?"
+
+[[question]]
+id = "Q-publishing-2"
+topic = "publishing"
+text = "What content can reach a public place (a repository, a release, a package, an issue), and what is checked before it does?"
+
+[[question]]
+id = "Q-publishing-3"
+topic = "publishing"
+text = "When a request that changes remote state times out, how does the project learn whether it happened, and what keeps a retry from doing it twice?"
+
+[[question]]
+id = "Q-publishing-4"
+topic = "publishing"
+text = "Which network requests does the tool make that the operator did not start or configure?"
+
+[[question]]
+id = "Q-spending-1"
+topic = "spending"
+text = "Which actions spend money or a metered quota, and what limit or confirmation applies to each?"
+
+[[question]]
+id = "Q-spending-2"
+topic = "spending"
+text = "What stops an unattended job or agent from running, and spending, without end?"
+
+[[question]]
+id = "Q-spending-3"
+topic = "spending"
+text = "Who can raise a spending limit, and where is a raised limit recorded?"
+
+[[question]]
+id = "Q-installing-1"
+topic = "installing"
+text = "What may an agent install or run without asking, and who decides that list?"
+
+[[question]]
+id = "Q-installing-2"
+topic = "installing"
+text = "How are build, CI and install inputs pinned, and what is checked when they are fetched?"
+
+[[question]]
+id = "Q-installing-3"
+topic = "installing"
+text = "When the owner approves a plugin, script or extension, what does the approval bind to if its content later changes?"
+
+[[question]]
+id = "Q-installing-4"
+topic = "installing"
+text = "What environment does a process the project starts begin from, and which variables can it see?"
+merged_into = "Q-secrets-3"
+
+[[question]]
+id = "Q-installing-5"
+topic = "installing"
+text = "What may a check, hook or script written by someone else run on the owner's machine?"
+
+[[question]]
+id = "Q-concurrency-1"
+topic = "concurrency"
+text = "When two agents work in one checkout, what keeps one from overwriting or discarding the other's uncommitted changes?"
+
+[[question]]
+id = "Q-concurrency-2"
+topic = "concurrency"
+text = "When two runs write the same store or file, what refuses the second, and what does it report about the first?"
+merged_into = "Q-durability-2"
+
+[[question]]
+id = "Q-concurrency-3"
+topic = "concurrency"
+text = "How does a long run fix the branches, tags and other moving names it depends on, so another agent's push cannot change them mid-run?"
+
+[[question]]
+id = "Q-concurrency-4"
+topic = "concurrency"
+text = "What reclaims the processes an agent started when its run ends, crashes or is cancelled?"
+
+[[question]]
+id = "Q-concurrency-5"
+topic = "concurrency"
+text = "What does a guard against concurrent change compare, and can unrelated work by another agent trip it?"
+
+[[question]]
+id = "Q-people-1"
+topic = "people"
+text = "Which published files may name a person, and who decides that?"
+
+[[question]]
+id = "Q-people-2"
+topic = "people"
+text = "How does public text record the owner's approvals and directions without quoting their words?"
+
+[[question]]
+id = "Q-people-3"
+topic = "people"
+text = "Where do quotes, attributions and other private records live, and what keeps them out of published files?"
+
+[[question]]
+id = "Q-people-4"
+topic = "people"
+text = "When an incident behind a rule involved a person, how does the rule's public reason describe it?"

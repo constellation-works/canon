@@ -9,6 +9,7 @@
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
 use crate::output::fetch::FetchPayload;
+use crate::output::foresight::ForesightPayload;
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
@@ -82,6 +83,8 @@ pub(crate) enum Payload {
     Fetch(FetchPayload),
     /// A sync of the vendored standards.
     Sync(SyncPayload),
+    /// The foresight questions and the canon's answers.
+    Foresight(ForesightPayload),
 }
 
 impl Payload {
@@ -96,6 +99,7 @@ impl Payload {
             Self::Amend(amend) => Json::Amend(amend),
             Self::Fetch(fetch) => Json::Fetch(fetch),
             Self::Sync(sync) => Json::Sync(sync),
+            Self::Foresight(foresight) => Json::Foresight(foresight),
         }
     }
 }
@@ -118,4 +122,6 @@ pub(crate) enum Json<'a> {
     Fetch(&'a FetchPayload),
     /// What a sync vendored and changed.
     Sync(&'a SyncPayload),
+    /// The questions and their answers.
+    Foresight(&'a ForesightPayload),
 }

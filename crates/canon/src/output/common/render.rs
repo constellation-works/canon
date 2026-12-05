@@ -7,6 +7,7 @@ use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
 use crate::output::fetch;
+use crate::output::foresight;
 use crate::output::init;
 use crate::output::lint;
 use crate::output::migrate;
@@ -68,6 +69,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Amend(amended) => sink.emit(&json, |_| amend::to_table(amended)),
         Payload::Fetch(fetched) => sink.emit(&json, |_| fetch::to_table(fetched)),
         Payload::Sync(synced) => sink.emit(&json, |_| sync::to_table(synced)),
+        Payload::Foresight(listed) => sink.emit(&json, |_| foresight::to_table(listed)),
     };
 
     emitted

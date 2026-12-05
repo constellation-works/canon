@@ -578,6 +578,25 @@ adds questions shows them as unanswered in every canon, which is the intended ef
 first lists are written by a build task from the incidents behind the constellation canon's
 security, concurrency and public-text rules, as questions.
 
+The first lists hold 33 questions under eight topic ids: `secrets`, `destructive`,
+`durability`, `publishing`, `spending`, `installing`, `concurrency` and `people`. Two pairs
+of the first draft asked one thing twice and were merged before release. The environment and
+secrets a started process sees are asked once, as `Q-secrets-3`. What serializes concurrent
+writers, what refuses the second and what happens to a dead holder's lock are asked once, as
+`Q-durability-2`. Ids are never reused, so the merged ids (`Q-installing-4` and
+`Q-concurrency-2`) stay in the shipped file with `merged_into`, leaving gaps. They are not
+listed, and an answer to one draws a warning that names the question to answer instead.
+`foresight.toml` sits in the canon's root, the directory `[canon] path` names, and its shape
+and lint codes are in [format.md §6.1](../../format.md#61-foresighttoml). A rule answer cites
+a rule bare (`STD-nn §Rn`, no version) and names each rule once. `canon lint` fails a malformed
+file (`foresight_invalid`) and a rule answer naming a rule the canon lacks
+(`foresight_rule_unknown`) or has retired (`foresight_rule_retired`): for a merged rule the
+message names the live rule its `merged_into` chain ends at, and for a retired standard the
+standard its rules went to. `canon foresight` fails as `foresight_invalid` on a malformed file,
+`canon_not_found` when `canon.toml` is missing or declares no `[canon]`, `layout_missing` when
+`path` names no directory, and with the declaration's own lint code when `canon.toml` is not
+UTF-8 or does not parse.
+
 ## 10. Status and health
 
 `canon status` answers "is anything out of step right now?":
