@@ -242,9 +242,13 @@ fn a_draft_reaches_the_backend_under_its_own_token_id_after_canon_checks_it() {
             &json!("change")
         )
     );
+    assert_eq!(
+        (&request["item"]["quote"], &request["item"]["source"]),
+        (&json!("Asked to say which"), &json!("scribe:standard-1"))
+    );
 
-    // The quote guard runs before the write: a draft carrying the
-    // correction's quote is never sent.
+    // The quote guard checks the draft before the write. A draft whose change
+    // carries the quote is refused, while the item still retains it.
     let carrying = CHANGE.replace("Narrower.", "Asked to SAY  which.");
     assert_eq!(
         fake.run(draft(&carrying)).unwrap_err().code(),

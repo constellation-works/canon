@@ -275,10 +275,9 @@ pub enum Error {
         /// The directory.
         path: PathBuf,
     },
-    /// A correction's draft carries its quote, which never leaves the local
-    /// store for a canon file.
+    /// A correction's draft carries its quote into a canon file.
     #[error(
-        "inbox item {id}'s draft carries the correction's quote in its {field} field; the quote stays in the local store: restate the rule in your own words and draft again"
+        "inbox item {id}'s draft carries the correction's quote in its {field} field; a quote cannot be copied into a canon file: restate the rule in your own words and draft again"
     )]
     QuoteInDraft {
         /// The item.

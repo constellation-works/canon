@@ -563,14 +563,18 @@ directory's `canon.toml` or lock, or by `--canon`, and `status` counts only that
 Filing a gap never licenses working around a rule: until the item is resolved the adopter
 follows the rule or records a deviation, as the README says today.
 
-**A correction's quote stays local.** The quote and its source live only in the inbox's store.
-Neither `inbox draft` nor `amend --item` writes the quote into a canon file (`why.md`, the
-changelog, refs or `rules.toml`): both refuse a draft any of whose strings, keys included,
-contains the item's quote, ignoring case and runs of whitespace (`item_quote_in_draft`). The
-draft restates the rule in the canon's own words. A correction imported from scribe (12.2) quotes the
-verbatim words the entry holds: scribe's `quote` when it is set, else an owner's entry's
-content, never the `#scribe` line. Its text is that content too, kept in the private store
-only, so a draft that copies the text holds the quote and is refused.
+**A correction's quote stays with its inbox item.** In the built-in inbox backend, the quote
+and its source are stored with the item in the local SQLite database. A configured command
+backend receives item data including the quote and source on `add`, `draft` and `resolve`
+(`add` leaves id assignment to the backend); this also applies when a correction imported
+from scribe (12.2) is filed. The quote guard is separate from storage: `inbox draft` and
+`amend --item` refuse a draft if any of its strings or keys contain the item's quote,
+ignoring case and runs of whitespace
+(`item_quote_in_draft`), because the draft can be written into a canon file (`why.md`, the
+changelog, refs or `rules.toml`). The draft restates the rule in the canon's own words. An
+imported correction quotes the verbatim words the entry holds: scribe's `quote` when it is
+set, else an owner's entry's content, never the `#scribe` line. Its text is that content too,
+so a draft that copies the text holds the quote and is refused.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the
