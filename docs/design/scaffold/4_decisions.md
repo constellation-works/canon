@@ -2,7 +2,7 @@
 title: scaffold — Decisions
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-11-29
+updated_date: 2026-12-03
 last_validated: 2026-11-27
 status: Draft
 feature: scaffold
@@ -163,6 +163,11 @@ line within one deadline.
   and the surface settles the record after rendering. The decision itself
   (one chokepoint, per-command declaration, identifiers only, fail open, its
   own lock) stands.
+- Update (2026-12-03): the pinned kit (`cw-app` at `99619ff`) writes a
+  `started` line before the command runs and an `outcome` line once the
+  surface settles it, paired by `id`, in audit format 6. A command that panics
+  or returns early keeps its started line at `unknown` with no outcome line, so
+  the early-return consequence above is not a logged failure.
 - Cost: every audited command pays a second lock and an `fsync`; a command
   that cannot write its line still succeeds, so the log can miss entries,
   and it grows without rotation.

@@ -2,7 +2,7 @@
 title: scaffold — Design
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-11-29
+updated_date: 2026-12-03
 last_validated: 2026-11-27
 status: Draft
 feature: scaffold
@@ -49,7 +49,7 @@ one storage mechanism up once and returns a handle; a repository is one
 record's use of it. The core reaches a record only through
 `snapshot.<record>()` and `tx.<record>()`. The foundation is the cw-kit from
 [constellation-works/satellites](https://github.com/constellation-works/satellites),
-pinned to commit `493a18f618e6bb11e2b01e430a648c246245562a`: `cw-base` (the
+pinned to commit `99619ff5476e2ac78d5519eb5ac7bba3ca2375c7`: `cw-base` (the
 one error type every unit translates its typed error into, with its `Kind`
 and stable code), which the store and the core name; `cw-fs` (appends,
 locking and private-state checks, mechanism only) and `cw-sqlite` (one
@@ -92,7 +92,7 @@ alone, so it runs in `make ci-fast` without compiling.
    write. An app's typed error crosses into the one error type through the
    app's translator, inside the chokepoint. The handler takes the result
    from the returned `Finished`, turns an `Outcome` into a payload
-   (`Output::Notes` or `Output::Note`) with an optional stderr notice and any
+   (`Payload::Notes` or `Payload::Note`) with an optional stderr notice and any
    bad-record warnings, and `output::finish` renders it. Only then does the
    handler settle the audit record, so the line follows the output, and a
    line that could not be written comes back as an `AuditWarning` that the
@@ -182,26 +182,32 @@ audited, because they must not write (STD-01 R31).
 
 The audit log is the kit's: `cw_app::AuditLog`, written only by the
 chokepoint's record; the template holds no audit code of its own. For an
-audited command `cw_app::exec` starts the record before the flow runs, in
-the failure state, so an early return or a panic is recorded as a failure,
-never as success; it then marks the outcome: the note id on success
-(`App::target`) and the stable error code on failure. The surface settles
-the record after `output::finish` has rendered, and the kit appends one line
-to `<root>/audit.jsonl` through `cw_fs::append` under its own
+audited command `cw_app::exec` appends a `started` line before the flow runs
+(`status` `unknown`), so the start is on disk even when the command returns
+early or panics. The surface settles the record after `output::finish` has
+rendered: the kit appends an `outcome` line with the same `id` and a `status`
+of `success` or `failure`, carrying the note id on success (`App::target`) and
+the stable error code on failure. A start with no outcome stays `unknown`.
+Both lines go to `<root>/audit.jsonl` through `cw_fs::append` under the kit's
 `<root>/.audit.lock` (apart from the database, so a lock timeout on a note
-write still records its failure line within one deadline), creating the
-file `0600`. A read-only command creates no file and takes no lock.
+write still records its failure line within one deadline), creating the file
+`0600`. A read-only command creates no file and takes no lock.
 
-Each line is `{"format": 3, "at", "surface", "actor", "command", "status",
-"target", "error_code", "duration_ms"}`: identifiers only, never argument
-values or error text (STD-05 R13). `surface` is `cli` or `mcp`; on the
-command line `actor` is the user the captured environment claims (`USER`,
-else `USERNAME`), and through a tool it is the client's name from its
-handshake; `null` when there is none and `<invalid>` when the claim is not
-an identifier. The kit
-reads format 1 (no `actor`) and 2 (no `surface`) lines, which earlier
-builds of the template wrote, through its upgrade steps, and refuses to
-append to a log whose newest line is in a newer format than it writes. The
+Each line is `{"format": 6, "phase", "id" (started and outcome only), "at",
+"surface", "self_reported_actor", "euid", "command", "status", "target",
+"instruction_session", "instruction_message", "error_code", "duration_ms"}`:
+identifiers only, never argument values or error text (STD-05 R13). `phase` is
+`standalone`, or `started` and `outcome`, which share the pair's `id`.
+`surface` is `cli` or `mcp`. `self_reported_actor` is the client's claim, never
+an identity: on the command line the user the captured environment names
+(`USER`, else `USERNAME`), and through a tool the client's name from its
+handshake; `null` when there is none and `<invalid>` when the claim is not an
+identifier. `euid` is the host process's effective user ID, `null` where the
+platform has none. `instruction_session` and `instruction_message` name the
+instruction a command was given, when one was. The kit reads every format from
+1 on, through upgrade steps for the lines earlier builds of the template wrote,
+and refuses to append to a log whose newest line is in a newer format than it
+writes. The
 log is a side channel, so it fails open (STD-02 R31): a line that cannot be
 written comes back to the surface as an `AuditWarning`, printed as
 `warning: …` on stderr after the command's own output or JSON error object,
