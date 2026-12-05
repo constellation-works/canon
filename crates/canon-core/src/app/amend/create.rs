@@ -278,6 +278,7 @@ pub(super) fn check_lint(
         .into_iter()
         .filter(|problem| problem.standard == id && problem.severity == Severity::Error)
         .collect();
+    problems.extend(canon.broken_answers(&tree, id));
     let main = files.text(&format!("{id}.md")).unwrap_or_default();
     if verbatim.iter().any(|text| !main.contains(text)) {
         problems.push(Problem {

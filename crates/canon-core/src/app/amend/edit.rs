@@ -708,6 +708,9 @@ fn check_lint(
         .into_iter()
         .filter(|problem| problem.standard == read.id && problem.severity == Severity::Error)
         .collect();
+    // A live foresight answer that cites a rule this change retires or
+    // merges away would leave the canon unlintable.
+    problems.extend(canon.broken_answers(&tree, &read.id));
     let main = after.get(&read.main).map_or("", String::as_str);
     let defined = standard::rules(&text::lines(main));
     let mut flag = |code: &'static str, message: String| {

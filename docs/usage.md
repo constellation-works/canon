@@ -273,7 +273,11 @@ while any other failure reading the source keeps its own code
 (`file_too_large`, `git_failed`, …); `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
-result would not lint clean (with each problem); `canon_not_found`,
+result would not lint clean (with each problem), or when it would leave a
+`foresight.toml` answer citing a rule of the amended standard that is retired
+or gone, the problem naming the question and the rule (a citation already
+broken before the change is not held against it, nor is any other lint
+finding outside the amended standard); `canon_not_found`,
 `config_invalid` or `vendored_copy` for DIR's `canon.toml`;
 `workspace_not_a_checkout`; `format_unsupported` for a `canon.toml` of a
 format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a

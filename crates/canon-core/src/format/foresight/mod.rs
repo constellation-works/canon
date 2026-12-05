@@ -77,11 +77,28 @@ pub fn parse(text: &str) -> Result<Answers, String> {
 /// question this release does not ship.
 #[must_use]
 pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
+    check(text, canon, tree, None)
+}
+
+/// The errors among `lint`'s problems for a `rule` answer that cites a rule
+/// of `standard`: the rule is gone, unknown or retired. A malformed file, a
+/// question this release does not ship and every other standard's citations
+/// are not looked at, so an amend of `standard` answers for its own rules
+/// alone.
+#[must_use]
+pub fn citing(text: &str, canon: &Canon, tree: &Tree, standard: &str) -> Vec<Problem> {
+    check(text, canon, tree, Some(standard))
+}
+
+/// `lint`, or with `only` the citation errors for that standard's rules.
+fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Problem> {
     let mut problems = Vec::new();
     let answers = match parse(text) {
         Ok(answers) => answers,
         Err(message) => {
-            problems.push(problem("foresight_invalid", Severity::Error, message));
+            if only.is_none() {
+                problems.push(problem("foresight_invalid", Severity::Error, message));
+            }
             return problems;
         }
     };
@@ -98,17 +115,22 @@ pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
             Some(None) => None,
         };
         if let Some(why) = unasked {
-            problems.push(problem(
-                "foresight_question_unknown",
-                Severity::Warning,
-                format!("{FILE}: [{id}] {why}"),
-            ));
+            if only.is_none() {
+                problems.push(problem(
+                    "foresight_question_unknown",
+                    Severity::Warning,
+                    format!("{FILE}: [{id}] {why}"),
+                ));
+            }
             continue;
         }
         let Answer::Rule(citations) = answer else {
             continue;
         };
         for citation in citations {
+            if only.is_some_and(|standard| citation.id != standard) {
+                continue;
+            }
             let cited = format!("{} §R{}", citation.id, citation.rule);
             if let Some((code, why)) = resolve(canon, tree, citation) {
                 problems.push(problem(

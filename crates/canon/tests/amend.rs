@@ -1498,6 +1498,76 @@ fn an_invalid_merge_is_refused_and_writes_nothing() {
     );
 }
 
+/// Write `answers` as the canon's `foresight.toml` and commit it.
+fn answer(canon: &Canon, answers: &str) {
+    std::fs::write(canon.dir.join("docs/standards/foresight.toml"), answers).unwrap();
+    canon.commit("answers");
+    let lint = canon.run(&["lint"]);
+    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+}
+
+#[test]
+fn a_merge_or_retirement_that_would_orphan_a_foresight_answer_is_refused() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (keep, fold) = two_new_rules(&canon, id);
+    answer(
+        &canon,
+        &format!("[Q-secrets-1]\nrule = [\"{id} §R{fold}\"]\n"),
+    );
+    let merge = json!({
+        "op": "merge", "standard": id, "rule": format!("R{keep}"), "absorbs": [format!("R{fold}")],
+        "text": "Merged MUST hold.", "why": "One rule reads better than two.",
+        "changelog": "merges two rules.",
+    });
+    let retire = json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    });
+    for change in [merge, retire] {
+        let error = canon.refused("canon_invalid", change);
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("would fail the canon lint"), "{message}");
+        assert!(
+            message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
+            "{message}"
+        );
+    }
+    // A change that leaves the cited rule live is written, and the canon
+    // still lints clean.
+    canon.amend(json!({
+        "op": "change", "standard": id, "rule": format!("R{fold}"),
+        "text": "Folds in MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
+    }));
+    let lint = canon.run(&["lint"]);
+    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+}
+
+#[test]
+fn an_answer_already_broken_does_not_block_an_unrelated_amend() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (keep, fold) = two_new_rules(&canon, id);
+    canon.amend(json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    }));
+    canon.commit("retire");
+    // The citation went stale before this change; the lint says so, and an
+    // amend that does not touch it is not held for it.
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = \"{id} §R{fold}\"\n"),
+    )
+    .unwrap();
+    canon.commit("stale answer");
+    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
+    canon.amend(json!({
+        "op": "change", "standard": id, "rule": format!("R{keep}"),
+        "text": "Keeps one MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
+    }));
+}
+
 /// The example canon, committed, outside the canon being amended: the
 /// source a `create` with `from` copies from. Returns its root and commit.
 fn seed_source(canon: &Canon) -> (PathBuf, String) {

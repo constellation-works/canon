@@ -6,6 +6,8 @@
 use super::Error;
 use crate::composition::Ctx;
 use crate::format::config::{self, Refusal};
+use crate::format::foresight::{self, FILE as FORESIGHT};
+use crate::format::lint::Problem;
 use crate::format::{Tree, standard_id};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
@@ -44,6 +46,29 @@ impl Canon {
     /// working tree and at `HEAD`.
     pub(crate) fn directories(&self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
         (directories(&self.tree), directories(&self.head))
+    }
+
+    /// The foresight answers `after` (the standards directory the change
+    /// would leave) newly leaves citing a rule of `standard` that is gone,
+    /// unknown or retired: each names the question and the rule. A citation
+    /// already broken in the working tree is not this change's to refuse,
+    /// and nothing else in `foresight.toml` is looked at.
+    pub(crate) fn broken_answers(&self, after: &Tree, standard: &str) -> Vec<Problem> {
+        let Some(text) = after.text(FORESIGHT) else {
+            return Vec::new();
+        };
+        let before: Vec<String> = self
+            .tree
+            .text(FORESIGHT)
+            .map(|text| foresight::citing(&text, &self.declaration, &self.tree, standard))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|problem| problem.message)
+            .collect();
+        foresight::citing(&text, &self.declaration, after, standard)
+            .into_iter()
+            .filter(|problem| !before.contains(&problem.message))
+            .collect()
     }
 
     /// Whether `id` is retired in `[canon] retired`.

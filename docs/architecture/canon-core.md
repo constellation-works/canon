@@ -105,7 +105,9 @@ and touches no terminal; the full list is the table in
 
 - `capture_env()`: the process environment, once, for `main`.
 - `format::lint::canon(config, tree)`: the lint of a canon, and
-  `format::foresight::lint(text, canon, tree)` the lint of its answers.
+  `format::foresight::lint(text, canon, tree)` the lint of its answers, and
+  `format::foresight::citing(text, canon, tree, standard)` the citation errors for one
+  standard's rules, which `amend` checks before it writes.
 - `format::foresight::question::questions()`: the shipped questions, in order.
 - `worktree::Worktree::new(root)` and `git::Repository::new(root, path)`:
   a repository's files, from a root composition resolved.
