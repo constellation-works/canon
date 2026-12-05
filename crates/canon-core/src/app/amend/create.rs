@@ -158,12 +158,13 @@ pub(super) fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Err
     Ok(wanted.to_owned())
 }
 
-/// The refusal when every id up to the largest one is used or retired.
+/// The refusal when the largest id is used or retired, leaving no id to take
+/// automatically.
 fn exhausted() -> Error {
     Error::Refused {
         code: "standard_ids_exhausted",
         message: format!(
-            "every standard id up to STD-{} is used or retired, so none can be taken automatically; name an unused lower id in standard",
+            "no automatic standard id is left: STD-{} is used or retired; name an unused lower id in standard",
             u32::MAX
         ),
     }

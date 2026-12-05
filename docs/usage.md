@@ -269,8 +269,8 @@ writing nothing, with `invalid_input` for a change it cannot read or
 whose fields do not fit the op; `unknown_standard`, `unknown_rule` or
 `unknown_cluster`; `rule_exists`, `rule_retired`, `rule_number_used` (an
 explicit `rule` on `add` at or below the highest number the standard has
-used), `standard_exists`,
-`standard_retired`, `standard_ids_exhausted` or `slug_exists`; `merge_invalid` for a merge whose
+used), `standard_exists`, `standard_retired`, `standard_ids_exhausted` or
+`slug_exists`; `merge_invalid` for a merge whose
 rule or absorbed rules are not live rules of the standard, each named
 once; `source_not_found` for a `from` canon, revision or standard that is
 not there (a `canon` that is not a repository's root included), or a source

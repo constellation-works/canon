@@ -1188,6 +1188,26 @@ fn create_with_the_largest_id_retired_refuses_automatic_ids_but_takes_a_lower_on
 }
 
 #[test]
+fn create_with_the_largest_id_used_refuses_automatic_ids() {
+    let canon = Canon::new();
+    let largest = json!({
+        "op": "create", "slug": "largest", "title": "Largest", "summary": "S.",
+        "changelog": "initial.", "standard": "STD-4294967295",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    assert_eq!(canon.amend(largest)["standard"], "STD-4294967295");
+    canon.commit("add the largest id");
+    let change = json!({
+        "op": "create", "slug": "next", "title": "Next", "summary": "S.",
+        "changelog": "initial.",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    canon.refused("standard_ids_exhausted", change);
+}
+
+#[test]
 fn create_never_removes_a_directory_already_at_its_staging_name() {
     let canon = Canon::new();
     let standards = canon.dir.join("docs/standards");
