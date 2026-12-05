@@ -36,10 +36,10 @@ const CHECK_TOOLS: &[&str] = &[
     "sh", "dirname", "find", "sed", "awk", "sort", "grep", "sleep",
 ];
 
-/// Release the shim even when an assertion unwinds. The release is a file that
-/// stays once made, so a shim that starts its wait after the release, or after
-/// the test has unwound, still finds it and goes on; a pipe would drop the
-/// token with its last descriptor and leave a late shim blocked for good.
+/// Release the shim even when an assertion unwinds. The release is a file, not
+/// a pipe: it stays once made, so a shim that starts its wait after the release
+/// finds it and goes on. A pipe would drop the token with its last descriptor
+/// and leave a late shim blocked for good.
 struct Release(PathBuf);
 
 impl Release {
@@ -62,17 +62,22 @@ impl Drop for Release {
 /// `marker` is absent) it signals `ready`, waits until `release` exists, then
 /// runs `real`; every later call runs `real` at once. The wait polls for the
 /// file, so it ends whether the release came before or after the wait began.
+/// The release lives in the fixture's folder, which a teardown removes with the
+/// release in it; a shim still waiting then exits rather than poll forever.
 fn pausing_shim(path: &Path, real: &str, ready: &Path, release: &Path, marker: &Path) {
     use std::os::unix::fs::PermissionsExt;
 
+    let folder = release.parent().unwrap();
     std::fs::write(
         path,
         format!(
             "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
-             while [ ! -e {release:?} ]; do sleep 0.05; done\nfi\nexec {real:?} \"$@\"\n",
+             while [ ! -e {release:?} ]; do [ -d {folder:?} ] || exit 1; sleep 0.05; done\n\
+             fi\nexec {real:?} \"$@\"\n",
             marker = marker.display().to_string(),
             ready = ready.display().to_string(),
             release = release.display().to_string(),
+            folder = folder.display().to_string(),
         ),
     )
     .unwrap();
@@ -158,6 +163,38 @@ fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
     };
     assert!(status.success(), "{status}");
     assert!(ready.exists());
+}
+
+/// An unwind writes the release and then removes the fixture, so a shim still
+/// waiting by then must stop rather than poll for a file the removal took.
+#[test]
+fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let marker = fx.elsewhere("paused");
+    let shim = fx.elsewhere("bin/shim");
+    pausing_shim(&shim, "/bin/true", &ready, &release, &marker);
+    let mut child = ChildGuard::new(
+        std::process::Command::new(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    within_wait(&mut child, &ready).unwrap();
+    drop(Release::new(&release));
+    std::fs::remove_dir_all(release.parent().unwrap()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while child.child().try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the shim kept polling a fixture that was removed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The goldens folder.
