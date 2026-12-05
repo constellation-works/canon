@@ -657,10 +657,11 @@ A pin that is not current is also a warning, and an `ahead` pin warns that
 the mirror may be older than `canon.lock`. It never fetches: with no mirror,
 or a mirror or canon it cannot read (a URL that names no mirror, no
 `origin/HEAD`, a `canon.toml` the format rejects), it leaves the distance
-out, says why in a notice, and the script still runs. If `--to` or `--canon`
-is explicit, the selected revision or local clone must be readable; otherwise
-the check refuses before the script runs (exit 1, no payload), including
-`canon_not_fetched` when `--to` is used without a mirror.
+out, says why in a notice, and continues toward the script. The later lock
+and pin recheck can still refuse with `concurrent_edit` before launch. If
+`--to` or `--canon` is explicit, the selected revision or local clone must be
+readable; otherwise the check refuses before the script runs (exit 1, no
+payload), including `canon_not_fetched` when `--to` is used without a mirror.
 
 For pin measurement, a regular `canon.lock` larger than 4 MiB produces a
 notice that the pins are not measured, then the integrity script still runs.
