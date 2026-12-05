@@ -6,10 +6,13 @@ use crate::format::config::Adopt;
 use crate::format::index::{self, Index};
 use canon_store::contract::{Item, ItemId, Kind, Line, Pin, State, Text};
 use std::collections::BTreeMap;
-use time::{Date, Duration, Month, OffsetDateTime};
+use time::{Date, Duration, Month, OffsetDateTime, UtcOffset};
 
 /// Noon UTC on Saturday 2026-12-05, in seconds since the epoch.
 const DEC_5: i64 = 1_796_472_000;
+
+/// Midnight UTC starting Monday 2026-12-14.
+const DEC_14: i64 = 1_797_206_400;
 
 fn at(seconds: i64) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(seconds).unwrap()
@@ -260,4 +263,68 @@ fn an_adopters_gates_cover_its_local_rules_and_a_key_naming_no_live_rule_is_stal
 
     assert_eq!((found.gated, found.partial, found.ungated), (1, 1, 1));
     assert_eq!(found.stale, ["STD-01 §R4", "STD-02 §R1"]);
+}
+
+#[test]
+fn a_week_of_a_time_with_an_offset_is_its_utc_week() {
+    let monday_in_tokyo = at(DEC_14 - 3_600 * 8).to_offset(UtcOffset::from_hms(9, 0, 0).unwrap());
+    assert_eq!(monday_in_tokyo.weekday(), time::Weekday::Monday);
+    assert_eq!(
+        week(monday_in_tokyo),
+        "2026-W50",
+        "01:00 on Monday 12-14 in Tokyo is Sunday 12-13 in UTC: still W50"
+    );
+    let sunday_late_in_new_york =
+        at(DEC_14 + 3_600).to_offset(UtcOffset::from_hms(-5, 0, 0).unwrap());
+    assert_eq!(sunday_late_in_new_york.weekday(), time::Weekday::Sunday);
+    assert_eq!(
+        week(sunday_late_in_new_york),
+        "2026-W51",
+        "20:00 on Sunday 12-13 in New York is Monday 12-14 in UTC"
+    );
+}
+
+#[test]
+fn a_change_date_that_is_not_a_calendar_date_is_undated_and_the_months_end() {
+    let facts = indexes(concat!(
+        "[R1]\nstate = \"live\"\nadded = { version = 1, date = \"2026-01-02\" }\n",
+        "origin = \"seeded\"\ncheck = \"review\"\n",
+        "[R2]\nstate = \"live\"\nadded = { version = 1, date = \"2026-13-01\" }\n",
+        "origin = \"seeded\"\ncheck = \"review\"\n",
+    ));
+    let changed = BTreeMap::from([
+        ((String::from("STD-01"), 1, 2), String::from("TBD 2026")),
+        ((String::from("STD-01"), 1, 3), String::from("unknown")),
+        ((String::from("STD-01"), 1, 4), String::from("2026")),
+        ((String::from("STD-01"), 1, 5), String::from("2026-02-30")),
+    ]);
+
+    let found = changes(&facts, &changed, day(2026, Month::March, 1));
+
+    let months: Vec<&str> = found
+        .months
+        .iter()
+        .map(|month| month.month.as_str())
+        .collect();
+    assert_eq!(months, ["2026-01", "2026-02", "2026-03"]);
+    assert_eq!(found.undated, 5, "four bad changes and month 13");
+    assert!(found.months.iter().all(|month| month.changed == 0));
+}
+
+#[test]
+fn a_version_dated_before_filing_is_counted_apart_from_the_waits() {
+    let filed = at(DEC_5);
+    let items = [
+        item(Kind::Gap, "new", None, applied("STD-01@2"), filed),
+        item(Kind::Gap, "new", None, applied("STD-01@3"), filed),
+    ];
+    let dated = BTreeMap::from([
+        ((String::from("STD-01"), 2), day(2026, Month::November, 1)),
+        ((String::from("STD-01"), 3), day(2026, Month::December, 8)),
+    ]);
+    let gap = &by_rule(&items, &dated).answered[0];
+    assert_eq!(
+        (gap.answered, gap.early, gap.median_days, gap.max_days),
+        (1, 1, Some(3), Some(3))
+    );
 }

@@ -472,28 +472,33 @@ The readings, in order:
   `[canon.budget]` line; `over` when the live rules pass it. A standard
   with no line has `budget: null`.
 - `coverage`: each standard's live rules by check: `portable`, `local`,
-  `local` with `partial = true`, and `review`.
-- `adopter_coverage`: per adopter, its adopted standards' live rules:
-  `portable`, `review`, and `local` rules `gated` by a key in its
-  `[adopt.gates]`, gated but `partial`, or `ungated`. A gate naming no
-  live rule of the canon is listed in `stale`. An adopter that cannot be
-  read is listed with `status`'s reason.
+  `local` with `partial = true`, and `review`. Its part `per_adopter`
+  gives, per adopter, its adopted standards' live rules: `portable`,
+  `review`, and `local` rules `gated` by a key in its `[adopt.gates]`,
+  gated but `partial`, or `ungated`. A gate that names no live rule is
+  listed in `stale`. An adopter that cannot be read is listed with
+  `status`'s reason.
 - `origins`: the live rules by origin.
 - `corrections`: corrections per repository (the `repo` filed with), in
   every state: the total, and per ISO week (UTC) over the last 12 weeks.
 - `inbox_by_rule`: gaps and misses per rule and kind, by state; and for
   `applied` items, the days from filing to the date of the version that
   answered, from the standard's `CHANGELOG.md` entry `- vN (YYYY-MM-DD)`.
-  An item whose version has no dated entry is counted as `undated`. The
-  median is the lower middle of an even count.
+  An item whose version has no dated entry is counted as `undated`, and
+  one whose version is dated before it was filed as `early`; neither is in
+  the median or the maximum. The median is the lower middle of an even
+  count.
 - `rule_changes`: rules added, changed, merged and retired per month,
   from the earliest dated change to the current month. A change is each
   distinct version of a rule's `changed` across the history of its
-  `rules.toml`, so a rule changed twice counts twice. A merged rule is not
+  `rules.toml`, so a rule changed twice counts twice. The history walks
+  both sides of every merge. It does not follow renames: a standard's
+  history starts at its directory's current name. A merged rule is not
   also counted as retired. A rule added on an unknown date is counted in
-  `unknown_added`.
-- `upkeep`: `status`'s count of changes since the last pass.
-- `upkeep_last`: the last line of `UPKEEP.md`, parsed.
+  `unknown_added`, and a date that is not a calendar `YYYY-MM-DD` in
+  `undated`, in no month.
+- `upkeep`: `status`'s count of changes since the last pass, and its part
+  `last`, the last line of `UPKEEP.md` parsed.
 - `foresight`: the shipped questions, those `foresight.toml` answers, and
   the ids of the rest.
 
@@ -502,20 +507,24 @@ carries no values: never a zero.
 
 | Reading | Reason | Source missing |
 |---|---|---|
-| `adopter_coverage` | `no_clones` | no `--clones` |
-| `corrections`, `inbox_by_rule` | `inbox_unused` | no store in the data directory |
-| `corrections`, `inbox_by_rule` | the store's code | a store that cannot be read |
+| `coverage.per_adopter` | `no_clones` | no `--clones` |
+| `corrections`, `inbox_by_rule` | `inbox_unused` | no inbox: no `[inbox]` command and no store in the data directory |
+| `corrections`, `inbox_by_rule` | the store's or the command's code | an inbox that cannot be read |
 | `rule_changes` | `shallow_clone` | a history that stops at a graft |
-| `upkeep_last` | `no_pass` | no `UPKEEP.md` at the commit |
-| `upkeep_last` | `upkeep_line_invalid` | a last line that is not a pass |
+| `rule_changes` | git's code | a history git cannot read |
+| `upkeep.last` | `no_pass` | no `UPKEEP.md` at the commit |
+| `upkeep.last` | `upkeep_line_invalid` | a last line that is not a pass |
 | `foresight` | `no_foresight` | no `foresight.toml` at the commit |
 | `foresight` | `foresight_invalid` | a `foresight.toml` that does not parse |
 
-A store that exists but holds no item for this canon is read: its
-readings are a measured zero.
+An inbox that exists but holds no item for this canon is read: its
+readings are a measured zero. With an `[inbox]` command configured, the
+items are the command's.
 
 With `--json`, the result is `{"dir", "commit", "inbox_bad", "readings"}`.
-Each reading is `{"reading", "available", "reason", ...values}`;
+Each reading is `{"reading", "available", "reason", ...values}`, and each
+part (`coverage.per_adopter`, `upkeep.last`) is `{"available", "reason",
+...values}`;
 `inbox_bad` counts the inbox rows that could not be read, and is `null`
 when the inbox was not. As an MCP tool, `health` reads only and takes
 `{dir, rev, clones}`.

@@ -199,17 +199,23 @@ fn reading<'a>(payload: &'a Value, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {id}: {payload:#}"))
 }
 
-/// Whether `reading` is unavailable for `reason` and carries no values.
+/// Whether `reading`, or a part of one, is unavailable for `reason` and
+/// carries no values.
 fn unavailable(reading: &Value, reason: &str) {
     assert_eq!(
         (&reading["available"], &reading["reason"]),
         (&json!(false), &json!(reason)),
         "{reading:#}"
     );
-    let keys: Vec<&String> = reading.as_object().unwrap().keys().collect();
+    let keys: Vec<&String> = reading
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| *key != "reading")
+        .collect();
     assert_eq!(
         keys,
-        ["available", "reading", "reason"],
+        ["available", "reason"],
         "an unavailable reading carries no values: {reading:#}"
     );
 }
@@ -284,8 +290,10 @@ fn stable(mut payload: Value, today: &str) -> Value {
                 let months = reading["months"].as_array_mut().unwrap();
                 months.truncate(3);
             }
-            "upkeep" => reading["since"] = json!("<commit>"),
-            "upkeep_last" => reading["date"] = json!("<today>"),
+            "upkeep" => {
+                reading["since"] = json!("<commit>");
+                reading["last"]["date"] = json!("<today>");
+            }
             _ => {}
         }
     }
@@ -346,7 +354,7 @@ fn every_reading_equals_a_count_made_by_hand() {
         reading(&payload, "coverage")["standards"],
         json!([{"id": "STD-01", "portable": 1, "local": 1, "partial": 1, "review": 1}])
     );
-    let adopters = &reading(&payload, "adopter_coverage")["adopters"];
+    let adopters = &reading(&payload, "coverage")["per_adopter"]["adopters"];
     assert_eq!(
         adopters[0],
         json!({
@@ -411,8 +419,10 @@ fn every_reading_equals_a_count_made_by_hand() {
     assert_eq!(
         by_rule["answered"],
         json!([
-            {"kind": "gap", "answered": 1, "undated": 1, "median_days": 0, "max_days": 0},
-            {"kind": "miss", "answered": 0, "undated": 0, "median_days": null, "max_days": null},
+            {"kind": "gap", "answered": 1, "undated": 1, "early": 0, "median_days": 0,
+             "max_days": 0},
+            {"kind": "miss", "answered": 0, "undated": 0, "early": 0, "median_days": null,
+             "max_days": null},
         ]),
         "v4 is dated the day gap 1 was filed; v5 has no date"
     );
@@ -448,7 +458,7 @@ fn every_reading_equals_a_count_made_by_hand() {
     for field in ["every", "changes", "due", "since", "unknown"] {
         assert_eq!(upkeep[field], status["upkeep"][field], "{field}");
     }
-    let last = reading(&payload, "upkeep_last");
+    let last = &reading(&payload, "upkeep")["last"];
     assert_eq!(last["date"], today);
     assert_eq!(last["changes"], closed["changes"]);
     assert_eq!(
@@ -501,12 +511,32 @@ fn an_absent_source_is_unavailable_with_its_reason_and_nothing_is_written() {
 
     let payload = health(&fx, &dir, &[]);
 
-    unavailable(reading(&payload, "adopter_coverage"), "no_clones");
+    unavailable(&reading(&payload, "coverage")["per_adopter"], "no_clones");
     unavailable(reading(&payload, "corrections"), "inbox_unused");
     unavailable(reading(&payload, "inbox_by_rule"), "inbox_unused");
-    unavailable(reading(&payload, "upkeep_last"), "no_pass");
+    unavailable(&reading(&payload, "upkeep")["last"], "no_pass");
     unavailable(reading(&payload, "foresight"), "no_foresight");
     assert!(payload["inbox_bad"].is_null());
+    let ids: Vec<&str> = payload["readings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reading| reading["reading"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "rules",
+            "coverage",
+            "origins",
+            "corrections",
+            "inbox_by_rule",
+            "rule_changes",
+            "upkeep",
+            "foresight",
+        ],
+        "the settled readings, in order"
+    );
     for id in ["rules", "coverage", "origins", "rule_changes", "upkeep"] {
         assert_eq!(reading(&payload, id)["available"], true, "{id}");
     }
@@ -571,7 +601,7 @@ fn a_bad_upkeep_line_a_bad_foresight_file_and_a_shallow_clone_are_unavailable() 
     commit(&fx, &dir, "bad files");
 
     let payload = health(&fx, &dir, &[]);
-    unavailable(reading(&payload, "upkeep_last"), "upkeep_line_invalid");
+    unavailable(&reading(&payload, "upkeep")["last"], "upkeep_line_invalid");
     unavailable(reading(&payload, "foresight"), "foresight_invalid");
 
     let shallow = fx.elsewhere("shallow");
@@ -609,4 +639,128 @@ fn a_canon_that_is_not_one_fails_with_its_code() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "canon_not_found");
+}
+
+#[test]
+fn a_change_on_a_merged_branch_counts_though_the_merge_matches_the_other_side() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let rules_path = standard(&dir).join("rules.toml");
+    let v5 = rules(r#"{ version = 5, date = "2026-06-06" }"#);
+    fx.git(&dir, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(
+        &rules_path,
+        rules(r#"{ version = 4, date = "2026-05-05" }"#),
+    )
+    .unwrap();
+    commit(&fx, &dir, "side v4");
+    std::fs::write(&rules_path, &v5).unwrap();
+    commit(&fx, &dir, "side v5");
+    fx.git(&dir, &["checkout", "-q", "-"]);
+    std::fs::write(&rules_path, &v5).unwrap();
+    commit(&fx, &dir, "main v5");
+    fx.git(
+        &dir,
+        &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+    );
+
+    let payload = health(&fx, &dir, &[]);
+
+    let months = reading(&payload, "rule_changes")["months"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let changed = |month: &str| {
+        months
+            .iter()
+            .find(|row| row["month"] == month)
+            .map(|row| row["changed"].clone())
+            .unwrap()
+    };
+    assert_eq!(
+        (changed("2026-05"), changed("2026-06")),
+        (json!(1), json!(1)),
+        "v4 lives only on the side the merge's tree matches the other parent of"
+    );
+}
+
+#[test]
+fn a_date_that_is_not_one_is_undated_and_the_reading_ends() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    std::fs::write(
+        standard(&dir).join("rules.toml"),
+        rules(r#"{ version = 4, date = "TBD 2026" }"#),
+    )
+    .unwrap();
+    commit(&fx, &dir, "a bad date");
+
+    let payload = health(&fx, &dir, &[]);
+
+    let changes = reading(&payload, "rule_changes");
+    assert_eq!(changes["available"], true, "{changes:#}");
+    assert_eq!(changes["undated"], 1);
+    let months = changes["months"].as_array().unwrap();
+    assert!(
+        months
+            .iter()
+            .all(|row| row["month"].as_str().unwrap().starts_with("20")),
+        "{months:?}"
+    );
+}
+
+#[test]
+fn a_command_backend_is_the_inbox_and_no_store_is_created() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let answers = fx.elsewhere("answers");
+    std::fs::create_dir_all(&answers).unwrap();
+    let list = answers.join("list.json");
+    let item = |id: &str, kind: &str, repo: &str| {
+        json!({
+            "id": id, "canon": "example", "kind": kind, "rule": "STD-01@3 §R1",
+            "repo": repo, "at": null, "text": "t",
+            "quote": if kind == "correction" { json!("q") } else { Value::Null },
+            "source": if kind == "correction" { json!("s") } else { Value::Null },
+            "state": "open", "outcome": null, "draft": null,
+            "filed": "2026-01-05T00:00:00Z", "updated": "2026-01-05T00:00:00Z"
+        })
+    };
+    let listing = json!({"items": [
+        item("tok-1", "correction", "alpha"),
+        item("tok-2", "gap", "alpha"),
+    ]});
+    std::fs::write(&list, listing.to_string()).unwrap();
+    let program = answers.join("backend");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ncat > /dev/null\ncat '{}'\n", list.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let root = fx.root();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config = root.join("config.toml");
+    std::fs::write(
+        &config,
+        format!("[inbox]\ncommand = [{:?}]\n", program.display().to_string()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let payload = health(&fx, &dir, &[]);
+
+    let corrections = reading(&payload, "corrections");
+    assert_eq!(corrections["available"], true, "{corrections:#}");
+    assert_eq!(corrections["repos"][0]["repo"], "alpha");
+    assert_eq!(corrections["repos"][0]["total"], 1);
+    let by_rule = reading(&payload, "inbox_by_rule");
+    assert_eq!(by_rule["rules"][0]["rule"], "STD-01 §R1");
+    assert_eq!(by_rule["rules"][0]["open"], 1);
+    let entries: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["config.toml"], "the store is never created");
 }

@@ -20,9 +20,8 @@ pub(crate) struct HealthPayload {
 /// One reading: its values, or why its source is missing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct HealthReading {
-    /// Its id: `rules`, `coverage`, `adopter_coverage`, `origins`,
-    /// `corrections`, `inbox_by_rule`, `rule_changes`, `upkeep`,
-    /// `upkeep_last` or `foresight`.
+    /// Its id: `rules`, `coverage`, `origins`, `corrections`,
+    /// `inbox_by_rule`, `rule_changes`, `upkeep` or `foresight`.
     pub(crate) reading: &'static str,
     /// Whether its source was read.
     pub(crate) available: bool,
@@ -31,6 +30,43 @@ pub(crate) struct HealthReading {
     /// Its values, beside the fields above; none when unavailable.
     #[serde(flatten)]
     pub(crate) value: Option<HealthValue>,
+}
+
+/// A part of a reading whose source may be missing apart from the rest:
+/// coverage per adopter, and upkeep's last pass.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct HealthPart<T> {
+    /// Whether its source was read.
+    pub(crate) available: bool,
+    /// Why it was not; `null` when it was.
+    pub(crate) reason: Option<&'static str>,
+    /// Its values, beside the fields above; none when unavailable.
+    #[serde(flatten)]
+    pub(crate) value: Option<T>,
+}
+
+/// Coverage per adopter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct HealthAdopters {
+    /// One per declared adopter.
+    pub(crate) adopters: Vec<HealthAdopter>,
+}
+
+/// The last closed pass's counts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct HealthPass {
+    /// `YYYY-MM-DD`.
+    pub(crate) date: String,
+    /// The version bumps it counted.
+    pub(crate) changes: u32,
+    /// Rules retired.
+    pub(crate) retired: u32,
+    /// Rules merged.
+    pub(crate) merged: u32,
+    /// Review rules gated.
+    pub(crate) gated: u32,
+    /// Rules kept.
+    pub(crate) kept: u32,
 }
 
 /// The values of one reading.
@@ -46,11 +82,8 @@ pub(crate) enum HealthValue {
     Coverage {
         /// One per standard.
         standards: Vec<HealthChecks>,
-    },
-    /// `adopter_coverage`.
-    Adopters {
-        /// One per declared adopter.
-        adopters: Vec<HealthAdopter>,
+        /// Per adopter; unavailable without `--clones`.
+        per_adopter: HealthPart<HealthAdopters>,
     },
     /// `origins`.
     Origins {
@@ -77,6 +110,8 @@ pub(crate) enum HealthValue {
         months: Vec<HealthMonth>,
         /// Rules added on an unknown date.
         unknown_added: u32,
+        /// Dates that are not a calendar date, counted in no month.
+        undated: u32,
     },
     /// `upkeep`.
     Upkeep {
@@ -90,21 +125,8 @@ pub(crate) enum HealthValue {
         due: Option<bool>,
         /// Why the changes cannot be counted.
         unknown: Option<&'static str>,
-    },
-    /// `upkeep_last`.
-    Pass {
-        /// `YYYY-MM-DD`.
-        date: String,
-        /// The version bumps it counted.
-        changes: u32,
-        /// Rules retired.
-        retired: u32,
-        /// Rules merged.
-        merged: u32,
-        /// Review rules gated.
-        gated: u32,
-        /// Rules kept.
-        kept: u32,
+        /// The last closed pass; unavailable without `UPKEEP.md`.
+        last: HealthPart<HealthPass>,
     },
     /// `foresight`.
     Foresight {
@@ -218,6 +240,9 @@ pub(crate) struct HealthAnswered {
     pub(crate) answered: u32,
     /// Those whose version is not.
     pub(crate) undated: u32,
+    /// Those whose version is dated before they were filed, left out of
+    /// the median and the maximum.
+    pub(crate) early: u32,
     /// The median days; `null` with none.
     pub(crate) median_days: Option<i64>,
     /// The longest.
@@ -274,7 +299,10 @@ fn block(out: &mut String, value: &HealthValue) {
                 );
             }
         }
-        HealthValue::Coverage { standards } => {
+        HealthValue::Coverage {
+            standards,
+            per_adopter,
+        } => {
             for checks in standards {
                 let _ = writeln!(
                     out,
@@ -282,30 +310,14 @@ fn block(out: &mut String, value: &HealthValue) {
                     checks.id, checks.portable, checks.local, checks.partial, checks.review
                 );
             }
-        }
-        HealthValue::Adopters { adopters } => {
-            for adopter in adopters {
-                match adopter.reason {
-                    Some(reason) => {
-                        let _ = writeln!(out, "  {}  unread ({reason})", adopter.name);
-                    }
-                    None => {
-                        let count = |value: Option<u32>| value.unwrap_or_default();
-                        let _ = writeln!(
-                            out,
-                            "  {}  portable {}, gated {}, partial {}, ungated {}, review {}{}",
-                            adopter.name,
-                            count(adopter.portable),
-                            count(adopter.gated),
-                            count(adopter.partial),
-                            count(adopter.ungated),
-                            count(adopter.review),
-                            if adopter.stale.is_empty() {
-                                String::new()
-                            } else {
-                                format!("; stale gates: {}", adopter.stale.join(", "))
-                            }
-                        );
+            match &per_adopter.value {
+                None => {
+                    let reason = per_adopter.reason.unwrap_or("unknown");
+                    let _ = writeln!(out, "  per adopter: unavailable ({reason})");
+                }
+                Some(found) => {
+                    for adopter in &found.adopters {
+                        adopter_line(out, adopter);
                     }
                 }
             }
@@ -359,10 +371,11 @@ fn block(out: &mut String, value: &HealthValue) {
                 };
                 let _ = writeln!(
                     out,
-                    "  {} answered {}, undated {}; days median {}, max {}",
+                    "  {} answered {}, undated {}, dated before filing {}; days median {}, max {}",
                     kind.kind,
                     kind.answered,
                     kind.undated,
+                    kind.early,
                     days(kind.median_days),
                     days(kind.max_days)
                 );
@@ -371,6 +384,7 @@ fn block(out: &mut String, value: &HealthValue) {
         HealthValue::Changes {
             months,
             unknown_added,
+            undated,
         } => {
             for month in months {
                 let _ = writeln!(
@@ -382,37 +396,46 @@ fn block(out: &mut String, value: &HealthValue) {
             if *unknown_added > 0 {
                 let _ = writeln!(out, "  added on an unknown date: {unknown_added}");
             }
+            if *undated > 0 {
+                let _ = writeln!(out, "  not a calendar date, in no month: {undated}");
+            }
         }
         HealthValue::Upkeep {
             every,
             changes,
             due,
             unknown,
+            last,
             ..
         } => {
             let changes = changes.map_or_else(
                 || format!("unknown ({})", unknown.unwrap_or("unknown")),
-                |changes| changes.to_string(),
+                |count| plural(count, "change"),
             );
             let due = match (due, every) {
                 (Some(true), _) => "due".to_owned(),
                 (Some(false), Some(every)) => format!("not due (every {every})"),
                 _ => "no schedule".to_owned(),
             };
-            let _ = writeln!(out, "  {changes} change(s) since the last pass; {due}");
-        }
-        HealthValue::Pass {
-            date,
-            changes,
-            retired,
-            merged,
-            gated,
-            kept,
-        } => {
-            let _ = writeln!(
-                out,
-                "  {date}: {changes} changes, retired {retired}, merged {merged}, gated {gated}, kept {kept}"
-            );
+            let _ = writeln!(out, "  {changes} since the last pass; {due}");
+            match &last.value {
+                None => {
+                    let reason = last.reason.unwrap_or("unknown");
+                    let _ = writeln!(out, "  last pass: unavailable ({reason})");
+                }
+                Some(pass) => {
+                    let _ = writeln!(
+                        out,
+                        "  last pass {}: {}, retired {}, merged {}, gated {}, kept {}",
+                        pass.date,
+                        plural(pass.changes, "change"),
+                        pass.retired,
+                        pass.merged,
+                        pass.gated,
+                        pass.kept
+                    );
+                }
+            }
         }
         HealthValue::Foresight {
             questions,
@@ -424,5 +447,38 @@ fn block(out: &mut String, value: &HealthValue) {
                 let _ = writeln!(out, "  unanswered: {}", unanswered.join(", "));
             }
         }
+    }
+}
+
+/// One adopter's coverage line.
+fn adopter_line(out: &mut String, adopter: &HealthAdopter) {
+    if let Some(reason) = adopter.reason {
+        let _ = writeln!(out, "  {}  unread ({reason})", adopter.name);
+        return;
+    }
+    let count = |value: Option<u32>| value.unwrap_or_default();
+    let stale = if adopter.stale.is_empty() {
+        String::new()
+    } else {
+        format!("; stale gates: {}", adopter.stale.join(", "))
+    };
+    let _ = writeln!(
+        out,
+        "  {}  portable {}, gated {}, partial {}, ungated {}, review {}{stale}",
+        adopter.name,
+        count(adopter.portable),
+        count(adopter.gated),
+        count(adopter.partial),
+        count(adopter.ungated),
+        count(adopter.review),
+    );
+}
+
+/// `count` and `noun`, with an `s` unless it is one.
+fn plural(count: u32, noun: &str) -> String {
+    if count == 1 {
+        format!("{count} {noun}")
+    } else {
+        format!("{count} {noun}s")
     }
 }

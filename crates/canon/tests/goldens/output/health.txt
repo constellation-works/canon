@@ -2,7 +2,6 @@ RULES
   STD-01  4 live, 2 retired; budget 3, over
 COVERAGE
   STD-01  portable 1, local 1, partial 1, review 1
-ADOPTER COVERAGE
   one  portable 1, gated 1, partial 1, ungated 0, review 1; stale gates: STD-01 §R5, STD-01 §R9
   two  unread (not_cloned)
 ORIGINS
@@ -15,17 +14,16 @@ INBOX BY RULE
   STD-01 §R3 gap  open 1, drafted 0, applied 2, rejected 0, covered 0
   STD-01 §R3 miss  open 0, drafted 0, applied 0, rejected 1, covered 0
   new gap  open 1, drafted 0, applied 0, rejected 0, covered 0
-  gap answered 1, undated 1; days median 0, max 0
-  miss answered 0, undated 0; days median -, max -
+  gap answered 1, undated 1, dated before filing 0; days median 0, max 0
+  miss answered 0, undated 0, dated before filing 0; days median -, max -
 RULE CHANGES
   2026-02  added 3, changed 0, merged 0, retired 0
   2026-03  added 2, changed 1, merged 1, retired 1
   2026-04  added 0, changed 1, merged 0, retired 0
   added on an unknown date: 1
 UPKEEP
-  0 change(s) since the last pass; no schedule
-UPKEEP LAST
-  <today>: 1 changes, retired 1, merged 1, gated 0, kept 0
+  0 changes since the last pass; no schedule
+  last pass <today>: 1 change, retired 1, merged 1, gated 0, kept 0
 FORESIGHT
   1 of 33 answered
   unanswered: Q-secrets-2, Q-secrets-3, Q-secrets-4, Q-secrets-5, Q-destructive-1, Q-destructive-2, Q-destructive-3, Q-destructive-4, Q-durability-1, Q-durability-2, Q-durability-3, Q-durability-4, Q-durability-5, Q-publishing-1, Q-publishing-2, Q-publishing-3, Q-publishing-4, Q-spending-1, Q-spending-2, Q-spending-3, Q-installing-1, Q-installing-2, Q-installing-3, Q-installing-5, Q-concurrency-1, Q-concurrency-3, Q-concurrency-4, Q-concurrency-5, Q-people-1, Q-people-2, Q-people-3, Q-people-4

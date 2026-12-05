@@ -4,8 +4,9 @@
 //! `app::health::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
 use crate::output::{
-    HealthAdopter, HealthAnswered, HealthChecks, HealthCount, HealthFiled, HealthMonth,
-    HealthOrigin, HealthPayload, HealthReading, HealthRepo, HealthValue, Output, Payload,
+    HealthAdopter, HealthAdopters, HealthAnswered, HealthChecks, HealthCount, HealthFiled,
+    HealthMonth, HealthOrigin, HealthPart, HealthPass, HealthPayload, HealthReading, HealthRepo,
+    HealthValue, Output, Payload,
 };
 use canon_core::app::health::{self, Adopter, Health, Outcome, Reading};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -137,13 +138,11 @@ fn payload(health: Health) -> HealthPayload {
                         review: found.review,
                     })
                     .collect(),
+                per_adopter: part(adopters, |adopters| HealthAdopters {
+                    adopters: adopters.into_iter().map(adopter).collect(),
+                }),
             },
         ),
-        reading("adopter_coverage", adopters, |adopters| {
-            HealthValue::Adopters {
-                adopters: adopters.into_iter().map(adopter).collect(),
-            }
-        }),
         available(
             "origins",
             HealthValue::Origins {
@@ -188,6 +187,7 @@ fn payload(health: Health) -> HealthPayload {
                     kind: kind.kind,
                     answered: kind.answered,
                     undated: kind.undated,
+                    early: kind.early,
                     median_days: kind.median_days,
                     max_days: kind.max_days,
                 })
@@ -206,6 +206,7 @@ fn payload(health: Health) -> HealthPayload {
                 })
                 .collect(),
             unknown_added: found.unknown_added,
+            undated: found.undated,
         }),
         available(
             "upkeep",
@@ -215,16 +216,16 @@ fn payload(health: Health) -> HealthPayload {
                 since: upkeep.due.since,
                 due,
                 unknown: upkeep.due.unknown,
+                last: part(upkeep.last, |pass| HealthPass {
+                    date: pass.date,
+                    changes: pass.changes,
+                    retired: pass.retired,
+                    merged: pass.merged,
+                    gated: pass.gated,
+                    kept: pass.kept,
+                }),
             },
         ),
-        reading("upkeep_last", upkeep.last, |pass| HealthValue::Pass {
-            date: pass.date,
-            changes: pass.changes,
-            retired: pass.retired,
-            merged: pass.merged,
-            gated: pass.gated,
-            kept: pass.kept,
-        }),
         reading("foresight", foresight, |found| HealthValue::Foresight {
             questions: found.questions,
             answered: found.answered,
@@ -259,6 +260,23 @@ fn reading<T>(
         Reading::Available(found) => available(id, make(found)),
         Reading::Unavailable(reason) => HealthReading {
             reading: id,
+            available: false,
+            reason: Some(reason),
+            value: None,
+        },
+    }
+}
+
+/// A part of a reading whose source may be missing, its values made by
+/// `make`.
+fn part<T, U>(found: Reading<T>, make: impl FnOnce(T) -> U) -> HealthPart<U> {
+    match found {
+        Reading::Available(found) => HealthPart {
+            available: true,
+            reason: None,
+            value: Some(make(found)),
+        },
+        Reading::Unavailable(reason) => HealthPart {
             available: false,
             reason: Some(reason),
             value: None,

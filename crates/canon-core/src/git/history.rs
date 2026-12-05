@@ -128,6 +128,9 @@ impl Repository {
 
     /// Every commit reachable from `commit` that changed `path`, newest
     /// first: the versions of a file `health` counts rule changes across.
+    /// Every merge's side is walked (`--full-history`), so a commit on a
+    /// branch whose result one parent already holds is still listed.
+    /// Renames are not followed: a path is its history under that name.
     ///
     /// # Errors
     ///
@@ -143,6 +146,7 @@ impl Repository {
             .run(
                 &Call::new(CALL)
                     .flag("--format=%H")
+                    .flag("--full-history")
                     .rev(&rev)
                     .path(path.as_str())
                     .stdout_cap(HISTORY_CAP),

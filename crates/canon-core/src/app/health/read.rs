@@ -18,7 +18,7 @@ use canon_store::contract::Item;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use time::{Date, Month};
+use time::Date;
 
 /// Every reading of the canon at `rev` (default `HEAD`) in the repository
 /// at `dir`, with the adopters' clones in `clones`.
@@ -54,11 +54,9 @@ pub(super) fn read(
     let corrections = map(&items, |items| rule::corrections(items, now));
     let dated = dated(&tree);
     let by_rule = map(&items, |items| rule::by_rule(items, &dated));
-    let changes = if repository.is_shallow()? {
-        Reading::Unavailable("shallow_clone")
-    } else {
-        let changed = changed(&repository, &commit, &canon.path)?;
-        Reading::Available(rule::changes(&facts, &changed, now.date()))
+    let changes = match history(&repository, &commit, &canon.path) {
+        Ok(changed) => Reading::Available(rule::changes(&facts, &changed, now.date())),
+        Err(reason) => Reading::Unavailable(reason),
     };
     let last = match tree.text(UPKEEP) {
         None => Reading::Unavailable("no_pass"),
@@ -106,11 +104,11 @@ fn map<T, U>(reading: &Reading<T>, with: impl FnOnce(&T) -> U) -> Reading<U> {
 
 /// The canon's inbox items in every state, with the count of rows that
 /// could not be read; or why the inbox is unavailable: `inbox_unused`
-/// when no store exists, else the store's code. It fails open: only the
+/// when there is none (no command backend and no store database), else
+/// the store's or the backend's code. It fails open: only the
 /// inbox readings are lost.
 fn items(ctx: &Ctx<'_>, canon: &str, dir: &Path) -> Result<(usize, Vec<Item>), &'static str> {
-    let snapshot = ctx.state().store().read().map_err(|err| err.code())?;
-    if snapshot.format().is_none() {
+    if inbox::unused(ctx.state()).map_err(|err| err.code())? {
         return Err("inbox_unused");
     }
     let filter = Filter {
@@ -177,12 +175,26 @@ fn dated(tree: &Tree) -> BTreeMap<(String, u32), Date> {
             continue;
         };
         for release in releases::releases(&text) {
-            if let Some(date) = release.date.as_deref().and_then(day) {
+            if let Some(date) = release.date.as_deref().and_then(rule::day) {
                 found.insert((id.clone(), release.version), date);
             }
         }
     }
     found
+}
+
+/// The normative changes [`changed`] finds, or why the history cannot be
+/// walked: `shallow_clone`, whose history stops at a graft, or git's own
+/// code. It fails open: only the rule changes are lost.
+fn history(
+    repository: &Repository,
+    commit: &str,
+    path: &str,
+) -> Result<BTreeMap<Change, String>, &'static str> {
+    if repository.is_shallow().map_err(|err| err.code())? {
+        return Err("shallow_clone");
+    }
+    changed(repository, commit, path).map_err(|err| err.code())
 }
 
 /// Every normative change the history of the standards directory `path`
@@ -192,13 +204,13 @@ fn changed(
     repository: &Repository,
     commit: &str,
     path: &str,
-) -> Result<BTreeMap<Change, String>, Error> {
+) -> Result<BTreeMap<Change, String>, GitError> {
     let mut found = BTreeMap::new();
     for past in repository.commits(commit, path)? {
         let tree = match repository.tree(&past, path) {
             Ok(tree) => tree,
             Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => continue,
-            Err(other) => return Err(other.into()),
+            Err(other) => return Err(other),
         };
         for (id, index) in indexes(&tree) {
             for (number, entry) in index {
@@ -211,13 +223,4 @@ fn changed(
         }
     }
     Ok(found)
-}
-
-/// The date `YYYY-MM-DD` names.
-fn day(text: &str) -> Option<Date> {
-    let mut parts = text.splitn(3, '-');
-    let year = parts.next()?.parse().ok()?;
-    let month = Month::try_from(parts.next()?.parse::<u8>().ok()?).ok()?;
-    let date = parts.next()?.parse().ok()?;
-    Date::from_calendar_date(year, month, date).ok()
 }

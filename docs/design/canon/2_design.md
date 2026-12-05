@@ -789,24 +789,32 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
 - **Surface.** `canon health [DIR] [--rev] [--clones]` reads the canon from git objects at
   `--rev`, as `status` does, and the inbox through the inbox app's list read, every state
   included. It is not audited, creates no store, exits 0, and is the read-only MCP tool
-  `health`. Each reading is `{reading, available, reason, ...values}`; an unavailable one
-  carries a stable reason and no values.
-- **The inbox.** No store at all makes the inbox readings unavailable (`inbox_unused`). A
-  store that exists but holds no item for this canon is a measured zero, not unavailable:
-  the proposal's `inbox_unused` for an empty inbox was dropped in the settlement. A store that cannot
-  be read makes only the inbox readings unavailable, with its code: health is a report of
-  independent readings, unlike upkeep's pass.
+  `health`. Its readings are `rules`, `coverage`, `origins`, `corrections`, `inbox_by_rule`,
+  `rule_changes`, `upkeep` and `foresight`. Each is `{reading, available, reason,
+  ...values}`; an unavailable one carries a stable reason and no values. Coverage per
+  adopter and upkeep's last pass are parts of `coverage` and `upkeep`, each with its own
+  availability and reason.
+- **The inbox.** No inbox at all, meaning no `[inbox]` command and no store database, makes
+  the inbox readings unavailable (`inbox_unused`). An inbox that exists but holds no item for
+  this canon is a measured zero, not unavailable: the proposal's `inbox_unused` for an empty
+  inbox was dropped in the settlement. An inbox that cannot be read makes only the inbox
+  readings unavailable, with its code: health is a report of independent readings, unlike
+  upkeep's pass.
 - **Corrections per adopter.** By the item's `repo`, every state, rejected included: the
   reading counts how often someone had to ask. ISO weeks in UTC, the last 12 zero-filled, and
   the total.
 - **Time to answer.** For `applied` items, the days from filing to the date of the version
   in the standard's `CHANGELOG.md`, the version's own date rather than when the item was
-  resolved. A version with no date is `undated`, never 0. Median and maximum per kind.
+  resolved. A version with no date is `undated`, never 0, and one dated before filing is
+  `early`; neither enters the median or the maximum per kind.
 - **Coverage per adopter.** Needs `--clones`; portable rules count for every adopter, since
   the script ships with the canon; a gate naming no live rule is `stale`.
-- **Rule changes (b).** The history of each `rules.toml` is walked, and each distinct
-  `(rule, changed.version)` counts once, so a rule changed twice counts twice. A shallow clone
-  makes the reading unavailable (`shallow_clone`).
+- **Rule changes from the history.** The history of each `rules.toml` is walked, both sides
+  of every merge, and each distinct `(rule, changed.version)` counts once, so a rule changed
+  twice counts twice. Renames are not followed. The history is not linted, so a date that is
+  not a calendar `YYYY-MM-DD` counts as `undated`, in no month. A shallow clone makes the
+  reading unavailable (`shallow_clone`), and so does a history git cannot read, with git's
+  code.
 - **Upkeep and foresight.** The last `UPKEEP.md` line is parsed, `no_pass` without the file.
   A missing `foresight.toml` is a runtime-missing source (`no_foresight`); with the file, a
   question with no entry counts as unanswered, as section 9 says.

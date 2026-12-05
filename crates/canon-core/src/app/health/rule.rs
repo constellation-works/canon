@@ -7,6 +7,7 @@ use super::{
 };
 use crate::format::adopt::parse_citation;
 use crate::format::config::{Adopt, Budget};
+use crate::format::date::is_date;
 use crate::format::foresight::Answers;
 use crate::format::index::{Check, Index, Origin, Stamp, State};
 use canon_store::contract::{Item, Kind, RuleRef, State as Stored};
@@ -27,6 +28,17 @@ const ORIGINS: [Origin; 5] = [
 
 /// A rule's normative change: `(STD-nn, n, version)`.
 pub(crate) type Change = (String, u32, u32);
+
+/// The waits of one kind's applied items, as they are counted.
+#[derive(Debug, Default)]
+struct Waits {
+    /// Days from filing to the version's date, each zero or more.
+    days: Vec<i64>,
+    /// Items whose version has no date.
+    undated: u32,
+    /// Items whose version is dated before they were filed.
+    early: u32,
+}
 
 /// Each standard's live and retired rules against its budget line.
 pub(crate) fn counts(
@@ -173,7 +185,7 @@ fn label(rule: &RuleRef) -> String {
 /// applied item, from `dated`, each standard's versions by `(STD-nn, v)`.
 pub(crate) fn by_rule(items: &[Item], dated: &BTreeMap<(String, u32), Date>) -> ByRule {
     let mut rows: BTreeMap<(String, &'static str), Filed> = BTreeMap::new();
-    let mut waits: BTreeMap<&'static str, (Vec<i64>, u32)> = BTreeMap::new();
+    let mut waits: BTreeMap<&'static str, Waits> = BTreeMap::new();
     for item in items {
         let kind = match item.kind {
             Kind::Gap => "gap",
@@ -193,10 +205,16 @@ pub(crate) fn by_rule(items: &[Item], dated: &BTreeMap<(String, u32), Date>) -> 
                 row.applied += 1;
                 let wait = waits.entry(kind).or_default();
                 match dated.get(&(pin.id.to_string(), pin.version)) {
-                    Some(date) => wait
-                        .0
-                        .push((*date - item.filed.to_offset(UtcOffset::UTC).date()).whole_days()),
-                    None => wait.1 += 1,
+                    Some(date) => {
+                        let filed = item.filed.to_offset(UtcOffset::UTC).date();
+                        let days = (*date - filed).whole_days();
+                        if days < 0 {
+                            wait.early += 1;
+                        } else {
+                            wait.days.push(days);
+                        }
+                    }
+                    None => wait.undated += 1,
                 }
             }
             Stored::Rejected(_) => row.rejected += 1,
@@ -206,12 +224,17 @@ pub(crate) fn by_rule(items: &[Item], dated: &BTreeMap<(String, u32), Date>) -> 
     let answered = ["gap", "miss"]
         .into_iter()
         .map(|kind| {
-            let (mut days, undated) = waits.remove(kind).unwrap_or_default();
+            let Waits {
+                mut days,
+                undated,
+                early,
+            } = waits.remove(kind).unwrap_or_default();
             days.sort_unstable();
             Answered {
                 kind,
                 answered: u32::try_from(days.len()).unwrap_or(u32::MAX),
                 undated,
+                early,
                 median_days: median(&days),
                 max_days: days.last().copied(),
             }
@@ -234,18 +257,23 @@ fn median(days: &[i64]) -> Option<i64> {
 /// The rule changes per month through `today`: added, merged and retired
 /// from the rules at the commit, `now`, and each normative change once
 /// from `changed`, every `(rule, version)` the history recorded with its
-/// date. Months run from the earliest dated one, zero-filled.
+/// date. Months run from the earliest dated one, zero-filled. A date that
+/// is not a calendar `YYYY-MM-DD` counts in `undated`, never in a month:
+/// the history is not linted, so any text can stand there.
 pub(crate) fn changes(
     now: &BTreeMap<String, Index>,
     changed: &BTreeMap<Change, String>,
     today: Date,
 ) -> Changes {
-    let mut months: BTreeMap<String, Month> = BTreeMap::new();
+    let mut months: BTreeMap<(i32, u8), Month> = BTreeMap::new();
     let mut unknown_added = 0;
-    let mut bump = |date: &str, field: fn(&mut Month) -> &mut u32| {
-        if let Some(month) = date.get(..7) {
-            *field(months.entry(month.to_owned()).or_default()) += 1;
+    let mut undated = 0;
+    let mut bump = |date: &str, field: fn(&mut Month) -> &mut u32| match day(date) {
+        Some(date) => {
+            let key = (date.year(), u8::from(date.month()));
+            *field(months.entry(key).or_default()) += 1;
         }
+        None => undated += 1,
     };
     for index in now.values() {
         for entry in index.values() {
@@ -265,46 +293,48 @@ pub(crate) fn changes(
     for date in changed.values() {
         bump(date, |month| &mut month.changed);
     }
-    let current = format!("{:04}-{:02}", today.year(), u8::from(today.month()));
+    let current = (today.year(), u8::from(today.month()));
     let (Some(first), Some(latest)) = (
-        months.keys().next().cloned(),
-        months.keys().next_back().cloned(),
+        months.keys().next().copied(),
+        months.keys().next_back().copied(),
     ) else {
         return Changes {
             months: Vec::new(),
             unknown_added,
+            undated,
         };
     };
     let last = latest.max(current);
     let mut filled = Vec::new();
-    let mut month = first;
-    loop {
-        let found = months.remove(&month).unwrap_or_default();
+    let mut key = first;
+    while key <= last {
+        let found = months.remove(&key).unwrap_or_default();
         filled.push(Month {
-            month: month.clone(),
+            month: format!("{:04}-{:02}", key.0, key.1),
             ..found
         });
-        if month >= last {
-            break;
-        }
-        month = next_month(&month);
+        key = if key.1 >= 12 {
+            (key.0 + 1, 1)
+        } else {
+            (key.0, key.1 + 1)
+        };
     }
     Changes {
         months: filled,
         unknown_added,
+        undated,
     }
 }
 
-/// The month after `month`, `YYYY-MM`.
-fn next_month(month: &str) -> String {
-    let (year, number) = month.split_once('-').unwrap_or((month, "12"));
-    let year: i32 = year.parse().unwrap_or_default();
-    let number: u32 = number.parse().unwrap_or(12);
-    if number >= 12 {
-        format!("{:04}-01", year + 1)
-    } else {
-        format!("{year:04}-{:02}", number + 1)
+/// `text` as a calendar date, `YYYY-MM-DD`; `None` for anything else.
+pub(crate) fn day(text: &str) -> Option<Date> {
+    if !is_date(text) {
+        return None;
     }
+    let year = text.get(..4)?.parse().ok()?;
+    let month = time::Month::try_from(text.get(5..7)?.parse::<u8>().ok()?).ok()?;
+    let date = text.get(8..)?.parse().ok()?;
+    Date::from_calendar_date(year, month, date).ok()
 }
 
 /// The last closed pass in `UPKEEP.md`'s `text`: its last line

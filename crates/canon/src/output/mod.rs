@@ -51,8 +51,9 @@ pub(crate) use common::terminal::{decide, sink};
 pub(crate) use fetch::FetchPayload;
 pub(crate) use foresight::ForesightPayload;
 pub(crate) use health::{
-    HealthAdopter, HealthAnswered, HealthChecks, HealthCount, HealthFiled, HealthMonth,
-    HealthOrigin, HealthPayload, HealthReading, HealthRepo, HealthValue,
+    HealthAdopter, HealthAdopters, HealthAnswered, HealthChecks, HealthCount, HealthFiled,
+    HealthMonth, HealthOrigin, HealthPart, HealthPass, HealthPayload, HealthReading, HealthRepo,
+    HealthValue,
 };
 pub(crate) use inbox::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,

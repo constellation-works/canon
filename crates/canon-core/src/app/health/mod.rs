@@ -156,6 +156,9 @@ pub struct Answered {
     pub answered: u32,
     /// Applied items whose version has none at the commit.
     pub undated: u32,
+    /// Applied items whose version is dated before they were filed: left
+    /// out of the median and the maximum.
+    pub early: u32,
     /// The median days from filing to the version's date.
     pub median_days: Option<i64>,
     /// The longest.
@@ -193,6 +196,9 @@ pub struct Changes {
     pub months: Vec<Month>,
     /// Rules added on an `"unknown"` date.
     pub unknown_added: u32,
+    /// Dates in the rules or their history that are not a calendar
+    /// `YYYY-MM-DD`, counted in no month.
+    pub undated: u32,
 }
 
 /// The counts of the last closed pass, from its `UPKEEP.md` line.
