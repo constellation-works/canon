@@ -240,6 +240,40 @@ fn a_standalone_standard_selection_returns_its_full_index() {
     assert_eq!(rules[39]["id"], "R40");
 }
 
+/// The adopter with STD-02 vendored at version zero, which the format
+/// forbids (format §3.1).
+fn zero_version(fx: &Fixture) -> PathBuf {
+    let dir = adopter(fx, "");
+    write(
+        &dir,
+        "docs/standards/STD-02-big/STD-02.md",
+        &standard("STD-02", 0, "binds:\n  tags: [big]\n", &many(40)),
+    );
+    dir
+}
+
+#[test]
+fn a_zero_version_is_standard_invalid_with_no_index_for_a_standalone_selection() {
+    let fx = Fixture::new();
+    let dir = zero_version(&fx);
+    let out = resolve(&fx, &dir, &["--standard", "STD-02"]);
+    assert_eq!(out["standards"], json!([]), "{out}");
+    assert_eq!(out["errors"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(out["errors"][0]["code"], "standard_invalid");
+    assert_eq!(out["errors"][0]["standard"], "STD-02");
+}
+
+#[test]
+fn a_zero_version_is_standard_invalid_with_no_index_for_a_binding_lookup() {
+    let fx = Fixture::new();
+    let dir = zero_version(&fx);
+    let out = resolve(&fx, &dir, &["--tags", "big"]);
+    assert_eq!(ids(&out), ["STD-03"], "{out}");
+    assert_eq!(out["errors"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(out["errors"][0]["code"], "standard_invalid");
+    assert_eq!(out["errors"][0]["standard"], "STD-02");
+}
+
 #[test]
 fn a_glob_matches_a_file_a_symbol_s_file_a_directory_or_a_bare_path() {
     let fx = Fixture::new();

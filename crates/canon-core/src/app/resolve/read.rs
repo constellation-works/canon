@@ -234,11 +234,11 @@ fn read(tree: &Tree, id: &str) -> Result<(Vendored, Vec<Problem>), Problem> {
         .ok_or_else(not_vendored)?;
     let version = frontmatter::fields(&text)
         .get("version")
-        .and_then(|version| version.parse().ok())
+        .and_then(|version| frontmatter::positive(version))
         .ok_or_else(|| {
             problem(
                 "standard_invalid",
-                format!("the vendored {id}.md has no version"),
+                format!("the vendored {id}.md has no positive integer version"),
             )
         })?;
     let binds = frontmatter::binds(&text).map_err(|reason| Problem {
