@@ -779,3 +779,47 @@ fn a_pair_found_by_wording_and_by_citation_is_listed_once() {
     assert_eq!(pairs.len(), 1, "{pass:#}");
     assert_eq!(pairs[0].2, "wording");
 }
+
+#[test]
+fn a_deviation_from_r30_never_dates_one_from_r3() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    declare(&fx, &dir, &["one", "two"]);
+    let clones = fx.elsewhere("clones");
+    for name in ["one", "two"] {
+        let config = deviating("STD-01@1 §R30");
+        let old = Some("2020-01-01T12:00:00Z");
+        adopter_commit(
+            &fx,
+            &clones.join(name),
+            &[("canon.toml", &config)],
+            "adopt",
+            old,
+        );
+    }
+    upkeep(&fx, &dir, &["keep", "STD-01 §R3", "--reason", "settled"]);
+    commit(&fx, &dir, "keep R3");
+
+    // Today both declare R3 too: a new deviation, not the old R30 one.
+    for name in ["one", "two"] {
+        let config = format!(
+            "{}\n[[adopt.deviation]]\nrule = \"STD-01@1 §R3\"\ndecision = \"docs/decisions.md\"\n",
+            deviating("STD-01@1 §R30")
+        );
+        adopter_commit(
+            &fx,
+            &clones.join(name),
+            &[("canon.toml", &config)],
+            "deviate",
+            None,
+        );
+    }
+    let clones_arg = clones.display().to_string();
+    let pass = upkeep(&fx, &dir, &["--clones", &clones_arg]);
+
+    assert_eq!(
+        rules_of(&pass, "contested"),
+        ["STD-01 §R3"],
+        "R3's deviations are today's, after it was kept: {pass:#}"
+    );
+}

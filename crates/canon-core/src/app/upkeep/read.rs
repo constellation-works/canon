@@ -300,9 +300,14 @@ fn read_adopter(
         let time = match changed.get(&cited.path) {
             Some(time) => *time,
             None => {
-                // A file whose date cannot be read is undated, so old;
-                // the adopter's other signals still count.
-                let time = repository.changed_at(commit, &cited.path).ok().flatten();
+                // A path git refuses to name is undated, so old; the
+                // adopter's other signals still count. Any other failure
+                // leaves the adopter unread.
+                let time = match repository.changed_at(commit, &cited.path) {
+                    Ok(time) => time,
+                    Err(GitError::OutsideRoot { .. }) => None,
+                    Err(other) => return Err(other),
+                };
                 changed.insert(cited.path.clone(), time);
                 time
             }
@@ -343,8 +348,9 @@ fn read_adopter(
 }
 
 /// An extended pattern matching `text` with any version or none in place
-/// of each `@v`, so a deviation re-pinned to a new version keeps the date
-/// it was first declared.
+/// of each `@v`, and no digit after it, so a deviation re-pinned to a new
+/// version keeps the date it was first declared, and one of `§R30` is not
+/// one of `§R3`.
 pub(super) fn unversioned(text: &str) -> String {
     let mut pattern = String::new();
     let mut chars = text.chars().peekable();
@@ -359,6 +365,8 @@ pub(super) fn unversioned(text: &str) -> String {
             pattern.push(next);
         }
     }
+    // `§R3` is not the start of `§R30`.
+    pattern.push_str("([^0-9]|$)");
     pattern
 }
 

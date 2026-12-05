@@ -83,12 +83,19 @@ fn an_item_naming_no_rule_of_a_standard_is_left_out() {
 
 #[test]
 fn a_deviation_pattern_matches_the_rule_at_any_version_and_escapes_the_rest() {
-    assert_eq!(unversioned("STD-01@1 §R3"), "STD-01(@[0-9]+)? §R3");
+    assert_eq!(
+        unversioned("STD-01@1 §R3"),
+        "STD-01(@[0-9]+)? §R3([^0-9]|$)"
+    );
     assert_eq!(
         unversioned("STD-01@12 §R3 (a.b)"),
-        "STD-01(@[0-9]+)? §R3 \\(a\\.b\\)"
+        "STD-01(@[0-9]+)? §R3 \\(a\\.b\\)([^0-9]|$)"
     );
-    assert_eq!(unversioned("me@x"), "me@x", "an @ before no digit is kept");
+    assert_eq!(
+        unversioned("me@x"),
+        "me@x([^0-9]|$)",
+        "an @ before no digit is kept"
+    );
 }
 
 #[test]
