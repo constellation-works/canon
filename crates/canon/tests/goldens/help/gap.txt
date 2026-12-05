@@ -12,7 +12,7 @@ Options:
       --correction      File a correction: the owner said something that amounts to a rule [default: a gap]
       --quote <TEXT>    The owner's words, for a correction [default: none]
       --source <WHERE>  Where the owner said them, for a correction [default: none]
-      --repo <NAME>     The repository it surfaced in [default: none]
+      --repo <NAME>     The repository it surfaced in [default: DIR's name when DIR is a git checkout's root, else unset]
       --at <WHERE>      Where in it: a task, a PR or file:line [default: none]
       --canon <NAME>    The canon it is for [default: the one DIR names]
   -h, --help            Print help
