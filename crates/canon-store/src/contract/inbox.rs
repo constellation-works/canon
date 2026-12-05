@@ -71,6 +71,9 @@ pub enum InboxError {
     /// its quote.
     #[error("a quote and its source come together")]
     QuoteUnpaired,
+    /// A drafted or applied item came without its drafted change.
+    #[error("a {0} item holds its draft")]
+    DraftMissing(StateName),
     /// A state's outcome was missing, or present on a state that has none.
     #[error("state {state} {}", if *present { "takes no outcome" } else { "needs an outcome" })]
     Outcome {
