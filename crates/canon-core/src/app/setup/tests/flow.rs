@@ -1,0 +1,246 @@
+//! The setup flows against a store and a home in a temp root: a store from
+//! before setup's table, an update of a file setup wrote, the removal of a
+//! file that no longer ships, a provider that fails beside one that
+//! installs, pruning that stops at setup's own directory, and a root
+//! opened to others refused by a removal.
+
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test lays out a provider's home and reads what setup wrote"
+)]
+
+use crate::app::inbox::{self, Filter, NewItem};
+use crate::app::setup::rule::digest;
+use crate::app::setup::{self, Command, FileStatus, Outcome, Provider, ProviderState};
+use crate::{Env, Origin, Runtime, State, Surface};
+use canon_store::Store;
+use canon_store::contract::Kind;
+use cw_testkit::TempRoot;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
+/// The skill's entry file under Claude Code's directory.
+const SKILL: &str = "skills/canon/SKILL.md";
+
+/// A runtime whose `HOME` is a private directory holding `.claude`.
+struct Fixture {
+    _temp: TempRoot,
+    home: PathBuf,
+    runtime: Runtime,
+    origin: Origin,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = TempRoot::new("CANON").unwrap();
+        let home = temp.path().join("home");
+        for dir in [&home, &home.join(".claude")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let data = temp.path().join("data");
+        let env = Env::from_vars([("HOME", home.to_str().unwrap())]);
+        let runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
+        Self {
+            _temp: temp,
+            home,
+            runtime,
+            origin: Origin::new(Surface::CLI, None),
+        }
+    }
+
+    fn claude(&self) -> PathBuf {
+        self.home.join(".claude")
+    }
+
+    fn run(&self, command: Command) -> Result<Outcome, &'static str> {
+        setup::exec(&self.runtime, &self.origin, command)
+            .into_parts()
+            .0
+            .map_err(|err| err.code())
+    }
+
+    fn install(&self) -> Outcome {
+        self.run(Command::Install {
+            providers: Vec::new(),
+        })
+        .unwrap()
+    }
+
+    fn remove(&self) -> Outcome {
+        self.run(Command::Remove {
+            providers: Vec::new(),
+        })
+        .unwrap()
+    }
+
+    fn sql(&self, sql: &str) {
+        canon_store::test_support::execute(self.runtime.state().store(), sql).unwrap();
+    }
+}
+
+/// The status of `path` in `provider`'s report.
+fn status(outcome: &Outcome, provider: Provider, path: &str) -> Option<FileStatus> {
+    outcome
+        .providers
+        .iter()
+        .filter(|report| report.provider == provider)
+        .flat_map(|report| report.files.iter())
+        .find(|file| file.path == path)
+        .map(|file| file.status)
+}
+
+fn file_gap(fx: &Fixture) {
+    let item = NewItem {
+        canon: Some(String::from("house")),
+        dir: PathBuf::from("."),
+        kind: Kind::Gap,
+        rule: String::from("STD-02@1 §R1"),
+        repo: None,
+        at: None,
+        text: String::from("the rule did not say which"),
+        quote: None,
+        source: None,
+    };
+    let filed = inbox::exec(&fx.runtime, &fx.origin, inbox::Command::File(item));
+    filed.into_parts().0.unwrap();
+}
+
+fn inbox_count(fx: &Fixture) -> usize {
+    let listed = inbox::exec(
+        &fx.runtime,
+        &fx.origin,
+        inbox::Command::List(Filter {
+            canon: Some(String::from("house")),
+            dir: PathBuf::from("."),
+            kind: None,
+            state: None,
+            all: true,
+        }),
+    );
+    let outcome = listed.into_parts().0.unwrap();
+    let inbox::Outcome::Listed(listed) = outcome else {
+        panic!("{outcome:?}");
+    };
+    listed.items.len()
+}
+
+#[test]
+fn a_store_from_before_setup_installs_and_removes_and_keeps_its_inbox() {
+    let fx = Fixture::new();
+    file_gap(&fx);
+    fx.sql("DROP TABLE setup; PRAGMA user_version = 1;");
+    let installed = fx.install();
+    assert_eq!(
+        status(&installed, Provider::Claude, SKILL),
+        Some(FileStatus::Created)
+    );
+    let removed = fx.remove();
+    assert_eq!(
+        status(&removed, Provider::Claude, SKILL),
+        Some(FileStatus::Removed)
+    );
+    assert!(!fx.claude().join("skills/canon").exists());
+    assert_eq!(inbox_count(&fx), 1);
+}
+
+#[test]
+fn a_file_setup_wrote_is_updated_when_another_version_ships() {
+    let fx = Fixture::new();
+    fx.install();
+    let skill = fx.claude().join(SKILL);
+    let shipped = std::fs::read(&skill).unwrap();
+    std::fs::write(&skill, "an older skill\n").unwrap();
+    fx.sql(&format!(
+        "UPDATE setup SET digest = '{}' WHERE path = '{SKILL}';",
+        digest(b"an older skill\n")
+    ));
+    let again = fx.install();
+    assert_eq!(
+        status(&again, Provider::Claude, SKILL),
+        Some(FileStatus::Updated)
+    );
+    assert_eq!(std::fs::read(&skill).unwrap(), shipped);
+}
+
+#[test]
+fn a_file_that_no_longer_ships_is_removed_on_a_rerun() {
+    let fx = Fixture::new();
+    fx.install();
+    let retired = "skills/canon/references/retired.md";
+    std::fs::write(fx.claude().join(retired), "retired\n").unwrap();
+    fx.sql(&format!(
+        "INSERT INTO setup VALUES ('claude', '{}', '{retired}', '{}', '0.0.1');",
+        fx.claude().display(),
+        digest(b"retired\n")
+    ));
+    let again = fx.install();
+    assert_eq!(
+        status(&again, Provider::Claude, retired),
+        Some(FileStatus::Removed)
+    );
+    assert!(!fx.claude().join(retired).exists());
+    assert_eq!(status(&fx.install(), Provider::Claude, retired), None);
+}
+
+#[test]
+fn a_failing_provider_is_skipped_and_the_others_are_recorded() {
+    let fx = Fixture::new();
+    let codex = fx.home.join(".codex");
+    std::fs::create_dir(&codex).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Codex's skill directory, which setup cannot write into.
+    let locked = fx.home.join(".agents/skills/canon");
+    std::fs::create_dir_all(&locked).unwrap();
+    set_mode(&locked, 0o555);
+    let installed = fx.install();
+    let report = |provider| {
+        installed
+            .providers
+            .iter()
+            .find(|report| report.provider == provider)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(report(Provider::Claude).state, ProviderState::Installed);
+    let codex_report = report(Provider::Codex);
+    assert_eq!(codex_report.state, ProviderState::Skipped);
+    assert!(codex_report.reason.is_some(), "{codex_report:?}");
+    set_mode(&locked, 0o755);
+    // Claude's receipt was committed, so removal finds its files.
+    let removed = fx.remove();
+    assert_eq!(
+        status(&removed, Provider::Claude, SKILL),
+        Some(FileStatus::Removed)
+    );
+}
+
+#[test]
+fn removal_prunes_only_setups_own_directory() {
+    let fx = Fixture::new();
+    fx.install();
+    fx.remove();
+    assert!(!fx.claude().join("skills/canon").exists());
+    assert!(fx.claude().join("skills").is_dir());
+}
+
+#[test]
+fn a_removal_leaves_a_root_others_can_write_to() {
+    let fx = Fixture::new();
+    fx.install();
+    set_mode(&fx.claude(), 0o777);
+    let removed = fx.remove();
+    let report = &removed.providers[0];
+    assert_eq!(report.state, ProviderState::Skipped, "{removed:?}");
+    assert!(fx.claude().join(SKILL).is_file());
+    set_mode(&fx.claude(), 0o755);
+    assert_eq!(
+        status(&fx.remove(), Provider::Claude, SKILL),
+        Some(FileStatus::Removed)
+    );
+}
+
+fn set_mode(dir: &Path, mode: u32) {
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}

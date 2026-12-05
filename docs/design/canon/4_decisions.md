@@ -256,8 +256,7 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 - `canon setup` is not a tool either. It writes the skill a harness loads into that
   harness's own user-scope directories, outside any working tree, so through MCP an agent
   would choose what its own harness loads: an escalation of its own configuration that
-  STD-05 keeps away from an agent's input. The owner installs it from a shell (formation
-  requests req-g-11-f8ac5813 and req-g-11-f6d872ef, option a). `NOT_TOOLS` in
+  STD-05 keeps away from an agent's input. The owner installs it from a shell. `NOT_TOOLS` in
   `tool_parity.rs` names it, so the exemption is tested, not just an absence.
 - A tool's parameters are its command's arguments, with three exceptions, each because a
   client must not reach past the tool's input:
@@ -304,9 +303,9 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
   server and the command line share the data directory, `CANON_ROOT` or `~/.canon`.
 - **One version.** Every manifest, and the Claude marketplace entry, carries the workspace
   version in `Cargo.toml`, and the check fails when one differs.
-- **A setup command.** The owner settled in formation request req-g-11-f8ac5813 (option a)
-  that canon gets a setup command modelled on formation's `init`. It is `canon setup`, since
-  `init` starts a canon.
+- **A setup command.** canon gets a setup command modelled on formation's `init`, so an
+  owner without a plugin marketplace installs the skill from the binary alone. It is
+  `canon setup`, since `init` starts a canon.
   - Its payload is the `plugin/` tree the check covers, embedded with `include_bytes!`, the
     skill's `SKILL.md` written last; a test compares what it installs with `plugin/` file
     for file.
@@ -318,14 +317,31 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     two is a command the result lists (`claude mcp add`, `codex mcp add`), and
     Antigravity's ships in its plugin directory. The plugin has no hook, so nothing is
     marked trusted.
-  - The receipt is the store's `setup` table, one row per file with its SHA-256, written in
-    one transaction after the files, under the `setup.lock` in the data directory: the
-    store already keeps the data directory owner-only, which a loose JSON file would not.
+  - The receipt is the store's `setup` table, one row per file with its SHA-256, held under
+    the `setup.lock` in the data directory: the store already keeps the data directory
+    owner-only, which a loose JSON file would not. Each provider's rows are written in one
+    transaction once its files are handled, so a provider that fails part way leaves the
+    others recorded, and its own rows say what it did write; it is reported skipped with
+    its error code, and the command fails only when every provider did. A store from
+    before the table reads as an empty receipt until the write adds the table.
   - A rerun writes a missing file, leaves one that holds what ships, replaces one that still
     holds what it wrote, and preserves anything else, as formation's `init` does; a file it
-    no longer ships is removed when unedited. `--remove` undoes an install the same way.
-  - A provider whose directory others can write to, or whose own plugin manager holds
-    canon, is skipped, so one source installs the skill.
+    no longer ships is removed when unedited. `--remove` undoes an install the same way and
+    never touches a file the receipt does not name.
+  - A file already holding exactly what ships is claimed: setup records it as its own, so a
+    later `--remove` deletes it. Its bytes are setup's, so nothing of the owner's is lost,
+    and a rerun after a lost receipt would otherwise preserve every file for good.
+  - A removal renames the file to a name of its own, reads it again and deletes it only
+    if it still holds what setup wrote; otherwise it goes back. Empty directories are
+    pruned up to the plugin's own directory (`skills/canon`, `canon` under
+    `~/.agents/skills`, `config/plugins/canon`), never a directory above it.
+  - A provider is skipped when its home, its root or a directory between is a link, not a
+    directory, or writable by others; for Codex that covers `CODEX_HOME`, `HOME`,
+    `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the same before it
+    deletes, and leaves the receipt of a root it skips. A provider whose own plugin manager
+    holds canon, read from the plugin keys of Claude Code's `installed_plugins.json` or a
+    `[plugins."canon@…"]` table in Codex's `config.toml`, is skipped too, so one source
+    installs the skill.
 - **Limits.**
   - That Antigravity loads a plugin directory written without `agy plugin install` is
     unverified, as formation records for its own.

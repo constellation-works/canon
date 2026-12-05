@@ -6,6 +6,9 @@ use crate::error::{Error, Result};
 use cw_sqlite::rusqlite::{Connection, Row, params};
 use std::path::Path;
 
+/// The schema version that added the `setup` table.
+pub(crate) const SINCE: u32 = 2;
+
 /// Every column of a row, in the order [`installed`] reads them.
 const COLUMNS: &str = "provider, root, path, digest, version";
 

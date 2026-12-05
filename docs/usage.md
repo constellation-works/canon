@@ -968,15 +968,21 @@ codex mcp add canon -- canon mcp
 Setup marks no hook as trusted; the plugin has none.
 
 A provider is skipped, with the reason, when its directory is missing (a
-named one), is writable by group or other users (`chmod go-w` on it lets
-setup install), or holds canon through its own plugin manager (uninstall the
-plugin there first). With no provider directory at all, setup refuses with
+named one); when that directory, the directory setup writes under or one
+between them is a link or writable by group or other users (`chmod go-w` on
+it lets setup install; for Codex that includes `HOME`, `~/.agents` and
+`~/.agents/skills`); or when it holds canon through its own plugin manager
+(uninstall the plugin there first). With no provider directory at all, setup refuses with
 `no_provider`; when every provider is skipped, with `setup_conflict`. Either
 way it writes nothing.
 
 Setup records each file it wrote, with its SHA-256, in the data directory's
 store, and takes the `setup.lock` there, so two setups run one at a time
-(`concurrent_edit`). A rerun handles each file by what is there:
+(`concurrent_edit`). Each provider is recorded once its files are written,
+so a provider that fails is reported `skipped` with its error code while the
+others install; setup fails only when every provider did. A file that
+already holds what ships is recorded as setup's own. A rerun handles each
+file by what is there:
 
 | Found | Status |
 |---|---|
@@ -987,8 +993,10 @@ store, and takes the `setup.lock` there, so two setups run one at a time
 
 A file setup wrote that the binary no longer ships is `removed`, unless it
 changed since. `canon setup --remove` removes every file setup recorded
-that still holds what it wrote, prunes the directories it empties, and
-preserves the rest; its result lists `claude mcp remove --scope user canon`
+that still holds what it wrote, prunes the directories it empties within
+the plugin's own directory, preserves the rest and leaves any file it did
+not record. It skips a provider whose directory became a link or writable
+by others, keeping its record; its result lists `claude mcp remove --scope user canon`
 and `codex mcp remove canon`. Both are audited. With `--json`, the result is
 `{"action", "providers", "next"}`, each provider `{"provider", "root",
 "state", "reason", "files"}` (`state` is `installed`, `removed` or

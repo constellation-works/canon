@@ -1,8 +1,10 @@
 //! `canon setup` through the built binary: it installs the plugin's skill
 //! file for file for each provider whose home exists, keeps a receipt, updates
-//! only what it wrote, preserves an edit, removes what it installed, leaves a
-//! provider whose own plugin holds canon, and refuses when no provider can
-//! install.
+//! only what it wrote, preserves an edit or a link, removes only what it
+//! installed, leaves a provider whose own plugin holds canon, and refuses
+//! when no provider can install. An update and the removal of a file that
+//! no longer ships need a receipt from another version, so the core's
+//! setup tests seed one.
 #![cfg_attr(
     test,
     allow(
@@ -248,4 +250,46 @@ fn setup_is_audited() {
     let audit = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
     let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
     assert_eq!(line["command"], "setup", "{line}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_file_or_directory_is_preserved() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let elsewhere = fx.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("mine.md"), "mine\n").unwrap();
+    let skill = claude.join("skills/canon");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("mine.md"), skill.join("SKILL.md")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, skill.join("references")).unwrap();
+    let (code, payload) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{payload}");
+    let status = statuses(&payload, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "preserved");
+    assert_eq!(status["skills/canon/references/amend.md"], "preserved");
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("mine.md")).unwrap(),
+        "mine\n"
+    );
+    assert!(!elsewhere.join("amend.md").exists());
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    assert!(skill.join("SKILL.md").is_symlink());
+    assert!(skill.join("references").is_symlink());
+}
+
+#[test]
+fn remove_leaves_a_file_setup_did_not_install() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    let theirs = claude.join("skills/canon/notes.md");
+    std::fs::write(&theirs, "my notes\n").unwrap();
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    assert!(!statuses(&removed, "claude").contains_key("skills/canon/notes.md"));
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "my notes\n");
+    assert!(!claude.join("skills/canon/SKILL.md").exists());
 }

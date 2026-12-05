@@ -173,7 +173,7 @@ app/                 Defines one app per subject; imports composition, format, g
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
   setup/
     mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
-    flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, the receipt stored in one write
+    flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
     provider.rs      pure but for one read: each provider's directories from the captured environment, and whether its own plugin holds canon
     payload.rs       the plugin/ files embedded with include_bytes!, SKILL.md last
     rule.rs          pure: a file's step from what is there, what ships and what the receipt recorded; the SHA-256 digest
@@ -211,7 +211,7 @@ worktree/            Reads and writes a repository's working tree beneath a root
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
   read.rs            read, tree, exists, exists_unlinked, is_dir, exists_at and is_executable
   dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
-  write.rs           write, replace_unchanged, create and remove_file: staged temporaries, the rollback of a failed create, permissions
+  write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
   probe.rs           test-only failure injection for the write path, with its no-op production twins
   tests/mod.rs       the test modules, one per source file

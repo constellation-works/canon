@@ -55,10 +55,14 @@ impl Snapshot {
         Inbox::new(self.reader.as_deref(), &self.path)
     }
 
-    /// The setup receipt over this snapshot.
+    /// The setup receipt over this snapshot. A database from before the
+    /// receipt's schema step has no `setup` table and reads as an empty
+    /// receipt; the next write migrates it.
     #[must_use]
     pub fn setup(&self) -> Setup<'_> {
-        Setup::new(self.reader.as_deref(), &self.path)
+        let current = self.format().is_some_and(|format| format >= setup::SINCE);
+        let reader = self.reader.as_deref().filter(|_| current);
+        Setup::new(reader, &self.path)
     }
 }
 

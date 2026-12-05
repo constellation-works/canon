@@ -37,6 +37,9 @@ pub(super) struct Target {
     pub(super) home: PathBuf,
     /// The directory every file is written under.
     pub(super) root: PathBuf,
+    /// Each directory that, when it exists, must be a directory nobody else
+    /// may write to: the home, the root and the directories between.
+    pub(super) guarded: Vec<PathBuf>,
     /// Each file, relative to `root`, with its bytes, in the order written.
     pub(super) files: Vec<(String, &'static [u8])>,
 }
@@ -46,21 +49,30 @@ pub(super) struct Target {
 pub(super) fn target(env: &Env, provider: Provider) -> Option<Target> {
     let home = env.home().map(Path::to_path_buf);
     let named = |var: &EnvVar| env.var(&var.name_for(crate::APP)).map(PathBuf::from);
-    let (provider_home, root, prefix, extra): (PathBuf, PathBuf, &str, Files) = match provider {
-        Provider::Claude => {
-            let dir = named(&CLAUDE_CONFIG_DIR).or_else(|| Some(home?.join(".claude")))?;
-            (dir.clone(), dir, "skills/canon", &[])
-        }
-        Provider::Codex => {
-            let user = home?;
-            let dir = named(&CODEX_HOME).unwrap_or_else(|| user.join(".codex"));
-            (dir, user, ".agents/skills/canon", &[])
-        }
-        Provider::Antigravity => {
-            let dir = home?.join(".gemini");
-            (dir.clone(), dir, "config/plugins/canon", &ANTIGRAVITY)
-        }
-    };
+    let (provider_home, root, guarded, extra): (PathBuf, PathBuf, Vec<PathBuf>, Files) =
+        match provider {
+            Provider::Claude => {
+                let dir = named(&CLAUDE_CONFIG_DIR).or_else(|| Some(home?.join(".claude")))?;
+                let guarded = vec![dir.clone(), dir.join("skills")];
+                (dir.clone(), dir, guarded, &[])
+            }
+            Provider::Codex => {
+                let user = home?;
+                let dir = named(&CODEX_HOME).unwrap_or_else(|| user.join(".codex"));
+                let agents = user.join(".agents");
+                let skills = agents.join("skills");
+                let guarded = vec![dir.clone(), user, agents, skills.clone()];
+                (dir, skills, guarded, &[])
+            }
+            Provider::Antigravity => {
+                let dir = home?.join(".gemini");
+                let config = dir.join("config");
+                let plugins = config.join("plugins");
+                let guarded = vec![dir.clone(), config, plugins];
+                (dir.clone(), dir, guarded, &ANTIGRAVITY)
+            }
+        };
+    let prefix = own_dir(provider);
     let skill = match provider {
         Provider::Antigravity => format!("{prefix}/skills/canon"),
         Provider::Claude | Provider::Codex => prefix.to_owned(),
@@ -78,8 +90,19 @@ pub(super) fn target(env: &Env, provider: Provider) -> Option<Target> {
         provider,
         home: provider_home,
         root,
+        guarded,
         files,
     })
+}
+
+/// The directory under a provider's root that holds only what setup
+/// installs: removal prunes empty directories up to it, never above.
+pub(super) fn own_dir(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "skills/canon",
+        Provider::Codex => "canon",
+        Provider::Antigravity => "config/plugins/canon",
+    }
 }
 
 /// Why `provider`'s own plugin manager already holds canon there, if it
@@ -87,13 +110,10 @@ pub(super) fn target(env: &Env, provider: Provider) -> Option<Target> {
 /// skill. `recorded` says whether setup's receipt holds files for it.
 pub(super) fn plugin_installed(target: &Target, recorded: bool) -> Option<String> {
     let home = Worktree::new(target.home.clone());
-    let holds = |path: &str, needle: &str| {
-        home.read(path)
-            .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(needle))
-    };
+    let read = |path: &str| home.read(path).unwrap_or_default();
     let installed = match target.provider {
-        Provider::Claude => holds("plugins/installed_plugins.json", "\"canon@"),
-        Provider::Codex => holds("config.toml", "[plugins.\"canon@"),
+        Provider::Claude => claude_holds(&read("plugins/installed_plugins.json")),
+        Provider::Codex => codex_holds(&String::from_utf8_lossy(&read("config.toml"))),
         Provider::Antigravity => !recorded && home.is_dir("config/plugins/canon").unwrap_or(false),
     };
     installed.then(|| {
@@ -101,5 +121,32 @@ pub(super) fn plugin_installed(target: &Target, recorded: bool) -> Option<String
             "the canon plugin is installed in {}; uninstall it there to let setup manage it",
             target.provider.title()
         )
+    })
+}
+
+/// Whether a plugin id, `<name>@<marketplace>`, names canon.
+fn is_canon(id: &str) -> bool {
+    id.split_once('@').map_or(id, |(name, _)| name) == "canon"
+}
+
+/// Whether Claude Code's `installed_plugins.json` holds canon among the
+/// keys of its `plugins` object.
+pub(super) fn claude_holds(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|value| {
+        value
+            .get("plugins")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|plugins| plugins.keys().any(|id| is_canon(id)))
+    })
+}
+
+/// Whether Codex's `config.toml` holds a `[plugins."<id>"]` table for
+/// canon.
+pub(super) fn codex_holds(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.trim()
+            .strip_prefix("[plugins.\"")
+            .and_then(|rest| rest.split_once('"'))
+            .is_some_and(|(id, tail)| tail.trim_start().starts_with(']') && is_canon(id))
     })
 }

@@ -838,9 +838,8 @@ byte-identical mirror in `plugin/skills/canon/`. Each provider's MCP entry runs 
 from `PATH`, with no `--root`, so the server uses the same data directory as the command line.
 The plugin ships no binary. Every manifest carries the workspace version, and `make
 plugin-check` fails on a drifted mirror, version or MCP entry
-([4_decisions.md](4_decisions.md#the-agent-plugin-and-its-setup)). The owner settled that
-canon gets a setup command modelled on formation's `init`, in formation request
-req-g-11-f8ac5813 (option a): `canon setup` writes the embedded skill at user scope, keeps a
+([4_decisions.md](4_decisions.md#the-agent-plugin-and-its-setup)). canon has a setup
+command modelled on formation's `init`: `canon setup` writes the embedded skill at user scope, keeps a
 receipt in the store, preserves an edited file, and lists the MCP commands it never runs
 itself; it is not an MCP tool ([4_decisions.md](4_decisions.md#the-mcp-surface)).
 

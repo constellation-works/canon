@@ -40,6 +40,70 @@ impl Worktree {
         }
     }
 
+    /// Remove the regular file `path` only while it holds `expected`: it is
+    /// first renamed to a name of its own, so no write can reach it under
+    /// `path`, then read again, and unlinked when it still matches. A file
+    /// that no longer matches goes back to `path`, unless something new is
+    /// there, which is kept.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`] when the file no longer holds `expected` or is
+    /// gone; otherwise [`Error`] when the path leaves the root, crosses a
+    /// link, names something other than a regular file, or the removal or
+    /// the restore fails.
+    pub fn remove_unchanged(&self, path: &str, expected: &[u8]) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        let changed = || Error::Changed {
+            path: path.to_owned(),
+        };
+        let io = |source| Error::Io {
+            path: path.to_owned(),
+            source,
+        };
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(meta) => meta,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Err(changed());
+            }
+            Err(source) => return Err(classify(path, source)),
+        };
+        if !meta.file_type().is_file() {
+            return Err(Error::NotRegular {
+                path: path.to_owned(),
+            });
+        }
+        let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
+            path: path.to_owned(),
+        })?;
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let aside = parent.join(format!(".canon-{}-{counter}.del", std::process::id()));
+        match std::fs::rename(&full, &aside) {
+            Ok(()) => {}
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Err(changed());
+            }
+            Err(source) => return Err(classify(path, source)),
+        }
+        before_compare(&aside);
+        let regular = std::fs::symlink_metadata(&aside).is_ok_and(|now| now.file_type().is_file());
+        let matches = regular && std::fs::read(&aside).is_ok_and(|now| now == expected);
+        if matches {
+            std::fs::remove_file(&aside).map_err(io)?;
+            return sync_dir(parent).map_err(io);
+        }
+        // Put it back without replacing anything written at `path` since.
+        let restored =
+            std::fs::hard_link(&aside, &full).and_then(|()| std::fs::remove_file(&aside));
+        match restored {
+            Ok(()) => Err(changed()),
+            Err(source) => Err(Error::Io {
+                path: format!("{path} (kept as {})", aside.display()),
+                source,
+            }),
+        }
+    }
+
     /// Write `bytes` to `path`: a replaced file keeps its mode, a new one
     /// takes `mode`. The parent directory must exist.
     ///
