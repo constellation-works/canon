@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: output contract — streams, modes, JSON fields, readers, sizes, errors and exit codes"
 created_date: 2026-09-26
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 last_validated: 2026-11-27
 ---
 
@@ -96,7 +96,7 @@ agent-facing result and persisted audit record:
 | `note show --json` / `note_show` | Agents and humans fetching one note's full `body` and metadata by id. | ~120 bytes metadata + the single note's `body` (plus `warnings` only when bad rows exist); O(1) note. | Sum of on-demand single-note fetches; not repeated across the whole store. |
 | `note add --json` / `note_add` (incl. audit-failure `warnings`) | Agents and scripts confirming the assigned `id` and normalized fields of the note just written. | ~120 bytes metadata + caller's `body`, plus ~80–150 bytes in `warnings` only if the audit append failed. | ~3–6 KB typical across 24 writes (plus caller-supplied bodies). |
 | JSON error (`--json` stderr / MCP `tool_error`) | Agents and scripts branching on stable `code`, `kind`, `retryable` and `hint` without prose parsing. | ~90–220 bytes (one single-line object); O(1). | ~2.2–5.3 KB if all 24 calls fail; constant per failure. |
-| Audit line (`audit.jsonl`, format 3) | Operators and audit tools (`cw_app::AuditLog::read`) verifying who mutated the store, via which surface, target id and outcome. | ~150–220 bytes per mutating command (`format`, `at`, `surface`, `actor`, `command`, `status`, `target`, `error_code`, `duration_ms`; no argument values or error text). Reads write nothing. | ~4.3 KB across 24 mutations (read bounded by `cw_fs::Cap`); 0 bytes across 24 read-only calls. |
+| Audit line (`audit.jsonl`, format 6) | Operators and audit tools (`cw_app::AuditLog::read`) verifying who mutated the store, via which surface, target id and outcome. | ~300 bytes per line, and a mutating command writes two lines (`phase` `started`, then `outcome`), so ~600 bytes (`format`, `phase`, `id`, `at`, `surface`, `self_reported_actor`, `euid`, `command`, `status`, `target`, `instruction_session`, `instruction_message`, `error_code`, `duration_ms`; no argument values or error text). Reads write nothing. | ~15 KB across 24 mutations (read bounded by `cw_fs::Cap`); 0 bytes across 24 read-only calls. |
 
 ## Errors and exit codes
 
@@ -110,7 +110,9 @@ Stable codes: `note_not_found`, `io_error`, `encode_error`, `store_corrupt`,
 `store_bad_record`, `note_id_exhausted`, `store_too_new`,
 `store_locked`, `store_symlink`, `store_foreign_owner`, `store_permissions`,
 `store_not_regular`, `store_too_large`, `store_lock_reentrant`,
-`store_wal_unavailable`, `no_data_dir`, `output_error`, `usage_error`.
+`store_wal_unavailable`, `store_missing`, `store_check_failed`, `store_not_wal`,
+`store_migration_failed`, `store_sqlite_error`, `no_data_dir`, `output_error`,
+`output_encode_error`, `audit_start_failed`, `usage_error`.
 
 `store_wal_unavailable` (kind `refused`, exit 1, on the command line and as
 a tool error alike) is what `status`, `note list` and `note show` fail with
