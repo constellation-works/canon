@@ -110,6 +110,8 @@ pub enum Refusal {
         /// The vendored directory.
         path: String,
     },
+    /// The pins changed while the canon was being measured.
+    Changed,
     /// A canon commit was asked for and the canon has no mirror.
     NotFetched {
         /// The canon's URL.
@@ -126,6 +128,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.code(),
             Self::NotSynced { .. } => "check_cannot_run",
+            Self::Changed => "concurrent_edit",
             Self::NotFetched { .. } => "canon_not_fetched",
             Self::Canon(refusal) => refusal.code(),
         }
@@ -138,6 +141,9 @@ impl Refusal {
             Self::Declaration(refusal) => refusal.message(),
             Self::NotSynced { path } => {
                 format!("{path}/check.sh does not exist; run canon sync first")
+            }
+            Self::Changed => {
+                "the vendored pins changed during check; run canon check again".to_owned()
             }
             Self::NotFetched { url } => {
                 format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
@@ -152,6 +158,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
             Self::NotSynced { .. } => Kind::Usage,
+            Self::Changed => Kind::Busy,
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(refusal) => refusal.kind(),
         }
