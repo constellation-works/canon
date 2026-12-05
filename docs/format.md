@@ -374,8 +374,8 @@ lint.
 | `deviation_invalid` | error | An `[[adopt.deviation]]` rule is not `STD-nn@<version> §Rn`, or its decision is not a path beneath the root |
 | `not_adopted` | warning | A bind, gate or deviation names a standard that `[adopt] standards` does not list |
 | `foresight_invalid` | error | `foresight.toml` is not UTF-8, not a regular file or not TOML, or breaks section 6.1: a value outside a table, a table with no answer or two, an unknown key, a reason that is not one non-empty line, or a `rule` that is not `STD-nn §Rn` or names a rule twice |
-| `foresight_rule_unknown` | error | A `rule` answer names a standard the canon lacks, or a rule its standard does not define |
-| `foresight_rule_retired` | error | A `rule` answer names a retired rule (its message names the live rule a `merged_into` chain ends at), or a rule of a standard `retired` lists |
+| `foresight_rule_unknown` | error | A `rule` answer for a question the current release asks names a standard the canon lacks, or a rule its standard does not define |
+| `foresight_rule_retired` | error | A `rule` answer for a question the current release asks names a retired rule (its message names the live rule a `merged_into` chain ends at), or a rule of a standard `retired` lists |
 | `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship, or a merged question (its message names the question that asks it now) |
 
 The `foresight_*` codes are reported under the standard `foresight.toml`.
