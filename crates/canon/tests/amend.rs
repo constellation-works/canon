@@ -1544,6 +1544,40 @@ fn a_merge_or_retirement_that_would_orphan_a_foresight_answer_is_refused() {
 }
 
 #[test]
+fn a_malformed_unrelated_answer_does_not_hide_a_broken_citation_or_block_an_amend() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (keep, fold) = two_new_rules(&canon, id);
+    // One valid citation beside an unrelated table with no usable answer.
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = \"{id} §R{fold}\"\n[Q-unshipped]\naccepted = false\n"),
+    )
+    .unwrap();
+    canon.commit("answers");
+    // The full lint still reports the malformed table.
+    let lint = canon.run(&["lint"]);
+    assert_eq!(lint.status.code(), Some(1));
+    assert!(text(&lint.stdout).contains("[Q-unshipped]"));
+    let retire = json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    });
+    let error = canon.refused("canon_invalid", retire);
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
+        "{message}"
+    );
+    // An amend that leaves the valid citation intact is written.
+    canon.amend(json!({
+        "op": "change", "standard": id, "rule": format!("R{keep}"),
+        "text": "Keeps one MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
+    }));
+    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
+}
+
+#[test]
 fn an_answer_already_broken_does_not_block_an_unrelated_amend() {
     let canon = Canon::new();
     let id = "STD-11";
