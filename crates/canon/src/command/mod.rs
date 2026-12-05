@@ -69,6 +69,8 @@ impl Command {
             Self::Migrate(_) => "migrate",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
+            Self::Fetch(_) => "fetch",
+            Self::Sync(_) => "sync",
         }
     }
 }
