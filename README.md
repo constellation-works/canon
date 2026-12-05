@@ -6,7 +6,7 @@
 </div>
 
 A git-only CLI that keeps a canon of versioned engineering rules, each with its reason, origin and check, vendors pinned copies into the repositories that adopt them, and reports whether each rule is checked, used and still worth keeping.
-This project is pre-1.0: `canon init`, `canon lint` and `canon migrate` are built beside the template's note example, while vendoring and the rule reports are still design in [docs/design/canon/](docs/design/canon/).
+This project is pre-1.0: `canon init`, `canon lint` and `canon migrate` are built, while amending, vendoring and the rule reports are still design in [docs/design/canon/](docs/design/canon/).
 
 ## Quick start
 
@@ -16,17 +16,11 @@ Prerequisites: a Rust toolchain with Cargo and a checkout of this repository.
 cargo install --path crates/canon --locked
 ```
 
-See where it keeps its data, and the store's format once one exists.
+Start a canon, then check that it follows the format.
 
 ```sh
-canon status
-```
-
-Add a note and see it in the list.
-
-```sh
-canon note add "Call the plumber" --tag home --priority high
-canon note list
+canon init my-rules our-canon
+canon lint our-canon
 ```
 
 ## Starting point

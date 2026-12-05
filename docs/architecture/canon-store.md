@@ -11,8 +11,8 @@ The library that keeps the data. The [shared rules](../../ARCHITECTURE.md#module
 apply to this component; its module tree is [below](#canon-store-library).
 Why it is shaped this way is in the feature design docs listed on the
 [feature board](../design/FEATURES.md).
-For the template's own example, the store's contract is the
-[store spec](../design/scaffold/specs/store.md).
+It holds no record yet: the template's example `note` record was removed,
+and the inbox is the first record it will hold.
 
 ## What it owns
 
@@ -35,7 +35,7 @@ For the template's own example, the store's contract is the
 - [contract/](../../crates/canon-store/src/contract/): the record
   shapes.
 - [error.rs](../../crates/canon-store/src/error.rs): the store's error
-  codes and bad-record reports.
+  codes.
 
 ## Dependencies
 
@@ -60,14 +60,12 @@ driver/              Sets up each storage mechanism; imports no sibling modules.
   sqlite/mod.rs      the database: STORE_FILE (store.db), open() -> cw_sqlite::Db; no record query, no schema statement
   sqlite/damage.rs   the one probe: is a main file without its -wal and -shm a damaged database (immutable, read-only)
   sqlite/schema/
-    mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named
-    note.rs          the note table's steps as named items (CREATE_NOTE)
+    mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named (empty: no table yet)
 repository/          Holds record queries and row mappings; imports contract and error.
   mod.rs             Snapshot (one reader; path() and format()), Tx (one write transaction)
-  note.rs            notes: the SQL and row mapping; all, get, bad records; put
 contract/            Defines persisted record shapes; imports no sibling modules.
-  note.rs            Note, NoteId (1 to NoteId::MAX), Title, Body, Tag, Priority, NoteError
-error.rs             Defines store errors and bad-record reports; imports contract.
+  mod.rs             no record shape yet
+error.rs             Defines store errors; imports no sibling modules.
 test_support.rs      Provides raw SQL for tests behind a feature; imports driver, error and store.
 ```
 
@@ -108,7 +106,7 @@ test_support.rs      Provides raw SQL for tests behind a feature; imports driver
   parser that enforces the type's own invariant, serde and `Display`. No
   function that decides across records, no `check_*`, no clock, no file and
   no SQLite.
-- A write refuses a store holding bad records, so a bad record is repaired
-  before records are added beside it; checks a flow wants before the data
-  directory or the database exists run on its own read first.
+- Checks a flow wants before the data directory or the database exists run
+  on its own read first. Bad-record isolation returns with the first record,
+  keyed by that record's own id type.
 - `Store` is one concrete type.

@@ -2,9 +2,9 @@
 title: scaffold — Decisions
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-12-03
+updated_date: 2026-12-05
 last_validated: 2026-11-27
-status: Draft
+status: Deprecated
 feature: scaffold
 doc_role: decisions
 type: design
@@ -16,7 +16,7 @@ related_features: [canon]
 
 # canon — Decisions
 
-Record non-obvious decisions here by title. Superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
 ## A domain library crate and a CLI crate
 
@@ -345,7 +345,7 @@ follow it unchanged as a notice, so the bytes are the same.
 - Update: STD-01@2 §R19 allows exactly this rendering, so it is
   no longer a deviation.
 - The deviation from STD-08 §R10 is recorded with the other kit-level ones in
-  [Usage errors keep clap's tips and usage line](../kit/4_decisions.md#usage-errors-keep-claps-tips-and-usage-line).
+  [Usage errors keep clap's tips and usage line](../../kit/4_decisions.md#usage-errors-keep-claps-tips-and-usage-line).
 
 ## A list's JSON is an envelope with total and truncated
 
@@ -467,7 +467,7 @@ what gets checked. Because the directory is verified owner-only first, the
 files are not re-verified after opening: only the same user could swap them,
 and that is not a boundary (STD-05@1 §R5). `rustix` supplies `geteuid` on
 unix; on other platforms the checks are no-ops, a deviation recorded in
-[Owner-only checks are no-ops without Unix modes](../kit/4_decisions.md#owner-only-checks-are-no-ops-without-unix-modes).
+[Owner-only checks are no-ops without Unix modes](../../kit/4_decisions.md#owner-only-checks-are-no-ops-without-unix-modes).
 
 ### Consequences
 
@@ -594,7 +594,7 @@ the template would copy those habits.
 ### Decision
 
 Three crates, `canon -> canon-core -> canon-store`
-([ARCHITECTURE.md](../../../ARCHITECTURE.md)):
+([ARCHITECTURE.md](../../../../ARCHITECTURE.md)):
 
 - `canon` declares arguments, maps them to an app's `Command`, calls
   `app::<app>::exec` and renders the `Outcome`; `main` captures the
@@ -728,7 +728,7 @@ the core, which re-exports `Error`, `Kind` and the store's `contract`.
 The readings of STD-02 §R10 and §R11 (the boxed cause inside a typed struct,
 and the kinds left exhaustive) are recorded with the other kit-level
 deviations in
-[cw_base::Error holds a boxed cause and carries no non_exhaustive](../kit/4_decisions.md#cw_baseerror-holds-a-boxed-cause-and-carries-no-non_exhaustive).
+[cw_base::Error holds a boxed cause and carries no non_exhaustive](../../kit/4_decisions.md#cw_baseerror-holds-a-boxed-cause-and-carries-no-non_exhaustive).
 §R7 starts a CLI at two crates and asks a dependency reason for
 each further one: the store and the core must both name the error type, and
 the store cannot depend on the core, so it has to sit below both.
@@ -757,7 +757,7 @@ the store cannot depend on the core, so it has to sit below both.
 - Cost: `common` is a name for no responsibility. A later version of the
   standard than this repository pins (STD-02@6 §R43) allows that name in
   the foundation only. What keeps it from collecting code is its section in
-  [ARCHITECTURE.md](../../../ARCHITECTURE.md) and the guard, not its name.
+  [ARCHITECTURE.md](../../../../ARCHITECTURE.md) and the guard, not its name.
 
 ## The foundation is the cw-kit
 
@@ -802,7 +802,7 @@ is deleted, and the template keeps three crates.
   read did not, and every write checks the encoded document against the same
   cap before it replaces the file, so a write never leaves a store its own
   reads refuse (STD-02@4 §R16). Recovery for a store over the limit is in
-  [specs/store.md](./specs/store.md).
+  [specs/store.md](specs/store.md).
 - `Kind` gained `Usage`. clap still reports today's usage errors before a
   command runs; the binary's exit-code match maps `Usage` to 2, as
   STD-01@2 §R20 asks.
@@ -872,7 +872,7 @@ The notes live in `<root>/store.db`, opened only through `cw_sqlite::Db`.
   fallible, since each runs a query. There is no trait per repository and no
   driver chosen at run time; when a second driver is added,
   `repository/note.rs` becomes `repository/note/{mod.rs, sqlite.rs,
-  <other>.rs}` ([ARCHITECTURE.md](../../../ARCHITECTURE.md)).
+  <other>.rs}` ([ARCHITECTURE.md](../../../../ARCHITECTURE.md)).
 - `rusqlite` is named only inside `canon-store`, through `cw_sqlite`'s
   re-export. Another crate's test that needs a store the public API never
   writes (a bad record, the last id, a newer schema) runs raw SQL through the
@@ -880,7 +880,7 @@ The notes live in `<root>/store.db`, opened only through `cw_sqlite::Db`.
   enforces these rules where source text can show them.
 - Each `cw_sqlite::Error` the store can meet gets a template code
   (`store_locked`, `store_corrupt`, `store_too_new`, the file codes and the
-  rest, listed in [specs/store.md](./specs/store.md)). The codes the JSON
+  rest, listed in [specs/store.md](specs/store.md)). The codes the JSON
   document had are kept where the failure still exists.
 - `NoteId` is bounded at `i64::MAX`, SQLite's largest integer, so
   `note_id_exhausted` is reached there.
@@ -952,7 +952,7 @@ at the workspace's one satellites rev.
 - A second surface (an MCP server) runs the same commands through the same
   chokepoint and audit log by building an `Origin` of its own.
 - What an operator sees change is listed in
-  [docs/usage.md](../../usage.md#audit-log): format-3 lines with `surface`
+  [docs/usage.md](../../../usage.md#audit-log): format-3 lines with `surface`
   and sub-second `at`, `<invalid>` for an actor that is not an identifier,
   the audit warning's wording, and an empty variable read as unset (an empty
   `CANON_LOG` now logs at `warn`).
@@ -1032,7 +1032,7 @@ re-vendored. Each line names the rule and how it is now met.
   `created_date` and `updated_date`, which STD-09@4 §R29 (vendored since
   the record was written) asks of every document with frontmatter, and the
   check holds that too. The vendored `docs/standards/` is the one gap: see
-  [The vendored standards carry no project frontmatter](../kit/4_decisions.md#the-vendored-standards-carry-no-project-frontmatter).
+  [The vendored standards carry no project frontmatter](../../kit/4_decisions.md#the-vendored-standards-carry-no-project-frontmatter).
 - **STD-09@5 §R16**: `scripts/generate-doc-index.py` renders
   `docs/INDEX.md` from the summaries of the documents outside the feature
   design folders, which the feature board links once through
@@ -1347,7 +1347,7 @@ grew without bound with store size and body length.
   per STD-01 §R11) and adds a `BODY` column in table and plain views.
 - **Shipped output change (STD-01 §R10).** The template has no released user;
   the CLI help, MCP schema and output goldens are updated and reviewed as a
-  contract change, and [specs/output-contract.md](./specs/output-contract.md#readers-and-sizes)
+  contract change, and [specs/output-contract.md](specs/output-contract.md#readers-and-sizes)
   records the steady-state and repeated sizes per STD-08 §R1.
 
 Alternatives considered and rejected:

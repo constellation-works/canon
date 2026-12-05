@@ -41,10 +41,6 @@ const HINTS: &[(&str, &str)] = &[
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
     ),
     (
-        "note_not_found",
-        "run 'canon note list' with the same --root to see existing ids",
-    ),
-    (
         "store_wal_unavailable",
         "the next write creates the missing files: run a command that writes to this store, with the same --root, then read again",
     ),

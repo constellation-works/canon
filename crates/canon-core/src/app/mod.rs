@@ -15,7 +15,3 @@ pub mod init;
 pub mod lint;
 
 pub mod migrate;
-
-pub mod note;
-
-pub mod status;

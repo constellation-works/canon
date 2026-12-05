@@ -22,20 +22,11 @@ cw-git = { workspace = true }
 canon-store = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-# The capacity type the kit's audit reader takes (cw-app does not re-export
-# it), for the test that reads an audited command's line back.
-cw-fs = { workspace = true }
 cw-testkit = { workspace = true }
-# Hand-made store state (a bad record, the last id, a newer schema) for
-# the tests, through the store's raw-SQL test support.
-canon-store = { workspace = true, features = ["test-support"] }
-serde_json = { workspace = true }
-time = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

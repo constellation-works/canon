@@ -7,8 +7,6 @@
 //! RFC 3339 UTC text, a list as JSON in a text column checked by
 //! `json_valid`.
 
-mod note;
-
 use cw_sqlite::Step;
 
 /// Every schema step, append-only (STD-03 R23): step `n` takes the database
@@ -19,7 +17,8 @@ use cw_sqlite::Step;
 /// Each step is named here, never spliced in as another table's list: a step
 /// added later to an earlier table goes at the end, after every shipped
 /// step, and no shipped step is renumbered.
-pub(crate) const MIGRATIONS: &[Step] = &[
-    // 1
-    note::CREATE_NOTE,
-];
+///
+/// Empty until the first record: the template's example `note` table was
+/// never released and its step was removed, so the first real table (the
+/// inbox) is step 1.
+pub(crate) const MIGRATIONS: &[Step] = &[];

@@ -1,6 +1,7 @@
 //! End-to-end tests of the built binary through what every kind of this CLI
-//! has: root help, the read-only `status` command, streams, exit codes,
-//! output modes, the data directory and the documented examples (STD-01
+//! has: root help, streams, exit codes, output modes, the data directory and
+//! the documented examples, driven through `lint` (read-only) and `init`
+//! (audited) (STD-01
 //! R7–R34, STD-02 R20, STD-05 R7–R9).
 #![cfg_attr(
     test,
@@ -26,6 +27,18 @@ fn json(bytes: &[u8]) -> serde_json::Value {
     serde_json::from_slice(bytes).expect("one JSON document")
 }
 
+/// A canon the lint passes, as a command-line argument.
+fn clean(fx: &Fixture) -> String {
+    fx.canon("canon").to_str().unwrap().to_owned()
+}
+
+/// A canon the lint reports errors in, as a command-line argument.
+fn broken(fx: &Fixture) -> String {
+    let dir = fx.canon("broken");
+    std::fs::remove_file(dir.join("standards/STD-01-todo-comments/why.md")).unwrap();
+    dir.to_str().unwrap().to_owned()
+}
+
 #[test]
 fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     let fx = Fixture::new();
@@ -41,36 +54,26 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     assert_eq!(wide.stdout, fx.ok(&["help"]).stdout);
     assert!(wide.stderr.is_empty() && narrow.stderr.is_empty());
     let rendered = support::text(&wide.stdout);
-    assert!(rendered.contains("Store:\n  status   Show the data directory and the store format\n"));
+    assert!(rendered.contains("Canon:\n  init "), "{rendered}");
     assert!(rendered.contains("Help:\n  help     Print this message"));
 }
 
 #[test]
-fn status_reports_a_new_data_directory_in_every_mode_and_creates_nothing() {
-    // STD-01 R31: a read-only command writes nothing, not even an audit line.
+fn the_template_commands_are_gone() {
+    // The scaffold's example `note` and `status` are not canon's commands.
     let fx = Fixture::new();
-    let root = fx.root();
-    let root_text = root.to_str().unwrap();
-
-    let plain = fx.ok(&["status"]);
-    assert_eq!(support::text(&plain.stdout), format!("{root_text}\t-\n"));
-    assert!(
-        plain.stderr.is_empty(),
-        "stderr: {}",
-        support::text(&plain.stderr)
-    );
-
-    let table = support::text(&fx.ok(&["status", "--format", "table"]).stdout);
-    let lines: Vec<&str> = table.lines().collect();
-    assert_eq!(lines.len(), 2, "a header and one row: {table:?}");
-    assert!(lines[0].starts_with("ROOT") && lines[0].ends_with("FORMAT"));
-    assert!(lines[1].starts_with(root_text) && lines[1].ends_with('-'));
-
-    let document = json(&fx.ok(&["status", "--json"]).stdout);
-    assert_eq!(document["root"], root_text);
-    assert_eq!(document["format"], serde_json::Value::Null);
-
-    assert!(!root.exists(), "status created the data directory");
+    let help = support::text(&fx.ok(&["--help"]).stdout);
+    for gone in ["note", "status", "Notes:", "Store:"] {
+        assert!(
+            !help.lines().any(|line| line.trim_start().starts_with(gone)),
+            "{gone} in help: {help}"
+        );
+    }
+    for args in [&["note"][..], &["status"][..], &["note", "list"][..]] {
+        let out = fx.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
+    }
 }
 
 #[test]
@@ -78,39 +81,44 @@ fn global_flags_parse_before_and_after_the_subcommand() {
     // STD-01 R4: --root and --format are accepted on either side of the
     // subcommand, and each takes effect wherever it is written.
     let fx = Fixture::new();
+    let canon = clean(&fx);
     let root = fx.elsewhere("data");
     let root_arg = root.to_str().unwrap();
-    for args in [
-        &["--format", "json", "status", "--root", root_arg][..],
-        &["--root", root_arg, "status", "--format", "json"][..],
-    ] {
-        let doc = json(&fx.ok(args).stdout);
-        assert_eq!(doc["root"], root_arg, "{args:?}");
-    }
+    let before = json(
+        &fx.ok(&["--format", "json", "--root", root_arg, "lint", &canon])
+            .stdout,
+    );
+    let after = json(
+        &fx.ok(&["lint", &canon, "--root", root_arg, "--format", "json"])
+            .stdout,
+    );
+    assert_eq!(before, after);
+    assert_eq!(before["ok"], serde_json::Value::Bool(true), "{before}");
 }
 
 #[test]
 fn the_format_environment_variable_applies_and_a_bad_value_falls_back() {
     // STD-01 R8.
     let fx = Fixture::new();
-    let mut cmd = fx.cmd(&["status"]);
+    let canon = broken(&fx);
+    let mut cmd = fx.cmd(&["lint", &canon]);
     cmd.env("CANON_FORMAT", "json");
     assert!(support::text(&cmd.output_with_deadline().unwrap().stdout).starts_with('{'));
 
-    let mut cmd = fx.cmd(&["status"]);
+    let mut cmd = fx.cmd(&["lint", &canon]);
     cmd.env("CANON_FORMAT", "yaml");
     let out = cmd.output_with_deadline().unwrap();
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(1), "the lint found errors");
     assert_eq!(
-        support::text(&out.stdout).lines().count(),
-        1,
+        out.stdout,
+        fx.run(&["lint", &canon]).stdout,
         "falls back to the piped form"
     );
 
-    let mut cmd = fx.cmd(&["status", "--format", "table"]);
+    let mut cmd = fx.cmd(&["lint", &canon, "--format", "table"]);
     cmd.env("CANON_FORMAT", "json");
     assert!(
-        support::text(&cmd.output_with_deadline().unwrap().stdout).starts_with("ROOT"),
+        support::text(&cmd.output_with_deadline().unwrap().stdout).starts_with("STANDARD"),
         "the flag wins"
     );
 }
@@ -120,9 +128,9 @@ fn usage_errors_exit_two() {
     // STD-01 R20: bad flag, unknown subcommand, conflicting formats.
     let fx = Fixture::new();
     for args in [
-        &["status", "--bogus"][..],
+        &["lint", "--bogus"][..],
         &["frobnicate"][..],
-        &["--json", "status", "--format", "table"][..],
+        &["--json", "lint", "--format", "table"][..],
         &[][..],
     ] {
         let out = fx.run(args);
@@ -154,23 +162,21 @@ fn a_text_usage_error_keeps_clap_lines_separate() {
 }
 
 #[test]
-fn missing_subcommands_print_multiline_help_to_stderr() {
+fn a_missing_subcommand_prints_multiline_help_to_stderr() {
     let fx = Fixture::new();
-    for args in [&[][..], &["note"][..]] {
-        let out = fx.run(args);
-        assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
+    let out = fx.run(&[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty(), "wrote to stdout");
 
-        let stderr = support::text(&out.stderr);
-        assert!(stderr.lines().count() > 1, "{args:?}: {stderr:?}");
-        assert!(!stderr.contains("\\n"), "{args:?}: {stderr:?}");
-    }
+    let stderr = support::text(&out.stderr);
+    assert!(stderr.lines().count() > 1, "{stderr:?}");
+    assert!(!stderr.contains("\\n"), "{stderr:?}");
 }
 
 #[test]
 fn a_usage_error_in_json_mode_is_a_json_object() {
     let fx = Fixture::new();
-    let out = fx.run(&["--json", "status", "--bogus"]);
+    let out = fx.run(&["--json", "lint", "--bogus"]);
     assert_eq!(out.status.code(), Some(2));
     let err = json(&out.stderr);
     assert_eq!(err["code"], "usage_error");
@@ -182,7 +188,8 @@ fn a_usage_error_the_surface_raises_itself_exits_two() {
     // subcommand levels is the surface's own check, reported through the
     // kit's sink like any failure.
     let fx = Fixture::new();
-    let out = fx.run(&["--json", "status", "--format", "table"]);
+    let canon = clean(&fx);
+    let out = fx.run(&["--json", "lint", &canon, "--format", "table"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let err = json(&out.stderr);
@@ -191,10 +198,10 @@ fn a_usage_error_the_surface_raises_itself_exits_two() {
         err["error"],
         "--json cannot be used with a --format other than json"
     );
-    let out = fx.run(&["status", "--json", "--format", "auto"]);
+    let out = fx.run(&["lint", &canon, "--json", "--format", "auto"]);
     assert_eq!(out.status.code(), Some(2), "auto is not json either");
-    let redundant = fx.ok(&["--json", "status", "--format", "json"]);
-    assert_eq!(json(&redundant.stdout)["format"], serde_json::Value::Null);
+    let redundant = fx.ok(&["--json", "lint", &canon, "--format", "json"]);
+    assert_eq!(json(&redundant.stdout)["ok"], serde_json::Value::Bool(true));
 }
 
 #[test]
@@ -204,7 +211,7 @@ fn a_usage_error_is_reported_in_the_format_its_command_line_asked_for() {
     // and nothing after `--` counts.
     let fx = Fixture::new();
     for (args, in_json) in [
-        (&["status", "--bogus", "--json"][..], true),
+        (&["lint", "--bogus", "--json"][..], true),
         (&["--format=json", "bogus"][..], true),
         (
             &["--format", "table", "--format", "json", "bogus"][..],
@@ -214,7 +221,7 @@ fn a_usage_error_is_reported_in_the_format_its_command_line_asked_for() {
             &["--format", "json", "--format", "table", "bogus"][..],
             false,
         ),
-        (&["--format", "nonsense", "status"][..], false),
+        (&["--format", "nonsense", "lint", "--bogus"][..], false),
         (&["bogus", "--", "--json"][..], false),
         (&["--format", "--", "--json"][..], false),
         (&["--format", "--json"][..], true),
@@ -235,15 +242,15 @@ fn a_usage_error_is_reported_in_the_format_its_command_line_asked_for() {
 
 #[test]
 fn the_data_directory_defaults_under_home_and_is_never_guessed() {
+    // The audit log of a mutating command is the data directory's first file.
     let fx = Fixture::new();
-    let mut cmd = fx.cmd(&["status", "--json"]);
+    let mut cmd = fx.cmd(&["init", "my-rules", "a", "--json"]);
     cmd.env_remove("CANON_ROOT");
     let out = cmd.output_with_deadline().unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    let default = fx.home().join(".canon");
-    assert_eq!(json(&out.stdout)["root"], default.to_str().unwrap());
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    assert!(fx.home().join(".canon/audit.jsonl").is_file());
 
-    let mut cmd = fx.cmd(&["status"]);
+    let mut cmd = fx.cmd(&["init", "my-rules", "b"]);
     cmd.env_remove("CANON_ROOT").env_remove("HOME");
     let out = cmd.output_with_deadline().unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -257,14 +264,13 @@ fn the_data_directory_defaults_under_home_and_is_never_guessed() {
 #[test]
 fn an_empty_variable_counts_as_unset() {
     let fx = Fixture::new();
-    let mut cmd = fx.cmd(&["status", "--json"]);
+    let mut cmd = fx.cmd(&["init", "my-rules", "a", "--json"]);
     cmd.env("CANON_ROOT", "");
     let out = cmd.output_with_deadline().unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    let default = fx.home().join(".canon");
-    assert_eq!(json(&out.stdout)["root"], default.to_str().unwrap());
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    assert!(fx.home().join(".canon/audit.jsonl").is_file());
 
-    let mut cmd = fx.cmd(&["status", "--json"]);
+    let mut cmd = fx.cmd(&["init", "my-rules", "b", "--json"]);
     cmd.env("CANON_ROOT", "").env("HOME", "");
     let out = cmd.output_with_deadline().unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -277,8 +283,15 @@ fn the_root_flag_beats_the_environment_and_nothing_else_is_touched() {
     let fx = Fixture::new();
     let other = fx.elsewhere("other");
     let other_arg = other.to_str().unwrap();
-    let status = json(&fx.ok(&["--root", other_arg, "status", "--json"]).stdout);
-    assert_eq!(status["root"], other_arg);
+    let canon = fx.elsewhere("started");
+    fx.ok(&[
+        "--root",
+        other_arg,
+        "init",
+        "my-rules",
+        canon.to_str().unwrap(),
+    ]);
+    assert!(other.join("audit.jsonl").is_file());
     assert!(!fx.root().exists(), "CANON_ROOT was used");
     let home: Vec<_> = std::fs::read_dir(fx.home()).unwrap().collect();
     assert!(home.is_empty(), "HOME was touched: {home:?}");
@@ -287,23 +300,26 @@ fn the_root_flag_beats_the_environment_and_nothing_else_is_touched() {
 #[cfg(unix)]
 #[test]
 fn a_data_directory_open_to_others_is_refused_with_its_code() {
-    // STD-05 R9, STD-01 R19.
+    // STD-05 R9, STD-01 R19: the audit log refuses it before init writes.
     use std::os::unix::fs::PermissionsExt;
     let fx = Fixture::new();
     let root = fx.root();
     std::fs::create_dir_all(&root).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();
-    let out = fx.run(&["status", "--json"]);
+    let canon = fx.elsewhere("refused");
+    let out = fx.run(&["init", "my-rules", canon.to_str().unwrap(), "--json"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
-    assert_eq!(json(&out.stderr)["code"], "store_permissions");
+    assert_eq!(json(&out.stderr)["code"], "audit_start_failed");
+    assert!(!canon.join("canon.toml").exists());
 }
 
 #[test]
 fn logs_go_to_stderr_and_leave_stdout_as_pure_payload() {
     // STD-01 R12, STD-02 R15.
     let fx = Fixture::new();
-    let mut cmd = fx.cmd(&["status", "--json"]);
+    let canon = clean(&fx);
+    let mut cmd = fx.cmd(&["lint", &canon, "--json"]);
     cmd.env("CANON_LOG", "debug");
     let out = cmd.output_with_deadline().unwrap();
     let _: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is only JSON");
@@ -408,7 +424,6 @@ fn shell_words(line: &str) -> Vec<String> {
 #[test]
 fn documented_examples_run_through_the_binary() {
     let fx = Fixture::new();
-    fx.seed();
     // The lint examples read a canon: the fixture's, committed, as the
     // working directory, and a copy beside it at `../my-canon`.
     let work = fx.canon("work");

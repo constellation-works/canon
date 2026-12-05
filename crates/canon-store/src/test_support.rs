@@ -2,8 +2,8 @@
 //!
 //! Hand-made store state for tests, behind the `test-support` feature.
 //!
-//! A test that needs a store the public API never writes (a bad record, an
-//! id at the end of the range, a database from a newer build) runs raw SQL
+//! A test that needs a store the public API never writes (a database from
+//! a newer build) runs raw SQL
 //! on the database here, so no crate outside this one names
 //! `rusqlite`. Production builds never enable the feature.
 

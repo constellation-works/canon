@@ -21,11 +21,9 @@ const GLOBAL: &str = "Global options";
 
 const ROOT_EXAMPLES: &str = concat!(
     "Examples:\n",
-    "  canon status\n",
-    "  canon note add \"Call the plumber\" --tag home --priority high\n",
-    "  canon note list --tag home\n",
-    "  canon note show <id> --json\n",
-    "  canon note list | cut -f1,3\n",
+    "  canon init my-rules first-canon\n",
+    "  canon lint ../my-canon\n",
+    "  canon lint --json\n",
     "\n",
     "Exit status: 0 on success, 1 when a command fails, 2 on a usage error.",
 );
@@ -36,14 +34,6 @@ const GROUPS: &[Group<'_>] = &[
     Group {
         heading: "Canon",
         commands: &["init", "lint", "migrate"],
-    },
-    Group {
-        heading: "Notes",
-        commands: &["note"],
-    },
-    Group {
-        heading: "Store",
-        commands: &["status"],
     },
     Group {
         heading: "Agents",

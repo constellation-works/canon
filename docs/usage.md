@@ -11,15 +11,9 @@ Run `canon --help` for command groups and global flags, or add `--help`
 after a command for its arguments and examples.
 
 ```sh
-canon status
-canon status --json
+canon init my-rules team-canon
+canon lint team-canon --json
 ```
-
-`status` shows the data directory and the store's format (`-` in a pipe and
-`null` with `--json` until a command has created the database). It reads
-only: it creates no file and changes no file or record. When the database
-exists but its `store.db-wal` or `store.db-shm` is missing, it fails with
-`store_wal_unavailable` (see [Configuration](#configuration)).
 
 The command line's behaviour is the cw-kit's (`cw-cli`), shared by every
 constellation CLI. A command displays a table on a terminal and
@@ -122,25 +116,6 @@ write failure. Each `migrate` appends one line to
 `audit.jsonl` in the data directory. Review the result as one editorial
 change per standard, with no version bump.
 
-## Notes
-
-Run `canon note --help` for the verbs.
-
-```sh
-canon note add "Call the plumber" --tag home
-canon note list --tag home
-canon note list --json | jq '.notes[].title'
-canon note show <id>
-```
-
-Use an ID from `note list` with `note show`. By default, `note list` returns
-at most 20 notes without bodies; pass `--limit <N>`, `--all`, or
-`--include-body` for more. With `--json`, a list is
-`{"notes": [...], "total": N, "truncated": false, "warnings": [...]}` and
-one note is an object. In a pipe, `note show` and `note add` print the list's
-tab-separated line for that note, with its body as the last column. Each
-`note add` appends one event to `audit.jsonl` with the note ID and outcome.
-
 ## MCP server
 
 `canon mcp` serves every command as a Model Context Protocol tool on
@@ -152,16 +127,14 @@ canon --root <DIR> mcp
 ```
 
 Each tool is named after its command, with `_` between the words
-(`status`), takes the command's arguments as JSON fields, and returns what
-the command prints with `--json`. When a successful call has warnings (an
-outcome line that could not be written to the audit log, or unreadable store
-records skipped on a read), the tool result carries them in a `warnings`
-field. A mutating command whose started line cannot be written to the audit
+(`lint`), takes the command's arguments as JSON fields, and returns what
+the command prints with `--json`. When a successful call has a warning (an
+outcome line that could not be written to the audit log), the tool result
+carries it in a `warnings` field. A mutating command whose started line cannot be written to the audit
 log runs nothing and fails with `audit_start_failed`. A failure is a
 tool error carrying the same `code` the command line reports. A change made
 through a tool is audited with the surface `mcp` and the client's name as
 the actor.
-The note tools are `note_add`, `note_list` and `note_show`.
 
 ## Configuration
 
@@ -192,24 +165,12 @@ reported once as a warning and logging stays at `warn`.
 The environment is read once at start. An empty variable counts as unset
 (`CANON_LOG=` logs at `warn`).
 
-Records live in a SQLite database, `store.db`, under the data directory,
-with SQLite's `store.db-wal` and `store.db-shm` beside it. A mutating
-command appends one line with the record ID and outcome to the audit log,
-`audit.jsonl`; `.audit.lock` is its lock file. Every file is `0600` and the
-directory `0700` on Unix. Reading commands (`status`, and the example's
-list and show, and their MCP tools) create, rebuild and change no file
-(STD-01 R31): not the audit log, not `store.db-wal` or `store.db-shm`, and
-not their contents or modification times, in a directory you can write and
-in one you cannot. A write keeps `store.db-wal` and `store.db-shm` after it
-ends, so a store this CLI wrote is readable. When the database exists but
-either file is missing (a copy of `store.db` alone, or a tool that removed
-them), a read is refused with `store_wal_unavailable` and the hint that the
-next write creates them, because a writer may exist and the main file alone
-may lack committed records; it does not read around them and does not create
-them. Run a command that writes, with the same `--root`, and read again.
-`canon note add <title>` is that command here.
-Within one process (`canon mcp`), a read ends before a later write
-begins, so a write after reads succeeds.
+The data directory holds the audit log, `audit.jsonl`, to which a
+mutating command appends one line with its outcome; `.audit.lock` is its
+lock file. Every file is `0600` and the directory `0700` on Unix. Reading
+commands (`lint`, and its MCP tool) create and change no file there
+(STD-01 R31). No command keeps records in the directory's SQLite store,
+`store.db`, yet; the inbox will be its first record.
 
 ## Audit log
 
@@ -235,9 +196,7 @@ stderr after its output.
 
 Exit status is 0 on success, 1 when a command fails and 2 on a usage error;
 the kit maps each kind of failure to its code.
-If a file cannot be found, check the resolved data directory (`canon
-status`) and use `--root <DIR>` to select a different one. If the CLI
-refuses a file's permissions, follow the remedy in the error. The store
-creates its own directories and files with owner-only modes on Unix. A read
-that fails with `store_wal_unavailable` found `store.db` without its
-`store.db-wal` or `store.db-shm`; a write creates them.
+The data directory is `--root <DIR>`, else `CANON_ROOT`, else
+`$HOME/.canon`. If the CLI refuses a file's permissions, follow the remedy
+in the error. The CLI creates its own directories and files with owner-only
+modes on Unix.

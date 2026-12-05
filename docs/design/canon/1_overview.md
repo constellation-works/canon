@@ -2,13 +2,13 @@
 title: "Overview: canon, a public tool for the rules agents follow"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 status: Accepted
 feature: canon
 type: design
 doc_role: overview
 stage: designing
-next: "Build step 1: the format specification, canon init, canon lint and the one-time migration."
+next: "Build step 2: canon amend, at parity with standards.amend, plus origin, check kind, merge and the budget warning."
 summary: "Turn the constellation standards system into a public, standalone tool: a git-only CLI that keeps a canon of versioned rules, vendors pinned copies into adopting repositories, changes a rule only on the owner's approval, and ships a mechanism and question lists, never a rulebook."
 ---
 
@@ -148,7 +148,9 @@ umbrella's repository-onboarding runbook (RB-20). No build task is filed yet.
    adopter re-syncs once.
 4. `canon status` and `canon resolve`.
 5. The inbox: `canon gap`, `canon inbox`, and the import of scribe `standard` entries.
-6. `canon health`, `canon upkeep` and the foresight questions. This step needs only step 1.
+6. `canon health`, `canon upkeep` and the foresight questions. `canon foresight` needs only
+   step 1; `canon health` and `canon upkeep` need steps 3 and 5, because they read adopter
+   declarations and the inbox.
 7. The skill, the provider packaging and the MCP surface.
 8. The Orbit adapter replaces the umbrella's standards tools.
 9. The constellation canon moves to its own public repository, after the scrub.
