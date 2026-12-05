@@ -30,6 +30,9 @@ use support::{ChildGuard, Fixture};
 /// A bounded wait leaves time for fixture setup under the nextest deadline.
 const WAIT: Duration = Duration::from_secs(30);
 
+/// The utilities the vendored check calls besides its checksum tool.
+const CHECK_TOOLS: &[&str] = &["sh", "dirname", "find", "sed", "awk", "sort", "grep"];
+
 /// Release the shim even when an assertion unwinds. Opening the FIFO for both
 /// reading and writing never waits for a peer, including after an early exit.
 struct Release(std::fs::File);
@@ -677,18 +680,26 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
     assert_eq!(error["code"], "concurrent_edit");
 }
 
-/// A `PATH` whose `sha256sum` pauses the first script that calls it: it
-/// signals `ready`, then waits for `release`, then runs the real tool.
-fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
-    use std::os::unix::fs::PermissionsExt;
+/// A `PATH` with `shasum` and no `sha256sum`, as on macOS: a folder that
+/// links the [`CHECK_TOOLS`] and a `shasum` which pauses the first script
+/// that calls it. The shim signals `ready`, waits for `release`, then runs
+/// the real `shasum`. The check takes its `shasum` fallback on every host.
+fn pausing_shasum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
-    let real = fx.command("which").arg("sha256sum").output().unwrap();
-    assert!(real.status.success());
+    let shim = fx.elsewhere("tools/shasum");
+    let dir = shim.parent().unwrap().to_path_buf();
+    for tool in CHECK_TOOLS {
+        let real = fx.command("which").arg(tool).output().unwrap();
+        assert!(real.status.success(), "which {tool} failed");
+        symlink(text(&real.stdout).trim(), dir.join(tool)).unwrap();
+    }
+    let real = fx.command("which").arg("shasum").output().unwrap();
+    assert!(real.status.success(), "the overlap tests need shasum");
     let real = text(&real.stdout).trim().to_owned();
-    let bin = fx.elsewhere("bin/sha256sum");
     let marker = fx.elsewhere("paused");
     std::fs::write(
-        &bin,
+        &shim,
         format!(
             "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
              read -r ignored < {release:?}\nfi\nexec {real:?} \"$@\"\n",
@@ -698,21 +709,12 @@ fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::Os
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let inherited = fx
-        .command("true")
-        .get_envs()
-        .find(|(name, _)| *name == "PATH")
-        .and_then(|(_, value)| value.map(ToOwned::to_owned))
-        .unwrap();
-    let mut path = bin.parent().unwrap().as_os_str().to_os_string();
-    path.push(":");
-    path.push(inherited);
-    path
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+    dir.into_os_string()
 }
 
 /// Start `canon check --json` in `dir` with `path`, and return once its
-/// script is paused inside `sha256sum`.
+/// script is paused inside `shasum`.
 fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
     use std::process::Stdio;
 
@@ -737,7 +739,7 @@ fn overlapping_checks_both_run_the_script_without_a_writer_error() {
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&fx, &release);
-    let path = pausing_sha256sum(&fx, &ready, &release);
+    let path = pausing_shasum(&fx, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let (code, payload, error) = check(&fx, &dir, &[]);
     release_guard.signal();
@@ -756,7 +758,7 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&fx, &release);
-    let path = pausing_sha256sum(&fx, &ready, &release);
+    let path = pausing_shasum(&fx, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let at = canon.display().to_string();
     let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
