@@ -23,6 +23,8 @@ mod fetch;
 
 mod foresight;
 
+mod health;
+
 mod inbox;
 
 mod init;
@@ -48,6 +50,10 @@ pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
 pub(crate) use fetch::FetchPayload;
 pub(crate) use foresight::ForesightPayload;
+pub(crate) use health::{
+    HealthAdopter, HealthAnswered, HealthChecks, HealthCount, HealthFiled, HealthMonth,
+    HealthOrigin, HealthPayload, HealthReading, HealthRepo, HealthValue,
+};
 pub(crate) use inbox::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
     InboxListPayload, InboxSkipped,

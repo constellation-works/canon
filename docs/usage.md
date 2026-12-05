@@ -450,6 +450,76 @@ of the same canon running (`concurrent_edit`). As MCP tools, the pass is
 `upkeep`, which reads only, and the writes are `upkeep_keep` and
 `upkeep_close`, each taking the subcommand's arguments as JSON fields.
 
+## Health
+
+```sh
+canon health
+canon health ../my-canon --rev HEAD --clones ..
+canon health --json | jq '.readings[] | select(.available | not)'
+```
+
+`health [DIR] [--rev <REV>] [--clones <DIR>]` reports the readings that
+say whether the canon is governing (design §10). It reads the canon from
+git objects at `--rev` (default `HEAD`), as `status` does, the inbox from
+the local store, and each `[[canon.adopter]]` from its clone
+`<clones>/<name>` at `origin/<branch>`. It writes nothing, creates no
+store, is not audited and exits 0. Only a canon it cannot read fails it,
+with `status`'s codes.
+
+The readings, in order:
+
+- `rules`: live and retired rules per standard, against its
+  `[canon.budget]` line; `over` when the live rules pass it. A standard
+  with no line has `budget: null`.
+- `coverage`: each standard's live rules by check: `portable`, `local`,
+  `local` with `partial = true`, and `review`.
+- `adopter_coverage`: per adopter, its adopted standards' live rules:
+  `portable`, `review`, and `local` rules `gated` by a key in its
+  `[adopt.gates]`, gated but `partial`, or `ungated`. A gate naming no
+  live rule of the canon is listed in `stale`. An adopter that cannot be
+  read is listed with `status`'s reason.
+- `origins`: the live rules by origin.
+- `corrections`: corrections per repository (the `repo` filed with), in
+  every state: the total, and per ISO week (UTC) over the last 12 weeks.
+- `inbox_by_rule`: gaps and misses per rule and kind, by state; and for
+  `applied` items, the days from filing to the date of the version that
+  answered, from the standard's `CHANGELOG.md` entry `- vN (YYYY-MM-DD)`.
+  An item whose version has no dated entry is counted as `undated`. The
+  median is the lower middle of an even count.
+- `rule_changes`: rules added, changed, merged and retired per month,
+  from the earliest dated change to the current month. A change is each
+  distinct version of a rule's `changed` across the history of its
+  `rules.toml`, so a rule changed twice counts twice. A merged rule is not
+  also counted as retired. A rule added on an unknown date is counted in
+  `unknown_added`.
+- `upkeep`: `status`'s count of changes since the last pass.
+- `upkeep_last`: the last line of `UPKEEP.md`, parsed.
+- `foresight`: the shipped questions, those `foresight.toml` answers, and
+  the ids of the rest.
+
+A reading whose source is missing is unavailable, with a reason, and
+carries no values: never a zero.
+
+| Reading | Reason | Source missing |
+|---|---|---|
+| `adopter_coverage` | `no_clones` | no `--clones` |
+| `corrections`, `inbox_by_rule` | `inbox_unused` | no store in the data directory |
+| `corrections`, `inbox_by_rule` | the store's code | a store that cannot be read |
+| `rule_changes` | `shallow_clone` | a history that stops at a graft |
+| `upkeep_last` | `no_pass` | no `UPKEEP.md` at the commit |
+| `upkeep_last` | `upkeep_line_invalid` | a last line that is not a pass |
+| `foresight` | `no_foresight` | no `foresight.toml` at the commit |
+| `foresight` | `foresight_invalid` | a `foresight.toml` that does not parse |
+
+A store that exists but holds no item for this canon is read: its
+readings are a measured zero.
+
+With `--json`, the result is `{"dir", "commit", "inbox_bad", "readings"}`.
+Each reading is `{"reading", "available", "reason", ...values}`;
+`inbox_bad` counts the inbox rows that could not be read, and is `null`
+when the inbox was not. As an MCP tool, `health` reads only and takes
+`{dir, rev, clones}`.
+
 ## Migrate
 
 ```sh

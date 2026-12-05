@@ -216,6 +216,41 @@
   },
   {
     "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Report the readings that say whether the canon is governing",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "clones": {
+          "default": null,
+          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; the per-adopter coverage is unavailable]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The canon repository's root",
+          "type": "string"
+        },
+        "rev": {
+          "default": null,
+          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "health"
+  },
+  {
+    "annotations": {
       "readOnlyHint": false
     },
     "description": "Add standards to, or remove them from, this repository's declared set",

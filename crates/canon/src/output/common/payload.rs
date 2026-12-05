@@ -11,6 +11,7 @@ use crate::output::amend::AmendPayload;
 use crate::output::check::CheckPayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
+use crate::output::health::HealthPayload;
 use crate::output::inbox::{InboxImportPayload, InboxItem, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
@@ -123,6 +124,8 @@ pub(crate) enum Payload {
     UpkeepClosed(UpkeepClosedPayload),
     /// What an import filed, found filed and skipped.
     Import(InboxImportPayload),
+    /// The health readings of a canon.
+    Health(HealthPayload),
 }
 
 impl Payload {
@@ -147,6 +150,7 @@ impl Payload {
             Self::UpkeepKept(kept) => Json::UpkeepKept(kept),
             Self::UpkeepClosed(closed) => Json::UpkeepClosed(closed),
             Self::Import(imported) => Json::Import(imported),
+            Self::Health(health) => Json::Health(health),
         }
     }
 }
@@ -189,4 +193,6 @@ pub(crate) enum Json<'a> {
     UpkeepClosed(&'a UpkeepClosedPayload),
     /// The entries an import filed, found filed and skipped.
     Import(&'a InboxImportPayload),
+    /// Each reading, available or with its reason.
+    Health(&'a HealthPayload),
 }

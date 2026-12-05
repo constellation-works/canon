@@ -1,0 +1,279 @@
+{
+  "commit": "<commit>",
+  "dir": "<canon>",
+  "inbox_bad": 0,
+  "readings": [
+    {
+      "available": true,
+      "reading": "rules",
+      "reason": null,
+      "standards": [
+        {
+          "budget": 3,
+          "id": "STD-01",
+          "live": 4,
+          "over": true,
+          "retired": 2
+        }
+      ]
+    },
+    {
+      "available": true,
+      "reading": "coverage",
+      "reason": null,
+      "standards": [
+        {
+          "id": "STD-01",
+          "local": 1,
+          "partial": 1,
+          "portable": 1,
+          "review": 1
+        }
+      ]
+    },
+    {
+      "adopters": [
+        {
+          "error": null,
+          "gated": 1,
+          "name": "one",
+          "partial": 1,
+          "portable": 1,
+          "reason": null,
+          "review": 1,
+          "stale": [
+            "STD-01 §R5",
+            "STD-01 §R9"
+          ],
+          "ungated": 0
+        },
+        {
+          "error": null,
+          "gated": null,
+          "name": "two",
+          "partial": null,
+          "portable": null,
+          "reason": "not_cloned",
+          "review": null,
+          "stale": [],
+          "ungated": null
+        }
+      ],
+      "available": true,
+      "reading": "adopter_coverage",
+      "reason": null
+    },
+    {
+      "available": true,
+      "origins": [
+        {
+          "origin": "incident",
+          "rules": 1
+        },
+        {
+          "origin": "direction",
+          "rules": 1
+        },
+        {
+          "origin": "foresight",
+          "rules": 1
+        },
+        {
+          "origin": "seeded",
+          "rules": 1
+        },
+        {
+          "origin": "unrecorded",
+          "rules": 0
+        }
+      ],
+      "reading": "origins",
+      "reason": null
+    },
+    {
+      "available": true,
+      "reading": "corrections",
+      "reason": null,
+      "repos": [
+        {
+          "repo": "alpha",
+          "total": 2,
+          "weeks": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            2
+          ]
+        },
+        {
+          "repo": "canon",
+          "total": 1,
+          "weeks": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "weeks": "<12 weeks through this one>"
+    },
+    {
+      "answered": [
+        {
+          "answered": 1,
+          "kind": "gap",
+          "max_days": 0,
+          "median_days": 0,
+          "undated": 1
+        },
+        {
+          "answered": 0,
+          "kind": "miss",
+          "max_days": null,
+          "median_days": null,
+          "undated": 0
+        }
+      ],
+      "available": true,
+      "reading": "inbox_by_rule",
+      "reason": null,
+      "rules": [
+        {
+          "applied": 2,
+          "covered": 0,
+          "drafted": 0,
+          "kind": "gap",
+          "open": 1,
+          "rejected": 0,
+          "rule": "STD-01 §R3"
+        },
+        {
+          "applied": 0,
+          "covered": 0,
+          "drafted": 0,
+          "kind": "miss",
+          "open": 0,
+          "rejected": 1,
+          "rule": "STD-01 §R3"
+        },
+        {
+          "applied": 0,
+          "covered": 0,
+          "drafted": 0,
+          "kind": "gap",
+          "open": 1,
+          "rejected": 0,
+          "rule": "new"
+        }
+      ]
+    },
+    {
+      "available": true,
+      "months": [
+        {
+          "added": 3,
+          "changed": 0,
+          "merged": 0,
+          "month": "2026-02",
+          "retired": 0
+        },
+        {
+          "added": 2,
+          "changed": 1,
+          "merged": 1,
+          "month": "2026-03",
+          "retired": 1
+        },
+        {
+          "added": 0,
+          "changed": 1,
+          "merged": 0,
+          "month": "2026-04",
+          "retired": 0
+        }
+      ],
+      "reading": "rule_changes",
+      "reason": null,
+      "unknown_added": 1
+    },
+    {
+      "available": true,
+      "changes": 0,
+      "due": null,
+      "every": null,
+      "reading": "upkeep",
+      "reason": null,
+      "since": "<commit>",
+      "unknown": null
+    },
+    {
+      "available": true,
+      "changes": 1,
+      "date": "<today>",
+      "gated": 0,
+      "kept": 0,
+      "merged": 1,
+      "reading": "upkeep_last",
+      "reason": null,
+      "retired": 1
+    },
+    {
+      "answered": 1,
+      "available": true,
+      "questions": 33,
+      "reading": "foresight",
+      "reason": null,
+      "unanswered": [
+        "Q-secrets-2",
+        "Q-secrets-3",
+        "Q-secrets-4",
+        "Q-secrets-5",
+        "Q-destructive-1",
+        "Q-destructive-2",
+        "Q-destructive-3",
+        "Q-destructive-4",
+        "Q-durability-1",
+        "Q-durability-2",
+        "Q-durability-3",
+        "Q-durability-4",
+        "Q-durability-5",
+        "Q-publishing-1",
+        "Q-publishing-2",
+        "Q-publishing-3",
+        "Q-publishing-4",
+        "Q-spending-1",
+        "Q-spending-2",
+        "Q-spending-3",
+        "Q-installing-1",
+        "Q-installing-2",
+        "Q-installing-3",
+        "Q-installing-5",
+        "Q-concurrency-1",
+        "Q-concurrency-3",
+        "Q-concurrency-4",
+        "Q-concurrency-5",
+        "Q-people-1",
+        "Q-people-2",
+        "Q-people-3",
+        "Q-people-4"
+      ]
+    }
+  ]
+}

@@ -782,6 +782,35 @@ UTF-8 or does not parse.
 
 Both commands read; neither files anything. Both take `--json`.
 
+**As built.** The surface and the choices below were proposed to formation-0-capt and
+built on its working settlement; the owner's formation request req-g-11-8c0aa075 holds them,
+with option (a) assumed. The settlement can touch only the empty inbox and the rule changes.
+`docs/usage.md` gives the readings and their reasons.
+
+- **Surface.** `canon health [DIR] [--rev] [--clones]` reads the canon from git objects at
+  `--rev`, as `status` does, and the inbox through the inbox app's list read, every state
+  included. It is not audited, creates no store, exits 0, and is the read-only MCP tool
+  `health`. Each reading is `{reading, available, reason, ...values}`; an unavailable one
+  carries a stable reason and no values.
+- **The inbox.** No store at all makes the inbox readings unavailable (`inbox_unused`). A
+  store that exists but holds no item for this canon is a measured zero. A store that cannot
+  be read makes only the inbox readings unavailable, with its code: health is a report of
+  independent readings, unlike upkeep's pass.
+- **Corrections per adopter.** By the item's `repo`, every state, rejected included: the
+  reading counts how often someone had to ask. ISO weeks in UTC, the last 12 zero-filled, and
+  the total.
+- **Time to answer.** For `applied` items, the days from filing to the date of the version
+  in the standard's `CHANGELOG.md`, the version's own date rather than when the item was
+  resolved. A version with no date is `undated`, never 0. Median and maximum per kind.
+- **Coverage per adopter.** Needs `--clones`; portable rules count for every adopter, since
+  the script ships with the canon; a gate naming no live rule is `stale`.
+- **Rule changes (b).** The history of each `rules.toml` is walked, and each distinct
+  `(rule, changed.version)` counts once, so a rule changed twice counts twice. A shallow clone
+  makes the reading unavailable (`shallow_clone`).
+- **Upkeep and foresight.** The last `UPKEEP.md` line is parsed, `no_pass` without the file.
+  A missing `foresight.toml` is a runtime-missing source (`no_foresight`); with the file, a
+  question with no entry counts as unanswered, as section 9 says.
+
 ## 11. The agent surface
 
 - **The skill `canon`.** Its common path is applying a standard in an adopter: resolve, read
