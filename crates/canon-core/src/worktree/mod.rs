@@ -86,7 +86,10 @@ impl Worktree {
             std::fs::File::open(self.root.join(".")).map_err(|source| classify(&path, source))?;
         match dir.try_lock() {
             Ok(()) => Ok(RootLock { _dir: dir }),
-            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy { path }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy {
+                path,
+                holder: lock_holder(&dir),
+            }),
             Err(std::fs::TryLockError::Error(source)) => Err(Error::Io { path, source }),
         }
     }
@@ -888,6 +891,8 @@ pub enum Error {
     Busy {
         /// The worktree root as given.
         path: String,
+        /// Process reported by the operating system, if available.
+        holder: Option<u32>,
     },
     /// A new file was linked, a later step failed, and undoing that link
     /// also failed. `cause` is the later step. `cleanup` names every failed
@@ -1006,6 +1011,44 @@ struct FileIdentity {
     device: u64,
     #[cfg(unix)]
     inode: u64,
+}
+
+/// Best-effort diagnostic only: Linux exposes flock owners by device and inode.
+/// The lock may change while this is read; the kernel lock remains authoritative.
+#[cfg(target_os = "linux")]
+fn lock_holder(dir: &std::fs::File) -> Option<u32> {
+    use std::io::BufRead as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = dir.metadata().ok()?;
+    let device = metadata.dev();
+    let major = ((device >> 8) & 0xfff) | ((device >> 32) & 0xffff_f000);
+    let minor = (device & 0xff) | ((device >> 12) & 0xffff_ff00);
+    let entries = std::io::BufReader::new(std::fs::File::open("/proc/locks").ok()?);
+    for line in entries.lines().map_while(Result::ok) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() < 6 || fields[1] != "FLOCK" || fields[3] != "WRITE" {
+            continue;
+        }
+        let mut key = fields[5].split(':');
+        let parsed = key
+            .next()
+            .and_then(|part| u64::from_str_radix(part, 16).ok())
+            .zip(
+                key.next()
+                    .and_then(|part| u64::from_str_radix(part, 16).ok()),
+            )
+            .zip(key.next().and_then(|part| part.parse::<u64>().ok()));
+        if parsed == Some(((major, minor), metadata.ino())) {
+            return fields[4].parse::<u32>().ok().filter(|pid| *pid != 0);
+        }
+    }
+    None
+}
+
+/// Platforms without a directory-lock owner query leave the holder unknown.
+#[cfg(not(target_os = "linux"))]
+fn lock_holder(_dir: &std::fs::File) -> Option<u32> {
+    None
 }
 
 /// A synced temporary file beside `full` holding `bytes`, with

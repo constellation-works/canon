@@ -62,7 +62,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "concurrent_edit",
-        "another writer changed the file since it was read, or holds its lock; run the command again",
+        "wait for any other writer to finish, review any intervening changes, then run the command again",
     ),
     (
         "lint_failed",

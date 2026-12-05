@@ -17,6 +17,7 @@
 )]
 #![expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "a test builds a canon and an adopter with files and git, and runs the binary"
 )]
 #![cfg(unix)]
@@ -874,4 +875,35 @@ fn sync_review_output_shows_each_note_joined_to_one_version() {
             "{note} missing from {entry_text}"
         );
     }
+}
+
+#[test]
+fn busy_sync_reports_holder_and_retry_hint() {
+    let fx = Fixture::new();
+    let dir = adopter_of(&fx, "busy", "https://example.invalid/canon", &["STD-01"]);
+    let before = files(&dir);
+    let held = std::fs::File::open(&dir).unwrap();
+    held.try_lock().unwrap();
+    let out = run_in(&fx, &dir, &["sync"]);
+    let stderr = text(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("another sync of this repository is running"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("wait for any other writer to finish"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("review any intervening changes"),
+        "{stderr}"
+    );
+    #[cfg(target_os = "linux")]
+    assert!(
+        stderr.contains(&format!("pid {}", std::process::id())),
+        "{stderr}"
+    );
+    assert_eq!(files(&dir), before);
+    held.unlock().unwrap();
 }

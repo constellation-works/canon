@@ -461,7 +461,9 @@ running (`concurrent_edit`: a sync holds an advisory lock on the repository
 directory from before it reads the declaration until after it writes the files,
 even across different data directories, so overlapping syncs never mix pins;
 the refused one writes nothing, run it again once the other
-finishes). Then run `sh docs/standards/check.sh`:
+finishes). On Linux the error includes the holder process ID when the kernel
+exposes it; the identity is diagnostic and can be unavailable or change as
+the lock is released. Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 
 ## Check
