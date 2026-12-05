@@ -110,7 +110,9 @@ pub(super) fn create(
 }
 
 /// The id the new standard takes: the one asked for, unless retired or
-/// taken, else one above every id used or retired.
+/// taken, else one above every id used or retired. When the highest id is
+/// used or retired, no automatic id remains (`standard_ids_exhausted`);
+/// an unused lower id can still be asked for.
 pub(super) fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Error> {
     let (tree_dirs, head_dirs) = canon.directories();
     let used: BTreeSet<u32> = tree_dirs
@@ -124,28 +126,48 @@ pub(super) fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Err
         .iter()
         .filter_map(|retired| canonical_number(&retired.id))
         .collect();
-    let next = used.union(&retired).max().copied().unwrap_or(0) + 1;
+    let next = used
+        .union(&retired)
+        .max()
+        .copied()
+        .unwrap_or(0)
+        .checked_add(1)
+        .map(|number| format!("STD-{number:02}"));
     let Some(wanted) = wanted else {
-        return Ok(format!("STD-{next:02}"));
+        return next.ok_or_else(exhausted);
     };
+    let hint = next.as_deref().map_or_else(
+        || "no id above the highest is left to take".to_owned(),
+        |next| format!("next free: {next}"),
+    );
     let number = canonical_id(wanted).unwrap_or_default();
     if retired.contains(&number) || canon.retired(wanted) {
         return Err(Error::Refused {
             code: "standard_retired",
-            message: format!(
-                "{wanted} is a retired standard id; an id is never reused (next free: STD-{next:02})"
-            ),
+            message: format!("{wanted} is a retired standard id; an id is never reused ({hint})"),
         });
     }
     if used.contains(&number) {
         return Err(Error::Refused {
             code: "standard_exists",
             message: format!(
-                "{wanted} already exists; omit standard to take the next free id (STD-{next:02})"
+                "{wanted} already exists; omit standard to take the next free id ({hint})"
             ),
         });
     }
     Ok(wanted.to_owned())
+}
+
+/// The refusal when the largest id is used or retired, leaving no id to take
+/// automatically.
+fn exhausted() -> Error {
+    Error::Refused {
+        code: "standard_ids_exhausted",
+        message: format!(
+            "no automatic standard id is left: STD-{} is used or retired; name an unused lower id in standard",
+            u32::MAX
+        ),
+    }
 }
 
 /// Refuse `slug` when a standard in the working tree or at `HEAD` has it.
