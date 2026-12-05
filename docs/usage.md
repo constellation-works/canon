@@ -549,9 +549,9 @@ ended in (`merged_into`, following a chain of merges). A rule the vendored
 copy lacks, a number too large to be a rule included (`rule_not_defined`,
 with `pin`), a standard not adopted (`standard_not_adopted`), a declared
 standard not vendored (`standard_not_vendored`) or vendored twice
-(`standard_ambiguous`), a vendored copy with no version
-(`standard_invalid`), a `binds` the format rejects (`binds_invalid`) and
-a `rules.toml` that does not parse (`rules_invalid`; the standard still
+(`standard_ambiguous`), a vendored copy with no positive integer version
+(`standard_invalid`, version zero included), a `binds` the format rejects
+(`binds_invalid`) and a `rules.toml` that does not parse (`rules_invalid`; the standard still
 answers, its rules with no check kind) are error entries, each also a
 warning on stderr; the rest is still answered and the command exits 0.
 `resolve` prints text in the table and auto modes, and JSON with
