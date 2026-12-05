@@ -234,8 +234,8 @@ canon sync --canon . --to HEAD --json
 `canons/`, as a clone with no checkout named after the URL and a short hash
 of it, or brings that clone up to date. The URL must be `https://`,
 `ssh://`, `git://` or the ssh form `host:path`: a local path, `file://` or a
-remote helper is refused (`canon_url_unsupported`); read a local clone with
-`--canon <dir>` instead. A mirror whose `remote.origin.url` is not the
+remote helper is refused (`canon_url_unsupported`, exit 2); read a local
+clone with `canon sync --canon <dir>` instead. A mirror whose `remote.origin.url` is not the
 declared URL is refused by `fetch` and `sync` (`mirror_mismatch`). It is
 the only command that uses the network: its `git`
 runs with your own git configuration and an allow-listed environment
@@ -271,8 +271,10 @@ code), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
 this tool does not read (`format_unsupported`), an instruction file whose
-block markers are malformed (`block_malformed`), a link or a special file
-where it writes or removes (`vendored_link`), a canon file name that is
+block markers are malformed (`block_malformed`), a link, a special file or
+an unsafe name where it writes or removes (`vendored_link`), a canon URL
+that is not https, ssh or git (`canon_url_unsupported`), a mirror cloned
+from another URL (`mirror_mismatch`), a canon file name that is
 not plain, such as one holding a control character (`path_outside_root`),
 and a `canon.toml` changed while it ran (`concurrent_edit`). Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.

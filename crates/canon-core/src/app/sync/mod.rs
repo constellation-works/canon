@@ -108,8 +108,8 @@ pub enum Refusal {
         /// The file, links followed.
         file: String,
     },
-    /// A link, or anything but a file or a directory, is where sync writes
-    /// or removes.
+    /// A link, anything but a file or a directory, or a name with a
+    /// control character is where sync writes or removes.
     Link {
         /// Its path, relative to the root.
         path: String,
@@ -150,7 +150,7 @@ impl Refusal {
                  marker line, in order, of one kind); fix it by hand, then sync again"
             ),
             Self::Link { path } => format!(
-                "{path} is a link or a special file where sync writes or removes; \
+                "{path:?} is a link, special file or unsafe name where sync writes or removes; \
                  remove it by hand, then sync again"
             ),
         }

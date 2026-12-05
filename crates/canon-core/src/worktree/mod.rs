@@ -435,6 +435,55 @@ impl Worktree {
         }
     }
 
+    /// Whether `path` is a directory, not following a link at its end;
+    /// `false` when nothing is there or a component above it is a file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, or the
+    /// check fails.
+    pub fn is_dir(&self, path: &str) -> Result<bool, Error> {
+        let full = self.contained(path)?;
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) => Ok(meta.is_dir()),
+            Err(source)
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
+    /// Remove the directory `path` if it is empty, and return whether it
+    /// was removed; a directory that holds anything, or nothing there, is
+    /// left as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root, crosses a link, or the
+    /// removal fails for another reason.
+    pub fn prune_dir(&self, path: &str) -> Result<bool, Error> {
+        let full = self.contained(path)?;
+        match std::fs::remove_dir(&full) {
+            Ok(()) => Ok(true),
+            Err(source)
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
     /// Remove the regular file `path`; nothing there is not a failure.
     ///
     /// # Errors
@@ -659,7 +708,7 @@ pub enum Mode {
 #[non_exhaustive]
 pub enum Error {
     /// The path is empty, absolute, or holds `.`, `..` or a root.
-    #[error("{path}: not a plain path beneath the root")]
+    #[error("{path:?}: not a plain path beneath the root")]
     OutsideRoot {
         /// The path as given.
         path: String,

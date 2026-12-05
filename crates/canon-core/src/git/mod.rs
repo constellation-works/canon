@@ -263,7 +263,7 @@ pub enum Error {
         rev: String,
     },
     /// The directory is not plain segments beneath the root.
-    #[error("{path}: not a plain path beneath the root")]
+    #[error("{path:?}: not a plain path beneath the root")]
     OutsideRoot {
         /// The path as given.
         path: String,
@@ -336,8 +336,10 @@ pub enum Error {
         url: String,
     },
     /// The mirror at the URL's directory was cloned from another URL.
-    #[error("the mirror for {url} was cloned from {origin}")]
+    #[error("the mirror {mirror} for {url} was cloned from {origin}")]
     MirrorMismatch {
+        /// The mirror's directory.
+        mirror: String,
         /// The declared URL.
         url: String,
         /// The mirror's `remote.origin.url`, or `none`.

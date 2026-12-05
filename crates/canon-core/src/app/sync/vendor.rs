@@ -113,12 +113,22 @@ pub(super) fn vendor(
     let changelog = report::changelog(&before, &vendored.standards, &vendored.files);
     let scripts = report::scripts(&old, &vendored.files);
     let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);
-    let stale = stale(&old, &vendored, &read.selected);
     if let Some(path) = linked(&old, &vendored) {
         return Err(refused(Refusal::Link {
             path: format!("{}/{path}", adopt.path),
         }));
     }
+    let shadowing = shadowing(&old, &vendored);
+    let mut on_disk = BTreeSet::new();
+    for rel in vendored.files.files.keys() {
+        let below_a_file = shadowing
+            .iter()
+            .any(|file| rel.starts_with(&format!("{file}/")));
+        if !below_a_file && worktree.is_dir(&format!("{}/{rel}", adopt.path))? {
+            on_disk.insert(rel.clone());
+        }
+    }
+    let stale = stale(&old, &vendored, &read.selected, &shadowing, &on_disk);
 
     // Written only while canon.toml still holds what was read, so a
     // concurrent edit of the declaration is refused, never vendored past.
@@ -138,6 +148,7 @@ pub(super) fn vendor(
         } else {
             worktree.remove_file(&full)?;
         }
+        prune(&worktree, &adopt.path, &full)?;
         removed.push(full);
     }
     let written = write(&worktree, &adopt.path, &old, &vendored)?;
@@ -233,10 +244,17 @@ fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Fail
 /// vendored directory, with whether each is a directory: a standard's
 /// directory not adopted, a file gone from an adopted standard or from
 /// `instructions/`, the layout the umbrella vendored before format 1
-/// (single-file standards, root task instructions), and a directory where
-/// a vendored file now goes. Anything else stays, and `check.sh` reports
-/// it.
-fn stale(old: &Tree, vendored: &Vendored, selected: &[Selected]) -> Vec<(String, bool)> {
+/// (single-file standards, root task instructions), each file in
+/// `shadowing` (where a vendored directory now goes), and each path in
+/// `on_disk` (a directory, found on disk, where a vendored file now goes,
+/// empty or not). Anything else stays, and `check.sh` reports it.
+fn stale(
+    old: &Tree,
+    vendored: &Vendored,
+    selected: &[Selected],
+    shadowing: &BTreeSet<String>,
+    on_disk: &BTreeSet<String>,
+) -> Vec<(String, bool)> {
     let kept: BTreeSet<&str> = selected
         .iter()
         .map(|chosen| chosen.directory.as_str())
@@ -258,10 +276,10 @@ fn stale(old: &Tree, vendored: &Vendored, selected: &[Selected]) -> Vec<(String,
             files.push((path.clone(), false));
         }
     }
-    for path in vendored.files.files.keys() {
-        let prefix = format!("{path}/");
-        if old.files.keys().any(|known| known.starts_with(&prefix)) {
-            directories.insert(path.clone());
+    directories.extend(on_disk.iter().cloned());
+    for file in shadowing {
+        if !files.iter().any(|(known, _)| known == file) {
+            files.push((file.clone(), false));
         }
     }
     files.retain(|(path, _)| {
@@ -344,4 +362,41 @@ fn linked<'a>(old: &'a Tree, vendored: &Vendored) -> Option<&'a str> {
                     .keys()
                     .any(|known| known.starts_with(&prefix))
         })
+}
+
+/// Each regular file in `old` where a vendored file needs a directory: an
+/// ancestor of a vendored path, such as a stray file named `instructions`
+/// or after a standard's directory.
+fn shadowing(old: &Tree, vendored: &Vendored) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for rel in vendored.files.files.keys() {
+        let mut ancestor = rel.as_str();
+        while let Some((parent, _)) = ancestor.rsplit_once('/') {
+            if old
+                .files
+                .get(parent)
+                .is_some_and(|file| file.kind != FileKind::Other)
+            {
+                found.insert(parent.to_owned());
+            }
+            ancestor = parent;
+        }
+    }
+    found
+}
+
+/// Remove each directory above `removed` that it left empty, up to the
+/// vendored directory `path`, which stays.
+fn prune(worktree: &Worktree, path: &str, removed: &str) -> Result<(), WorktreeError> {
+    let mut current = removed;
+    while let Some((parent, _)) = current.rsplit_once('/') {
+        if parent == path || !parent.starts_with(&format!("{path}/")) {
+            break;
+        }
+        if !worktree.prune_dir(parent)? {
+            break;
+        }
+        current = parent;
+    }
+    Ok(())
 }

@@ -140,6 +140,7 @@ impl Mirror {
         match origin {
             Some(found) if found == self.url => Ok(()),
             found => Err(Error::MirrorMismatch {
+                mirror: self.path().display().to_string(),
                 url: self.url.clone(),
                 origin: found.unwrap_or_else(|| "none".to_owned()),
             }),
@@ -211,12 +212,12 @@ pub fn key(url: &str) -> Option<String> {
 }
 
 /// Whether `url` is in a transport a fetch uses: `https://`, `ssh://`,
-/// `git://`, or the ssh form `[user@]host:path` (no `/` before the first
-/// `:`, and no `::`, which names a remote helper).
+/// `git://` (lower case, as git spells them), or the ssh form
+/// `[user@]host:path` (no `/` before the first `:`, and no `::`, which
+/// names a remote helper).
 fn supported(url: &str) -> bool {
     if let Some((scheme, rest)) = url.split_once("://") {
-        let scheme = scheme.to_ascii_lowercase();
-        return matches!(scheme.as_str(), "https" | "ssh" | "git") && !rest.is_empty();
+        return matches!(scheme, "https" | "ssh" | "git") && !rest.is_empty();
     }
     match url.split_once(':') {
         Some((host, path)) => {

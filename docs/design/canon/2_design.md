@@ -378,10 +378,13 @@ As built, settled by formation-0-capt:
   does. Vendored files are staged and renamed one at a time, so a sync stopped part way
   leaves a tree `check.sh` fails, and the next sync repairs it.
 - **Repair.** A sync removes what it owns and no longer vendors before it writes, including a
-  directory where a vendored file now goes, so a path that turned from a file into a
-  directory, or back, is replaced. A file whose bytes are unchanged but whose mode changed is
-  removed and written anew, so an incremental sync equals a fresh one. A link or a special file
-  where a sync writes or removes is refused before anything is written (`vendored_link`).
+  directory on disk where a vendored file now goes (empty or not) and a file where a vendored
+  directory goes (a stray `instructions` file, say), so a path that turned from a file into a
+  directory, or back, is replaced. It prunes the directories its removals leave empty. A file
+  whose bytes are unchanged but whose mode changed is removed and written anew, so an
+  incremental sync equals a fresh one. A link, a special file or a name with a control
+  character where a sync writes or removes is refused before anything is written
+  (`vendored_link`).
 - **SHA-256** comes from the RustCrypto `sha2` crate, already in the tree through the kit.
 
 Four choices set new surface; the owner settled them in formation request

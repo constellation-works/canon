@@ -609,3 +609,91 @@ fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
         assert_eq!(error["code"], "mirror_mismatch");
     }
 }
+
+/// Whether `path` is executable, as `test -x` says.
+fn executable(fx: &Fixture, path: &Path) -> bool {
+    fx.command("test")
+        .arg("-x")
+        .arg(path)
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn sync_replaces_an_empty_directory_or_a_stray_file_where_a_vendored_path_goes() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let one = canon.join("standards/STD-01-todo-comments");
+    let vendored = dir.join("docs/standards");
+    std::fs::create_dir_all(one.join("examples")).unwrap();
+    std::fs::write(one.join("examples/a.md"), "a\n").unwrap();
+    commit(&fx, &canon, "examples");
+    sync(&fx, &dir, &canon);
+    std::fs::remove_dir_all(one.join("examples")).unwrap();
+    commit(&fx, &canon, "no examples");
+    sync(&fx, &dir, &canon);
+    let pruned = !vendored.join("STD-01-todo-comments/examples").exists();
+    // An empty directory an older sync left, holding only .DS_Store.
+    std::fs::create_dir_all(vendored.join("STD-01-todo-comments/examples")).unwrap();
+    std::fs::write(vendored.join("STD-01-todo-comments/examples/.DS_Store"), "").unwrap();
+    std::fs::write(one.join("examples"), "now a file\n").unwrap();
+    commit(&fx, &canon, "examples is a file");
+    let to_file = sync(&fx, &dir, &canon);
+    std::fs::remove_dir_all(vendored.join("instructions")).unwrap();
+    std::fs::write(vendored.join("instructions"), "stray\n").unwrap();
+    let over_stray = sync(&fx, &dir, &canon);
+    let checked = check(&fx, &dir);
+
+    assert!(pruned, "sync left the emptied examples/ behind");
+    assert_eq!(
+        to_file["removed"],
+        serde_json::json!(["docs/standards/STD-01-todo-comments/examples"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(vendored.join("STD-01-todo-comments/examples")).unwrap(),
+        "now a file\n"
+    );
+    assert_eq!(
+        over_stray["removed"],
+        serde_json::json!(["docs/standards/instructions"])
+    );
+    assert!(vendored.join("instructions/task-review.md").is_file());
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+}
+
+#[test]
+fn check_sh_ignores_ds_store_and_sync_applies_a_mode_only_change() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let vendored = dir.join("docs/standards");
+    std::fs::write(vendored.join(".DS_Store"), "finder\n").unwrap();
+    std::fs::write(vendored.join("STD-01-todo-comments/.DS_Store"), "finder\n").unwrap();
+    let with_ds_store = check(&fx, &dir);
+    let why = "standards/STD-01-todo-comments/why.md";
+    fx.command("chmod")
+        .arg("+x")
+        .arg(canon.join(why))
+        .status()
+        .unwrap();
+    commit(&fx, &canon, "why.md is executable");
+    sync(&fx, &dir, &canon);
+    let fresh = adopter(&fx, "fresh", &canon, &["STD-01"]);
+    sync(&fx, &fresh, &canon);
+    let vendored_why = "docs/standards/STD-01-todo-comments/why.md";
+
+    assert_eq!(
+        with_ds_store.status.code(),
+        Some(0),
+        "{}",
+        text(&with_ds_store.stderr)
+    );
+    assert!(executable(&fx, &fresh.join(vendored_why)));
+    assert!(
+        executable(&fx, &dir.join(vendored_why)),
+        "an incremental sync kept the old mode"
+    );
+}

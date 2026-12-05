@@ -56,7 +56,6 @@ fn only_https_ssh_and_git_urls_are_fetched() {
         "ssh://git@host/org/canon.git",
         "git://host/canon",
         "git@github.com:org/canon.git",
-        "HTTPS://host/canon",
     ] {
         assert!(
             Mirror::new(url, PathBuf::from("/c"), Vec::new()).is_ok(),
@@ -65,6 +64,7 @@ fn only_https_ssh_and_git_urls_are_fetched() {
     }
     for url in [
         "fd::17",
+        "HTTPS://host/canon",
         "ext::sh -c touch% /tmp/x",
         "helper::https://host/canon",
         "file:///tmp/canon",
