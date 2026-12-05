@@ -192,6 +192,89 @@ impl Repository {
         blobs.next().ok_or(Error::Unreadable { call: "cat-file" })
     }
 
+    /// The bytes of the file `path` at `commit`, a link followed to the file
+    /// it names while that stays inside the repository, as git checks it out.
+    ///
+    /// # Errors
+    ///
+    /// As [`Repository::read`]; a link that leaves the repository, or a chain
+    /// of more than eight, is [`Error::NotFound`].
+    pub fn read_followed(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
+        let git = self.git("rev-parse")?;
+        let object_id = object(&git, commit)?;
+        let mut path = plain(path)?;
+        for _ in 0..8 {
+            let entry = match git.entry(&object_id, &path) {
+                Ok(Some(entry)) => entry,
+                Ok(None) => return Err(Error::NotFound { path }),
+                Err(cw_git::Error::NotFile { .. }) => return Err(Error::NotRegular { path }),
+                Err(err) => return Err(translate(err, &path)),
+            };
+            if !matches!(entry.kind, EntryKind::Link) {
+                return self.read(commit, &path);
+            }
+            let target = git
+                .blobs(&[entry.object], FILE_CAP)
+                .map_err(|err| translate(err, &path))?
+                .into_iter()
+                .next()
+                .ok_or(Error::Unreadable { call: "cat-file" })?;
+            let target = String::from_utf8_lossy(&target).into_owned();
+            let base = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+            path = beside(base, &target).ok_or(Error::NotFound { path: path.clone() })?;
+        }
+        Err(Error::NotFound { path })
+    }
+
+    /// The last commit at or before `commit` that changed `path`, `None`
+    /// when none did.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` is not plain segments, the commit is unknown,
+    /// or `git` fails.
+    pub fn last_change(&self, commit: &str, path: &str) -> Result<Option<String>, Error> {
+        const CALL: &str = "log";
+        let git = self.git(CALL)?;
+        let commit = object(&git, commit)?;
+        let path = plain(path)?;
+        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("-1")
+                    .flag("--format=%H")
+                    .rev(&rev)
+                    .path(path.as_str()),
+            )
+            .map_err(|err| translate(err, &path))?;
+        if reply.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        hex_id(&reply.stdout)
+            .map(Some)
+            .ok_or(Error::Unreadable { call: CALL })
+    }
+
+    /// Whether the repository is a shallow clone, whose history stops at
+    /// a graft, so a walk back may miss older commits.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails or prints neither `true` nor `false`.
+    pub fn is_shallow(&self) -> Result<bool, Error> {
+        const CALL: &str = "rev-parse";
+        let git = self.git(CALL)?;
+        let reply = git
+            .run(&Call::new(CALL).flag("--is-shallow-repository"))
+            .map_err(|err| translate(err, ""))?;
+        match reply.stdout.trim_ascii() {
+            b"true" => Ok(true),
+            b"false" => Ok(false),
+            _ => Err(Error::Unreadable { call: CALL }),
+        }
+    }
+
     /// The git tree id of the directory `path` at `commit`, which pins a
     /// standard's every byte in `canon.lock`.
     ///
@@ -607,3 +690,22 @@ fn hex_id(stdout: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+/// The path a link in `base` (`""` for the root) pointing at `target` names,
+/// normalized, or `None` when it is absolute or leaves the repository.
+fn beside(base: &str, target: &str) -> Option<String> {
+    if target.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}

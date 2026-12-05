@@ -15,6 +15,7 @@ use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
 use crate::output::resolve::ResolvePayload;
+use crate::output::status::StatusPayload;
 use crate::output::sync::SyncPayload;
 use serde::Serialize;
 
@@ -106,6 +107,8 @@ pub(crate) enum Payload {
     Check(CheckPayload),
     /// The standards binding a change.
     Resolve(ResolvePayload),
+    /// A reading of a canon and its adopters.
+    Status(StatusPayload),
 }
 
 impl Payload {
@@ -123,6 +126,7 @@ impl Payload {
             Self::Foresight(foresight) => Json::Foresight(foresight),
             Self::Check(check) => Json::Check(check),
             Self::Resolve(resolve) => Json::Resolve(resolve),
+            Self::Status(status) => Json::Status(status),
         }
     }
 }
@@ -151,4 +155,6 @@ pub(crate) enum Json<'a> {
     Check(&'a CheckPayload),
     /// The standards binding a change, and why.
     Resolve(&'a ResolvePayload),
+    /// A canon and its adopters, read.
+    Status(&'a StatusPayload),
 }

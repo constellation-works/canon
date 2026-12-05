@@ -7,6 +7,8 @@
 
 mod canon;
 
+pub(crate) use canon::missing;
+
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::lint::Report;
 use cw_app::{App, AuditMeta, Finished, Origin};

@@ -651,11 +651,20 @@ UTF-8 or does not parse.
 `canon status` answers "is anything out of step right now?":
 
 - the canon: its commit, the lint result, each standard's version;
-- each adopter in `[[canon.adopter]]` with a local clone: its pins, how far each is behind
-  (by version, or `editorial`), the integrity of its vendored copy read from git objects, and
-  whether its instruction file holds the block; an adopter with no clone is `unread`;
-- the inbox: open items by kind and the oldest;
-- whether an upkeep pass is due.
+- each adopter in `[[canon.adopter]]` with a local clone at `<clones>/<name>`, the directory
+  `--clones` names, read at `origin/<branch>` (`origin/HEAD` when it names no branch): its
+  pins, how far each is from the canon (`current`, `behind` by version, `editorial`, `ahead`,
+  `missing` or `unreadable`, the one measure `check` shares), the integrity of its vendored
+  copy read from git objects, and whether its instruction file holds the block; an adopter with
+  no `--clones`, no clone, no commit at the ref, no `canon.toml` that parses to an `[adopt]`
+  there, or that cannot be read is `unread`, with that reason, and never fails the command.
+  Where the clones are is a flag, not a `canon.toml` key: a path in the file would break when
+  the canon moves and would put one machine's layout in a public file;
+- the inbox: open items by kind and the oldest, once the inbox (section 7) is built;
+- whether an upkeep pass is due: the normative changes since the last pass are the standards'
+  version bumps since the last commit that changed `UPKEEP.md`, a standard added since
+  counting its whole version; in a shallow clone, whose history stops at the graft, the count
+  is unknown.
 
 `canon health` answers "is the canon governing?", and replaces the measurement log that
 `program.md` asks someone to fill by hand:

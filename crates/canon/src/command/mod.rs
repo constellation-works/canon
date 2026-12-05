@@ -26,6 +26,8 @@ mod migrate;
 
 mod resolve;
 
+mod status;
+
 mod sync;
 
 use crate::output::Output;
@@ -41,6 +43,7 @@ pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
 pub(crate) use resolve::ResolveArgs;
+pub(crate) use status::StatusArgs;
 pub(crate) use sync::SyncArgs;
 
 /// Top-level nouns.
@@ -55,6 +58,9 @@ pub(crate) enum Command {
     /// Give a canon in the old layout its canon.toml and rules.toml, once
     #[command(after_help = migrate::MIGRATE_EXAMPLES)]
     Migrate(MigrateArgs),
+    /// Read each adopter's pins, integrity and block, and the upkeep due
+    #[command(after_help = status::STATUS_EXAMPLES)]
+    Status(StatusArgs),
     /// Add standards to, or remove them from, this repository's declared set
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
@@ -85,6 +91,7 @@ impl Command {
             Self::Init(_) => "init",
             Self::Lint(_) => "lint",
             Self::Migrate(_) => "migrate",
+            Self::Status(_) => "status",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
             Self::Fetch(_) => "fetch",
@@ -109,6 +116,7 @@ pub(crate) fn run<R>(
         Command::Init(args) => init::run(args, runtime, origin, finish),
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
+        Command::Status(args) => status::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),

@@ -16,6 +16,7 @@ mod run;
 use crate::app::fetch::Refusal as Declaration;
 use crate::app::sync::Refusal as CanonRefusal;
 use crate::composition::{Ctx, Runtime, State};
+use crate::format::vendor::distance::Distance;
 use crate::script::Ended;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
@@ -42,39 +43,6 @@ impl Command {
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
             Self::Run { .. } => None,
-        }
-    }
-}
-
-/// How far a pin is from the canon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Distance {
-    /// The canon has the pinned version, byte for byte.
-    Current,
-    /// The canon has a later version.
-    Behind,
-    /// The canon has the pinned version with other bytes: an editorial
-    /// change, which carries no version.
-    Editorial,
-    /// The canon has an earlier version (a `--to` before the pin).
-    Ahead,
-    /// The canon has no such standard.
-    Missing,
-    /// The canon has the standard, but its version cannot be read.
-    Unreadable,
-}
-
-impl Distance {
-    /// Its stable name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Behind => "behind",
-            Self::Editorial => "editorial",
-            Self::Ahead => "ahead",
-            Self::Missing => "missing",
-            Self::Unreadable => "unreadable",
         }
     }
 }

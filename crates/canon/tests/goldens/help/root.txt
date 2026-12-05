@@ -5,6 +5,7 @@ Usage: canon [OPTIONS] <COMMAND>
 Canon:
   init       Start a canon: canon.toml and the template for standards
   lint       Check that a canon follows the format
+  status     Read each adopter's pins, integrity and block, and the upkeep due
   migrate    Give a canon in the old layout its canon.toml and rules.toml, once
   amend      Write one change to a standard in the working tree; commits nothing
   foresight  List the foresight questions and the canon's answer to each

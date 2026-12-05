@@ -111,6 +111,65 @@ pub fn present(text: &str) -> bool {
     matches!(span(&lines, BEGIN, END), Ok(Some(_)))
 }
 
+/// Whether `bytes`, an instruction file, holds a block as the vendored
+/// `check.sh` reads it. The markers are the ones that script names: the
+/// current ones for a format-1 script, the umbrella's for its older one,
+/// either when `check` is `None` or names neither. As the script's `awk`
+/// does, a line is compared once a trailing `\r` and surrounding spaces and
+/// tabs are dropped, and the block is the first begin line, then the first
+/// end line after it. The bytes need not be UTF-8.
+#[must_use]
+pub fn held(bytes: &[u8], check: Option<&[u8]>) -> bool {
+    let names = |marker: &str| check.is_some_and(|script| contains(script, marker.as_bytes()));
+    let current = (BEGIN, END);
+    let legacy = (LEGACY_BEGIN, LEGACY_END);
+    let sets: &[(&str, &str)] = if names(BEGIN) {
+        &[current]
+    } else if names(LEGACY_BEGIN) {
+        &[legacy]
+    } else {
+        &[current, legacy]
+    };
+    sets.iter().any(|(begin, end)| spanned(bytes, begin, end))
+}
+
+/// Whether a line equal to `begin` comes before a line equal to `end`, as
+/// the script's `awk` reads lines.
+fn spanned(bytes: &[u8], begin: &str, end: &str) -> bool {
+    let mut opened = false;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let line = trim_space_tab(line);
+        if !opened && line == begin.as_bytes() {
+            opened = true;
+        } else if opened && line == end.as_bytes() {
+            return true;
+        }
+    }
+    false
+}
+
+/// `line` without leading or trailing spaces and tabs.
+fn trim_space_tab(line: &[u8]) -> &[u8] {
+    let blank = |byte: &u8| *byte == b' ' || *byte == b'\t';
+    let start = line
+        .iter()
+        .position(|byte| !blank(byte))
+        .unwrap_or(line.len());
+    let end = line
+        .iter()
+        .rposition(|byte| !blank(byte))
+        .map_or(start, |last| last + 1);
+    line.get(start..end).unwrap_or_default()
+}
+
+/// Whether `haystack` holds `needle`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
 /// The line indexes of the one `begin` and the one `end` line, `None` when
 /// neither is there.
 fn span(lines: &[&str], begin: &str, end: &str) -> Result<Option<(usize, usize)>, Malformed> {

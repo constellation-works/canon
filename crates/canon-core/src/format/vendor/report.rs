@@ -69,7 +69,7 @@ pub fn pins(old: &Tree) -> BTreeMap<String, u32> {
         let version = old
             .text(file)
             .and_then(|text| frontmatter::fields(&text).get("version").cloned())
-            .and_then(|raw| raw.parse().ok());
+            .and_then(|raw| frontmatter::positive(&raw));
         if let Some(version) = version {
             found.insert(id, version);
         }

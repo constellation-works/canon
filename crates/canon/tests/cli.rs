@@ -61,16 +61,17 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
 
 #[test]
 fn the_template_commands_are_gone() {
-    // The scaffold's example `note` and `status` are not canon's commands.
+    // The scaffold's example `note` and its store are not canon's
+    // commands; canon's own `status` replaced the scaffold's.
     let fx = Fixture::new();
     let help = support::text(&fx.ok(&["--help"]).stdout);
-    for gone in ["note", "status", "Notes:", "Store:"] {
+    for gone in ["note", "Notes:", "Store:"] {
         assert!(
             !help.lines().any(|line| line.trim_start().starts_with(gone)),
             "{gone} in help: {help}"
         );
     }
-    for args in [&["note"][..], &["status"][..], &["note", "list"][..]] {
+    for args in [&["note"][..], &["note", "list"][..]] {
         let out = fx.run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");

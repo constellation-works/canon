@@ -3,7 +3,9 @@
 //! The vendored copy of a canon commit (design §5.2): a byte copy of each
 //! adopted standard and of `instructions/`, the generated `README.md`,
 //! `canon.lock`, `check.sh` ([`check`]) and `SHA256SUMS`, and the managed
-//! block in the instruction file ([`block`]). [`report`] says what a sync
+//! block in the instruction file ([`block`]); [`integrity`] judges a copy
+//! as its `check.sh` does, and [`distance`] measures a pin against the
+//! canon. [`report`] says what a sync
 //! changed for its reader: the changelog entries between the pins, the
 //! check scripts added or changed, the deviations whose rule changed.
 //! Nothing here reads a file or runs anything; the same inputs give the
@@ -12,6 +14,10 @@
 pub mod block;
 
 pub mod check;
+
+pub mod distance;
+
+pub mod integrity;
 
 pub mod lock;
 
@@ -272,7 +278,7 @@ fn copy(tree: &Tree, chosen: &Selected, files: &mut Tree) -> Result<Standard, Re
     let fields = frontmatter::fields(&text);
     let version = fields
         .get("version")
-        .and_then(|raw| positive(raw))
+        .and_then(|raw| frontmatter::positive(raw))
         .ok_or_else(|| {
             Refusal::Invalid(format!(
                 "{rules} in the canon has no positive integer version"
@@ -305,15 +311,6 @@ fn number(id: &str) -> u32 {
     id.get(4..)
         .and_then(|digits| digits.parse().ok())
         .unwrap_or(u32::MAX)
-}
-
-/// A positive integer with no leading zero: the version a standard's
-/// frontmatter must hold (format §3.1), read the same way by sync and check.
-pub(crate) fn positive(raw: &str) -> Option<u32> {
-    if raw.starts_with('0') || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    raw.parse().ok().filter(|value| *value > 0)
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ pub mod code {
 }
 
 use super::config::{self, Adopt};
+use super::frontmatter;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -275,9 +276,9 @@ pub fn is_standard_id(id: &str) -> bool {
 #[must_use]
 pub fn parse_citation(text: &str) -> Option<Citation> {
     let (standard, rule) = text.split_once(" §R")?;
-    let rule = positive(rule)?;
+    let rule = frontmatter::positive(rule)?;
     let (id, version) = match standard.split_once('@') {
-        Some((id, version)) => (id, Some(positive(version)?)),
+        Some((id, version)) => (id, Some(frontmatter::positive(version)?)),
         None => (standard, None),
     };
     is_standard_id(id).then(|| Citation {
@@ -285,14 +286,6 @@ pub fn parse_citation(text: &str) -> Option<Citation> {
         version,
         rule,
     })
-}
-
-/// A positive integer without a sign or a leading zero.
-fn positive(text: &str) -> Option<u32> {
-    let valid = !text.is_empty()
-        && !text.starts_with('0')
-        && text.bytes().all(|byte| byte.is_ascii_digit());
-    valid.then(|| text.parse().ok()).flatten()
 }
 
 /// Whether `decision` is a path beneath the repository root, optionally

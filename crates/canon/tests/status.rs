@@ -1,0 +1,434 @@
+//! `canon status` through the built binary (design §10): one reading of a
+//! canon at one commit and of each adopter's clone at its ref, from git
+//! objects; an adopter it cannot read is listed with the reason; a pin is
+//! current, behind or editorially behind; a changed vendored file or a
+//! missing block reads as tampered; upkeep counts the version bumps since
+//! `UPKEEP.md` last changed; and it exits 0 whatever is out of step.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test builds a canon and its adopters with files and git, and runs the binary"
+)]
+#![cfg(unix)]
+
+mod support;
+
+use cw_testkit::Goldens;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use support::{Fixture, text};
+
+/// The adopters the canon declares: three cloned in the clones directory,
+/// one not cloned.
+const ADOPTERS: &str = r#"
+[canon.upkeep]
+every = 1
+
+[[canon.adopter]]
+name = "kept"
+url = "https://example.invalid/kept"
+branch = "main"
+
+[[canon.adopter]]
+name = "second"
+url = "https://example.invalid/second"
+branch = "main"
+
+[[canon.adopter]]
+name = "absent"
+url = "https://example.invalid/absent"
+
+[[canon.adopter]]
+name = "plain"
+url = "https://example.invalid/plain"
+branch = "dev"
+"#;
+
+/// The goldens folder.
+fn goldens() -> Goldens {
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+}
+
+/// A canon declaring [`ADOPTERS`], committed, and beside it `clones/`,
+/// with `kept` and `second` synced from the canon and committed on `main`,
+/// `origin/main` pointing there, and `plain` a repository with no `dev`
+/// ref. Returns the canon and the clones directory.
+fn canon(fx: &Fixture) -> (PathBuf, PathBuf) {
+    let dir = fx.canon("canon");
+    let clones = fx.elsewhere("clones");
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    std::fs::write(dir.join("canon.toml"), format!("{config}{ADOPTERS}")).unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    commit(fx, &dir, "canon v1");
+    for name in ["kept", "second"] {
+        let clone = clones.join(name);
+        std::fs::create_dir_all(&clone).unwrap();
+        std::fs::write(
+            clone.join("canon.toml"),
+            format!(
+                "[adopt]\ncanon = \"{}\"\nstandards = [\"STD-01\"]\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(clone.join("AGENTS.md"), "# Agents\n").unwrap();
+        fx.git(&clone, &["init", "-q", "-b", "main"]);
+        let canon = dir.display().to_string();
+        let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+        cmd.current_dir(&clone);
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        publish(fx, &clone, "sync");
+    }
+    let plain = clones.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("README.md"), "plain\n").unwrap();
+    fx.git(&plain, &["init", "-q", "-b", "main"]);
+    publish(fx, &plain, "plain");
+    (dir, clones)
+}
+
+/// Commit everything in `dir` and return the commit.
+fn commit(fx: &Fixture, dir: &Path, message: &str) -> String {
+    fx.git(dir, &["add", "-A"]);
+    fx.git(dir, &["commit", "-q", "-m", message]);
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    text(&out.stdout).trim().to_owned()
+}
+
+/// Commit everything in the clone `dir` and point `origin/main` at it.
+fn publish(fx: &Fixture, dir: &Path, message: &str) {
+    commit(fx, dir, message);
+    fx.git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// `canon status <dir> --clones <clones> --json`, which must exit 0.
+fn status(fx: &Fixture, dir: &Path, clones: &Path) -> Value {
+    let dir = dir.display().to_string();
+    let clones = clones.display().to_string();
+    let out = fx.run(&["status", &dir, "--clones", &clones, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The adopter named `name` in a reading.
+fn named<'a>(read: &'a Value, name: &str) -> &'a Value {
+    read["adopters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|adopter| adopter["name"] == name)
+        .unwrap()
+}
+
+#[test]
+fn status_reads_each_adopter_at_its_ref_and_says_why_one_is_unread() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let before = status(&fx, &dir, &clones);
+    // An uncommitted edit in a clone is not its ref, and one in the canon
+    // is not its commit, so neither is read.
+    std::fs::write(clones.join("kept/docs/standards/canon.lock"), "dirty\n").unwrap();
+    let rules = dir.join("standards/STD-01-todo-comments/STD-01.md");
+    let text_now = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, text_now.replace("version: 1", "version: 9")).unwrap();
+
+    let read = status(&fx, &dir, &clones);
+
+    assert_eq!(read, before);
+
+    let mut shown = serde_json::to_string_pretty(&read)
+        .unwrap()
+        .replace(&dir.display().to_string(), "<canon>")
+        .replace(&clones.display().to_string(), "<clones>");
+    for commit in [
+        read["commit"].as_str().unwrap(),
+        named(&read, "kept")["commit"].as_str().unwrap(),
+        named(&read, "second")["commit"].as_str().unwrap(),
+    ] {
+        shown = shown.replace(commit, "<commit>");
+    }
+    goldens().assert("output/status.json", &format!("{shown}\n"));
+    let states: Vec<(&str, &str)> = read["adopters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|adopter| {
+            (
+                adopter["name"].as_str().unwrap(),
+                adopter["reason"].as_str().unwrap_or("read"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("kept", "read"),
+            ("second", "read"),
+            ("absent", "not_cloned"),
+            ("plain", "ref_unavailable"),
+        ]
+    );
+    assert_eq!(named(&read, "kept")["integrity"]["state"], "ok");
+    assert_eq!(named(&read, "kept")["pins"][0]["distance"], "current");
+}
+
+#[test]
+fn a_clone_with_no_declaration_at_its_ref_is_not_adopting() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let plain = clones.join("plain");
+    fx.git(&plain, &["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+
+    let read = status(&fx, &dir, &clones);
+
+    assert_eq!(named(&read, "plain")["reason"], "not_adopting");
+    assert!(named(&read, "plain")["commit"].is_string());
+}
+
+#[test]
+fn an_editorial_change_then_a_version_bump_move_the_pin() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let standard = dir.join("standards/STD-01-todo-comments");
+    std::fs::write(standard.join("why.md"), "reworded\n").unwrap();
+    let reworded = commit(&fx, &dir, "editorial");
+
+    let editorial = status(&fx, &dir, &clones);
+    let rules = std::fs::read_to_string(standard.join("STD-01.md")).unwrap();
+    std::fs::write(
+        standard.join("STD-01.md"),
+        rules.replace("version: 1", "version: 2"),
+    )
+    .unwrap();
+    commit(&fx, &dir, "v2");
+    let bumped = status(&fx, &dir, &clones);
+    let canon = dir.display().to_string();
+    let clones = clones.display().to_string();
+    let out = fx.run(&[
+        "status", &canon, "--rev", &reworded, "--clones", &clones, "--json",
+    ]);
+    let at: Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    assert_eq!(at, editorial);
+    let pin = &named(&editorial, "kept")["pins"][0];
+    assert_eq!(
+        (pin["distance"].as_str(), pin["behind"].as_i64()),
+        (Some("editorial"), Some(0))
+    );
+    let pin = &named(&bumped, "kept")["pins"][0];
+    assert_eq!(
+        (pin["distance"].as_str(), pin["behind"].as_i64()),
+        (Some("behind"), Some(1))
+    );
+    assert_eq!(pin["current"], 2);
+}
+
+#[test]
+fn a_changed_vendored_file_or_a_missing_block_reads_as_tampered() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let clone = clones.join("second");
+    std::fs::write(clone.join("docs/standards/README.md"), "edited\n").unwrap();
+    std::fs::write(clone.join("AGENTS.md"), "# Agents\n").unwrap();
+    publish(&fx, &clone, "edit");
+
+    let read = status(&fx, &dir, &clones);
+
+    let edited = named(&read, "second");
+    assert_eq!(edited["integrity"]["state"], "tampered");
+    assert_eq!(
+        edited["integrity"]["paths"],
+        serde_json::json!(["AGENTS.md", "docs/standards/README.md"])
+    );
+    assert_eq!(edited["block"], false);
+    assert_eq!(named(&read, "kept")["integrity"]["state"], "ok");
+}
+
+#[test]
+fn upkeep_counts_version_bumps_since_upkeep_md_last_changed() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let first = status(&fx, &dir, &clones);
+    std::fs::write(dir.join("standards/UPKEEP.md"), "- pass\n").unwrap();
+    let pass = commit(&fx, &dir, "upkeep pass");
+    let after = status(&fx, &dir, &clones);
+    let standard = dir.join("standards/STD-01-todo-comments/STD-01.md");
+    let rules = std::fs::read_to_string(&standard).unwrap();
+    std::fs::write(&standard, rules.replace("version: 1", "version: 2")).unwrap();
+    commit(&fx, &dir, "v2");
+    let bumped = status(&fx, &dir, &clones);
+
+    let upkeep = |read: &Value| {
+        let upkeep = &read["upkeep"];
+        (upkeep["changes"].as_u64(), upkeep["due"].as_bool())
+    };
+    assert_eq!(upkeep(&first), (Some(1), Some(true)));
+    assert!(first["upkeep"]["since"].is_null());
+    assert_eq!(upkeep(&after), (Some(0), Some(false)));
+    assert_eq!(after["upkeep"]["since"], pass.as_str());
+    assert_eq!(upkeep(&bumped), (Some(1), Some(true)));
+}
+
+#[test]
+fn the_table_has_a_row_per_pin_and_the_notice_counts_the_adopters() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let dir = dir.display().to_string();
+    let clones = clones.display().to_string();
+
+    let out = fx.run(&["status", &dir, "--clones", &clones]);
+    let table = fx.run(&["status", &dir, "--clones", &clones, "--format", "table"]);
+    let none = fx.run(&["status", &dir, "--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    goldens().assert("output/status.plain.txt", &stdout);
+    goldens().assert("output/status.table.txt", &text(&table.stdout));
+    let rows: Vec<&str> = stdout.lines().collect();
+    assert_eq!(rows.len(), 4, "{stdout}");
+    assert!(
+        rows[0].starts_with("kept\tSTD-01\t1\t1\tcurrent\tok\tyes"),
+        "{stdout}"
+    );
+    assert!(
+        rows[2].starts_with("absent\t-\t-\t-\tnot_cloned\t-\t-"),
+        "{stdout}"
+    );
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("lint clean; 2 adopter(s) read, 2 unread; upkeep due (1/1)"),
+        "{stderr}"
+    );
+    // Without --clones no adopter is read, and each says why.
+    let none: Value = serde_json::from_slice(&none.stdout).unwrap();
+    for adopter in none["adopters"].as_array().unwrap() {
+        assert_eq!(adopter["reason"], "no_clones", "{adopter}");
+        assert!(adopter["clone"].is_null(), "{adopter}");
+    }
+}
+
+#[test]
+fn a_standard_whose_version_cannot_be_read_is_unreadable() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let rules = dir.join("standards/STD-01-todo-comments/STD-01.md");
+    let text_now = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, text_now.replace("version: 1", "version: one")).unwrap();
+    commit(&fx, &dir, "broken version");
+
+    let read = status(&fx, &dir, &clones);
+
+    let pin = &named(&read, "kept")["pins"][0];
+    assert_eq!(pin["distance"], "unreadable");
+    assert!(pin["current"].is_null() && pin["behind"].is_null(), "{pin}");
+}
+
+#[test]
+fn a_directory_with_no_canon_or_an_unknown_rev_fails() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let canon = dir.display().to_string();
+    let clone = clones.join("kept").display().to_string();
+
+    let unknown = fx.run(&["status", &canon, "--rev", "no-such-branch", "--json"]);
+    let adopter = fx.run(&["status", &clone, "--json"]);
+
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(text(&unknown.stderr).contains("rev_unknown"), "{unknown:?}");
+    assert_eq!(adopter.status.code(), Some(1));
+    assert!(
+        text(&adopter.stderr).contains("canon_not_found"),
+        "{adopter:?}"
+    );
+}
+
+#[test]
+fn one_adopter_that_cannot_be_read_never_fails_the_command() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // A vendored file past the size cap is the copy's problem: tampered.
+    let second = clones.join("second");
+    std::fs::write(second.join("docs/standards/huge.md"), vec![b'x'; 5 << 20]).unwrap();
+    publish(&fx, &second, "huge");
+    // An [adopt] path outside the repository is the adopter's: unreadable.
+    let kept = clones.join("kept");
+    let config = std::fs::read_to_string(kept.join("canon.toml")).unwrap();
+    std::fs::write(
+        kept.join("canon.toml"),
+        config.replace("[adopt]\n", "[adopt]\npath = \"../outside\"\n"),
+    )
+    .unwrap();
+    publish(&fx, &kept, "outside");
+
+    let read = status(&fx, &dir, &clones);
+
+    let second = named(&read, "second");
+    assert_eq!(second["integrity"]["state"], "tampered");
+    assert_eq!(
+        second["integrity"]["paths"],
+        serde_json::json!(["docs/standards/huge.md"])
+    );
+    assert_eq!(second["pins"][0]["distance"], "current");
+    let kept = named(&read, "kept");
+    assert_eq!(
+        (kept["reason"].as_str(), kept["error"].as_str()),
+        (Some("unreadable"), Some("path_outside_root"))
+    );
+}
+
+#[test]
+fn a_name_that_is_not_one_plain_segment_names_no_clone() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        config.replace("name = \"absent\"", "name = \"c:absent\""),
+    )
+    .unwrap();
+    commit(&fx, &dir, "rename");
+
+    let read = status(&fx, &dir, &clones);
+
+    let odd = named(&read, "c:absent");
+    assert_eq!(
+        (odd["reason"].as_str(), odd["error"].as_str()),
+        (Some("unreadable"), Some("adopter_name_invalid"))
+    );
+    assert!(odd["clone"].is_null());
+}
+
+#[test]
+fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let shallow = fx.elsewhere("shallow");
+    let source = format!("file://{}", dir.display());
+    let parent = shallow.parent().unwrap().to_path_buf();
+    let target = shallow.display().to_string();
+    fx.git(&parent, &["clone", "-q", "--depth", "1", &source, &target]);
+
+    let read = status(&fx, &shallow, &clones);
+
+    let upkeep = &read["upkeep"];
+    assert!(
+        upkeep["changes"].is_null() && upkeep["due"].is_null(),
+        "{upkeep}"
+    );
+    assert_eq!(upkeep["unknown"], "shallow_clone");
+    assert_eq!(named(&read, "kept")["state"], "read");
+}

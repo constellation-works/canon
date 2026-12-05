@@ -1,0 +1,221 @@
+//! The `status` command: one reading of a canon and its adopters at one
+//! canon commit. The handler maps the arguments to the `status` app's
+//! `Command`, calls `app::status::exec`, and turns the `Outcome` into a
+//! payload (STD-02 R2).
+
+use crate::output::{
+    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusIntegrity, StatusLint,
+    StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
+};
+use canon_core::app::status::{self, Adopter, Outcome, Reading, Upkeep};
+use canon_core::format::vendor::integrity::State;
+use canon_core::{AuditWarning, Error, Origin, Runtime};
+use clap::Args;
+use cw_mcp::schemars::JsonSchema;
+use serde::Deserialize;
+use std::path::PathBuf;
+
+pub(super) const STATUS_EXAMPLES: &str = "\
+Examples:
+  canon status --clones ..
+  canon status ../my-canon --rev HEAD
+  canon status --clones .. --json | jq '.adopters[] | select(.state == \"unread\")'
+
+It reads the canon at one commit, and each [[canon.adopter]] from its clone
+<clones>/<name> at origin/<branch>, from git objects: nothing is fetched,
+written or run. An adopter with no clone or no such ref is listed as
+unread, with the reason. Exits 0 whatever is out of step.";
+
+/// Arguments to `status`, and the `status` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct StatusArgs {
+    /// The canon repository's root
+    #[arg(value_name = "DIR", default_value = ".")]
+    #[serde(default = "here")]
+    pub(crate) dir: PathBuf,
+    /// Read the canon at this commit: a branch, a tag or a commit id
+    /// [default: HEAD]
+    #[arg(long, value_name = "REV")]
+    #[serde(default)]
+    pub(crate) rev: Option<String>,
+    /// The directory holding the adopters' clones, each at <DIR>/<name>
+    /// [default: none; every adopter is unread]
+    #[arg(long, value_name = "DIR")]
+    #[serde(default)]
+    pub(crate) clones: Option<PathBuf>,
+}
+
+/// The default directory: the one the command runs in.
+fn here() -> PathBuf {
+    PathBuf::from(".")
+}
+
+/// Run `status` through the `status` app against `runtime` for `origin`,
+/// pass the payload to `finish`, then settle the (empty) audit record.
+pub(super) fn run<R>(
+    args: StatusArgs,
+    runtime: &Runtime,
+    origin: &Origin,
+    finish: impl FnOnce(Result<Output, Error>) -> R,
+) -> (R, Option<AuditWarning>) {
+    let command = status::Command::Read {
+        dir: args.dir,
+        rev: args.rev,
+        clones: args.clones,
+    };
+    let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
+    let rendered = finish(outcome.map(output));
+    (rendered, audit.settle())
+}
+
+/// The app's outcome as the payload every output mode renders, with one
+/// notice: the commit, the lint, the adopters read and the upkeep.
+fn output(outcome: Outcome) -> Output {
+    match outcome {
+        Outcome::Read {
+            dir,
+            commit,
+            report,
+            standards,
+            adopters,
+            upkeep,
+        } => {
+            let dir = dir.display().to_string();
+            let linted = LintPayload::new(dir.clone(), Some(commit.clone()), &report);
+            let lint = StatusLint {
+                ok: linted.ok,
+                error_count: linted.error_count,
+                warning_count: linted.warning_count,
+            };
+            let adopters: Vec<StatusAdopter> = adopters.into_iter().map(adopter).collect();
+            let read = adopters
+                .iter()
+                .filter(|adopter| adopter.reason.is_none())
+                .count();
+            let notice = format!(
+                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}",
+                linted_phrase(&lint),
+                adopters.len() - read,
+                upkeep_phrase(&upkeep)
+            );
+            let payload = StatusPayload {
+                dir,
+                commit,
+                lint,
+                standards: standards
+                    .into_iter()
+                    .map(|standard| StatusStandard {
+                        id: standard.id,
+                        version: standard.version,
+                        tree: standard.tree,
+                    })
+                    .collect(),
+                adopters,
+                upkeep: StatusUpkeep {
+                    every: upkeep.every,
+                    changes: upkeep.changes,
+                    due: upkeep.due(),
+                    since: upkeep.since,
+                    unknown: upkeep.unknown,
+                },
+            };
+            let mut output = Output::new(Payload::Status(payload));
+            output.notice = Some(notice);
+            output
+        }
+    }
+}
+
+/// One adopter as the payload carries it.
+fn adopter(adopter: Adopter) -> StatusAdopter {
+    let Adopter {
+        name,
+        clone,
+        reference,
+        commit,
+        reading,
+    } = adopter;
+    let clone = clone.map(|clone| clone.display().to_string());
+    match reading {
+        Reading::Unread(reason) => StatusAdopter {
+            name,
+            clone,
+            reference,
+            commit,
+            state: "unread",
+            reason: Some(reason.as_str()),
+            error: reason.code(),
+            lock: None,
+            pins: Vec::new(),
+            integrity: None,
+            block: None,
+        },
+        Reading::Read(vendored) => {
+            let state = match vendored.integrity.state {
+                State::Ok => "ok",
+                State::Tampered => "tampered",
+                State::NotChecked => "not_checked",
+                State::LegacyLayout => "legacy_layout",
+            };
+            let mut paths = vendored.integrity.paths;
+            let paths_omitted = paths.len().saturating_sub(PATHS_SHOWN);
+            paths.truncate(PATHS_SHOWN);
+            StatusAdopter {
+                name,
+                clone,
+                reference,
+                commit,
+                state: "read",
+                reason: None,
+                error: None,
+                lock: Some(vendored.lock),
+                pins: vendored
+                    .pins
+                    .into_iter()
+                    .map(|pin| StatusPin {
+                        id: pin.id,
+                        pinned: pin.pinned,
+                        current: pin.canon,
+                        behind: pin
+                            .canon
+                            .map(|canon| i64::from(canon) - i64::from(pin.pinned)),
+                        distance: pin.distance.as_str(),
+                    })
+                    .collect(),
+                integrity: Some(StatusIntegrity {
+                    state,
+                    paths,
+                    paths_omitted,
+                }),
+                block: Some(vendored.block),
+            }
+        }
+    }
+}
+
+/// The lint as the notice says it.
+fn linted_phrase(lint: &StatusLint) -> String {
+    if lint.error_count == 0 && lint.warning_count == 0 {
+        "lint clean".to_owned()
+    } else {
+        format!(
+            "lint {} error(s), {} warning(s)",
+            lint.error_count, lint.warning_count
+        )
+    }
+}
+
+/// The upkeep as the notice says it.
+fn upkeep_phrase(upkeep: &Upkeep) -> String {
+    let Some(changes) = upkeep.changes else {
+        let why = upkeep.unknown.unwrap_or("not counted");
+        return format!("upkeep unknown ({why})");
+    };
+    match upkeep.every {
+        Some(every) if changes >= every => format!("upkeep due ({changes}/{every})"),
+        Some(every) => format!("upkeep not due ({changes}/{every})"),
+        None => format!("upkeep not configured ({changes} change(s))"),
+    }
+}

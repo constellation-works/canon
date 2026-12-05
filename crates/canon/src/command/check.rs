@@ -5,7 +5,8 @@
 //! (STD-02 R2).
 
 use crate::output::{CheckCanon, CheckPayload, CheckStandard, Failure, Output, Payload};
-use canon_core::app::check::{self, Distance, Outcome};
+use canon_core::app::check::{self, Outcome};
+use canon_core::format::vendor::distance::Distance;
 use canon_core::script::Ended;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;

@@ -85,6 +85,79 @@ is `foresight_rule_retired` (format.md §6.1, §8). `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
+## Status
+
+```sh
+canon status --clones ..
+canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
+```
+
+`status` reads the canon at one commit (`--rev`, default `HEAD`) and each
+`[[canon.adopter]]` from its clone `<clones>/<name>`, from git objects, at
+`origin/<branch>`, or `origin/HEAD` with no branch. Where the clones are is
+the machine's, not the canon's, so it is a flag and not a key in
+`canon.toml`; without `--clones` no adopter is read. It fetches nothing,
+writes nothing and runs nothing, and exits 0 whatever it finds, an
+adopter it cannot read included; `--json` and `jq` select what to act
+on. It fails only when the canon cannot be read: no `canon.toml` or
+no `[canon]` at the commit (`canon_not_found`), a declaration `lint`
+rejects (its code), or an unknown `--rev` (`rev_unknown`).
+
+The table has one row per adopter and pin: `ADOPTER STANDARD PINNED
+CANON DISTANCE INTEGRITY BLOCK`. The notice gives the commit, the lint's
+counts, how many adopters were read, and whether an upkeep pass is due.
+With `--json`, the result is `{"dir", "commit", "lint", "standards",
+"adopters", "upkeep"}`:
+
+- `lint` is `{"ok", "error_count", "warning_count"}`; `canon lint --rev`
+  lists the problems. Each standard is `{"id", "version", "tree"}`.
+- Each adopter is `{"name", "clone", "ref", "commit", "state", "reason",
+  "error", "lock", "pins", "integrity", "block"}`. `state` is `read` or
+  `unread`; `reason` says why one is unread: `no_clones` (no
+  `--clones`), `not_cloned` (no repository at `<clones>/<name>`),
+  `ref_unavailable` (no commit at the ref), `not_adopting` (no
+  `canon.toml` at the ref, one that does not parse, or one with no
+  `[adopt]`) or `unreadable`, with the reader's code in `error`: a name
+  that is not one plain path segment (`adopter_name_invalid`; `/`, `\`
+  and `:` are refused), an `[adopt] path` outside the repository
+  (`path_outside_root`), a `canon.toml` past the size cap, or `git`
+  failing. `lock` says whether the copy has a `canon.lock`.
+- Each pin is `{"id", "pinned", "current", "behind", "distance"}`:
+  `current` is the canon's version, and `behind` that less the pinned
+  one. `distance` is the measure `check` reports: `current`, `behind`,
+  `editorial` (the same version with other bytes: the lock's tree id
+  differs from the canon's, or the lock records none), `ahead`, `missing`
+  (no such standard in the canon) or `unreadable` (no version this tool
+  reads: a positive integer with no leading zero, so `03` is unreadable).
+  Without a lock, the pins come from each standard's frontmatter, and an
+  equal version reads `current`.
+- `integrity` is what the copy's `check.sh` would say, from git objects:
+  `{"state", "paths", "paths_omitted"}`, `state` being `ok`, `tampered`
+  (a file differs from `SHA256SUMS`, is unlisted or is missing, or the
+  instruction file has no block), `not_checked` (neither `SHA256SUMS` nor
+  `check.sh`) or `legacy_layout`. `paths` lists the first 20 failing
+  paths. Each line of `SHA256SUMS` is verified, a path listed twice
+  included; a line that is not 64 hex digits lists its file without
+  verifying it, as `sha256sum -c` skips it. A file in the copy past the
+  size cap, or whose name is not plain, is a failing path. Two cases are
+  stricter than `check.sh`: git objects cannot follow a link, so a link or
+  a submodule in the copy always fails, and a `SHA256SUMS` with CRLF line
+  endings reads as listed here where the script finds its files
+  unlisted. `block` says whether the instruction file, a link followed
+  inside the repository and read as bytes, holds the managed block as the
+  vendored `check.sh` reads it: with the markers that script names (the
+  current ones, or the umbrella's in its older script), the first begin
+  line, then the first end line after it.
+- `upkeep` is `{"every", "changes", "due", "since", "unknown"}`: `since`
+  is the last commit that changed `<path>/UPKEEP.md` (one that deletes it
+  counts as a pass), and `changes` is the sum of the standards' version
+  bumps since then (a standard added since counts its whole version);
+  with no such commit, every version counts. A pass is `due` once
+  `changes` reaches `[canon.upkeep] every`; with no `[canon.upkeep]`,
+  `every` and `due` are `null`. In a shallow clone the history stops at
+  the graft, so `changes` and `due` are `null` and `unknown` is
+  `shallow_clone`.
+
 ## Amend
 
 ```sh
