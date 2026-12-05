@@ -184,7 +184,7 @@ fn measure(repository: &Repository, head: &Head, pins: &[Pin]) -> Result<Vec<Sta
             .tree
             .text(&rules)
             .and_then(|text| frontmatter::fields(&text).get("version").cloned())
-            .and_then(|raw| raw.parse::<u32>().ok());
+            .and_then(|raw| vendor::positive(&raw));
         let distance = match current {
             None => Distance::Unreadable,
             Some(version) if version > pin.version => Distance::Behind,

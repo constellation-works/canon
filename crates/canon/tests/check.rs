@@ -271,6 +271,27 @@ fn a_pin_the_canon_lacks_is_missing_and_one_it_cannot_read_is_unreadable() {
 }
 
 #[test]
+fn a_zero_version_is_unreadable_and_never_ahead() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let at = canon.display().to_string();
+    let one = canon.join("standards/STD-01-todo-comments");
+    let rules = std::fs::read_to_string(one.join("STD-01.md")).unwrap();
+    std::fs::write(
+        one.join("STD-01.md"),
+        rules.replace("version: 1", "version: 0"),
+    )
+    .unwrap();
+    commit(&fx, &canon, "STD-01 at version zero");
+    let (code, zero, _) = check(&fx, &dir, &["--canon", &at]);
+
+    assert_eq!(code, Some(0), "a distance never fails the check: {zero}");
+    assert_eq!(zero["standards"][0]["distance"], "unreadable");
+    assert_eq!(zero["standards"][0]["current"], serde_json::Value::Null);
+}
+
+#[test]
 fn a_canon_that_cannot_be_read_is_a_notice_unless_it_was_asked_for() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
