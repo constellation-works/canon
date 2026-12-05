@@ -181,6 +181,23 @@ accepted = false
 }
 
 #[test]
+fn an_unshipped_answer_id_with_a_line_break_is_escaped_in_lint() {
+    let answers = r#"["Q-test\nnext"]
+accepted = "The risk is one line."
+"#;
+    let (fx, dir) = canon(Some(answers));
+    let lint = run_in(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["code"], "foresight_question_unknown");
+    let message = problems[0]["message"].as_str().unwrap();
+    assert!(message.contains(r"Q-test\nnext"), "{message:?}");
+    assert!(!message.contains(['\n', '\r']), "{message:?}");
+}
+
+#[test]
 fn the_lint_fails_a_rule_answer_naming_a_rule_the_canon_lacks() {
     let (fx, dir) = canon(Some("[Q-secrets-1]\nrule = \"STD-01 §R9\"\n"));
     let lint = run_in(&fx, &dir, &["lint", "--json"]);

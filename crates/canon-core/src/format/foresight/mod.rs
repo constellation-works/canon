@@ -217,7 +217,10 @@ fn check(
     problems
 }
 
-/// Escape control characters before putting an answer id in a diagnostic.
+/// Escape an answer id before putting it in a diagnostic. `escape_debug`
+/// turns a line break and other unprintable characters into escapes, and
+/// quotes and backslashes too, so the message stays one line and an escape
+/// reads back unambiguously.
 fn diagnostic_id(id: &str) -> String {
     id.escape_debug().to_string()
 }
