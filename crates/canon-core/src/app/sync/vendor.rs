@@ -89,9 +89,6 @@ pub(super) fn vendor(
         refusal,
     };
     let worktree = Worktree::new(root.to_path_buf());
-    // Held until this function returns: every read of the adopter that a
-    // write depends on, and every write, happen under it, so a second sync
-    // of the same repository never sees or replaces half of this one's.
     // An absent declaration is refused on this observation, without a
     // second read that could see a newly created file outside the lock.
     let exists = worktree.exists(CONFIG)?;
@@ -104,6 +101,9 @@ pub(super) fn vendor(
             crate::app::fetch::Refusal::NotDeclared,
         )));
     }
+    // Held until this function returns: every read of the adopter that a
+    // write depends on, and every write, happen under it, so a second sync
+    // of the same repository never sees or replaces half of this one's.
     let _hold = worktree.hold_root().map_err(|err| {
         if matches!(err, WorktreeError::Busy { .. }) {
             refused(Refusal::Busy)
