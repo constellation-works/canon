@@ -38,7 +38,10 @@ For the template's own example, start with
   `fetch` clones or updates the mirror of the declared canon, and holds the
   reading of the declaration `sync` shares;
   `init` starts a canon (its `canon.toml` and the shipped template);
-  `lint` reads a canon from its working tree or a commit and lints it;
+  `lint` reads a canon from its working tree or a commit and lints it, and
+  holds the missing-directory problem `status` shares;
+  `status` reads a canon at one commit and each adopter's clone at its ref,
+  for the pins' distance, the copy's integrity, the block and the upkeep;
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
   `amend` writes one change (create, add, change, retire, merge or editorial) to
@@ -129,6 +132,10 @@ app/                 Defines one app per subject; imports composition, foresight
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
+  status/
+    mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (nothing audited)
+    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref
+    rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block, all under the repository's lock; locate and head, shared with check
@@ -147,7 +154,7 @@ format/              Defines the canon format 1 and its lint; imports foresight,
   index.rs           rules.toml, the facts of each rule
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint.rs            the lint of a canon: every problem as a stable code and one line
-  vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report
+  vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report; a copy's integrity and a pin's distance
   foresight.rs       foresight.toml: the answers, parsed, and the lint of the rules they name
 foresight/           Holds the foresight questions the tool ships; imports no sibling modules.
   mod.rs             Question, TOPICS, questions(), parsed from the file below

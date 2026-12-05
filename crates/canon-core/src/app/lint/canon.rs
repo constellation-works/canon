@@ -128,8 +128,8 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
 }
 
 /// The problem for a well-formed `path` that names no directory beneath
-/// the root.
-fn missing(path: &str) -> Problem {
+/// the root; `status` reports it too.
+pub(crate) fn missing(path: &str) -> Problem {
     Problem {
         standard: "canon".to_owned(),
         code: "layout_missing",

@@ -1,0 +1,5 @@
+kept	STD-01	1	1	current	ok	yes
+edited	STD-01	1	1	current	ok	yes
+elsewhere	-	-	-	no_path	-	-
+absent	-	-	-	not_cloned	-	-
+plain	-	-	-	ref_unavailable	-	-

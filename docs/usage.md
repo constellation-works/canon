@@ -85,6 +85,56 @@ is `foresight_rule_retired` (format.md §6.1, §8). `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
+## Status
+
+```sh
+canon status
+canon status --json | jq '.adopters[] | select(.state == "unread")'
+```
+
+`status` reads the canon at one commit (`--rev`, default `HEAD`) and each
+`[[canon.adopter]]` that names a `path`, from git objects: the clone at
+`<path>` beneath the canon repository's root, at `origin/<branch>`, or
+`origin/HEAD` with no branch. It fetches nothing, writes nothing and runs
+nothing, and exits 0 whatever it finds; `--json` and `jq` select what to
+act on. It fails only when the canon cannot be read: no `canon.toml` or
+no `[canon]` at the commit (`canon_not_found`), a declaration `lint`
+rejects (its code), or an unknown `--rev` (`rev_unknown`).
+
+The table has one row per adopter and pin: `ADOPTER STANDARD PINNED
+CANON DISTANCE INTEGRITY BLOCK`. The notice gives the commit, the lint's
+counts, how many adopters were read, and whether an upkeep pass is due.
+With `--json`, the result is `{"dir", "commit", "lint", "standards",
+"adopters", "upkeep"}`:
+
+- `lint` is `{"ok", "error_count", "warning_count"}`; `canon lint --rev`
+  lists the problems. Each standard is `{"id", "version", "tree"}`.
+- Each adopter is `{"name", "path", "ref", "commit", "state", "reason",
+  "lock", "pins", "integrity", "block"}`. `state` is `read` or `unread`;
+  `reason` says why one is unread: `no_path`, `not_cloned`,
+  `ref_unavailable` (no commit at the ref) or `not_adopting` (no `[adopt]`
+  at the ref). `lock` says whether the copy has a `canon.lock`.
+- Each pin is `{"id", "pinned", "canon", "behind", "distance"}`.
+  `behind` is the canon's version less the pinned one. `distance` is
+  `current`, `behind`, `editorial` (the same version with other bytes: the
+  lock's tree id differs from the canon's), `ahead` or `missing` (no
+  such standard in the canon). Without a lock, the pins come from each
+  standard's frontmatter, and an equal version reads `current`.
+- `integrity` is what the copy's `check.sh` would say, from git objects:
+  `{"state", "paths", "paths_omitted"}`, `state` being `ok`, `tampered`
+  (a file differs from `SHA256SUMS`, is unlisted or is missing, or the
+  instruction file has no block), `not_checked` (neither `SHA256SUMS` nor
+  `check.sh`) or `legacy_layout`. `paths` lists the first 20 failing
+  paths. `block` says whether the instruction file, a link followed
+  inside the repository, holds the managed block, between the current
+  markers or the umbrella's.
+- `upkeep` is `{"every", "changes", "due", "since"}`: `since` is the last
+  commit that changed `<path>/UPKEEP.md`, and `changes` is the sum of the
+  standards' version bumps since then (a standard added since counts its
+  whole version); with no such commit, every version counts. A pass is
+  `due` once `changes` reaches `[canon.upkeep] every`; with no
+  `[canon.upkeep]`, `every` and `due` are `null`.
+
 ## Amend
 
 ```sh

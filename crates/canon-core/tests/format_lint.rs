@@ -157,6 +157,8 @@ fn a_config_problem_is_config_invalid() {
         config.replace("name = \"example\"\n", ""),
         "not = [toml".to_owned(),
         "# neither table\n".to_owned(),
+        config.replace("branch = \"main\"", "branch = \"main\"\npath = \"../app\""),
+        config.replace("branch = \"main\"", "branch = \"main\"\npath = \"\""),
     ] {
         assert_eq!(
             error_codes(&broken, &tree),
@@ -164,6 +166,16 @@ fn a_config_problem_is_config_invalid() {
             "{broken}"
         );
     }
+}
+
+#[test]
+fn an_adopter_path_beneath_the_root_is_accepted() {
+    let (config, tree) = example();
+    let placed = config.replace(
+        "branch = \"main\"",
+        "branch = \"main\"\npath = \"codebases/app\"",
+    );
+    assert_eq!(error_codes(&placed, &tree), Vec::<&str>::new());
 }
 
 #[test]

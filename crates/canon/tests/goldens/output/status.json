@@ -1,0 +1,108 @@
+{
+  "adopters": [
+    {
+      "block": true,
+      "commit": "<commit>",
+      "integrity": {
+        "paths": [],
+        "paths_omitted": 0,
+        "state": "ok"
+      },
+      "lock": true,
+      "name": "kept",
+      "path": "codebases/kept",
+      "pins": [
+        {
+          "behind": 0,
+          "canon": 1,
+          "distance": "current",
+          "id": "STD-01",
+          "pinned": 1
+        }
+      ],
+      "reason": null,
+      "ref": "origin/main",
+      "state": "read"
+    },
+    {
+      "block": true,
+      "commit": "<commit>",
+      "integrity": {
+        "paths": [],
+        "paths_omitted": 0,
+        "state": "ok"
+      },
+      "lock": true,
+      "name": "edited",
+      "path": "codebases/edited",
+      "pins": [
+        {
+          "behind": 0,
+          "canon": 1,
+          "distance": "current",
+          "id": "STD-01",
+          "pinned": 1
+        }
+      ],
+      "reason": null,
+      "ref": "origin/main",
+      "state": "read"
+    },
+    {
+      "block": null,
+      "commit": null,
+      "integrity": null,
+      "lock": null,
+      "name": "elsewhere",
+      "path": null,
+      "pins": [],
+      "reason": "no_path",
+      "ref": "origin/HEAD",
+      "state": "unread"
+    },
+    {
+      "block": null,
+      "commit": null,
+      "integrity": null,
+      "lock": null,
+      "name": "absent",
+      "path": "codebases/absent",
+      "pins": [],
+      "reason": "not_cloned",
+      "ref": "origin/HEAD",
+      "state": "unread"
+    },
+    {
+      "block": null,
+      "commit": null,
+      "integrity": null,
+      "lock": null,
+      "name": "plain",
+      "path": "codebases/plain",
+      "pins": [],
+      "reason": "ref_unavailable",
+      "ref": "origin/dev",
+      "state": "unread"
+    }
+  ],
+  "commit": "<commit>",
+  "dir": "<canon>",
+  "lint": {
+    "error_count": 0,
+    "ok": true,
+    "warning_count": 0
+  },
+  "standards": [
+    {
+      "id": "STD-01",
+      "tree": "82027ed8b978bfeaa7c237ad3523d27490ac33f8",
+      "version": 1
+    }
+  ],
+  "upkeep": {
+    "changes": 1,
+    "due": true,
+    "every": 1,
+    "since": null
+  }
+}

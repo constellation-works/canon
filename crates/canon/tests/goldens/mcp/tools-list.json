@@ -96,6 +96,33 @@
   },
   {
     "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "Read each adopter's pins, integrity and block, and the upkeep due",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The canon repository's root",
+          "type": "string"
+        },
+        "rev": {
+          "default": null,
+          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "status"
+  },
+  {
+    "annotations": {
       "readOnlyHint": false
     },
     "description": "Add standards to, or remove them from, this repository's declared set",

@@ -651,11 +651,16 @@ UTF-8 or does not parse.
 `canon status` answers "is anything out of step right now?":
 
 - the canon: its commit, the lint result, each standard's version;
-- each adopter in `[[canon.adopter]]` with a local clone: its pins, how far each is behind
-  (by version, or `editorial`), the integrity of its vendored copy read from git objects, and
-  whether its instruction file holds the block; an adopter with no clone is `unread`;
-- the inbox: open items by kind and the oldest;
-- whether an upkeep pass is due.
+- each adopter in `[[canon.adopter]]` with a local clone at its `path`, beneath the canon
+  repository's root, read at `origin/<branch>`: its pins, how far each is from the canon
+  (`current`, `behind` by version, `editorial`, `ahead` or `missing`, the measure `check`
+  shares), the integrity of its vendored copy read from git objects, and whether its
+  instruction file holds the block; an adopter with no `path`, no clone, no commit at the ref
+  or no `[adopt]` there is `unread`, with that reason;
+- the inbox: open items by kind and the oldest, once the inbox (section 7) is built;
+- whether an upkeep pass is due: the normative changes since the last pass are the standards'
+  version bumps since the last commit that changed `UPKEEP.md`, a standard added since
+  counting its whole version.
 
 `canon health` answers "is the canon governing?", and replaces the measurement log that
 `program.md` asks someone to fill by hand:

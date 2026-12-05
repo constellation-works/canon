@@ -1,0 +1,26 @@
+Read each adopter's pins, integrity and block, and the upkeep due
+
+Usage: canon status [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The canon repository's root [default: .]
+
+Options:
+      --rev <REV>  Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
+  -h, --help       Print help
+  -V, --version    Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon status
+  canon status ../my-canon --rev HEAD
+  canon status --json | jq '.adopters[] | select(.state == "unread")'
+
+It reads the canon at one commit, and each [[canon.adopter]] clone at
+origin/<branch>, from git objects: nothing is fetched, written or run. An
+adopter with no path, no clone or no such ref is listed as unread. Exits 0
+whatever is out of step.

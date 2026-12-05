@@ -1,0 +1,183 @@
+//! The `status` payload and its human view: one row per adopter and pin,
+//! the table the kit's sink renders in table mode and as tab-separated
+//! lines otherwise.
+
+use cw_cli::{Cell, Column, Role, Table};
+use serde::Serialize;
+
+/// The most failing paths an adopter's integrity lists; the rest are
+/// counted (STD-08: bounded output).
+pub(crate) const PATHS_SHOWN: usize = 20;
+
+/// A status reading as every output mode sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusPayload {
+    /// The canon repository's root, as given.
+    pub(crate) dir: String,
+    /// The full commit id the canon was read at.
+    pub(crate) commit: String,
+    /// The canon's lint at the commit.
+    pub(crate) lint: StatusLint,
+    /// Each standard at the commit.
+    pub(crate) standards: Vec<StatusStandard>,
+    /// Each declared adopter, in declaration order.
+    pub(crate) adopters: Vec<StatusAdopter>,
+    /// Whether an upkeep pass is due.
+    pub(crate) upkeep: StatusUpkeep,
+}
+
+/// The canon's lint, counted; `canon lint --rev` lists the problems.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusLint {
+    /// Whether the canon has no error.
+    pub(crate) ok: bool,
+    /// How many problems are errors.
+    pub(crate) error_count: usize,
+    /// How many problems are warnings.
+    pub(crate) warning_count: usize,
+}
+
+/// One standard of the canon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusStandard {
+    /// `STD-nn`.
+    pub(crate) id: String,
+    /// Its version; `null` when its frontmatter has none the format reads.
+    pub(crate) version: Option<u32>,
+    /// The git tree id of its directory.
+    pub(crate) tree: String,
+}
+
+/// One adopter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusAdopter {
+    /// Its name, as declared.
+    pub(crate) name: String,
+    /// Its clone's path beneath the canon root; `null` when none is
+    /// declared.
+    pub(crate) path: Option<String>,
+    /// The ref read in the clone.
+    #[serde(rename = "ref")]
+    pub(crate) reference: String,
+    /// The commit at the ref; `null` when there is none.
+    pub(crate) commit: Option<String>,
+    /// `read` or `unread`.
+    pub(crate) state: &'static str,
+    /// Why it is unread: `no_path`, `not_cloned`, `ref_unavailable` or
+    /// `not_adopting`; `null` when read.
+    pub(crate) reason: Option<&'static str>,
+    /// Whether the copy has a `canon.lock`; `null` when unread.
+    pub(crate) lock: Option<bool>,
+    /// Each pin, in id order; empty when unread.
+    pub(crate) pins: Vec<StatusPin>,
+    /// Whether the copy is intact; `null` when unread.
+    pub(crate) integrity: Option<StatusIntegrity>,
+    /// Whether the instruction file holds the managed block; `null` when
+    /// unread.
+    pub(crate) block: Option<bool>,
+}
+
+/// One pin against the canon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusPin {
+    /// `STD-nn`.
+    pub(crate) id: String,
+    /// The version pinned.
+    pub(crate) pinned: u32,
+    /// The canon's version; `null` when the canon lacks it.
+    pub(crate) canon: Option<u32>,
+    /// The canon's version less the pinned one, negative when ahead;
+    /// `null` when the canon lacks it.
+    pub(crate) behind: Option<i64>,
+    /// `current`, `behind`, `editorial`, `ahead` or `missing`.
+    pub(crate) distance: &'static str,
+}
+
+/// Whether a copy is intact, as its `check.sh` judges it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusIntegrity {
+    /// `ok`, `tampered`, `not_checked` or `legacy_layout`.
+    pub(crate) state: &'static str,
+    /// The first failing paths, relative to the adopter's root.
+    pub(crate) paths: Vec<String>,
+    /// How many more paths fail than are listed.
+    pub(crate) paths_omitted: usize,
+}
+
+/// Whether an upkeep pass is due.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusUpkeep {
+    /// The normative changes between passes; `null` when not configured.
+    pub(crate) every: Option<u32>,
+    /// The normative changes since the last pass.
+    pub(crate) changes: u32,
+    /// Whether a pass is due; `null` when not configured.
+    pub(crate) due: Option<bool>,
+    /// The commit of the last pass; `null` when there was none.
+    pub(crate) since: Option<String>,
+}
+
+/// One row per adopter and pin, `ADOPTER  STANDARD  PINNED  CANON
+/// DISTANCE  INTEGRITY  BLOCK`. An unread adopter, or one with no pin, is
+/// one row, with the reason in `DISTANCE` when unread.
+pub(super) fn to_table(status: &StatusPayload) -> Table {
+    let mut table = Table::new([
+        Column::new("ADOPTER"),
+        Column::new("STANDARD"),
+        Column::new("PINNED"),
+        Column::new("CANON"),
+        Column::new("DISTANCE"),
+        Column::new("INTEGRITY"),
+        Column::new("BLOCK"),
+    ]);
+    let dash = || Cell::new("-");
+    for adopter in &status.adopters {
+        let integrity = adopter.integrity.as_ref().map_or_else(dash, |integrity| {
+            let role = if integrity.state == "tampered" {
+                Role::Error
+            } else {
+                Role::Neutral
+            };
+            Cell::new(integrity.state).role(role)
+        });
+        let block = adopter.block.map_or_else(dash, |block| {
+            if block {
+                Cell::new("yes")
+            } else {
+                Cell::new("no").role(Role::Error)
+            }
+        });
+        if adopter.pins.is_empty() {
+            table.push([
+                Cell::new(adopter.name.clone()),
+                dash(),
+                dash(),
+                dash(),
+                adopter
+                    .reason
+                    .map_or_else(dash, |reason| Cell::new(reason).role(Role::Warn)),
+                integrity,
+                block,
+            ]);
+            continue;
+        }
+        for pin in &adopter.pins {
+            let role = if pin.distance == "current" {
+                Role::Neutral
+            } else {
+                Role::Warn
+            };
+            table.push([
+                Cell::new(adopter.name.clone()),
+                Cell::new(pin.id.clone()),
+                Cell::new(pin.pinned.to_string()),
+                pin.canon
+                    .map_or_else(dash, |canon| Cell::new(canon.to_string())),
+                Cell::new(pin.distance).role(role),
+                integrity.clone(),
+                block.clone(),
+            ]);
+        }
+    }
+    table
+}

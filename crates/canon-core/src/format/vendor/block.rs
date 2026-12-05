@@ -111,6 +111,14 @@ pub fn present(text: &str) -> bool {
     matches!(span(&lines, BEGIN, END), Ok(Some(_)))
 }
 
+/// Whether `text` holds a block between the current markers or the ones
+/// the umbrella's sync wrote.
+#[must_use]
+pub fn present_any(text: &str) -> bool {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    present(text) || matches!(span(&lines, LEGACY_BEGIN, LEGACY_END), Ok(Some(_)))
+}
+
 /// The line indexes of the one `begin` and the one `end` line, `None` when
 /// neither is there.
 fn span(lines: &[&str], begin: &str, end: &str) -> Result<Option<(usize, usize)>, Malformed> {

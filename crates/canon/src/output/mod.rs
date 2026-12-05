@@ -31,6 +31,8 @@ mod migrate;
 
 mod resolve;
 
+mod status;
+
 mod sync;
 
 pub(crate) use adopt::AdoptPayload;
@@ -48,5 +50,9 @@ pub(crate) use migrate::MigratePayload;
 pub(crate) use resolve::{
     ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,
     ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
+};
+pub(crate) use status::{
+    PATHS_SHOWN, StatusAdopter, StatusIntegrity, StatusLint, StatusPayload, StatusPin,
+    StatusStandard, StatusUpkeep,
 };
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};

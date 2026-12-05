@@ -75,7 +75,7 @@ output/              Renders payloads and command views through the kit; imports
     payload.rs       the payloads every mode renders
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
-  adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs migrate.rs sync.rs   each command's payload and its table or text
+  adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs migrate.rs status.rs sync.rs   each command's payload and its table or text
   resolve.rs         the resolve payload and its text view
 error.rs             Defines surface failures and remedies; imports no sibling modules.
 ```
