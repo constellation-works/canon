@@ -161,10 +161,10 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
 - `inbox` is `{"gap", "miss", "correction", "oldest", "bad", "error"}`:
   the canon's unresolved items ([Inbox](#inbox): open and drafted) by
   kind, the one filed first as `{"id", "kind", "filed"}` (`null` when
-  none), and the store's bad rows of any canon. A store that does not
-  exist reads as empty and is not created. A store that cannot be read
-  leaves the counts `null` with its code in `error`, and the rest of the
-  reading stands.
+  none), and the bad rows of any canon, from the built-in store or the
+  command. With the built-in store, a store that does not exist reads as
+  empty and is not created. An inbox that cannot be read leaves the counts
+  `null` with its code in `error`, and the rest of the reading stands.
 
 ## Amend
 
