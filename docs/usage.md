@@ -134,7 +134,7 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
 - `integrity` is what the copy's `check.sh` would say, from git objects:
   `{"state", "paths", "paths_omitted"}`, `state` being `ok`, `tampered`
   (a file differs from `SHA256SUMS`, is unlisted or is missing, or the
-  instruction file has no block), `not_checked` (neither `SHA256SUMS` nor
+  instruction file has no matching block), `not_checked` (neither `SHA256SUMS` nor
   `check.sh`) or `legacy_layout`. `paths` lists the first 20 failing
   paths. Each line of `SHA256SUMS` is verified, a path listed twice
   included; a line that is not 64 hex digits lists its file without
@@ -147,7 +147,8 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
   inside the repository and read as bytes, holds the managed block as the
   vendored `check.sh` reads it: with the markers that script names (the
   current ones, or the umbrella's in its older script), the first begin
-  line, then the first end line after it.
+  line, then the first end line after it. New generated scripts also bind those
+  block bytes to the digest embedded in the script; older scripts check markers only.
 - `upkeep` is `{"every", "changes", "due", "since", "unknown"}`: `since`
   is the last commit that changed `<path>/UPKEEP.md` (one that deletes it
   counts as a pass), and `changes` is the sum of the standards' version

@@ -112,7 +112,8 @@ pub fn present(text: &str) -> bool {
 }
 
 /// Whether `bytes`, an instruction file, holds a block as the vendored
-/// `check.sh` reads it. The markers are the ones that script names: the
+/// `check.sh` reads it. Scripts with a block digest check its bytes as well.
+/// The markers are the ones that older scripts name: the
 /// current ones for a format-1 script, the umbrella's for its older one,
 /// either when `check` is `None` or names neither. As the script's `awk`
 /// does, a line is compared once a trailing `\r` and surrounding spaces and
@@ -120,6 +121,15 @@ pub fn present(text: &str) -> bool {
 /// end line after it. The bytes need not be UTF-8.
 #[must_use]
 pub fn held(bytes: &[u8], check: Option<&[u8]>) -> bool {
+    let hash = check.and_then(|script| {
+        script
+            .split(|byte| *byte == b'\n')
+            .find_map(|line| line.strip_prefix(b"# canon-block-sha256: "))
+    });
+    if let Some(hash) = hash {
+        return extracted(bytes, BEGIN, END)
+            .is_some_and(|block| super::checksum::digest(&block).as_bytes() == hash);
+    }
     let names = |marker: &str| check.is_some_and(|script| contains(script, marker.as_bytes()));
     let current = (BEGIN, END);
     let legacy = (LEGACY_BEGIN, LEGACY_END);
@@ -131,6 +141,26 @@ pub fn held(bytes: &[u8], check: Option<&[u8]>) -> bool {
         &[current, legacy]
     };
     sets.iter().any(|(begin, end)| spanned(bytes, begin, end))
+}
+
+/// The first marked block as the generated checker's awk prints it.
+fn extracted(bytes: &[u8], begin: &str, end: &str) -> Option<Vec<u8>> {
+    let mut block = Vec::new();
+    let mut opened = false;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        let marker = trim_space_tab(line.strip_suffix(b"\r").unwrap_or(line));
+        if !opened && marker == begin.as_bytes() {
+            opened = true;
+        }
+        if opened {
+            block.extend_from_slice(line);
+            block.push(b'\n');
+            if marker == end.as_bytes() {
+                return Some(block);
+            }
+        }
+    }
+    None
 }
 
 /// Whether a line equal to `begin` comes before a line equal to `end`, as
