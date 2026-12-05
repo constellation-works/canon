@@ -636,16 +636,24 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
 fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
     use std::os::unix::fs::PermissionsExt;
 
+    // The script prefers `sha256sum` and falls back to `shasum -a 256`;
+    // macOS's isolated PATH has only the latter, so the shim stands in for
+    // whichever the host has.
     let real = fx.command("which").arg("sha256sum").output().unwrap();
-    assert!(real.status.success());
-    let real = text(&real.stdout).trim().to_owned();
+    let real = if real.status.success() {
+        format!("{:?}", text(&real.stdout).trim())
+    } else {
+        let shasum = fx.command("which").arg("shasum").output().unwrap();
+        assert!(shasum.status.success(), "neither sha256sum nor shasum");
+        format!("{:?} -a 256", text(&shasum.stdout).trim())
+    };
     let bin = fx.elsewhere("bin/sha256sum");
     let marker = fx.elsewhere("paused");
     std::fs::write(
         &bin,
         format!(
             "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
-             read -r ignored < {release:?}\nfi\nexec {real:?} \"$@\"\n",
+             read -r ignored < {release:?}\nfi\nexec {real} \"$@\"\n",
             marker = marker.display().to_string(),
             ready = ready.display().to_string(),
             release = release.display().to_string(),
