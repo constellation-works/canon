@@ -7,6 +7,7 @@ use super::{Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::vendor::LOCK;
 use crate::format::vendor::lock::Lock;
+use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Worktree};
 use canon_store::contract::{Item, ItemId};
 use std::path::Path;
@@ -26,7 +27,7 @@ pub(super) fn file(ctx: &Ctx<'_>, new: NewItem) -> Result<Outcome, Error> {
     };
     let mut new = new;
     if new.repo.is_none() {
-        new.repo = repo_of(&new.dir);
+        new.repo = repo_of(ctx, &new.dir);
     }
     let inbox = Inbox::open(ctx.state())?;
     let item = filed(ctx, &inbox, new, &canon)?;
@@ -96,11 +97,14 @@ pub(super) fn canon_of(dir: &Path) -> Result<Option<String>, Error> {
 
 /// The name of `dir` when it is a git checkout's root, its toplevel:
 /// where an item surfaced when `--repo` names nothing. `None` for a
-/// directory that is not a checkout's root, or has no plain name.
-fn repo_of(dir: &Path) -> Option<String> {
+/// directory that is not a checkout's root (an empty or invalid `.git`
+/// entry is none, as git decides), or has no plain name.
+fn repo_of(ctx: &Ctx<'_>, dir: &Path) -> Option<String> {
     let worktree = Worktree::new(dir.to_path_buf());
     let root = worktree.resolved().ok()?;
-    if !Worktree::new(root.clone()).holds_git() {
+    if !Worktree::new(root.clone()).holds_git()
+        || !Repository::new(root.clone(), ctx.state().search_path().cloned()).is_checkout()
+    {
         return None;
     }
     root.file_name()?.to_str().map(str::to_owned)
