@@ -3,7 +3,8 @@
 //! The vendored copy of a canon commit (design §5.2): a byte copy of each
 //! adopted standard and of `instructions/`, the generated `README.md`,
 //! `canon.lock`, `check.sh` ([`check`]) and `SHA256SUMS`, and the managed
-//! block in the instruction file ([`block`]). [`report`] says what a sync
+//! block in the instruction file ([`block`]); [`integrity`] judges a copy
+//! as its `check.sh` does. [`report`] says what a sync
 //! changed for its reader: the changelog entries between the pins, the
 //! check scripts added or changed, the deviations whose rule changed.
 //! Nothing here reads a file or runs anything; the same inputs give the
@@ -12,6 +13,8 @@
 pub mod block;
 
 pub mod check;
+
+pub mod integrity;
 
 pub mod lock;
 

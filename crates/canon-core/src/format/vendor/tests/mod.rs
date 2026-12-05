@@ -4,6 +4,8 @@ mod block;
 
 mod check;
 
+mod integrity;
+
 mod lock;
 
 mod report;
