@@ -834,8 +834,10 @@ fn pausing_checksum(
     dir.into_os_string()
 }
 
-/// Start `canon check --json` in `dir` with `path`, and return once its
-/// script is paused inside `shasum`.
+/// Start `canon check --json` in `dir` with `path`, and return once the
+/// checksum shim that [`pausing_checksum`] built into `path` (`sha256sum` or
+/// `shasum`, whichever tool it was given) reaches the barrier: it has
+/// signaled `ready` and waits for `release`.
 fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
     use std::process::Stdio;
 
