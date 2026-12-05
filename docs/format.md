@@ -236,8 +236,12 @@ shapes of `foresight.toml` and `UPKEEP.md` are given with the commands that writ
 
 ## 7. An adopter's vendored copy
 
-`canon sync` writes the directory `[adopt] path` names. Nothing else writes there, and an edit
-there fails `check.sh`.
+`canon sync` writes the directory `[adopt] path` names, from one canon commit read from git
+objects. Nothing else writes there, and an edit there fails `check.sh`. A sync removes only
+what it owns: the directory of a standard no longer adopted, a file gone from an adopted
+standard or from `instructions/`, and the layout vendored before format 1 (single-file
+`STD-nn-<slug>.md` standards and the root `task-*.md` instructions). Any other file there
+stays, and `check.sh` reports it as unlisted.
 
 | Entry | Content |
 |---|---|
@@ -246,17 +250,25 @@ there fails `check.sh`.
 | `README.md` | Generated: the adopted standards and versions, the canon's name and commit, how to deviate and how to re-sync |
 | `canon.lock` | The pin (below) |
 | `check.sh` | Generated, POSIX `sh`: integrity, then the portable checks |
-| `SHA256SUMS` | A `sha256sum` line for every other file in the directory |
+| `SHA256SUMS` | A `sha256sum` line, `<hex>  <path>`, for every other file in the directory, sorted by path bytes |
+
+`check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and can be run from anywhere. It
+checks integrity first: every file matches `SHA256SUMS`, no file is unlisted, and the
+instruction file holds the managed block. Only when all of that holds does it run each adopted
+standard's `checks/*.sh` from the repository root, so a changed script never runs. It exits 0
+(intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
+or 2 (no SHA-256 tool, or a check that could not run and none that found something).
 
 `canon.lock` is TOML:
 
 ```toml
+# Written by canon sync; do not edit.
 format = 1
-tool = "<the version of canon that wrote it>"
+tool = "canon <the version that wrote it>"
 
 [canon]
-name = "example"
 url = "https://example.invalid/canon"
+name = "example"
 commit = "<40 hex digits>"
 
 [[standard]]
@@ -268,7 +280,10 @@ tree = "<the git tree hash of STD-01-<slug>/ at that commit>"
 The instruction file carries a managed block between `<!-- canon:begin -->` and
 `<!-- canon:end -->`: a heading with the canon's name, one line per adopted standard with its
 pin and a link to its `STD-nn.md`, and the sentences on deviations and review. A sync replaces
-the block and nothing outside it.
+the block and nothing outside it, and replaces a block between the umbrella's
+`<!-- constellation-standards:begin -->` and `<!-- constellation-standards:end -->` the same
+way; a file with no block gets it at the end. A symbolic link at the instruction file is
+followed, within the repository, and kept.
 
 ## 8. Lint codes
 

@@ -12,11 +12,15 @@ mod adopt;
 
 mod amend;
 
+mod fetch;
+
 mod init;
 
 mod lint;
 
 mod migrate;
+
+mod sync;
 
 use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -24,9 +28,11 @@ use clap::Subcommand;
 
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
+pub(crate) use fetch::FetchArgs;
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
+pub(crate) use sync::SyncArgs;
 
 /// Top-level nouns.
 #[derive(Debug, Subcommand)]
@@ -46,6 +52,12 @@ pub(crate) enum Command {
     /// Write one change to a standard in the working tree; commits nothing
     #[command(after_help = amend::AMEND_EXAMPLES)]
     Amend(AmendArgs),
+    /// Clone or update the mirror of the canon this repository declares
+    #[command(after_help = fetch::FETCH_EXAMPLES)]
+    Fetch(FetchArgs),
+    /// Vendor the declared standards at one canon commit
+    #[command(after_help = sync::SYNC_EXAMPLES)]
+    Sync(SyncArgs),
 }
 
 /// Run one command against `runtime` for the client `origin`, render its
@@ -63,5 +75,7 @@ pub(crate) fn run<R>(
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
+        Command::Fetch(args) => fetch::run(args, runtime, origin, finish),
+        Command::Sync(args) => sync::run(args, runtime, origin, finish),
     }
 }

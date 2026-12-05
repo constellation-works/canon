@@ -1,0 +1,246 @@
+//! The `fetch` app: fill or update the mirror of the canon an adopter
+//! declares, under `$CANON_HOME/canons/`. Audited, since it writes; the one
+//! command that touches the network (design §5.2).
+//!
+//! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
+//! app's. The one flow is `update.rs`. Reading the declaration lives here
+//! too, as the lower app's, so `sync` reads it the same way.
+
+mod update;
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::adopt::{self, Refusal as AdoptRefusal};
+use crate::format::config::{self, Adopt};
+use crate::worktree::{Error as WorktreeError, Worktree};
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
+
+/// The file a repository declares what it adopts in.
+pub(crate) const CONFIG: &str = "canon.toml";
+
+/// What the `fetch` app can be asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Clone or update the mirror of the canon `canon.toml` at `root`
+    /// declares.
+    Update {
+        /// The adopting repository's root.
+        root: PathBuf,
+    },
+}
+
+impl Command {
+    /// What the audit log records: the command, never its arguments.
+    /// Exhaustive, so a new command decides (STD-02 R27).
+    pub(crate) fn audit(&self) -> Option<AuditMeta> {
+        match self {
+            Self::Update { .. } => Some(AuditMeta::new("fetch")),
+        }
+    }
+}
+
+/// What a `fetch` command produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The mirror was cloned or updated.
+    Fetched {
+        /// The canon's URL.
+        url: String,
+        /// The mirror's directory.
+        mirror: PathBuf,
+        /// Whether this run cloned it.
+        cloned: bool,
+        /// The commit a sync now vendors by default, when the remote has a
+        /// default branch.
+        commit: Option<String>,
+    },
+}
+
+/// Why the declaration cannot be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// `canon.toml` is missing or has no `[adopt]` table.
+    NotDeclared,
+    /// `canon.toml` is not one the format reads.
+    Config(config::Refusal),
+    /// The `[adopt]` table breaks a rule `canon lint` checks: its first
+    /// error's code and message.
+    Declaration {
+        /// The lint code.
+        code: &'static str,
+        /// The lint message.
+        message: String,
+    },
+    /// No data directory holds the mirrors.
+    NoDataDir,
+}
+
+impl Refusal {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotDeclared => AdoptRefusal::NotDeclared.code(),
+            Self::Config(refusal) => refusal.code(),
+            Self::Declaration { code, .. } => code,
+            Self::NoDataDir => "no_data_dir",
+        }
+    }
+
+    /// A one-line message.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotDeclared => {
+                "canon.toml declares no [adopt] table; run canon adopt <STD-nn> --canon-url <url>"
+                    .to_owned()
+            }
+            Self::Config(refusal) => refusal.message(),
+            Self::Declaration { message, .. } => format!("{message}; run canon lint"),
+            Self::NoDataDir => "no data directory holds the canon mirrors".to_owned(),
+        }
+    }
+
+    /// How the refusal is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::NotDeclared => Kind::Refused,
+            Self::Config(_) | Self::Declaration { .. } | Self::NoDataDir => Kind::Config,
+        }
+    }
+}
+
+/// Why a `fetch` command failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The declaration cannot be read; nothing was fetched.
+    #[error("{root}: {message}", root = root.display(), message = refusal.message())]
+    Refused {
+        /// The root, as given.
+        root: PathBuf,
+        /// Why.
+        refusal: Refusal,
+    },
+    /// `git` failed.
+    #[error(transparent)]
+    Git(#[from] crate::git::Error),
+    /// The working tree could not be read.
+    #[error(transparent)]
+    Worktree(#[from] WorktreeError),
+}
+
+impl Error {
+    /// A stable `snake_case` code (STD-01 R19).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused { refusal, .. } => refusal.code(),
+            Self::Git(err) => err.code(),
+            Self::Worktree(err) => err.code(),
+        }
+    }
+
+    /// How this failure is classified. Exhaustive (STD-02 R27).
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Refused { refusal, .. } => refusal.kind(),
+            Self::Git(err) => err.kind(),
+            Self::Worktree(err) => err.kind(),
+        }
+    }
+}
+
+/// The `fetch` app's one translator into the workspace's error type
+/// (STD-02 R12): a git or working-tree failure crosses as its own error.
+impl From<Error> for cw_base::Error {
+    fn from(err: Error) -> Self {
+        match err {
+            Error::Git(git) => git.into(),
+            Error::Worktree(worktree) => worktree.into(),
+            Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
+        }
+    }
+}
+
+/// A declaration as read: the file's text and its `[adopt]` table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Declared {
+    /// The bytes of `canon.toml`, as read.
+    pub(crate) bytes: Vec<u8>,
+    /// The table.
+    pub(crate) adopt: Adopt,
+}
+
+/// The `fetch` app as the kit's chokepoint sees it.
+#[derive(Debug)]
+pub(crate) struct FetchApp;
+
+impl App for FetchApp {
+    type State = State;
+    type Command = Command;
+    type Outcome = Outcome;
+    type Error = Error;
+
+    fn audit(command: &Command) -> Option<AuditMeta> {
+        command.audit()
+    }
+
+    /// Dispatch only: the audit record and the error translation are the
+    /// chokepoint's.
+    fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
+        match command {
+            Command::Update { root } => update::update(ctx, &root),
+        }
+    }
+
+    fn target(_outcome: &Outcome) -> Option<String> {
+        None
+    }
+}
+
+/// Run one `fetch` command through the kit's chokepoint, for the client
+/// `origin`. Its audit record starts before it runs, as a failure, and is
+/// settled by the caller once the outcome is shown.
+pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
+    cw_app::exec::<FetchApp>(runtime, origin, command)
+}
+
+/// Read the declaration in `canon.toml` at the root of `worktree`.
+///
+/// # Errors
+///
+/// A [`Refusal`] when there is no `[adopt]` table, the file is not one the
+/// format reads, or the table breaks a rule `canon lint` checks; a
+/// [`WorktreeError`] when the file cannot be read.
+pub(crate) fn declared(worktree: &Worktree) -> Result<Result<Declared, Refusal>, WorktreeError> {
+    let bytes = match worktree.read(CONFIG) {
+        Ok(bytes) => bytes,
+        Err(WorktreeError::NotFound { .. }) => return Ok(Err(Refusal::NotDeclared)),
+        Err(err) => return Err(err),
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        let invalid = config::Refusal::Invalid("is not valid UTF-8".to_owned());
+        return Ok(Err(Refusal::Config(invalid)));
+    };
+    let parsed = match config::parse(text) {
+        Ok(parsed) => parsed,
+        Err(refusal) => return Ok(Err(Refusal::Config(refusal))),
+    };
+    let Some(adopt) = parsed.adopt else {
+        return Ok(Err(Refusal::NotDeclared));
+    };
+    if let Some(finding) = adopt::lint(&adopt)
+        .into_iter()
+        .find(|finding| !finding.warning)
+    {
+        return Ok(Err(Refusal::Declaration {
+            code: finding.code,
+            message: finding.message,
+        }));
+    }
+    Ok(Ok(Declared { bytes, adopt }))
+}

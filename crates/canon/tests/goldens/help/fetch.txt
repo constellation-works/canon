@@ -1,0 +1,21 @@
+Clone or update the mirror of the canon this repository declares
+
+Usage: canon fetch [OPTIONS]
+
+Options:
+      --dir <DIR>  The repository's root, where canon.toml is [default: .]
+  -h, --help       Print help
+  -V, --version    Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon fetch
+  canon fetch --json
+
+It clones the canon [adopt] canon names, or updates its clone, under the
+data directory's canons/; it is the only command that uses the network.
+Run 'canon sync' next.

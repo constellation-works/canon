@@ -1,0 +1,108 @@
+use crate::format::Tree;
+use crate::format::config::Deviation;
+use crate::format::vendor::Standard;
+use crate::format::vendor::report::{Changed, Script, changelog, deviations, pins, scripts};
+use std::collections::BTreeMap;
+
+fn standard(version: u32) -> Standard {
+    Standard {
+        id: "STD-01".to_owned(),
+        directory: "STD-01-x".to_owned(),
+        version,
+        title: "X".to_owned(),
+        tree: String::new(),
+    }
+}
+
+#[test]
+fn pins_come_from_the_lock_or_either_layout() {
+    let lock = Tree::default().with(
+        "canon.lock",
+        b"format = 1\ntool = \"t\"\n[canon]\nurl = \"u\"\nname = \"n\"\ncommit = \"c\"\n\
+          [[standard]]\nid = \"STD-01\"\nversion = 4\ntree = \"t\"\n",
+    );
+    let layouts = Tree::default()
+        .with("STD-01-x/STD-01.md", b"---\nversion: 2\n---\n")
+        .with("STD-03-y.md", b"---\nversion: 5\n---\n")
+        .with("STD-01-x/why.md", b"---\nversion: 9\n---\n");
+
+    assert_eq!(pins(&lock), BTreeMap::from([("STD-01".to_owned(), 4)]));
+    assert_eq!(
+        pins(&layouts),
+        BTreeMap::from([("STD-01".to_owned(), 2), ("STD-03".to_owned(), 5)])
+    );
+}
+
+#[test]
+fn the_changelog_between_pins_is_listed_in_version_order() {
+    let new = Tree::default().with(
+        "STD-01-x/CHANGELOG.md",
+        b"- v4 (2026-01-04): d\n- v3 (2026-01-03): c\n- v2 (2026-01-02): b\n",
+    );
+    let before = BTreeMap::from([("STD-01".to_owned(), 2)]);
+
+    let entries = changelog(&before, &[standard(4)], &new);
+
+    let versions: Vec<u32> = entries.iter().map(|entry| entry.version).collect();
+    assert_eq!(versions, [3, 4]);
+    assert!(changelog(&BTreeMap::new(), &[standard(4)], &new).is_empty());
+}
+
+#[test]
+fn added_and_changed_check_scripts_are_listed() {
+    let old = Tree::default()
+        .with("STD-01-x/checks/a.sh", b"a")
+        .with("STD-01-x/checks/b.sh", b"b");
+    let new = Tree::default()
+        .with("STD-01-x/checks/a.sh", b"a")
+        .with("STD-01-x/checks/b.sh", b"B")
+        .with("STD-01-x/checks/c.sh", b"c")
+        .with("STD-01-x/why.md", b"w");
+
+    assert_eq!(
+        scripts(&old, &new),
+        [
+            Script {
+                path: "STD-01-x/checks/b.sh".to_owned(),
+                added: false
+            },
+            Script {
+                path: "STD-01-x/checks/c.sh".to_owned(),
+                added: true
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_deviation_is_listed_when_its_rule_changed_after_its_version() {
+    let new = Tree::default().with(
+        "STD-01-x/rules.toml",
+        b"[R1]\nstate = \"live\"\nadded = { version = 1, date = \"2026-01-01\" }\n\
+          changed = { version = 3, date = \"2026-01-03\" }\norigin = \"unrecorded\"\n\
+          check = \"review\"\n",
+    );
+    let deviation = |rule: &str| Deviation {
+        rule: rule.to_owned(),
+        decision: "d.md".to_owned(),
+    };
+
+    let changed = deviations(
+        &[
+            deviation("STD-01@2 §R1"),
+            deviation("STD-01@3 §R1"),
+            deviation("STD-01@1 §R2"),
+        ],
+        &[standard(3)],
+        &new,
+    );
+
+    assert_eq!(
+        changed,
+        [Changed {
+            rule: "STD-01@2 §R1".to_owned(),
+            decision: "d.md".to_owned(),
+            version: 3
+        }]
+    );
+}

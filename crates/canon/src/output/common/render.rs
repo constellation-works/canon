@@ -6,9 +6,11 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
+use crate::output::fetch;
 use crate::output::init;
 use crate::output::lint;
 use crate::output::migrate;
+use crate::output::sync;
 use canon_core::Error;
 use cw_cli::Sink;
 use std::fmt::Display;
@@ -62,6 +64,8 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Migrate(migrated) => sink.emit(&json, |_| migrate::to_table(migrated)),
         Payload::Adopt(adopted) => sink.emit(&json, |_| adopt::to_table(adopted)),
         Payload::Amend(amended) => sink.emit(&json, |_| amend::to_table(amended)),
+        Payload::Fetch(fetched) => sink.emit(&json, |_| fetch::to_table(fetched)),
+        Payload::Sync(synced) => sink.emit(&json, |_| sync::to_table(synced)),
     };
 
     emitted

@@ -158,5 +158,59 @@
       "type": "object"
     },
     "name": "amend"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Clone or update the mirror of the canon this repository declares",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "fetch"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Vendor the declared standards at one canon commit",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "canon": {
+          "default": null,
+          "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "to": {
+          "default": null,
+          "description": "The canon commit to vendor [default: the mirror's origin/HEAD, or\nHEAD of --canon]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "sync"
   }
 ]

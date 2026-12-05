@@ -23,18 +23,46 @@ use std::path::{Path, PathBuf};
 /// directory (`$HOME/.canon`).
 pub const APP: &str = "canon";
 
+/// The variables a fetch's `git` gets from the captured environment, so
+/// the operator's own configuration, credential helpers, ssh agent and
+/// proxies apply to the one networked command; every other `git` call is
+/// sealed. Nothing else of the environment reaches it (STD-05).
+const FETCH_VARS: [&str; 18] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SSH_AUTH_SOCK",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
 /// What every command runs against: the [`State`], the data directory the
 /// audit log lives in, and the clock. A test pins the clock with
 /// `Runtime::with_clock(Clock::fixed(..))`.
 pub type Runtime = cw_app::Runtime<State>;
 
-/// What the runtime holds: the store, and the search path a `git` child is
-/// found on. A surface names it only as the runtime's state, where a kit
-/// type asks for it.
+/// What the runtime holds: the store, the search path a `git` child is
+/// found on, and where canon mirrors live with what a fetch's `git` gets.
+/// A surface names it only as the runtime's state, where a kit type asks
+/// for it.
 #[derive(Clone, Debug)]
 pub struct State {
     store: Store,
     search_path: Option<OsString>,
+    canons: Option<PathBuf>,
+    fetch_vars: Vec<(OsString, OsString)>,
 }
 
 impl State {
@@ -45,6 +73,8 @@ impl State {
         Self {
             store,
             search_path: None,
+            canons: None,
+            fetch_vars: Vec::new(),
         }
     }
 
@@ -53,6 +83,17 @@ impl State {
     pub fn with_search_path(self, search_path: Option<OsString>) -> Self {
         Self {
             search_path,
+            ..self
+        }
+    }
+
+    /// The same state, with canon mirrors under `canons` and a fetch's
+    /// `git` given `vars`.
+    #[must_use]
+    pub fn with_mirrors(self, canons: PathBuf, vars: Vec<(OsString, OsString)>) -> Self {
+        Self {
+            canons: Some(canons),
+            fetch_vars: vars,
             ..self
         }
     }
@@ -66,6 +107,16 @@ impl State {
     /// The search path a `git` child is found on.
     pub(crate) fn search_path(&self) -> Option<&OsString> {
         self.search_path.as_ref()
+    }
+
+    /// The directory canon mirrors live in, `<data dir>/canons`.
+    pub(crate) fn canons(&self) -> Option<&PathBuf> {
+        self.canons.as_ref()
+    }
+
+    /// The variables a fetch's `git` gets.
+    pub(crate) fn fetch_vars(&self) -> &[(OsString, OsString)] {
+        &self.fetch_vars
     }
 }
 
@@ -121,7 +172,13 @@ pub fn start(env: &Env, root: Option<&Path>) -> Result<Runtime, cw_base::Error> 
     let root = data_dir(env, root)?;
     tracing::debug!(root = ?root, "resolved data directory");
     let search_path = env.var("PATH").map(ToOwned::to_owned);
-    let state = State::new(Store::open(&root)).with_search_path(search_path);
+    let vars = FETCH_VARS
+        .iter()
+        .filter_map(|name| Some((OsString::from(name), env.var(name)?.to_owned())))
+        .collect();
+    let state = State::new(Store::open(&root))
+        .with_search_path(search_path)
+        .with_mirrors(root.join("canons"), vars);
     Ok(Runtime::new(&root, state))
 }
 

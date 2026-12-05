@@ -467,6 +467,16 @@ fn documented_examples_run_through_the_binary() {
     fx.git(&work, &["init", "-q"]);
     fx.git(&work, &["add", "-A"]);
     fx.git(&work, &["commit", "-q", "-m", "canon"]);
+    // The fetch example clones the URL the adopt example declares: the
+    // operator's git configuration, which a fetch reads, points it here.
+    std::fs::write(
+        fx.home().join(".gitconfig"),
+        format!(
+            "[url \"{}\"]\n\tinsteadOf = https://example.invalid/canon\n",
+            work.display()
+        ),
+    )
+    .unwrap();
     let mut sources = Vec::new();
     for (path, _) in canon::every_command() {
         let mut args: Vec<_> = path.split_whitespace().skip(1).collect();

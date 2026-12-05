@@ -24,7 +24,9 @@
 //! `LintArgs`, and add one line to [`tools`].
 
 use crate::cli::Cli;
-use crate::command::{self, AdoptArgs, AmendArgs, Command, InitArgs, LintArgs, MigrateArgs};
+use crate::command::{
+    self, AdoptArgs, AmendArgs, Command, FetchArgs, InitArgs, LintArgs, MigrateArgs, SyncArgs,
+};
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
 use canon_core::{APP, Error, Origin, Runtime, State};
@@ -58,6 +60,8 @@ fn tools() -> Vec<Tool<State>> {
         tool::<MigrateArgs>(&["migrate"], Access::Mutating, Command::Migrate),
         tool::<AdoptArgs>(&["adopt"], Access::Mutating, Command::Adopt),
         tool::<AmendArgs>(&["amend"], Access::Mutating, Command::Amend),
+        tool::<FetchArgs>(&["fetch"], Access::Mutating, Command::Fetch),
+        tool::<SyncArgs>(&["sync"], Access::Mutating, Command::Sync),
     ]
 }
 

@@ -5,8 +5,8 @@
 //! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
-//! one-line-per-block rule ([`wrap`]) and the lint that holds them together
-//! ([`lint`]). Nothing here
+//! one-line-per-block rule ([`wrap`]), the lint that holds them together
+//! ([`lint`]) and what a sync vendors into an adopter ([`vendor`]). Nothing here
 //! reads a file: a caller hands in a [`Tree`], so a working tree and a git
 //! commit are linted the same way.
 
@@ -23,6 +23,8 @@ pub mod index;
 pub mod lint;
 
 pub mod rule;
+
+pub mod vendor;
 
 pub mod wrap;
 

@@ -14,8 +14,12 @@ pub mod adopt;
 
 pub mod amend;
 
+pub mod fetch;
+
 pub mod init;
 
 pub mod lint;
 
 pub mod migrate;
+
+pub mod sync;

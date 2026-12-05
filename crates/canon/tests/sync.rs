@@ -1,0 +1,458 @@
+//! `canon fetch` and `canon sync` through the built binary (design §15,
+//! Sync and Check): a sync vendors byte copies read from git objects at one
+//! commit, and a second run changes nothing; it removes what it owns and no
+//! longer vendors and keeps anything else; it replaces the legacy block
+//! markers and writes through a symlinked instruction file; it runs nothing
+//! from the canon; the generated check.sh fails a changed, added or removed
+//! file and a missing block, and runs the canon's checks only after that;
+//! fetch fills the mirror a sync reads, and a sync reports the changelog,
+//! scripts and deviations between pins; a refusal writes nothing.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test builds a canon and an adopter with files and git, and runs the binary"
+)]
+#![cfg(unix)]
+
+mod support;
+
+use cw_testkit::Goldens;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use support::Fixture;
+
+/// The vendored directory's files a sync of STD-01 and STD-02 writes.
+const VENDORED: [&str; 22] = [
+    "README.md",
+    "SHA256SUMS",
+    "STD-01-todo-comments/CHANGELOG.md",
+    "STD-01-todo-comments/STD-01.md",
+    "STD-01-todo-comments/checks.md",
+    "STD-01-todo-comments/checks/broken.sh",
+    "STD-01-todo-comments/checks/ran.sh",
+    "STD-01-todo-comments/checks/todo-item.sh",
+    "STD-01-todo-comments/exemplars.md",
+    "STD-01-todo-comments/rules.toml",
+    "STD-01-todo-comments/why.md",
+    "STD-02-copy/CHANGELOG.md",
+    "STD-02-copy/STD-02.md",
+    "STD-02-copy/checks.md",
+    "STD-02-copy/checks/todo-item.sh",
+    "STD-02-copy/exemplars.md",
+    "STD-02-copy/rules.toml",
+    "STD-02-copy/why.md",
+    "canon.lock",
+    "check.sh",
+    "instructions/task-implement.md",
+    "instructions/task-review.md",
+];
+
+/// The goldens folder.
+fn goldens() -> Goldens {
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+}
+
+/// A canon repository with one commit: the fixture's STD-01, given two
+/// more check scripts (`ran.sh` leaves a mark, `broken.sh` cannot run when
+/// a `broken` file is at the root), a copy of it as STD-02, and
+/// `instructions/`. Returns the directory and the commit.
+fn canon(fx: &Fixture) -> (PathBuf, String) {
+    let dir = fx.canon("canon");
+    let one = dir.join("standards/STD-01-todo-comments");
+    std::fs::write(
+        one.join("checks/ran.sh"),
+        "#!/bin/sh\n: > ran-a-canon-script\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        one.join("checks/broken.sh"),
+        "#!/bin/sh\n[ -f broken ] && exit 2\nexit 0\n",
+    )
+    .unwrap();
+    let two = dir.join("standards/STD-02-copy");
+    std::fs::create_dir_all(two.join("checks")).unwrap();
+    for name in [
+        "CHANGELOG.md",
+        "checks.md",
+        "exemplars.md",
+        "rules.toml",
+        "why.md",
+    ] {
+        std::fs::copy(one.join(name), two.join(name)).unwrap();
+    }
+    std::fs::copy(
+        one.join("checks/todo-item.sh"),
+        two.join("checks/todo-item.sh"),
+    )
+    .unwrap();
+    let rules = std::fs::read_to_string(one.join("STD-01.md")).unwrap();
+    std::fs::write(two.join("STD-02.md"), rules.replace("STD-01", "STD-02")).unwrap();
+    std::fs::create_dir_all(dir.join("standards/instructions")).unwrap();
+    for name in ["task-implement.md", "task-review.md"] {
+        std::fs::write(dir.join("standards/instructions").join(name), name).unwrap();
+    }
+    fx.git(&dir, &["init", "-q"]);
+    let commit = commit(fx, &dir, "canon v1");
+    (dir, commit)
+}
+
+/// Commit everything in `dir` and return the commit.
+fn commit(fx: &Fixture, dir: &Path, message: &str) -> String {
+    fx.git(dir, &["add", "-A"]);
+    fx.git(dir, &["commit", "-q", "-m", message]);
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    text(&out.stdout).trim().to_owned()
+}
+
+/// An adopter declaring `ids` from the canon at `url`, with an AGENTS.md.
+fn adopter(fx: &Fixture, name: &str, url: &Path, ids: &[&str]) -> PathBuf {
+    let dir = fx.elsewhere(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let list: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "[adopt]\ncanon = \"{}\"\nstandards = [{}]\n",
+            url.display(),
+            list.join(", ")
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("AGENTS.md"), "# Agents\n\nKeep this.\n").unwrap();
+    dir
+}
+
+/// The binary with `args`, run in `dir`.
+fn run_in(fx: &Fixture, dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = fx.cmd(args);
+    cmd.current_dir(dir);
+    cmd.output().unwrap()
+}
+
+/// `canon sync --canon <canon> --json` in `dir`, which must succeed.
+fn sync(fx: &Fixture, dir: &Path, canon: &Path) -> serde_json::Value {
+    let canon = canon.display().to_string();
+    let out = run_in(fx, dir, &["sync", "--canon", &canon, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// `sh <path>/check.sh` run in `dir`.
+fn check(fx: &Fixture, dir: &Path) -> Output {
+    fx.command("sh")
+        .arg("docs/standards/check.sh")
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+/// Text of a stream.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// Every file under `dir`, relative to it, with its bytes.
+fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let rel = path.strip_prefix(dir).unwrap().display().to_string();
+                found.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn sync_writes_byte_copies_at_one_commit_and_a_second_run_changes_nothing() {
+    let fx = Fixture::new();
+    let (canon, commit) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-02", "STD-01"]);
+
+    let first = sync(&fx, &dir, &canon);
+    let vendored = files(&dir.join("docs/standards"));
+    // An uncommitted edit in the canon's working tree is never vendored.
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/why.md"),
+        "dirty\n",
+    )
+    .unwrap();
+    let second = sync(&fx, &dir, &canon);
+
+    assert_eq!(
+        vendored.keys().map(String::as_str).collect::<Vec<_>>(),
+        VENDORED
+    );
+    for (rel, bytes) in &vendored {
+        if let Some(standard) = rel.strip_prefix("STD-01-todo-comments/") {
+            let at = format!("{commit}:standards/STD-01-todo-comments/{standard}");
+            let out = fx
+                .command("git")
+                .arg("-C")
+                .arg(&canon)
+                .args(["show", &at])
+                .output()
+                .unwrap();
+            assert_eq!(&out.stdout, bytes, "{rel} is not the commit's bytes");
+        }
+    }
+    assert_eq!(files(&dir.join("docs/standards")), vendored);
+    assert_eq!(second["written"], 0);
+    let shown = serde_json::to_string_pretty(&first)
+        .unwrap()
+        .replace(&canon.display().to_string(), "<canon>")
+        .replace(&commit, "<commit>");
+    goldens().assert("output/sync.json", &format!("{shown}\n"));
+    let lock = text(&vendored["canon.lock"]);
+    assert!(lock.contains(&format!("commit = \"{commit}\"")), "{lock}");
+    let check = check(&fx, &dir);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stderr));
+}
+
+#[test]
+fn sync_removes_what_it_owns_and_no_longer_vendors_and_keeps_anything_else() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01", "STD-02"]);
+    sync(&fx, &dir, &canon);
+    let base = dir.join("docs/standards");
+    std::fs::write(base.join("STD-09-old.md"), "---\nversion: 3\n---\n").unwrap();
+    std::fs::write(base.join("task-review.md"), "legacy\n").unwrap();
+    std::fs::write(base.join("STD-01-todo-comments/stale.md"), "stale\n").unwrap();
+    std::fs::write(base.join("notes.txt"), "mine\n").unwrap();
+    let out = run_in(&fx, &dir, &["adopt", "--remove", "STD-02"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    let synced = sync(&fx, &dir, &canon);
+
+    assert_eq!(
+        synced["removed"],
+        serde_json::json!([
+            "docs/standards/STD-02-copy",
+            "docs/standards/STD-01-todo-comments/stale.md",
+            "docs/standards/STD-09-old.md",
+            "docs/standards/task-review.md",
+        ])
+    );
+    assert!(!base.join("STD-02-copy").exists());
+    assert_eq!(
+        std::fs::read_to_string(base.join("notes.txt")).unwrap(),
+        "mine\n"
+    );
+    let check = check(&fx, &dir);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(text(&check.stderr).contains("docs/standards/notes.txt is not listed"));
+}
+
+#[test]
+fn sync_replaces_the_legacy_markers_through_a_symlinked_instruction_file() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    std::fs::write(
+        dir.join("CLAUDE.md"),
+        "# Guide\n\n<!-- constellation-standards:begin -->\nold\n\
+         <!-- constellation-standards:end -->\n\nAfter.\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
+
+    let synced = sync(&fx, &dir, &canon);
+
+    assert_eq!(synced["instruction_file"], "CLAUDE.md");
+    assert!(dir.join("AGENTS.md").is_symlink());
+    let guide = std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
+    assert!(
+        guide.starts_with("# Guide\n\n<!-- canon:begin -->\n"),
+        "{guide}"
+    );
+    assert!(guide.ends_with("<!-- canon:end -->\n\nAfter.\n"), "{guide}");
+    assert!(!guide.contains("constellation-standards"), "{guide}");
+    assert!(guide.contains("- `STD-01@1` — [docs/standards/STD-01-todo-comments/STD-01.md]"));
+    let check = check(&fx, &dir);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stderr));
+}
+
+#[test]
+fn sync_runs_nothing_and_check_sh_runs_the_checks_only_when_intact() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let mark = dir.join("ran-a-canon-script");
+
+    sync(&fx, &dir, &canon);
+    let ran_during_sync = mark.exists();
+    let clean = check(&fx, &dir);
+    let ran_during_check = mark.exists();
+    std::fs::remove_file(&mark).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/a.rs"), "// TODO fix\n").unwrap();
+    let finding = check(&fx, &dir);
+    std::fs::remove_file(dir.join("src/a.rs")).unwrap();
+    std::fs::write(dir.join("broken"), "").unwrap();
+    let broken = check(&fx, &dir);
+    std::fs::remove_file(&mark).unwrap();
+    let why = dir.join("docs/standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "edited\n").unwrap();
+    let tampered = check(&fx, &dir);
+    let ran_after_tamper = mark.exists();
+    std::fs::remove_file(&why).unwrap();
+    let removed = check(&fx, &dir);
+    sync(&fx, &dir, &canon);
+    std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();
+    let no_block = check(&fx, &dir);
+
+    assert!(!ran_during_sync, "a sync ran a canon script");
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stderr));
+    assert!(ran_during_check);
+    assert_eq!(finding.status.code(), Some(1));
+    assert!(text(&finding.stdout).contains("STD-01 §R1 src/a.rs:1"));
+    assert_eq!(broken.status.code(), Some(2));
+    assert_eq!(tampered.status.code(), Some(1));
+    assert!(
+        !ran_after_tamper,
+        "check.sh ran a script after an integrity failure"
+    );
+    assert_eq!(removed.status.code(), Some(1));
+    assert_eq!(no_block.status.code(), Some(1));
+    assert!(text(&no_block.stderr).contains("AGENTS.md has no managed block"));
+}
+
+#[test]
+fn fetch_fills_the_mirror_and_sync_reports_what_changed_between_pins() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let declaration = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "{declaration}\n[[adopt.deviation]]\nrule = \"STD-01@1 §R1\"\n\
+             decision = \"docs/design/x/4_decisions.md#todo\"\n"
+        ),
+    )
+    .unwrap();
+
+    let unfetched = run_in(&fx, &dir, &["sync", "--json"]);
+    let fetched = run_in(&fx, &dir, &["fetch", "--json"]);
+    let at_first = run_in(&fx, &dir, &["sync", "--json"]);
+    let one = canon.join("standards/STD-01-todo-comments");
+    let rules = std::fs::read_to_string(one.join("STD-01.md")).unwrap();
+    std::fs::write(
+        one.join("STD-01.md"),
+        rules.replace("version: 1", "version: 2"),
+    )
+    .unwrap();
+    std::fs::write(
+        one.join("CHANGELOG.md"),
+        "# Changelog: TODO comments\n\n- v2 (2026-03-01): R1 names the tracker.\n\
+         - v1 (2026-02-15): initial, R1 and R2.\n",
+    )
+    .unwrap();
+    let index = std::fs::read_to_string(one.join("rules.toml")).unwrap();
+    std::fs::write(
+        one.join("rules.toml"),
+        index.replacen(
+            "added = { version = 1, date = \"2026-02-15\" }\n",
+            "added = { version = 1, date = \"2026-02-15\" }\n\
+             changed = { version = 2, date = \"2026-03-01\" }\n",
+            1,
+        ),
+    )
+    .unwrap();
+    std::fs::write(one.join("checks/ran.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    let second = commit(&fx, &canon, "STD-01 v2");
+    let stale = run_in(&fx, &dir, &["sync", "--json"]);
+    let refetched = run_in(&fx, &dir, &["fetch", "--json"]);
+    let updated = run_in(&fx, &dir, &["sync", "--json"]);
+    let pinned = run_in(&fx, &dir, &["sync", "--to", &first, "--json"]);
+
+    let error: serde_json::Value = serde_json::from_slice(&unfetched.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched");
+    assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));
+    let fetched: serde_json::Value = serde_json::from_slice(&fetched.stdout).unwrap();
+    assert_eq!(
+        (&fetched["cloned"], &fetched["commit"]),
+        (&true.into(), &first.clone().into())
+    );
+    let at_first: serde_json::Value = serde_json::from_slice(&at_first.stdout).unwrap();
+    assert_eq!(at_first["commit"], first);
+    let stale: serde_json::Value = serde_json::from_slice(&stale.stdout).unwrap();
+    assert_eq!(stale["commit"], first, "a sync never fetches");
+    let refetched: serde_json::Value = serde_json::from_slice(&refetched.stdout).unwrap();
+    assert_eq!(refetched["cloned"], false);
+    assert_eq!(updated.status.code(), Some(0), "{}", text(&updated.stderr));
+    let updated: serde_json::Value = serde_json::from_slice(&updated.stdout).unwrap();
+    assert_eq!(updated["commit"], second);
+    assert_eq!(updated["standards"][0]["from"], 1);
+    assert_eq!(updated["standards"][0]["version"], 2);
+    assert_eq!(updated["changelog"][0]["version"], 2);
+    assert_eq!(
+        updated["scripts"],
+        serde_json::json!([{"path": "STD-01-todo-comments/checks/ran.sh", "change": "changed"}])
+    );
+    assert_eq!(updated["deviations"][0]["rule"], "STD-01@1 §R1");
+    assert_eq!(updated["deviations"][0]["version"], 2);
+    let pinned: serde_json::Value = serde_json::from_slice(&pinned.stdout).unwrap();
+    assert_eq!(pinned["commit"], first);
+}
+
+#[test]
+fn sync_refuses_writing_nothing() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let unknown = adopter(&fx, "unknown", &canon, &["STD-01", "STD-07"]);
+    let malformed = adopter(&fx, "malformed", &canon, &["STD-01"]);
+    std::fs::write(
+        malformed.join("AGENTS.md"),
+        "<!-- canon:end -->\n<!-- canon:begin -->\n",
+    )
+    .unwrap();
+    let future = fx.elsewhere("future");
+    std::fs::create_dir_all(&future).unwrap();
+    std::fs::write(
+        future.join("canon.toml"),
+        "[canon]\nformat = 2\nname = \"x\"\n",
+    )
+    .unwrap();
+    fx.git(&future, &["init", "-q"]);
+    commit(&fx, &future, "format 2");
+    let later = adopter(&fx, "later", &future, &["STD-01"]);
+    let cases = [
+        (&unknown, &canon, "standard_unknown"),
+        (&malformed, &canon, "block_malformed"),
+        (&later, &future, "format_unsupported"),
+    ];
+
+    for (dir, source, code) in cases {
+        let before = files(dir);
+        let source = source.display().to_string();
+        let out = run_in(&fx, dir, &["sync", "--canon", &source, "--json"]);
+
+        assert_eq!(out.status.code(), Some(1), "{code}: {}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code);
+        assert_eq!(files(dir), before, "{code} wrote");
+    }
+}

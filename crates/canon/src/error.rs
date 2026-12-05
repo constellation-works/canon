@@ -25,12 +25,28 @@ const HINTS: &[(&str, &str)] = &[
         "pass --canon-url <url> with the canon's repository URL to start [adopt]",
     ),
     (
+        "block_malformed",
+        "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
+    ),
+    (
         "canon_exists",
         "pass another directory, or move the entry it names out of the way",
     ),
     (
+        "canon_invalid",
+        "pass --to a canon commit whose canon.toml has a [canon] table and whose standards 'canon lint' passes",
+    ),
+    (
+        "canon_not_fetched",
+        "run 'canon fetch' first, or pass --canon <dir> with a local clone of the canon",
+    ),
+    (
         "canon_not_found",
         "pass the directory that holds canon.toml; with --rev, the repository's root",
+    ),
+    (
+        "canon_url_invalid",
+        "set [adopt] canon in canon.toml to the canon's repository URL",
     ),
     (
         "concurrent_edit",
@@ -49,6 +65,10 @@ const HINTS: &[(&str, &str)] = &[
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
     ),
     (
+        "standard_ambiguous",
+        "the canon has two directories for one id; fix the canon, then run 'canon sync' again",
+    ),
+    (
         "standard_duplicate",
         "name each id once; 'canon lint' lists the declared set's problems",
     ),
@@ -59,6 +79,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "standard_not_adopted",
         "pass only ids listed in [adopt] standards in canon.toml",
+    ),
+    (
+        "standard_unknown",
+        "drop the id with 'canon adopt --remove <STD-nn>', or pass --to a canon commit that has it",
     ),
     (
         "store_wal_unavailable",

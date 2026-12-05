@@ -89,6 +89,66 @@ impl Worktree {
         std::fs::symlink_metadata(self.root.join(".git")).is_ok()
     }
 
+    /// The path `path` names once a symbolic link at its last component is
+    /// followed, link after link, so a caller writes through a link and
+    /// keeps it (design §5.1: a symlinked instruction file is followed and
+    /// kept). The path itself when it is no link or names nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideRoot`] when a link's target is absolute or leaves
+    /// the root; [`Error::Link`] when a directory on the way is a link or
+    /// the chain is longer than 40 links; [`Error`] when a check fails.
+    pub fn follow(&self, path: &str) -> Result<String, Error> {
+        let mut current = path.to_owned();
+        for _ in 0..40 {
+            let parent = current
+                .rsplit_once('/')
+                .map(|(parent, _)| parent.to_owned());
+            if let Some(parent) = &parent {
+                self.contained(parent)?;
+            }
+            let full = self.root.join(&current);
+            let is_link = match std::fs::symlink_metadata(&full) {
+                Ok(meta) => meta.file_type().is_symlink(),
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => false,
+                Err(source) => return Err(classify(&current, source)),
+            };
+            if !is_link {
+                self.contained(&current)?;
+                return Ok(current);
+            }
+            let target = std::fs::read_link(&full).map_err(|source| classify(&current, source))?;
+            let outside = || Error::OutsideRoot {
+                path: format!("{current} -> {}", target.display()),
+            };
+            let target = target.to_str().ok_or_else(outside)?;
+            if target.starts_with('/') {
+                return Err(outside());
+            }
+            let mut parts: Vec<&str> = parent
+                .as_deref()
+                .map_or_else(Vec::new, |parent| parent.split('/').collect());
+            for part in target.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop().ok_or_else(outside)?;
+                    }
+                    part => parts.push(part),
+                }
+            }
+            if parts.is_empty() {
+                return Err(outside());
+            }
+            current = parts.join("/");
+        }
+        Err(Error::Link {
+            path: path.to_owned(),
+            component: "a chain of more than 40 links".to_owned(),
+        })
+    }
+
     /// The bytes of the regular file at `path`.
     ///
     /// # Errors

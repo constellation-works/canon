@@ -12,10 +12,12 @@
 //! search path are handed in by composition; this module reads no
 //! environment and discovers no root (STD-02 R3).
 
+pub mod mirror;
+
 use crate::format::{File, FileKind, Tree};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
-use cw_git::{Entry, EntryKind, Git, ObjectId, Rev};
+use cw_git::{Call, Entry, EntryKind, Git, ObjectId, Rev};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -152,6 +154,49 @@ impl Repository {
         blobs.next().ok_or(Error::Unreadable { call: "cat-file" })
     }
 
+    /// The git tree id of the directory `path` at `commit`, which pins a
+    /// standard's every byte in `canon.lock`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` is not plain segments, names no directory at
+    /// the commit, the commit is unknown, or `git` fails.
+    pub fn tree_id(&self, commit: &str, path: &str) -> Result<String, Error> {
+        const CALL: &str = "ls-tree";
+        let git = self.git(CALL)?;
+        let commit = object(&git, commit)?;
+        let path = plain(path)?;
+        if path.is_empty() {
+            return Err(Error::NotDirectory { path });
+        }
+        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("-z")
+                    .flag("--full-tree")
+                    .rev(&rev)
+                    .path(path.as_str()),
+            )
+            .map_err(|err| translate(err, &path))?;
+        if reply.stdout.is_empty() {
+            return Err(Error::NotFound { path });
+        }
+        let record = std::str::from_utf8(&reply.stdout)
+            .ok()
+            .and_then(|text| text.strip_suffix('\0'))
+            .and_then(|text| text.split_once('\t'))
+            .map(|(meta, _)| meta.split(' ').collect::<Vec<_>>())
+            .ok_or(Error::Unreadable { call: CALL })?;
+        match record.as_slice() {
+            ["040000", "tree", id] => {
+                hex_id(format!("{id}\n").as_bytes()).ok_or(Error::Unreadable { call: CALL })
+            }
+            [_, _, _] => Err(Error::NotDirectory { path }),
+            _ => Err(Error::Unreadable { call: CALL }),
+        }
+    }
+
     /// The commit `rev` names, as the kit's id.
     fn object(&self, rev: &str) -> Result<ObjectId, Error> {
         object(&self.git("rev-parse")?, rev)
@@ -268,6 +313,12 @@ pub enum Error {
         /// The first line of its stderr, or why it stopped.
         detail: String,
     },
+    /// A canon URL a mirror cannot be made from.
+    #[error("{url:?} is not a canon URL")]
+    UrlInvalid {
+        /// The URL as given.
+        url: String,
+    },
     /// `git` printed something this module cannot read.
     #[error("git {call} printed output that could not be read")]
     Unreadable {
@@ -293,6 +344,7 @@ impl Error {
             Self::Unavailable { .. } => "git_unavailable",
             Self::Failed { .. } => "git_failed",
             Self::Unreadable { .. } => "git_output_unreadable",
+            Self::UrlInvalid { .. } => "canon_url_invalid",
         }
     }
 
@@ -306,6 +358,7 @@ impl Error {
             | Self::NotRegular { .. }
             | Self::TooLarge { .. }
             | Self::NameInvalid { .. } => Kind::Refused,
+            Self::UrlInvalid { .. } => Kind::Usage,
             Self::RevUnknown { .. } | Self::NotFound { .. } | Self::ObjectMissing { .. } => {
                 Kind::NotFound
             }
@@ -465,3 +518,16 @@ fn join(base: &str, name: &str) -> String {
         format!("{base}/{name}")
     }
 }
+
+/// A full object id printed on one line: 40 or 64 lowercase hex digits.
+fn hex_id(stdout: &[u8]) -> Option<String> {
+    let id = std::str::from_utf8(stdout).ok()?.strip_suffix('\n')?;
+    let valid = matches!(id.len(), 40 | 64)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    valid.then(|| id.to_owned())
+}
+
+#[cfg(test)]
+mod tests;

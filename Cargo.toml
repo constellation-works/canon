@@ -49,6 +49,9 @@ canon-core = { path = "crates/canon-core" }
 # text everywhere, which also keeps the help goldens byte-stable.
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 serde = { version = "1", features = ["derive"] }
+# SHA-256 for the SHA256SUMS a sync writes (RustCrypto; already in the
+# tree through the kit).
+sha2 = "0.11"
 serde_json = "1"
 thiserror = "2"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 pub(super) const ADOPT_EXAMPLES: &str = "\
 Examples:
-  canon adopt STD-01 STD-02 --canon-url https://example.invalid/canon
+  canon adopt STD-01 --canon-url https://example.invalid/canon
   canon adopt STD-05
   canon adopt --remove STD-05 --json
 

@@ -193,7 +193,7 @@ change per standard, with no version bump.
 ```sh
 canon adopt STD-03 --canon-url https://example.invalid/canon
 canon adopt STD-04 --dir .
-canon adopt --remove STD-04
+canon adopt --remove STD-03 STD-04
 ```
 
 `adopt <STD-nn>...` adds standards to the set this repository declares in
@@ -220,7 +220,53 @@ that does not parse is refused with its lint code, and a link at
 afterwards. Each `adopt` appends one line to `audit.jsonl` in the data
 directory. Run `canon lint` next: in an adopter it validates the
 declaration (format.md §2.2). Whether an id names a standard of the canon is
-checked once the canon is fetched.
+checked by `sync`.
+
+## Fetch and sync
+
+```sh
+canon fetch
+canon sync
+canon sync --canon . --to HEAD --json
+```
+
+`fetch` clones the canon `[adopt] canon` names into the data directory's
+`canons/`, as a clone with no checkout named after the URL, or brings that
+clone up to date. It is the only command that uses the network: its `git`
+runs with your own git configuration and an allow-listed environment
+(`PATH`, `HOME`, the ssh agent, the proxies and the certificate variables),
+so your credential helpers and ssh keys apply. With `--json`, the result is
+`{"url", "mirror", "cloned", "commit"}`, `commit` being the commit a sync
+now vendors by default.
+
+`sync` makes the directory `[adopt] path` names (default `docs/standards`)
+equal to the declaration at one canon commit: the mirror's `origin/HEAD`,
+or with `--canon <dir>` that local clone's `HEAD`, or the commit `--to`
+names in either. It reads the canon from git objects, never a working tree,
+so an uncommitted edit in the canon is never vendored, and it never
+fetches: without a mirror it fails with `canon_not_fetched`. It writes the
+files format.md §7 lists, rewrites the managed block in
+`[adopt] instruction_file` (default `AGENTS.md`, a link followed and kept),
+and removes only what it owns and no longer vendors. Unchanged files are not
+rewritten, so a second run changes nothing. Nothing from the canon runs.
+
+A sync is a diff to review like a dependency bump. It prints, as warnings,
+each changelog entry between the old pin and the new one, each check script
+added or changed, and each `[[adopt.deviation]]` whose rule changed after
+the version it cites. With `--json`, the result is `{"root", "url",
+"name", "commit", "path", "instruction_file", "standards", "removed",
+"written", "changelog", "scripts", "deviations"}`, each standard as
+`{"id", "version", "from"}`. Each `fetch` and `sync` appends one line to
+`audit.jsonl` in the data directory.
+
+`sync` refuses, writing nothing: a declaration `canon lint` rejects (its
+code), a standard the canon does not have (`standard_unknown`) or has twice
+(`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
+a standard the format cannot read (`canon_invalid`), a canon in a format
+this tool does not read (`format_unsupported`), an instruction file whose
+block markers are malformed (`block_malformed`), and a `canon.toml` changed
+while it ran (`concurrent_edit`). Then run `sh docs/standards/check.sh`:
+format.md §7 says what it checks and how it exits.
 
 ## MCP server
 
