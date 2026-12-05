@@ -1,8 +1,8 @@
 //! `create` with `from`: a standard copied from another canon at a named
 //! commit, read from git objects, under the next free id at version 1.
 //! Every rule keeps its number, text and check, and becomes `seeded`, its
-//! one ref naming the source canon and commit (docs/design/canon/2_design.md
-//! §4).
+//! one ref naming the source canon and commit; a rule retired there stays
+//! retired, stamped `Retired in v1` (docs/design/canon/2_design.md §4).
 
 use super::canon::{self, CONFIG};
 use super::change::{Change, Seed};
@@ -61,24 +61,23 @@ pub(super) fn seed(
     let reference = format!("{}@{short}", source.name);
     let read = |file: &str| {
         source.files.text(file).ok_or_else(|| {
-            unsupported(format!(
-                "{}/{file} is missing at {short}; a seeded standard copies a format 1 standard whole",
+            not_found(format!(
+                "{}/{file} is not at {short}; from names a format 1 standard, copied whole",
                 source.directory
             ))
         })
     };
-    let mut index = index::parse(&read("rules.toml")?)
-        .map_err(|reason| unsupported(format!("{}/rules.toml: {reason}", source.directory)))?;
-    if let Some(number) = index
+    let mut index = index::parse(&read("rules.toml")?).map_err(|reason| {
+        not_found(format!(
+            "{}/rules.toml at {short} is not a format 1 index: {reason}",
+            source.directory
+        ))
+    })?;
+    let retired: Vec<u32> = index
         .iter()
-        .find(|(_, entry)| entry.state == State::Retired)
+        .filter(|(_, entry)| entry.state == State::Retired)
         .map(|(number, _)| *number)
-    {
-        return Err(unsupported(format!(
-            "{} R{number} is retired there; a standard seeded at version 1 cannot hold a rule retired in a later version",
-            source.id
-        )));
-    }
+        .collect();
     let renamed = |text: &str| replace_id(text, &source.id, &id);
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     let mut main = text::lines(&renamed(&read(&format!("{}.md", source.id))?));
@@ -96,6 +95,14 @@ pub(super) fn seed(
         fields.insert("summary", template::scalar(summary));
     }
     template::set_fields(&mut main, &fields);
+    for rule in text::standard::rules(&main)
+        .iter()
+        .filter(|rule| rule.retired)
+    {
+        if let Some(lead) = main.get_mut(rule.start) {
+            *lead = at_version_one(lead, "*Retired in v");
+        }
+    }
     files.insert(format!("{id}.md"), text::join(&main));
     let cites = [reference.clone()];
     let mut reasons = text::lines(&renamed(&read("why.md")?));
@@ -103,9 +110,15 @@ pub(super) fn seed(
         why::cite_refs(&mut reasons, *number, &cites);
     }
     files.insert("why.md".to_owned(), text::join(&reasons));
-    for file in ["checks.md", "exemplars.md"] {
-        files.insert(file.to_owned(), renamed(&read(file)?));
+    let mut gates = text::lines(&renamed(&read("checks.md")?));
+    for row in &mut gates {
+        let first = row.split('|').nth(1).unwrap_or_default().trim();
+        if retired.iter().any(|number| first == format!("R{number}")) {
+            *row = at_version_one(row, " in v");
+        }
     }
+    files.insert("checks.md".to_owned(), text::join(&gates));
+    files.insert("exemplars.md".to_owned(), renamed(&read("exemplars.md")?));
     let log = text::lines(&renamed(&read("CHANGELOG.md")?));
     let preamble = log
         .iter()
@@ -127,6 +140,9 @@ pub(super) fn seed(
         entry.added = Stamp::Known(added.clone());
         entry.changed = None;
         entry.kept = None;
+        if entry.state == State::Retired {
+            entry.retired = Some(added.clone());
+        }
     }
     for script in index
         .values()
@@ -224,6 +240,25 @@ fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
     })
 }
 
+/// `line` with the version after each `marker` (`… in v12`) made `1`: a
+/// rule retired in the source is retired in the copy's first version.
+fn at_version_one(line: &str, marker: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(marker) {
+        let after = rest.get(at + marker.len()..).unwrap_or_default();
+        let digits = after.len()
+            - after
+                .trim_start_matches(|character: char| character.is_ascii_digit())
+                .len();
+        out.push_str(rest.get(..at + marker.len()).unwrap_or_default());
+        out.push_str(if digits > 0 { "1" } else { "" });
+        rest = after.get(digits..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `text` with each mention of the standard `from` naming `to` instead: a
 /// mention is `from` not followed by a digit, so `STD-1` is not in `STD-12`.
 fn replace_id(text: &str, from: &str, to: &str) -> String {
@@ -247,14 +282,6 @@ fn replace_id(text: &str, from: &str, to: &str) -> String {
 fn not_found(message: String) -> Error {
     Error::Refused {
         code: "source_not_found",
-        message,
-    }
-}
-
-/// The `seed_unsupported` refusal.
-fn unsupported(message: String) -> Error {
-    Error::Refused {
-        code: "seed_unsupported",
         message,
     }
 }

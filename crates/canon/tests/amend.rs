@@ -1367,14 +1367,42 @@ fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
     let mut drafted = seeded(&source, "HEAD");
     drafted["rules"] = json!([]);
     canon.refused("invalid_input", drafted);
-    let mut index =
-        std::fs::read_to_string(source.join("standards/STD-01-todo-comments/rules.toml")).unwrap();
-    index = index.replacen("state = \"live\"", "state = \"retired\"", 1);
-    std::fs::write(
-        source.join("standards/STD-01-todo-comments/rules.toml"),
-        index,
-    )
-    .unwrap();
-    canon.fx.git(&source, &["commit", "-qam", "retire"]);
-    canon.refused("seed_unsupported", seeded(&source, "HEAD"));
+}
+
+#[test]
+fn create_from_copies_a_retired_rule_retired_in_version_1() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let retire = canon.fx.elsewhere("retire.json");
+    let change = json!({
+        "op": "retire", "standard": "STD-01", "expect_version": 1, "rule": "R2",
+        "text": "Folded into R1.", "changelog": "retires R2.",
+    });
+    std::fs::write(&retire, change.to_string()).unwrap();
+    let retired = canon.run(&[
+        "amend",
+        source.to_str().unwrap(),
+        "--input",
+        retire.to_str().unwrap(),
+    ]);
+    assert_eq!(retired.status.code(), Some(0), "{}", text(&retired.stderr));
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "retire R2"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
+    let main = canon.read(&id, "main");
+    assert!(
+        main.contains("- **R2.** *Retired in v1.* Folded into R1."),
+        "{main}"
+    );
+    let index = canon.read(&id, "rules.toml");
+    let table = &index[index.find("[R2]").unwrap()..];
+    assert!(table.contains("state = \"retired\""), "{table}");
+    assert!(
+        table.contains("retired = { version = 1, date = "),
+        "{table}"
+    );
+    assert!(canon.read(&id, "checks.md").contains("retired in v1"));
+    canon.assert_lints();
 }

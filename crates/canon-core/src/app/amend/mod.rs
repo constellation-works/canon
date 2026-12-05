@@ -198,7 +198,7 @@ impl Error {
                     Kind::NotFound
                 }
                 "concurrent_edit" => Kind::Busy,
-                "format_unsupported" | "seed_unsupported" => Kind::Incompatible,
+                "format_unsupported" => Kind::Incompatible,
                 _ => Kind::Refused,
             },
             Self::Unclean { .. } => Kind::Refused,
