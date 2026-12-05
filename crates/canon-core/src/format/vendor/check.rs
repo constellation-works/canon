@@ -60,9 +60,34 @@ else
     fail "vendored files do not match $vendored/SHA256SUMS:"
     printf '%s\n' "$out" | grep -v ': OK$' | sed 's/^/    /' >&2
   fi
-  unlisted=$(find . \( -type f -o -type l \) ! -name .DS_Store | sed 's|^\./||' | awk '
+  inventory_tmp=$(mktemp "${TMPDIR:-/tmp}/canon-check.XXXXXX" 2>/dev/null) || {
+    printf 'canon check: cannot run: file inventory failed\n' >&2
+    exit 2
+  }
+  inventory_tmp2="$inventory_tmp.2"
+  if ! find . \( -type f -o -type l \) ! -name .DS_Store >"$inventory_tmp"; then
+    printf 'canon check: cannot run: file inventory failed\n' >&2
+    rm -f "$inventory_tmp" "$inventory_tmp2"
+    exit 2
+  fi
+  if ! sed 's|^\./||' "$inventory_tmp" >"$inventory_tmp2"; then
+    printf 'canon check: cannot run: file inventory failed\n' >&2
+    rm -f "$inventory_tmp" "$inventory_tmp2"
+    exit 2
+  fi
+  if ! awk '
     BEGIN { while ((getline l < "SHA256SUMS") > 0) { sub(/^[0-9a-fA-F]+ [ *]/, "", l); listed[l] = 1 } }
-    $0 != "SHA256SUMS" && !($0 in listed)' | LC_ALL=C sort)
+    $0 != "SHA256SUMS" && !($0 in listed)' "$inventory_tmp2" >"$inventory_tmp"; then
+    printf 'canon check: cannot run: file inventory failed\n' >&2
+    rm -f "$inventory_tmp" "$inventory_tmp2"
+    exit 2
+  fi
+  if ! unlisted=$(LC_ALL=C sort "$inventory_tmp"); then
+    printf 'canon check: cannot run: file inventory failed\n' >&2
+    rm -f "$inventory_tmp" "$inventory_tmp2"
+    exit 2
+  fi
+  rm -f "$inventory_tmp" "$inventory_tmp2"
   if [ -n "$unlisted" ]; then
     printf '%s\n' "$unlisted" | while IFS= read -r file; do
       printf 'canon check: FAIL: %s is not listed in SHA256SUMS\n' "$vendored/$file" >&2
