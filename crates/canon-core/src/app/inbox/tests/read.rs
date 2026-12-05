@@ -3,7 +3,7 @@
 
 use super::resolve::{CHANGE, file, fixture};
 use crate::app::amend::Input;
-use crate::app::inbox::{self, Command, Filter, Outcome, Resolution};
+use crate::app::inbox::{self, Command, Filter, Listed, Outcome, Resolution};
 use canon_store::contract::{ItemId, Kind};
 
 #[test]
@@ -26,7 +26,7 @@ fn a_bad_row_is_listed_and_refused_by_id() {
     )
     .into_parts()
     .0;
-    let Ok(Outcome::Listed { items, bad, .. }) = listed else {
+    let Ok(Outcome::Listed(Listed { items, bad, .. })) = listed else {
         panic!("{listed:?}");
     };
     assert_eq!(

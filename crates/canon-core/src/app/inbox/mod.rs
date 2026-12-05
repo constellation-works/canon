@@ -81,7 +81,7 @@ impl Command {
 }
 
 /// What an `inbox` command produced.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The item filed, drafted or resolved, and the store it is in.
     Changed {
@@ -91,17 +91,7 @@ pub enum Outcome {
         path: PathBuf,
     },
     /// The items a listing selected.
-    Listed {
-        /// The items, lowest id first.
-        items: Vec<Item>,
-        /// Stored rows isolated as bad (STD-02 R32), whatever the filter.
-        bad: Vec<BadRecord>,
-        /// The canon the listing was limited to, if any.
-        canon: Option<String>,
-        /// The database read, so a surface can say what was searched
-        /// (STD-01 R16).
-        path: PathBuf,
-    },
+    Listed(Listed),
     /// One item.
     Shown(Item),
     /// A drafted change written into the canon's working tree.
@@ -120,9 +110,23 @@ impl Outcome {
         match self {
             Self::Changed { item, .. } | Self::Shown(item) => Some(item.id.to_string()),
             Self::Written { id, .. } => Some(id.to_string()),
-            Self::Listed { .. } => None,
+            Self::Listed(_) => None,
         }
     }
+}
+
+/// The items a listing selected, with every bad row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// The items, lowest id first.
+    pub items: Vec<Item>,
+    /// Stored rows isolated as bad (STD-02 R32), whatever the filter.
+    pub bad: Vec<BadRecord>,
+    /// The canon the listing was limited to, if any.
+    pub canon: Option<String>,
+    /// The database read, so a surface can say what was searched
+    /// (STD-01 R16).
+    pub path: PathBuf,
 }
 
 /// Why an `inbox` command changed nothing.
@@ -265,7 +269,7 @@ impl App for InboxApp {
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
             Command::File(new) => file::file(ctx, new),
-            Command::List(filter) => read::list(ctx, &filter),
+            Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
             Command::Show(id) => read::show(ctx, id),
             Command::Draft { id, input } => draft::draft(ctx, id, &input),
             Command::Resolve { id, resolution } => resolve::resolve(ctx, id, resolution),
@@ -276,6 +280,17 @@ impl App for InboxApp {
     fn target(outcome: &Outcome) -> Option<String> {
         outcome.target()
     }
+}
+
+/// The items `filter` selects, read inside another app's run (upkeep's):
+/// the same read `canon inbox list` makes, with no audit record of its own.
+///
+/// # Errors
+///
+/// As `canon inbox list`: the directory's `canon.toml` or lock, or the
+/// store, cannot be read.
+pub(crate) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
+    read::list(ctx, filter)
 }
 
 /// The unresolved items of `canon` in the store, by kind, with the oldest:

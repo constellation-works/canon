@@ -3,12 +3,12 @@
 
 use super::file::canon_of;
 use super::rule::{self, Filter};
-use super::{Error, Outcome};
+use super::{Error, Listed, Outcome};
 use crate::composition::Ctx;
 use canon_store::contract::ItemId;
 
 /// The items `filter` selects, lowest id first, with every bad row.
-pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Outcome, Error> {
+pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
     let canon = match &filter.canon {
         Some(canon) => Some(canon.clone()),
         None => canon_of(&filter.dir)?,
@@ -24,7 +24,7 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Outcome, Error> {
             Err(record) => bad.push(record),
         }
     }
-    Ok(Outcome::Listed {
+    Ok(Listed {
         items,
         bad,
         canon,

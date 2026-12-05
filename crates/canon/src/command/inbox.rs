@@ -5,7 +5,7 @@
 use super::change::{input, written};
 use crate::error::usage_error;
 use crate::output::{InboxBad, InboxItem, InboxListPayload, Output, Payload};
-use canon_core::app::inbox::{self, Filter, Outcome, Resolution};
+use canon_core::app::inbox::{self, Filter, Listed, Outcome, Resolution};
 use canon_core::contract::{ItemId, Kind, StateName};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand};
@@ -249,12 +249,12 @@ fn usage(err: impl std::fmt::Display) -> Error {
 /// notice for a write (STD-01 R30) or an empty listing (R16).
 pub(super) fn output(outcome: Outcome) -> Output {
     match outcome {
-        Outcome::Listed {
+        Outcome::Listed(Listed {
             items,
             bad,
             canon,
             path,
-        } => {
+        }) => {
             let payload = InboxListPayload {
                 canon,
                 items: items.iter().map(InboxItem::from).collect(),
