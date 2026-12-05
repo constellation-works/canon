@@ -68,15 +68,16 @@ fn read(text: &str) -> Result<Vec<Read>, String> {
     })?;
     let mut reads = Vec::new();
     for (id, value) in table {
+        let diagnostic_id = diagnostic_id(&id);
         let read = match value {
             toml::Value::Table(fields) => {
-                answer(&fields).map_err(|reason| format!("{FILE}: [{id}] {reason}"))
+                answer(&fields).map_err(|reason| format!("{FILE}: [{diagnostic_id}] {reason}"))
             }
             toml::Value::Array(items)
                 if !items.is_empty() && items.iter().all(toml::Value::is_table) =>
             {
                 Err(format!(
-                    "{FILE}: [[{id}]] is an array of tables; an answer is one [{id}] table"
+                    "{FILE}: [[{diagnostic_id}]] is an array of tables; an answer is one [{diagnostic_id}] table"
                 ))
             }
             toml::Value::String(_)
@@ -84,7 +85,9 @@ fn read(text: &str) -> Result<Vec<Read>, String> {
             | toml::Value::Float(_)
             | toml::Value::Boolean(_)
             | toml::Value::Datetime(_)
-            | toml::Value::Array(_) => Err(format!("{FILE}: {id} is a value outside a table")),
+            | toml::Value::Array(_) => Err(format!(
+                "{FILE}: {diagnostic_id} is a value outside a table"
+            )),
         };
         reads.push((id, read));
     }
@@ -175,6 +178,7 @@ fn check(
         .map(|question| (question.id, question.merged_into))
         .collect();
     for (id, answer) in &answers {
+        let diagnostic_id = diagnostic_id(id);
         let unasked = match shipped.get(id) {
             None => Some("answers no question this release ships".to_owned()),
             Some(Some(target)) => Some(format!(
@@ -189,7 +193,7 @@ fn check(
                     problem(
                         "foresight_question_unknown",
                         Severity::Warning,
-                        format!("{FILE}: [{id}] {why}"),
+                        format!("{FILE}: [{diagnostic_id}] {why}"),
                     ),
                 ));
             }
@@ -209,13 +213,21 @@ fn check(
                     problem(
                         code,
                         Severity::Error,
-                        format!("{FILE}: [{id}] {cited} {why}"),
+                        format!("{FILE}: [{diagnostic_id}] {cited} {why}"),
                     ),
                 ));
             }
         }
     }
     problems
+}
+
+/// Escape an answer id before putting it in a diagnostic. `escape_debug`
+/// turns a line break and other unprintable characters into escapes, and
+/// quotes and backslashes too, so the message stays one line and an escape
+/// reads back unambiguously.
+fn diagnostic_id(id: &str) -> String {
+    id.escape_debug().to_string()
 }
 
 /// The answer one table holds.
