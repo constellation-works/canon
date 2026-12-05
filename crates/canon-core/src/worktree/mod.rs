@@ -29,6 +29,17 @@ mod read;
 mod write;
 
 pub use error::Error;
+#[expect(
+    unused_imports,
+    reason = "kept at its path as before the split; no unit in the crate names it yet"
+)]
+pub(crate) use lock::RootLock;
+#[cfg(test)]
+#[expect(
+    unused_imports,
+    reason = "kept at its path as before the split; no unit in the crate names it yet"
+)]
+pub(crate) use probe::UndoCleanupProbe;
 #[cfg(test)]
 pub(crate) use probe::{
     fail_next_create_after_link, fail_sync_at, fail_undo_cleanup_when, install_after_compare,
