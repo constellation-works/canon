@@ -93,7 +93,47 @@ fn adopt_edits_only_the_list_and_keeps_every_other_byte() {
     let removed = run_in(&fx, &dir, &["adopt", "--remove", "STD-01", "STD-05"]);
 
     assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
-    assert_eq!(config(&dir), DECLARED.replace("  \"STD-01\", # cli\n", ""));
+    assert_eq!(
+        config(&dir),
+        DECLARED.replace(
+            "  \"STD-01\", # cli\n  \"STD-02\",\n",
+            "   # cli\n  \"STD-02\" \n"
+        )
+    );
+}
+
+#[test]
+fn removing_standards_preserves_independent_comments() {
+    let fx = Fixture::new();
+    for (name, list, remove, expected) in [
+        (
+            "last",
+            "[\n  # adoption policy\n  \"STD-01\",\n]",
+            "STD-01",
+            vec![],
+        ),
+        (
+            "first",
+            "[\n  \"STD-01\",\n  # adoption policy\n  \"STD-02\",\n]",
+            "STD-01",
+            vec!["STD-02"],
+        ),
+        (
+            "second",
+            "[\n  \"STD-01\",\n  # adoption policy\n  \"STD-02\"\n]",
+            "STD-02",
+            vec!["STD-01"],
+        ),
+    ] {
+        let source = format!("[adopt]\ncanon = \"u\"\nstandards = {list}\n");
+        let dir = repo(&fx, name, Some(&source));
+        let out = run_in(&fx, &dir, &["adopt", "--remove", remove]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let result = config(&dir);
+        assert!(result.contains("# adoption policy"), "{result}");
+        let parsed = canon_core::format::config::parse(&result).unwrap();
+        assert_eq!(parsed.adopt.unwrap().standards, expected);
+    }
 }
 
 #[test]
