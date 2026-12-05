@@ -120,7 +120,7 @@ pub enum Refusal {
         /// Its path, relative to the root.
         path: String,
     },
-    /// Another sync or a check of the same adopter holds its lock.
+    /// Another operation holds the same adopter's worktree lock.
     Busy {
         /// Process reported as holding the lock, if available.
         holder: Option<u32>,
@@ -170,7 +170,7 @@ impl Refusal {
                     .map(|pid| format!(" (pid {pid})"))
                     .unwrap_or_default();
                 format!(
-                    "another sync or check of this repository is running{identity}; nothing was written, wait for it to finish and run sync again"
+                    "another operation holds this repository's worktree lock{identity}; nothing was written, wait for it to finish and run sync again"
                 )
             }
         }
