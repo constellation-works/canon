@@ -243,10 +243,11 @@ The fields:
   one ref `<name>@<commit>` (the source's `[canon] name` and the commit's
   first 12 characters), cited in its `why.md` entry; the changelog is one
   `v1` entry ending `Seeded from <name>@<commit>.`; scripts a portable rule
-  names keep their executable bit and bytes except that literal conventional
-  finding prefixes `STD-nn §R<digits>` naming the source ID are rebound to
-  the new ID (including such literals in comments). Other script references
-  are unchanged; authors must review checks with nonliteral finding labels.
+  names keep their executable bit and run their original program unchanged.
+  A wrapper remaps a source-ID `STD-nn §R<digits>` prefix at the start of a
+  stdout line to the new ID, so predicates and other script literals remain
+  unchanged. Such a line is treated as a finding even if it was ordinary output;
+  unconventional finding labels are not remapped and require author review.
   Only that
   standard's directory is read, so the read caps apply to it alone. A rule retired there is copied retired, its bullet and
   `checks.md` row stamped `v1`, keeping its number and `merged_into`. `slug` (default: the source's), `title` and `summary`

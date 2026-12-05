@@ -1640,6 +1640,54 @@ fn seeded_portable_findings_name_the_new_standard_and_keep_provenance() {
 }
 
 #[test]
+fn seeded_check_preserves_legacy_citation_in_predicate() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    std::fs::write(
+        &script,
+        concat!(
+            "#!/bin/sh\nif grep -Fq 'STD-01 §R1 legacy-marker' notes.txt; then\n",
+            "  printf '%s\\n' 'STD-01 §R1 notes.txt: legacy marker'\n  exit 1\nfi\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "predicate"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap();
+    canon.commit("seeded standard");
+    let repo = canon.fx.elsewhere("predicate-adopter");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("canon.toml"),
+        format!("[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"{id}\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(repo.join("notes.txt"), "STD-01 §R1 legacy-marker\n").unwrap();
+    let sync = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{}", text(&sync.stderr));
+    let check = canon
+        .fx
+        .cmd(&["check", "--json"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(1), "{}", text(&check.stderr));
+    let payload: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert!(
+        payload["lines"]
+            .to_string()
+            .contains(&format!("{id} §R1 notes.txt: legacy marker"))
+    );
+}
+
+#[test]
 fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
     let canon = Canon::new();
     let (source, commit) = seed_source(&canon);
@@ -1816,13 +1864,13 @@ fn create_from_reads_only_the_named_standard_and_preserves_other_script_bytes() 
     let out = canon.amend(seeded(&source, "HEAD"));
     let id = out["standard"].as_str().unwrap().to_owned();
     let copied = canon.standard_dir(&id).join("checks/todo-item.sh");
-    let old = "STD-01 §R1".as_bytes();
-    let new = format!("{id} §R1");
-    let mut expected = bytes.clone();
-    while let Some(at) = expected.windows(old.len()).position(|part| part == old) {
-        expected.splice(at..at + old.len(), new.bytes());
-    }
-    assert_eq!(std::fs::read(&copied).unwrap(), expected);
+    let copied_bytes = std::fs::read(&copied).unwrap();
+    let suffix = b"# \xff\xfe latin-1 bytes; STD-01@1 \xc2\xa7R1; STD-010 \xc2\xa7R1\n";
+    assert!(
+        copied_bytes
+            .windows(suffix.len())
+            .any(|part| part == suffix)
+    );
     let mode = std::fs::metadata(&copied).unwrap().permissions().mode();
     assert_eq!(mode & 0o111, 0o111, "{mode:o}");
     canon.assert_lints();
