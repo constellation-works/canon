@@ -120,15 +120,29 @@ fn write_adopter(dir: &Path) {
 
 /// A new adopter named `adopter-` and then `byte`. Bytes `0xfe` and `0xff`
 /// are never UTF-8, so two such adopters differ only in a byte that a lossy
-/// decode would replace.
-fn non_utf8_adopter(temp: &TempRoot, byte: u8) -> PathBuf {
+/// decode would replace. `None` where the filesystem refuses a name that is
+/// not UTF-8 (APFS on macOS answers `EILSEQ`), so the case cannot arise.
+fn non_utf8_adopter(temp: &TempRoot, byte: u8) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
     let mut name = b"adopter-".to_vec();
     name.push(byte);
     let dir = temp.path().join(OsStr::from_bytes(&name));
-    std::fs::create_dir_all(&dir).unwrap();
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => {}
+        Err(err) if err.raw_os_error() == Some(libc_eilseq()) => return None,
+        Err(err) => panic!("{}: {err}", dir.display()),
+    }
     write_adopter(&dir);
-    dir
+    Some(dir)
+}
+
+/// `EILSEQ`, the error a filesystem gives for a name it will not store.
+fn libc_eilseq() -> i32 {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
+        92
+    } else {
+        84
+    }
 }
 
 /// Take the lock `name` on a thread of its own, as a running sync's thread
@@ -199,8 +213,10 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
 fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
     let temp = TempRoot::new("CANON").unwrap();
     let (canon, first, _second) = two_commit_canon(&temp);
-    let one = non_utf8_adopter(&temp, 0xfe);
-    let other = non_utf8_adopter(&temp, 0xff);
+    let (Some(one), Some(other)) = (non_utf8_adopter(&temp, 0xfe), non_utf8_adopter(&temp, 0xff))
+    else {
+        return;
+    };
     assert_ne!(
         sync::lock_name(&one).unwrap(),
         sync::lock_name(&other).unwrap(),
@@ -235,7 +251,9 @@ fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
 fn alternate_spellings_of_one_non_utf8_adopter_share_one_sync_scope() {
     let temp = TempRoot::new("CANON").unwrap();
     let (canon, first, _second) = two_commit_canon(&temp);
-    let dir = non_utf8_adopter(&temp, 0xfe);
+    let Some(dir) = non_utf8_adopter(&temp, 0xfe) else {
+        return;
+    };
     let link = temp.path().join("link");
     std::os::unix::fs::symlink(&dir, &link).unwrap();
     let mut slashed = dir.clone().into_os_string();
