@@ -13,6 +13,8 @@
 
 mod adopt;
 
+mod amend;
+
 mod common;
 
 mod init;
@@ -22,6 +24,7 @@ mod lint;
 mod migrate;
 
 pub(crate) use adopt::AdoptPayload;
+pub(crate) use amend::AmendPayload;
 pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};

@@ -12,6 +12,8 @@
 
 pub mod adopt;
 
+pub mod amend;
+
 pub mod init;
 
 pub mod lint;

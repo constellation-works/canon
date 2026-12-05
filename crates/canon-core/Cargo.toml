@@ -21,6 +21,8 @@ cw-base = { workspace = true }
 cw-git = { workspace = true }
 canon-store = { workspace = true }
 serde = { workspace = true }
+# The change `amend` reads, as JSON.
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }

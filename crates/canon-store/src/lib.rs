@@ -57,7 +57,7 @@ pub mod test_support;
 pub use driver::sqlite::STORE_FILE;
 pub use error::{Error, Result};
 pub use repository::{Snapshot, Tx};
-pub use store::Store;
+pub use store::{Hold, Store};
 
 #[cfg(test)]
 mod tests;

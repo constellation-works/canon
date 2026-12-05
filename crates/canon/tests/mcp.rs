@@ -110,6 +110,16 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
                 .filter(|arg| !arg.is_global_set())
                 .map(|arg| arg.get_id().to_string())
                 .filter(|id| id != "help" && id != "version")
+                // A tool has no standard input and reads no file of the
+                // client's: amend's tool takes the change itself where the
+                // command line names a file holding it.
+                .map(|id| {
+                    if name == "amend" && id == "input" {
+                        "change".to_owned()
+                    } else {
+                        id
+                    }
+                })
                 .collect();
             (name, arguments)
         })

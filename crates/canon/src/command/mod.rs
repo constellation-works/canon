@@ -10,6 +10,8 @@
 
 mod adopt;
 
+mod amend;
+
 mod init;
 
 mod lint;
@@ -21,6 +23,7 @@ use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
 
 pub(crate) use adopt::AdoptArgs;
+pub(crate) use amend::AmendArgs;
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
@@ -40,6 +43,9 @@ pub(crate) enum Command {
     /// Add standards to, or remove them from, this repository's declared set
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
+    /// Write one change to a standard in the working tree; commits nothing
+    #[command(after_help = amend::AMEND_EXAMPLES)]
+    Amend(AmendArgs),
 }
 
 /// Run one command against `runtime` for the client `origin`, render its
@@ -56,5 +62,6 @@ pub(crate) fn run<R>(
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
+        Command::Amend(args) => amend::run(args, runtime, origin, finish),
     }
 }

@@ -135,5 +135,28 @@
       "type": "object"
     },
     "name": "adopt"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Write one change to a standard in the working tree; commits nothing",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "default": null,
+          "description": "The change: a JSON object of op and the fields the op takes"
+        },
+        "dir": {
+          "default": ".",
+          "description": "The canon's root, which holds canon.toml and is a git checkout",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "amend"
   }
 ]

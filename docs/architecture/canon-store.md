@@ -26,7 +26,8 @@ and the inbox is the first record it will hold.
 ## Main modules
 
 - [store.rs](../../crates/canon-store/src/store.rs): `Store::open`,
-  `read` (a snapshot) and `write` (one transaction).
+  `read` (a snapshot) and `write` (one transaction), and `try_hold`, a named lock
+  in the data directory held by the `Hold` it returns.
 - [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/): the
   database file, `open`, and `schema/` with its `MIGRATIONS`.
 - [repository/](../../crates/canon-store/src/repository/): `Snapshot`,

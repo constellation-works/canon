@@ -47,6 +47,7 @@ thread_local! {
     static POST_LINK_ERROR: Cell<Option<std::io::Error>> = const { Cell::new(None) };
     static UNDO_CLEANUP_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
     static BEFORE_COMPARE: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+    static SYNC_FAILS_AT: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// A repository's working tree, beneath an absolute root.
@@ -836,7 +837,33 @@ fn classify(path: &str, source: std::io::Error) -> Error {
 /// Make a rename in `dir` durable (STD-03 R5).
 #[cfg(unix)]
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    if let Some(injected) = injected_sync_failure() {
+        return Err(injected);
+    }
     std::fs::File::open(dir)?.sync_all()
+}
+
+/// The failure a test injected for this directory sync, if this is the one
+/// it counted down to. Always `None` in production.
+fn injected_sync_failure() -> Option<std::io::Error> {
+    #[cfg(test)]
+    {
+        let fails = SYNC_FAILS_AT.with(|slot| match slot.get() {
+            Some(1) => {
+                slot.set(None);
+                true
+            }
+            Some(left) => {
+                slot.set(Some(left - 1));
+                false
+            }
+            None => false,
+        });
+        if fails {
+            return Some(std::io::Error::other("injected directory sync failure"));
+        }
+    }
+    None
 }
 
 /// Directory sync is not available on this platform.
@@ -1023,6 +1050,14 @@ pub(crate) fn install_after_link(probe: Option<fn(&Path)>) {
 #[cfg(test)]
 pub(crate) fn fail_next_create_after_link(source: Option<std::io::Error>) {
     POST_LINK_ERROR.with(|slot| slot.set(source));
+}
+
+/// Fail the `nth` directory sync from now on this thread (1 is the next),
+/// once: the rename before it has happened. `None` clears it. Only a test
+/// calls this.
+#[cfg(test)]
+pub(crate) fn fail_sync_at(nth: Option<u32>) {
+    SYNC_FAILS_AT.with(|slot| slot.set(nth));
 }
 
 /// Refuse undo removals selected by `fails`. `None` clears the test hook.

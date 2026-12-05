@@ -7,6 +7,7 @@
 //! shape is deliberately separate from the store's persisted document.
 
 use crate::output::adopt::AdoptPayload;
+use crate::output::amend::AmendPayload;
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
@@ -73,6 +74,8 @@ pub(crate) enum Payload {
     Migrate(MigratePayload),
     /// A changed adopter declaration.
     Adopt(AdoptPayload),
+    /// A change written to a standard.
+    Amend(AmendPayload),
 }
 
 impl Payload {
@@ -84,6 +87,7 @@ impl Payload {
             Self::Init(init) => Json::Init(init),
             Self::Migrate(migrate) => Json::Migrate(migrate),
             Self::Adopt(adopt) => Json::Adopt(adopt),
+            Self::Amend(amend) => Json::Amend(amend),
         }
     }
 }
@@ -100,4 +104,6 @@ pub(crate) enum Json<'a> {
     Migrate(&'a MigratePayload),
     /// The standards an adopter declares after the change.
     Adopt(&'a AdoptPayload),
+    /// The files a change wrote.
+    Amend(&'a AmendPayload),
 }
