@@ -79,17 +79,7 @@ pub fn why_entries(text: &str) -> BTreeMap<u32, String> {
 /// cell starts with a rule number.
 #[must_use]
 pub fn in_checks(text: &str) -> BTreeSet<u32> {
-    let mut covered = BTreeSet::new();
-    for line in text.lines().filter(|line| line.starts_with('|')) {
-        let cell = line.split('|').nth(1).unwrap_or_default().trim();
-        if cell
-            .strip_prefix('R')
-            .is_some_and(|rest| rest.starts_with(|character: char| character.is_ascii_digit()))
-        {
-            covered.extend(numbers(cell));
-        }
-    }
-    covered
+    checks_cells(text).into_keys().collect()
 }
 
 /// Each rule number `checks.md` has a row for, with the text of its other
@@ -98,15 +88,21 @@ pub fn in_checks(text: &str) -> BTreeSet<u32> {
 pub fn checks_cells(text: &str) -> BTreeMap<u32, String> {
     let mut cells: BTreeMap<u32, String> = BTreeMap::new();
     for line in text.lines().filter(|line| line.starts_with('|')) {
-        let mut parts = line.trim().trim_matches('|').split('|');
-        let first = parts.next().unwrap_or_default().trim();
+        let first = line.split('|').nth(1).unwrap_or_default().trim();
         let names_rule = first
             .strip_prefix('R')
             .is_some_and(|rest| rest.starts_with(|character: char| character.is_ascii_digit()));
         if !names_rule {
             continue;
         }
-        let rest = parts.map(str::trim).collect::<Vec<_>>().join(" | ");
+        let rest = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .skip(1)
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | ");
         for number in numbers(first) {
             let cell = cells.entry(number).or_default();
             if !cell.is_empty() {

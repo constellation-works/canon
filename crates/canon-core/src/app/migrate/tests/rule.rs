@@ -160,6 +160,21 @@ fn the_check_kind_comes_from_the_gate_cell() {
 }
 
 #[test]
+fn only_a_rule_in_the_first_checks_cell_supplies_a_gate() {
+    for checks in ["| R1 | review-only |\n", "|| R1 | make lint |\n"] {
+        let prose = Prose {
+            checks,
+            ..one_rule("- **R1.** Because.\n", "- v1 (2026-01-01): initial, R1.\n")
+        };
+        let got = index(&prose);
+        assert!(
+            table(&got, 1).contains("check = \"review\""),
+            "{checks}: {got}"
+        );
+    }
+}
+
+#[test]
 fn a_retired_rule_is_dated_by_its_version_or_else_by_the_standards_update() {
     let prose = Prose {
         rules: "- **R1.** *Retired in v2.* Gone.\n- **R2.** *Retired in v3.* Gone too.",

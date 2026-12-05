@@ -95,6 +95,25 @@ fn the_example_canon_passes_with_its_two_standards() {
 }
 
 #[test]
+fn checks_coverage_requires_the_rule_in_the_first_cell() {
+    for (checks, missing) in [
+        ("| R1 | review-only |\n", false),
+        ("|| R1 | make lint |\n", true),
+    ] {
+        let (config, mut tree) = example();
+        tree.files
+            .get_mut(&format!("{STD02}/checks.md"))
+            .unwrap()
+            .bytes = checks.into();
+        let report = lint::canon(&config, &tree);
+        let r1_missing = report.problems.iter().any(|problem| {
+            problem.code == "check_missing" && problem.message.contains("STD-02: R1 ")
+        });
+        assert_eq!(r1_missing, missing, "{checks}");
+    }
+}
+
+#[test]
 fn an_unknown_format_is_refused_naming_the_one_needed() {
     let (config, tree) = example();
     let report = lint::canon(&config.replace("format = 1", "format = 2"), &tree);
