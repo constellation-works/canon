@@ -53,6 +53,21 @@ impl Repository {
         origin(&self.git("config")?)
     }
 
+    /// Whether git itself accepts the root as a checkout: it holds a `.git`
+    /// entry and `git rev-parse --show-toplevel` succeeds there. An empty or
+    /// invalid `.git` entry, a missing `git` and any other failure are
+    /// `false`.
+    #[must_use]
+    pub fn is_checkout(&self) -> bool {
+        const CALL: &str = "rev-parse";
+        self.git(CALL)
+            .and_then(|git| {
+                git.run(&Call::new(CALL).flag("--show-toplevel"))
+                    .map_err(|err| translate(err, ""))
+            })
+            .is_ok()
+    }
+
     /// The full commit id `rev` names.
     ///
     /// # Errors

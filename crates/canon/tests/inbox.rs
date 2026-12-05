@@ -733,3 +733,51 @@ fn import_files_each_new_scribe_entry_once_through_the_binary() {
 fn path_of(path: &std::ffi::OsStr) -> PathBuf {
     PathBuf::from(path.to_str().unwrap().split(':').next().unwrap())
 }
+
+/// With no `--repo`, the filing directory's name is inferred only when git
+/// accepts it as a checkout's root: an empty or invalid `.git` entry and a
+/// plain directory leave `repo` unset, an ordinary or linked checkout root
+/// names itself, and an explicit `--repo` wins.
+#[test]
+fn the_repo_is_inferred_only_for_a_real_checkout_root() {
+    let fx = Fixture::new();
+    let file = |dir: &PathBuf, extra: &[&str]| {
+        let mut args = vec!["gap", "--canon", "example", "--rule", "new", "--text", "x"];
+        args.extend_from_slice(extra);
+        let (code, item) = json(&fx, dir, &args);
+        assert_eq!(code, 0, "{item}");
+        item["repo"].clone()
+    };
+    let marker = fx.elsewhere("marker-only");
+    std::fs::create_dir_all(marker.join(".git")).unwrap();
+    assert_eq!(file(&marker, &[]), Value::Null, "an empty .git directory");
+    let invalid = fx.elsewhere("invalid-file");
+    std::fs::create_dir_all(&invalid).unwrap();
+    std::fs::write(invalid.join(".git"), "not a gitdir\n").unwrap();
+    assert_eq!(file(&invalid, &[]), Value::Null, "an invalid .git file");
+    let plain = fx.elsewhere("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(file(&plain, &[]), Value::Null, "a plain directory");
+    let main = fx.elsewhere("ordinary");
+    std::fs::create_dir_all(&main).unwrap();
+    fx.git(&main, &["init", "-q"]);
+    assert_eq!(file(&main, &[]), Value::from("ordinary"), "a checkout root");
+    fx.git(&main, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let linked = fx.elsewhere("linked");
+    fx.git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(file(&linked, &[]), Value::from("linked"), "a linked root");
+    assert_eq!(
+        file(&marker, &["--repo", "named"]),
+        Value::from("named"),
+        "an explicit repo wins"
+    );
+}
