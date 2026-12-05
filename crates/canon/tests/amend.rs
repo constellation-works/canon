@@ -1651,6 +1651,29 @@ fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
 }
 
 #[test]
+fn create_from_ignores_invalid_names_in_other_standards() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let other = source.join("standards/STD-09-unrelated");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("bad\\name"), b"unrelated").unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "unrelated invalid name"]);
+    canon.amend(seeded(&source, "HEAD"));
+    canon.reset();
+
+    let inside = source.join("standards/STD-01-todo-comments/bad\\name");
+    std::fs::write(inside, b"invalid").unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "selected invalid name"]);
+    canon.refused("path_outside_root", seeded(&source, "HEAD"));
+}
+
+#[test]
 fn create_from_reads_only_the_named_standard_and_copies_scripts_as_bytes() {
     use std::os::unix::fs::PermissionsExt;
     let canon = Canon::new();
