@@ -202,3 +202,61 @@ fn changed_foresight_after_validation_refuses_before_writing() {
     assert_eq!(files(&dir.join("standards/STD-02-todo-comments")), before);
     assert_eq!(std::fs::read_to_string(answers).unwrap(), replacement);
 }
+
+#[test]
+fn new_foresight_after_validation_refuses_before_writing() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let dir = temp.path().join("canon");
+    copy(Path::new(CANON), &dir);
+    let answers = dir.join("standards/foresight.toml");
+    assert!(!answers.exists());
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "canon",
+        ],
+    ] {
+        assert!(
+            temp.command("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let before = files(&dir.join("standards/STD-02-todo-comments"));
+    let answer = "[Q-secrets-1]\nrule = \"STD-02 §R1\"\n";
+    let target = answers.clone();
+    crate::app::amend::edit::BEFORE_WRITE.with(|slot| {
+        slot.set(Some(Box::new(move || {
+            let staged = target.with_extension("new");
+            std::fs::write(&staged, answer).unwrap();
+            std::fs::rename(staged, target).unwrap();
+        })))
+    });
+    let data = temp.path().join("data");
+    let state = State::new(Store::open(&data)).with_search_path(Some(OsString::from(SEARCH_PATH)));
+    let runtime = Runtime::new(&data, state);
+    let origin = Origin::new(Surface::CLI, None);
+    let change = concat!(
+        r#"{"op":"retire","standard":"STD-02","expect_version":1,"rule":"R1", "#,
+        r#""text":"Gone.","changelog":"Retired."}"#,
+    );
+    let command = Command::Apply {
+        dir: dir.clone(),
+        input: Input::Json(change.as_bytes().to_vec()),
+    };
+    let (outcome, _) = amend::exec(&runtime, &origin, command).into_parts();
+    assert_eq!(outcome.err().map(|err| err.code()), Some("concurrent_edit"));
+    assert_eq!(files(&dir.join("standards/STD-02-todo-comments")), before);
+    assert_eq!(std::fs::read_to_string(answers).unwrap(), answer);
+}
