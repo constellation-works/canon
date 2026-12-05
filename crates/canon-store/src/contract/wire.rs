@@ -1,0 +1,126 @@
+//! An inbox item as JSON: the shape `canon inbox show --json` prints and
+//! an inbox backend speaks (design §7). Every field is plain text here;
+//! [`WireItem::into_item`] checks each through its contract type, as the
+//! store checks a row.
+
+use super::inbox::{Draft, InboxError, Item, ItemId, Kind, Line, Said, State, StateName, Text};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+/// An inbox item as JSON. Absent fields are `null`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireItem {
+    /// The id, as a string.
+    pub id: String,
+    /// The canon it is for.
+    pub canon: String,
+    /// `gap`, `miss` or `correction`.
+    pub kind: String,
+    /// `STD-nn@v §Rn`, `STD-nn@v new` or `new`.
+    pub rule: String,
+    /// The repository it surfaced in.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// Where in it.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// What happened.
+    pub text: String,
+    /// A correction's quote.
+    #[serde(default)]
+    pub quote: Option<String>,
+    /// Where a correction's quote was said.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// `open`, `drafted`, `applied`, `rejected` or `covered`.
+    pub state: String,
+    /// An end state's outcome.
+    #[serde(default)]
+    pub outcome: Option<String>,
+    /// The drafted change, an amend input.
+    #[serde(default)]
+    pub draft: Option<serde_json::Value>,
+    /// When it was filed, RFC 3339.
+    pub filed: String,
+    /// When it last changed, RFC 3339.
+    pub updated: String,
+}
+
+impl WireItem {
+    /// The item, each field checked through its contract type.
+    ///
+    /// # Errors
+    ///
+    /// The first field's [`InboxError`].
+    pub fn into_item(self) -> Result<Item, InboxError> {
+        let line =
+            |field, value: Option<String>| value.map(|value| Line::new(field, &value)).transpose();
+        let said = match (self.quote, self.source) {
+            (Some(quote), Some(source)) => Some(Said {
+                quote: Text::new("quote", quote)?,
+                source: Line::new("source", &source)?,
+            }),
+            (None, None) => None,
+            (Some(_), None) | (None, Some(_)) => return Err(InboxError::QuoteUnpaired),
+        };
+        let state: StateName = self.state.parse()?;
+        Ok(Item {
+            id: self.id.parse::<ItemId>()?,
+            canon: Line::new("canon", &self.canon)?,
+            kind: self.kind.parse::<Kind>()?,
+            rule: self.rule.parse()?,
+            repo: line("repo", self.repo)?,
+            at: line("at", self.at)?,
+            text: Text::new("text", self.text)?,
+            said,
+            draft: self.draft.map(Draft::try_from).transpose()?,
+            state: State::from_parts(state, self.outcome)?,
+            filed: time("filed", &self.filed)?,
+            updated: time("updated", &self.updated)?,
+        })
+    }
+}
+
+impl From<&Item> for WireItem {
+    fn from(item: &Item) -> Self {
+        Self {
+            id: item.id.to_string(),
+            canon: item.canon.to_string(),
+            kind: item.kind.as_str().to_owned(),
+            rule: item.rule.to_string(),
+            repo: item.repo.as_ref().map(ToString::to_string),
+            at: item.at.as_ref().map(ToString::to_string),
+            text: item.text.as_str().to_owned(),
+            quote: item
+                .said
+                .as_ref()
+                .map(|said| said.quote.as_str().to_owned()),
+            source: item.said.as_ref().map(|said| said.source.to_string()),
+            state: item.state.name().as_str().to_owned(),
+            outcome: item.state.outcome(),
+            draft: item
+                .draft
+                .as_ref()
+                .map(|draft| serde_json::Value::Object(draft.as_map().clone())),
+            filed: rfc3339(item.filed),
+            updated: rfc3339(item.updated),
+        }
+    }
+}
+
+/// `at` as RFC 3339 in UTC; a time the format cannot carry as its Unix
+/// seconds, which no item reaches.
+fn rfc3339(at: OffsetDateTime) -> String {
+    at.to_offset(time::UtcOffset::UTC)
+        .format(&Rfc3339)
+        .unwrap_or_else(|_| at.unix_timestamp().to_string())
+}
+
+fn time(field: &'static str, text: &str) -> Result<OffsetDateTime, InboxError> {
+    OffsetDateTime::parse(text, &Rfc3339).map_err(|_| InboxError::InvalidTime {
+        field,
+        value: text.to_owned(),
+    })
+}

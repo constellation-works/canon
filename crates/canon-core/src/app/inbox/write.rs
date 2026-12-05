@@ -2,6 +2,7 @@
 //! app. The item does not change: `resolve --applied` records the change
 //! once it has landed.
 
+use super::backend::Inbox;
 use super::file::canon_of;
 use super::rule;
 use super::{Error, Outcome};
@@ -14,10 +15,9 @@ use std::path::PathBuf;
 /// item, or one for a canon other than the one `dir` holds, then hand it to
 /// the amend app as its input.
 pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, Error> {
-    let store = ctx.state().store();
+    let inbox = Inbox::open(ctx.state())?;
     let input = {
-        let snapshot = store.read()?;
-        let item = rule::found(snapshot.inbox().get(id)?, id, store.path())?;
+        let item = rule::found(inbox.get(&id)?, &id, inbox.path())?;
         let draft = rule::draft_of(&item)?;
         // A draft is for its canon: another canon with the same standard
         // at the same version would take it silently.

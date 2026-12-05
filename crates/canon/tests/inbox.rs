@@ -206,7 +206,7 @@ fn illegal_transitions_and_bad_input_are_refused_with_stable_codes() {
         ),
         (vec!["amend", "--item", "1"], "item_not_drafted"),
         (vec!["inbox", "show", "9"], "item_not_found"),
-        (vec!["inbox", "show", "x"], "usage_error"),
+        (vec!["inbox", "show", "x/y"], "usage_error"),
         (vec!["inbox", "resolve", "1", "--rejected", "no"], "ok"),
         (
             vec!["inbox", "resolve", "1", "--rejected", "no"],
@@ -546,4 +546,156 @@ fn a_corrections_quote_never_reaches_a_draft() {
         (1, &"item_not_drafted".into()),
         "{value}"
     );
+}
+
+#[test]
+fn import_files_each_new_scribe_entry_once_through_the_binary() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let entry = |id: &str, picked: bool| {
+        serde_json::json!({
+            "id": id, "content": format!("the owner's words in {id}"),
+            "said": "#scribe standard", "quote": null,
+            "project": "global", "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": picked, "past_cancel_window": true}
+        })
+    };
+    let path = fx.fake_scribe(&serde_json::json!({
+        "entries": [entry("standard-1", false), entry("standard-2", true)],
+        "truncated": false
+    }));
+    let run = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.push("--json");
+        let out = fx
+            .cmd(&args)
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(if out.stdout.is_empty() {
+            &out.stderr
+        } else {
+            &out.stdout
+        })
+        .unwrap();
+        (out.status.code().unwrap(), value)
+    };
+    let first = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    goldens().assert(
+        "output/inbox-import.json",
+        &fixed_times(&text(&first.stdout)),
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first["canon"], "example");
+    let item = &first["filed"][0]["item"];
+    assert_eq!(
+        (&item["kind"], &item["source"], &item["repo"], &item["at"]),
+        (
+            &"correction".into(),
+            &"scribe:standard-1".into(),
+            &Value::Null,
+            &"session:s-1".into()
+        ),
+        "{first}"
+    );
+    assert_eq!(
+        first["filed"].as_array().unwrap().len(),
+        1,
+        "a picked-up entry is not new"
+    );
+
+    // The fake does not record pickups: the entry is still new to it, and
+    // the item is found by its source instead of filed again.
+    let table = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    goldens().assert("output/inbox-import.table.txt", &text(&table.stdout));
+    let (_, second) = run(&["inbox", "import", "--from", "scribe"]);
+    assert_eq!(
+        (&second["filed"], &second["already"][0]["id"]),
+        (&serde_json::json!([]), &item["id"]),
+        "{second}"
+    );
+    let (_, list) = run(&["inbox", "list"]);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .matches("entry pickup standard-1 --author canon --json")
+            .count(),
+        3,
+        "{calls}"
+    );
+
+    // The quote guard covers an imported item: its draft may not carry
+    // the owner's words.
+    std::fs::write(
+        fx.elsewhere("quoted.json"),
+        concat!(
+            r#"{"op":"editorial","standard":"STD-01","expect_version":1,"rule":"R2","#,
+            r#""text":"A TODO SHOULD say, in one sentence, what is left.","#,
+            r#""changelog":"As said: the owner's words in standard-1."}"#,
+        ),
+    )
+    .unwrap();
+    let quoted = fx.elsewhere("quoted.json");
+    let id = item["id"].as_str().unwrap();
+    let (code, refused) = run(&["inbox", "draft", id, "--input", quoted.to_str().unwrap()]);
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"item_quote_in_draft".into()),
+        "{refused}"
+    );
+
+    // A clean draft of the same item lands, and no canon file holds the
+    // imported quote afterwards.
+    std::fs::write(
+        fx.elsewhere("clean.json"),
+        concat!(
+            r#"{"op":"editorial","standard":"STD-01","expect_version":1,"rule":"R2","#,
+            r#""text":"A TODO SHOULD say, in one sentence, what is left.","#,
+            r#""changelog":"R2 clarified."}"#,
+        ),
+    )
+    .unwrap();
+    let clean = fx.elsewhere("clean.json");
+    let (code, drafted) = run(&["inbox", "draft", id, "--input", clean.to_str().unwrap()]);
+    assert_eq!(code, 0, "{drafted}");
+    let (code, written) = run(&["amend", "--item", id]);
+    assert_eq!(code, 0, "{written}");
+    let quote = "the owner's words in standard-1";
+    let mut pending = vec![dir.clone()];
+    let mut read = 0;
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if let Ok(body) = std::fs::read_to_string(&path) {
+                read += 1;
+                assert!(
+                    !body.to_lowercase().contains(quote),
+                    "{} holds the quote",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(read > 0, "the canon was read");
+}
+
+/// The fake scribe's directory: the first entry of the PATH it returned.
+fn path_of(path: &std::ffi::OsStr) -> PathBuf {
+    PathBuf::from(path.to_str().unwrap().split(':').next().unwrap())
 }

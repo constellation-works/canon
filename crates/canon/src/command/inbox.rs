@@ -4,8 +4,11 @@
 
 use super::change::{input, written};
 use crate::error::usage_error;
-use crate::output::{InboxBad, InboxItem, InboxListPayload, Output, Payload};
-use canon_core::app::inbox::{self, Filter, Listed, Outcome, Resolution};
+use crate::output::{
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
+    InboxListPayload, InboxSkipped, Output, Payload,
+};
+use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
 use canon_core::contract::{ItemId, Kind, StateName};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand};
@@ -20,6 +23,7 @@ Examples:
   canon inbox show 1
   canon inbox draft 1 --input change.json
   canon inbox resolve 1 --applied STD-01@2
+  canon inbox import --from scribe
 
 An item is open, then drafted when a change is attached, then applied,
 rejected or covered. canon amend --item writes a drafted change; resolve
@@ -57,6 +61,16 @@ Examples:
 Applied needs a drafted change; rejected and covered work from open or
 drafted. A resolved item never changes again.";
 
+pub(super) const IMPORT_EXAMPLES: &str = "\
+Examples:
+  canon inbox import --from scribe
+  canon inbox import --from scribe --json | jq '.filed[].item.id'
+
+Each active scribe standard entry no consumer has picked up is filed once,
+as a correction for the canon DIR names, with the owner's words as its quote
+and scribe:<entry id> as its source; its pickup is then noted under the
+author canon. An entry already filed is noted, not filed again.";
+
 /// Arguments to `inbox`.
 #[derive(Debug, Args)]
 #[command(subcommand_required = true, arg_required_else_help = true)]
@@ -81,6 +95,9 @@ pub(crate) enum InboxCommand {
     /// Record an item's outcome: applied, rejected or covered
     #[command(after_help = RESOLVE_EXAMPLES)]
     Resolve(InboxResolveArgs),
+    /// File each new scribe standard entry once, as a correction
+    #[command(after_help = IMPORT_EXAMPLES)]
+    Import(InboxImportArgs),
 }
 
 /// Arguments to `inbox list`, and the `inbox_list` tool's input.
@@ -168,6 +185,46 @@ pub(crate) struct InboxResolveArgs {
     pub(crate) covered: Option<String>,
 }
 
+/// Arguments to `inbox import`, and the `inbox_import` tool's input.
+#[derive(Debug, Args, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "cw_mcp::schemars")]
+pub(crate) struct InboxImportArgs {
+    /// Where the entries come from: scribe [default: none; required]
+    #[arg(long, value_name = "SOURCE", value_parser = ["scribe"], required = true)]
+    pub(crate) from: String,
+    /// File them for this canon [default: the one DIR names]
+    #[arg(long, value_name = "NAME")]
+    #[serde(default)]
+    pub(crate) canon: Option<String>,
+    /// The scribe program, found on PATH unless a path [default: scribe]
+    #[arg(
+        long,
+        value_name = "PROGRAM",
+        default_value = "scribe",
+        hide_default_value = true
+    )]
+    // Not a tool input: an MCP client never names a program canon runs.
+    #[serde(skip, default = "scribe")]
+    pub(crate) scribe_program: String,
+    /// Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else
+    /// ~/.scribe]
+    #[arg(long, value_name = "DIR")]
+    // Not a tool input: a client could point it at a store it wrote, and
+    // its entries would be filed as the owner's words.
+    #[serde(skip)]
+    pub(crate) scribe_root: Option<PathBuf>,
+    /// The directory whose canon.toml names the canon
+    #[arg(value_name = "DIR", default_value = ".")]
+    #[serde(default = "here")]
+    pub(crate) dir: PathBuf,
+}
+
+/// The default scribe program.
+fn scribe() -> String {
+    String::from("scribe")
+}
+
 /// The default directory: the one the command runs in.
 fn here() -> PathBuf {
     PathBuf::from(".")
@@ -216,6 +273,19 @@ fn command(verb: InboxCommand) -> Result<inbox::Command, Error> {
             id: id(&args.id)?,
             input: input(args.input, args.change)?,
         },
+        InboxCommand::Import(args) => {
+            if args.from != "scribe" {
+                return Err(usage_error("--from takes scribe"));
+            }
+            inbox::Command::Import {
+                from: Scribe {
+                    program: args.scribe_program,
+                    root: args.scribe_root,
+                },
+                canon: args.canon,
+                dir: args.dir,
+            }
+        }
         InboxCommand::Resolve(args) => {
             let resolution = match (args.applied, args.rejected, args.covered) {
                 (Some(pin), None, None) => Resolution::Applied(pin),
@@ -254,17 +324,19 @@ pub(super) fn output(outcome: Outcome) -> Output {
             bad,
             canon,
             path,
+            shadowed,
         }) => {
             let payload = InboxListPayload {
                 canon,
                 items: items.iter().map(InboxItem::from).collect(),
                 bad: bad.iter().map(InboxBad::from).collect(),
             };
-            let warnings = payload
+            let mut warnings: Vec<String> = payload
                 .bad
                 .iter()
                 .map(|bad| format!("inbox row {} is bad: {}", bad.id, bad.reason))
                 .collect();
+            warnings.extend(shadowed_warning(shadowed));
             let notice = payload.items.is_empty().then(|| {
                 let scope = payload.canon.as_ref().map_or_else(
                     || String::from("every canon"),
@@ -297,5 +369,92 @@ pub(super) fn output(outcome: Outcome) -> Output {
             output
         }
         Outcome::Written { id, amended } => written(&amended, Some(id)),
+        Outcome::Imported(imported) => import_output(imported),
     }
+}
+
+/// The warning for unresolved items a command backend shadows in the
+/// built-in store, when there are any.
+pub(super) fn shadowed_warning(shadowed: usize) -> Option<String> {
+    (shadowed > 0).then(|| {
+        format!(
+            "the built-in store still holds {shadowed} unresolved item(s) the configured inbox backend does not see"
+        )
+    })
+}
+
+/// An import's payload, a warning per pickup not noted, and a notice of
+/// what it did.
+fn import_output(imported: Imported) -> Output {
+    let Imported {
+        canon,
+        filed,
+        already,
+        skipped,
+        deferred,
+        path,
+    } = imported;
+    let payload = InboxImportPayload {
+        canon,
+        filed: filed
+            .iter()
+            .map(|filed| InboxImported {
+                entry: filed.entry.clone(),
+                item: InboxItem::from(&filed.item),
+                unnoted: filed.unnoted.clone(),
+            })
+            .collect(),
+        already: already
+            .iter()
+            .map(|linked| InboxLinked {
+                entry: linked.entry.clone(),
+                id: linked.id.to_string(),
+                unnoted: linked.unnoted.clone(),
+            })
+            .collect(),
+        skipped: skipped
+            .iter()
+            .map(|skipped| InboxSkipped {
+                entry: skipped.entry.clone(),
+                reason: skipped.reason.clone(),
+            })
+            .collect(),
+        deferred: deferred
+            .into_iter()
+            .map(|deferred| InboxDeferred {
+                entry: deferred.entry,
+                until: deferred.until,
+            })
+            .collect(),
+    };
+    let unnoted = payload
+        .filed
+        .iter()
+        .map(|filed| (&filed.entry, &filed.unnoted))
+        .chain(
+            payload
+                .already
+                .iter()
+                .map(|linked| (&linked.entry, &linked.unnoted)),
+        );
+    let warnings = unnoted
+        .filter_map(|(entry, why)| {
+            why.as_ref().map(|why| {
+                format!("scribe entry {entry}: pickup not noted, the next import notes it: {why}")
+            })
+        })
+        .collect();
+    let notice = format!(
+        "imported {} scribe entries for canon {} ({} filed before, {} skipped, {} deferred), in {}",
+        payload.filed.len(),
+        payload.canon,
+        payload.already.len(),
+        payload.skipped.len(),
+        payload.deferred.len(),
+        path.display()
+    );
+    let mut output = Output::new(Payload::Import(payload));
+    output.warnings = warnings;
+    output.notice = Some(notice);
+    output
 }

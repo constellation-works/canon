@@ -45,8 +45,10 @@ For the template's own example, start with
   for the pins' distance, the copy's integrity, the block and the upkeep,
   and the inbox's unresolved items;
   `inbox` files, lists, shows, drafts and resolves inbox items in the
-  store, with bad rows isolated and refused by id, and writes a drafted
-  change through `amend` (`canon amend --item`);
+  store or the command backend the data directory's config.toml names,
+  with bad rows isolated and refused by id, imports scribe's `standard`
+  entries as corrections, and writes a drafted change through `amend`
+  (`canon amend --item`);
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
   `amend` writes one change (create, add, change, retire, merge or editorial) to
@@ -84,8 +86,10 @@ For the template's own example, start with
 - [script/](../../crates/canon-core/src/script/): `Script`, an adopter's
   `check.sh` run under the kit's supervisor `cw_supervise::Run`: from the
   root, in its own process group, with a deadline, capped output and the
-  allow-listed environment `VARS`; the one child of the core that is not
-  `git`.
+  allow-listed environment `VARS`; and `Call`, a configured program (an
+  inbox backend, scribe) given one JSON request on stdin, with a fixed argv,
+  no shell, a deadline and only the variables its caller allows. The only
+  children of the core that are not `git`.
 - [composition.rs](../../crates/canon-core/src/composition.rs): `start`,
   the `Runtime`, and the data-directory resolution.
 - [environment.rs](../../crates/canon-core/src/environment.rs):
@@ -142,8 +146,12 @@ app/                 Defines one app per subject; imports composition, foresight
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
   inbox/
-    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve and amend --item audited); unresolved() for status
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status
+    backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve
+    host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write
+    import.rs        one flow: scribe's new standard entries filed once as corrections, each pickup then noted
+    scribe.rs        pure: what the import reads of scribe, and an entry as a correction
     read.rs          list and show: read-only, bad rows returned beside the items
     draft.rs         one flow: the change checked by amend's own checks, the item's transition checked, then stored
     resolve.rs       one flow: the transition checked before the store is created, then decided again inside the write
@@ -186,7 +194,8 @@ foresight/           Holds the foresight questions the tool ships; imports no si
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
   history.rs         citations in a tree and in commit messages, and when a commit, a file or a line was made
-script/              Runs an adopter's vendored check.sh under the kit's supervisor; imports no sibling modules.
+script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
+  call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
 environment.rs       Captures the process environment once; imports no sibling modules.
 composition.rs       Builds the runtime from the captured environment; imports script.
@@ -248,4 +257,7 @@ composition.rs       Builds the runtime from the captured environment; imports s
   deadline, output cap and allow-listed environment (`VARS`) bound the run
   without authenticating the script: the integrity checks happen inside the
   script before it runs any canon check, so the caller must trust that script
-  and the checkout. A sync runs nothing.
+  and the checkout. A sync runs nothing. `Call` runs a program the
+  operator configured (an inbox backend in config.toml, or scribe) the
+  same way, with no shell and an environment of `PATH`, `HOME` and the
+  names its caller allows, and refuses an answer past its cap.

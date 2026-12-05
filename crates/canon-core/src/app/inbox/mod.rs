@@ -9,9 +9,15 @@
 //! the contract refuses is a bad record, listed beside the valid items and
 //! refused by every command that names it (`item_bad`).
 
+mod backend;
+
 mod draft;
 
 mod file;
+
+mod host;
+
+mod import;
 
 mod read;
 
@@ -19,8 +25,12 @@ mod resolve;
 
 mod rule;
 
+mod scribe;
+
 mod write;
 
+pub use backend::BackendError;
+pub use import::Scribe;
 pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
 
 use crate::app::amend::{Amended, Input};
@@ -55,6 +65,16 @@ pub enum Command {
         /// The outcome.
         resolution: Resolution,
     },
+    /// File each new scribe `standard` entry once, as a correction for the
+    /// canon `canon` names or `dir` holds, and note its pickup.
+    Import {
+        /// Where the entries come from.
+        from: Scribe,
+        /// The canon, by name; `None` reads it from `dir`.
+        canon: Option<String>,
+        /// Where the canon's name is read from when `canon` is `None`.
+        dir: PathBuf,
+    },
     /// Write a drafted item's change into the canon whose root is `dir`,
     /// through the amend app (`canon amend --item`). The item's state does
     /// not change: `resolve --applied` records the change once it lands.
@@ -75,6 +95,7 @@ impl Command {
             Self::Draft { .. } => Some(AuditMeta::new("inbox draft")),
             Self::Resolve { .. } => Some(AuditMeta::new("inbox resolve")),
             Self::Write { .. } => Some(AuditMeta::new("amend")),
+            Self::Import { .. } => Some(AuditMeta::new("inbox import")),
             Self::List(_) | Self::Show(_) => None,
         }
     }
@@ -94,6 +115,8 @@ pub enum Outcome {
     Listed(Listed),
     /// One item.
     Shown(Item),
+    /// What an import filed, found filed already and skipped.
+    Imported(Imported),
     /// A drafted change written into the canon's working tree.
     Written {
         /// The item whose change it was.
@@ -112,6 +135,7 @@ impl Outcome {
             // As plain `amend`: the standard written. The kit's audit line
             // has no detail field, so the item is in the command's notice.
             Self::Written { amended, .. } => Some(amended.standard.clone()),
+            Self::Imported(imported) => Some(imported.canon.clone()),
             Self::Listed(_) => None,
         }
     }
@@ -129,6 +153,69 @@ pub struct Listed {
     /// The database read, so a surface can say what was searched
     /// (STD-01 R16).
     pub path: PathBuf,
+    /// With a command backend configured, the unresolved items the built-in
+    /// store still holds, which the backend never sees.
+    pub shadowed: usize,
+}
+
+/// What `canon inbox import` did, entry by entry, in scribe's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Imported {
+    /// The canon the items were filed for.
+    pub canon: String,
+    /// The entries filed now.
+    pub filed: Vec<Filed>,
+    /// The entries an item was filed from already, by an earlier run that
+    /// stopped before noting the pickup: noted now.
+    pub already: Vec<Linked>,
+    /// The entries not filed, with why.
+    pub skipped: Vec<Skipped>,
+    /// The entries the owner can still cancel: neither filed nor picked up,
+    /// so a later run reads them again.
+    pub deferred: Vec<Deferred>,
+    /// The database written.
+    pub path: PathBuf,
+}
+
+/// An entry filed now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filed {
+    /// The entry's id.
+    pub entry: String,
+    /// The item filed.
+    pub item: Item,
+    /// Why its pickup could not be noted, when it could not: the next run
+    /// notes it without filing it again.
+    pub unnoted: Option<String>,
+}
+
+/// An entry an item was filed from already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Linked {
+    /// The entry's id.
+    pub entry: String,
+    /// The item filed from it.
+    pub id: ItemId,
+    /// Why its pickup could not be noted, when it could not.
+    pub unnoted: Option<String>,
+}
+
+/// An entry not filed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    /// The entry's id.
+    pub entry: String,
+    /// Why.
+    pub reason: String,
+}
+
+/// An entry whose cancel window is still open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deferred {
+    /// The entry's id.
+    pub entry: String,
+    /// When its cancel window ends, as scribe gives it.
+    pub until: Option<String>,
 }
 
 /// Why an `inbox` command changed nothing.
@@ -219,6 +306,32 @@ pub enum Error {
         /// The database.
         path: PathBuf,
     },
+    /// The inbox holds bad rows, so the import cannot tell which entries
+    /// were filed: one filed from an entry may be among them.
+    #[error(
+        "{} holds {count} bad item(s); an import could file their entries again: resolve them first (inbox list)",
+        path.display()
+    )]
+    ImportBlocked {
+        /// How many.
+        count: usize,
+        /// The store or command.
+        path: PathBuf,
+    },
+    /// The deployment's `config.toml` in the data directory does not parse.
+    #[error("{}: {reason}", path.display())]
+    HostConfig {
+        /// The file.
+        path: PathBuf,
+        /// Why, in one line.
+        reason: String,
+    },
+    /// The deployment's inbox command failed or refused.
+    #[error(transparent)]
+    Backend(BackendError),
+    /// Scribe gave no usable answer.
+    #[error("scribe: {0}")]
+    Scribe(crate::script::CallError),
     /// The amend app refused the change, or failed writing it.
     #[error(transparent)]
     Amend(#[from] crate::app::amend::Error),
@@ -245,6 +358,11 @@ impl Error {
             Self::QuoteInDraft { .. } => "item_quote_in_draft",
             Self::Declaration { code, .. } => code,
             Self::IdExhausted { .. } => "item_id_exhausted",
+            Self::ImportBlocked { .. } => "inbox_import_blocked",
+            Self::HostConfig { .. } => "host_config_invalid",
+            Self::Backend(err) => err.code(),
+            Self::Scribe(err) if err.timed_out() => "scribe_timeout",
+            Self::Scribe(_) => "scribe_failed",
             Self::Amend(err) => err.code(),
             Self::Worktree(err) => err.code(),
             Self::Store(err) => err.code(),
@@ -262,7 +380,15 @@ impl Error {
             | Self::NotDrafted { .. }
             | Self::OtherCanon { .. }
             | Self::QuoteInDraft { .. }
-            | Self::IdExhausted { .. } => Kind::Refused,
+            | Self::IdExhausted { .. }
+            | Self::ImportBlocked { .. } => Kind::Refused,
+            Self::HostConfig { .. } => Kind::Config,
+            Self::Scribe(_) => Kind::Io,
+            Self::Backend(BackendError::Call(_)) => Kind::Io,
+            Self::Backend(BackendError::Refused { code, .. }) => match code.as_str() {
+                "item_not_found" => Kind::NotFound,
+                _ => Kind::Refused,
+            },
             Self::Declaration { code, .. } => match *code {
                 "format_unsupported" => Kind::Incompatible,
                 _ => Kind::Config,
@@ -291,7 +417,11 @@ impl From<Error> for cw_base::Error {
             | Error::OtherCanon { .. }
             | Error::QuoteInDraft { .. }
             | Error::Declaration { .. }
-            | Error::IdExhausted { .. }) => {
+            | Error::IdExhausted { .. }
+            | Error::ImportBlocked { .. }
+            | Error::HostConfig { .. }
+            | Error::Backend(_)
+            | Error::Scribe(_)) => {
                 let kind = err.kind();
                 let code = err.code();
                 Self::new(kind, code, err)
@@ -320,10 +450,11 @@ impl App for InboxApp {
         match command {
             Command::File(new) => file::file(ctx, new),
             Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
-            Command::Show(id) => read::show(ctx, id),
-            Command::Draft { id, input } => draft::draft(ctx, id, &input),
-            Command::Resolve { id, resolution } => resolve::resolve(ctx, id, resolution),
+            Command::Show(id) => read::show(ctx, &id),
+            Command::Draft { id, input } => draft::draft(ctx, &id, &input),
+            Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, resolution),
             Command::Write { id, dir } => write::write(ctx, id, dir),
+            Command::Import { from, canon, dir } => import::import(ctx, &from, canon, &dir),
         }
     }
 
@@ -348,15 +479,18 @@ pub(crate) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
     read::list(ctx, filter)
 }
 
-/// The unresolved items of `canon` in the store, by kind, with the oldest:
-/// what `canon status` reports. A store that does not exist reads as none.
+/// The unresolved items of `canon` in the deployment's inbox, by kind, with
+/// the oldest: what `canon status` reports. A store that does not exist
+/// reads as none.
 ///
 /// # Errors
 ///
-/// The store's error when it cannot be read.
+/// The store's or the command backend's error when it cannot be read.
 pub fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_base::Error> {
-    let snapshot = state.store().read()?;
-    Ok(rule::unresolved(snapshot.inbox().all()?, canon))
+    let inbox = backend::Inbox::open(state)?;
+    let mut unresolved = rule::unresolved(inbox.all()?, canon);
+    unresolved.shadowed = inbox.shadowed(state);
+    Ok(unresolved)
 }
 
 /// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows

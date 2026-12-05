@@ -78,6 +78,9 @@ pub struct Unresolved {
     /// Stored rows isolated as bad, of any canon: their canon cannot be
     /// trusted.
     pub bad: usize,
+    /// With a command backend configured, the unresolved items of any canon
+    /// the built-in store still holds, which the backend never sees.
+    pub shadowed: usize,
 }
 
 /// The unresolved item filed first.
@@ -171,11 +174,14 @@ pub(super) fn next_id(last_row: Option<i64>) -> Option<ItemId> {
 }
 
 /// The valid item a stored row holds, or why a command refuses it.
-pub(super) fn found(stored: Option<Stored>, id: ItemId, path: PathBuf) -> Result<Item, Error> {
+pub(super) fn found(stored: Option<Stored>, id: &ItemId, path: PathBuf) -> Result<Item, Error> {
     match stored {
         Some(Ok(item)) => Ok(item),
         Some(Err(bad)) => Err(Error::Bad(bad)),
-        None => Err(Error::NotFound { id, path }),
+        None => Err(Error::NotFound {
+            id: id.clone(),
+            path,
+        }),
     }
 }
 
@@ -224,10 +230,9 @@ pub(super) fn resolved(
 /// is resolved, when it has none, or when it carries the item's quote.
 pub(super) fn draft_of(item: &Item) -> Result<&Draft, Error> {
     open(item)?;
-    let draft = item
-        .draft
-        .as_ref()
-        .ok_or(Error::NotDrafted { id: item.id })?;
+    let draft = item.draft.as_ref().ok_or_else(|| Error::NotDrafted {
+        id: item.id.clone(),
+    })?;
     quote_free(item, draft)?;
     Ok(draft)
 }
@@ -265,10 +270,10 @@ pub(super) fn unresolved(rows: Vec<Stored>, canon: &str) -> Unresolved {
         let older = out
             .oldest
             .as_ref()
-            .is_none_or(|oldest| (item.filed, item.id) < (oldest.filed, oldest.id));
+            .is_none_or(|oldest| (item.filed, &item.id) < (oldest.filed, &oldest.id));
         if older {
             out.oldest = Some(Oldest {
-                id: item.id,
+                id: item.id.clone(),
                 kind: item.kind,
                 filed: item.filed,
             });
@@ -295,7 +300,7 @@ pub(super) fn named(config: &str) -> Result<Named, Error> {
 fn open(item: &Item) -> Result<(), Error> {
     if item.state.is_end() {
         return Err(Error::Closed {
-            id: item.id,
+            id: item.id.clone(),
             state: item.state.name(),
         });
     }
@@ -320,7 +325,7 @@ fn quote_free(item: &Item, draft: &Draft) -> Result<(), Error> {
         .find(|(key, value)| folded(key).contains(&quote) || holds(value, &quote));
     match field {
         Some((field, _)) => Err(Error::QuoteInDraft {
-            id: item.id,
+            id: item.id.clone(),
             field: field.clone(),
         }),
         None => Ok(()),

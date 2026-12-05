@@ -554,15 +554,26 @@ follows the rule or records a deviation, as the README says today.
 Neither `inbox draft` nor `amend --item` writes the quote into a canon file (`why.md`, the
 changelog, refs or `rules.toml`): both refuse a draft any of whose strings, keys included,
 contains the item's quote, ignoring case and runs of whitespace (`item_quote_in_draft`). The
-draft restates the rule in the canon's own words.
+draft restates the rule in the canon's own words. A correction imported from scribe (12.2) quotes the
+verbatim words the entry holds: scribe's `quote` when it is set, else an owner's entry's
+content, never the `#scribe` line. Its text is that content too, kept in the private store
+only, so a draft that copies the text holds the quote and is refused.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the
 store's checks refuse is isolated as a bad row: listed, counted, and refused by every command
 that names it, while the other items work. A deployment can instead name a command
-as the inbox backend. The command speaks a small JSON protocol (`add`, `list`, `show`,
-`resolve`), and the Orbit adapter ships one that keeps items as frictions and tasks. There is
-one backend per deployment, so an item is never recorded twice. The built-in store is local
+as the inbox backend, in `[inbox]` of the data directory's `config.toml`. The command speaks
+a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/usage.md), and the
+Orbit adapter ships one that keeps items as frictions and tasks. canon keeps every rule,
+the quote guard included, and the command only stores; a write (`draft` or `resolve`) names
+the state and update time canon read, so a command shared by hosts refuses one another host
+overtook. The
+command assigns ids: a decimal, as the built-in store issues, or its own token of 1 to 64
+letters, digits and `.`, `_`, `:` or `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
+the deployment allows. There is one backend per deployment, so an item is never recorded
+twice: with a command named, the store is not read for items, and unresolved items left in it
+are reported, not moved. The built-in store is local
 to a host; a fleet across hosts uses the Orbit backend.
 
 ## 8. Upkeep: keeping the canon small
@@ -768,8 +779,8 @@ Both commands read; neither files anything. Both take `--json`.
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
 - **An MCP server** over the kit's surface: `status`, `resolve`, `health`, `lint`,
   `foresight` and `upkeep` as read tools; `gap`, `inbox draft`, `inbox resolve`,
-  `upkeep keep` and `upkeep close` write, and `inbox list` and `inbox show` read. As every
-  command, each inbox and upkeep verb is a tool.
+  `inbox import`, `upkeep keep` and `upkeep close` write, and `inbox list` and `inbox show`
+  read. As every command, each inbox and upkeep verb is a tool.
 
 The command line:
 
@@ -783,7 +794,7 @@ The command line:
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |
 | `canon check` | Runs integrity and the portable checks, and each pin's distance from the canon: `--to <rev>`, `--canon <dir>` (section 5.3) |
 | `canon resolve` | Says which rules bind a change |
-| `canon gap`, `canon inbox` | File, list, draft and resolve inbox items |
+| `canon gap`, `canon inbox` | File, list, draft, resolve and import inbox items |
 | `canon upkeep` | Computes candidates, records `kept`, closes a pass |
 | `canon foresight` | Lists questions and answers |
 | `canon status`, `canon health` | Report |
@@ -815,8 +826,13 @@ renamed in the same reinstall.
 ### 12.2 Scribe
 
 `canon inbox import --from scribe` reads new scribe `standard` entries and files each as a
-`correction`, with the quote scribe has already checked against the transcript and the entry
-id as its source. It notes the pickup on the entry, as the intake does today. With Orbit
+`correction`, with the verbatim words the entry holds as its quote (scribe's `quote` when it
+keeps a quoted turn apart from its statement, else an owner's entry's content) and the entry
+id as its source (`scribe:<id>`). An entry the owner can still cancel waits for its window to
+pass. It notes the pickup on the entry under the author `canon`,
+as the intake does today; an item that already holds an entry's source is not filed again,
+so an import that stopped between filing and noting files nothing twice. An entry another
+consumer has picked up is not new to it. With Orbit
 present the adapter in 12.1 runs this on a routine; without Orbit it is run by hand or from a
 timer. The host-side scribe relay is unchanged and stays in the umbrella.
 

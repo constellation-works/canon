@@ -33,19 +33,19 @@ fn a_bad_row_is_listed_and_refused_by_id() {
         panic!("{listed:?}");
     };
     assert_eq!(
-        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        items.iter().map(|item| item.id.clone()).collect::<Vec<_>>(),
         vec![good]
     );
     assert_eq!(bad.len(), 1);
     let id = ItemId::try_from(2).unwrap();
     for command in [
-        Command::Show(id),
+        Command::Show(id.clone()),
         Command::Draft {
-            id,
+            id: id.clone(),
             input: Input::Json(CHANGE.as_bytes().to_vec()),
         },
         Command::Resolve {
-            id,
+            id: id.clone(),
             resolution: Resolution::Rejected(String::from("no")),
         },
         Command::Write {
@@ -62,5 +62,5 @@ fn a_bad_row_is_listed_and_refused_by_id() {
     let counted = inbox::unresolved(runtime.state(), "house").unwrap();
     assert_eq!((counted.gap, counted.bad), (1, 1));
     let next = file(&runtime, &origin, Kind::Gap);
-    assert_eq!(next.get(), 3, "a bad row's id is not reused");
+    assert_eq!(next.number(), Some(3), "a bad row's id is not reused");
 }

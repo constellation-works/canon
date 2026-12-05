@@ -87,6 +87,39 @@ impl Fixture {
         cmd
     }
 
+    #[cfg(unix)]
+    /// A fake `scribe` in `<elsewhere>/bin`, answering `entry list` with
+    /// `bin/list.json` and logging each call to `bin/calls`, and the PATH
+    /// that finds it first: hand it to [`Fixture::cmd`]'s command with
+    /// `.env("PATH", ..)`.
+    pub fn fake_scribe(&self, list: &serde_json::Value) -> std::ffi::OsString {
+        let bin = self.elsewhere("bin/scribe");
+        let dir = bin.parent().expect("bin has a parent").to_path_buf();
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\") echo '{{}}' ;;\n  *) exit 2 ;;\nesac\n",
+                calls = dir.join("calls").display().to_string(),
+                list = dir.join("list.json").display().to_string(),
+            ),
+        )
+        .expect("write the fake scribe");
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700))
+            .expect("make the fake scribe executable");
+        std::fs::write(dir.join("list.json"), list.to_string()).expect("write its list");
+        let inherited = self
+            .command("true")
+            .get_envs()
+            .find(|(name, _)| *name == "PATH")
+            .and_then(|(_, value)| value.map(ToOwned::to_owned))
+            .unwrap_or_default();
+        let mut path = dir.into_os_string();
+        path.push(":");
+        path.push(inherited);
+        path
+    }
+
     /// Run to completion and capture everything.
     pub fn run(&self, args: &[&str]) -> Output {
         self.cmd(args).output_with_deadline().expect("run binary")

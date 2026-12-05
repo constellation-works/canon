@@ -58,7 +58,7 @@ impl<'a> Inbox<'a> {
     /// # Errors
     ///
     /// As for [`Inbox::all`].
-    pub fn get(&self, id: ItemId) -> std::result::Result<Option<Stored>, cw_base::Error> {
+    pub fn get(&self, id: &ItemId) -> std::result::Result<Option<Stored>, cw_base::Error> {
         let Some(conn) = self.conn else {
             return Ok(None);
         };
@@ -83,7 +83,7 @@ impl<'a> InboxMut<'a> {
     /// # Errors
     ///
     /// As for [`Inbox::all`].
-    pub fn get(&self, id: ItemId) -> std::result::Result<Option<Stored>, cw_base::Error> {
+    pub fn get(&self, id: &ItemId) -> std::result::Result<Option<Stored>, cw_base::Error> {
         Ok(one_row(self.conn, self.path, id)?)
     }
 
@@ -173,7 +173,7 @@ impl StoredRow {
                 });
             }
         };
-        self.fields(id).map_err(|reason| BadRecord {
+        self.fields(id.clone()).map_err(|reason| BadRecord {
             path: path.to_path_buf(),
             locator: RecordLocator::Id(id),
             reason,
@@ -258,8 +258,12 @@ fn all_rows(conn: &Connection, path: &Path) -> Result<Vec<Stored>> {
 }
 
 /// The row with this id, if any.
-fn one_row(conn: &Connection, path: &Path, id: ItemId) -> Result<Option<Stored>> {
+fn one_row(conn: &Connection, path: &Path, id: &ItemId) -> Result<Option<Stored>> {
     let action = "read an inbox item from";
+    // The store issues numeric ids only: a backend's token is no row here.
+    if id.number().is_none() {
+        return Ok(None);
+    }
     let id = sql_id(id).map_err(|err| sqlite(action, path, err))?;
     let mut statement = conn
         .prepare_cached(&format!("SELECT {COLUMNS} FROM inbox WHERE id = ?1"))
@@ -304,7 +308,7 @@ fn put(conn: &Connection, path: &Path, item: &Item) -> Result<()> {
     ))
     .and_then(|mut statement| {
         statement.execute(params![
-            sql_id(item.id)?,
+            sql_id(&item.id)?,
             item.canon.as_str(),
             item.kind.as_str(),
             item.rule.to_string(),
@@ -332,8 +336,15 @@ fn format_time(at: OffsetDateTime) -> Result<String> {
 
 /// An item id as SQLite's integer. [`ItemId`] never exceeds `i64::MAX`, so
 /// this conversion always succeeds.
-fn sql_id(id: ItemId) -> cw_sqlite::rusqlite::Result<i64> {
-    i64::try_from(id.get())
+/// The row id of a numeric id; the store issues no other kind.
+fn sql_id(id: &ItemId) -> cw_sqlite::rusqlite::Result<i64> {
+    let number = id.number().ok_or_else(|| {
+        cw_sqlite::rusqlite::Error::ToSqlConversionFailure(
+            format!("item id {id} is not a number: the built-in store holds numeric ids only")
+                .into(),
+        )
+    })?;
+    i64::try_from(number)
         .map_err(|err| cw_sqlite::rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
 }
 

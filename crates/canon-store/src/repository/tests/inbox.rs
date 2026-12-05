@@ -67,7 +67,7 @@ fn a_missing_store_reads_as_an_empty_inbox() {
     let (_temp, store) = store();
     let snapshot = store.read().unwrap();
     assert!(snapshot.inbox().all().unwrap().is_empty());
-    assert!(snapshot.inbox().get(ItemId::FIRST).unwrap().is_none());
+    assert!(snapshot.inbox().get(&ItemId::FIRST).unwrap().is_none());
 }
 
 #[test]

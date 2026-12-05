@@ -96,6 +96,10 @@ fn output(outcome: Outcome) -> Output {
                 .iter()
                 .filter(|adopter| adopter.reason.is_none())
                 .count();
+            let shadowed = inbox
+                .as_ref()
+                .ok()
+                .and_then(|unresolved| super::inbox::shadowed_warning(unresolved.shadowed));
             let notice = format!(
                 "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}",
                 linted_phrase(&lint),
@@ -126,6 +130,7 @@ fn output(outcome: Outcome) -> Output {
                 inbox: status_inbox(inbox),
             };
             let mut output = Output::new(Payload::Status(payload));
+            output.warnings.extend(shadowed);
             output.notice = Some(notice);
             output
         }

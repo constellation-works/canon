@@ -240,3 +240,70 @@ row is treated.
 ## Task References
 
 No task is filed yet.
+
+## The inbox backend and the scribe import
+
+Sections 7 and 12.2 left open where a deployment names its backend, who owns the inbox's
+rules when a command stores the items, how the command is run, and how a scribe entry maps
+onto an item.
+
+### Decision
+
+- The backend is named in `[inbox]` of `config.toml` in the data directory: the data
+  directory is per host, so per deployment. The file is the operator's; canon reads it as
+  it reads its store, refusing a link, another user's file or one open to others, since it
+  names a program canon runs.
+- canon owns every rule. It reads an item, checks the transition and the quote guard, and
+  sends the command the resulting item; a write carries the state canon read
+  (`expect_state`), so a command several hosts share refuses a stale write (`item_changed`).
+- With a command named, the built-in store is not read for items or written. Unresolved
+  items left in it are reported as a warning by `inbox list` and `status`; nothing migrates
+  them.
+- The command runs through the core's `script/` module, the one that runs a child other
+  than `git`: a fixed argv, no shell, its own process group, a deadline, stdout capped and an
+  environment of `PATH`, `HOME` and the names `[inbox] env` allows. Its failures are typed and
+  name it: `inbox_backend_failed`, `inbox_backend_timeout`, `inbox_backend_refused`.
+- An imported correction's quote is the verbatim words the entry holds: scribe's `quote`
+  when set (a spoken instruction under an agent's statement, or a turn scribe checked), else
+  an owner's entry's `content`. An owner's `said` is the `#scribe` line, only `#scribe approve
+  <id>` for an approved candidate, so quoting it would let a draft copy the text past the
+  quote guard. An agent's entry with no quote is skipped, and reported on every import, as it
+  is never picked up. Its source is
+  `scribe:<entry id>`, its rule `new`, its repo the entry's project unless `global`, and its
+  `at` the session.
+- An entry the owner can still cancel (`action.past_cancel_window` not true) is deferred:
+  scribe refuses its pickup, and a later import files it, as the Orbit intake does.
+- While the inbox holds a bad row the import is refused (`inbox_import_blocked`): a bad row's
+  source cannot be read, so its entry would be filed again on every run.
+- Concurrent imports are not serialized: two at once can file one entry twice. Imports run
+  from one routine or by hand, so no lock is kept.
+- A write names the state and the update time canon read (`expect_state`,
+  `expect_updated`), so a re-draft another host made in between is refused, not overwritten.
+  Each answer is checked against its request (id, quote, state). `expect_updated` is the
+  command's own `updated` string echoed byte for byte: re-formatting it would make every
+  write of a command that keeps another offset or precision fail as `item_changed`. A
+  command should change `updated` on every write; a time to the second lets two writes in
+  one second pass as one.
+- An approved assistant claim (an agent entry whose author is `assistant`) is skipped and
+  reported like a quote-less agent entry: its quote is the assistant's words, and a
+  correction carries the owner's.
+- `inbox_import` takes neither the scribe program nor its store: a client could point it at
+  a store it wrote, and its entries would be filed as the owner's words.
+- Only entries no consumer has picked up are imported: the existing Orbit intake has taken
+  every entry so far, so the two never file one twice. No backfill flag: there is no entry
+  for one to take.
+- `draft` is a protocol operation beside `resolve`, carrying `expect_state`: canon checks
+  the change and the quote guard, and the command stores the drafted item. A backend's ids
+  are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}`, so a backend that
+  keys items by its own records needs no mapping; the built-in store keeps issuing decimals.
+  Digits are a number only in its one spelling (no leading zero, up to `i64::MAX`); other
+  digits, such as `007`, are a token, so no backend id is refused for looking numeric. On
+  the built-in store such an id names no item: `inbox show 01` is `item_not_found`, not a
+  usage error.
+- `inbox_import` is a tool like every other command,
+  without `--scribe-program`: a client never names a program for canon to run, so the tool
+  always runs `scribe` (STD-05: an agent's input does not choose what executes).
+- The pickup is noted with `--author canon` and no `--result`: scribe takes no reference to
+  a canon item, and the item's source already points back to the entry. No cursor file is
+  kept; an item holding an entry's source is the record that it was filed.
+

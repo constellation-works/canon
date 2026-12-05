@@ -11,7 +11,7 @@ use crate::output::amend::AmendPayload;
 use crate::output::check::CheckPayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
-use crate::output::inbox::{InboxItem, InboxListPayload};
+use crate::output::inbox::{InboxImportPayload, InboxItem, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
@@ -121,6 +121,8 @@ pub(crate) enum Payload {
     UpkeepKept(UpkeepKeptPayload),
     /// A closed upkeep pass.
     UpkeepClosed(UpkeepClosedPayload),
+    /// What an import filed, found filed and skipped.
+    Import(InboxImportPayload),
 }
 
 impl Payload {
@@ -144,6 +146,7 @@ impl Payload {
             Self::Upkeep(upkeep) => Json::Upkeep(upkeep),
             Self::UpkeepKept(kept) => Json::UpkeepKept(kept),
             Self::UpkeepClosed(closed) => Json::UpkeepClosed(closed),
+            Self::Import(imported) => Json::Import(imported),
         }
     }
 }
@@ -184,4 +187,6 @@ pub(crate) enum Json<'a> {
     UpkeepKept(&'a UpkeepKeptPayload),
     /// The line that closed a pass.
     UpkeepClosed(&'a UpkeepClosedPayload),
+    /// The entries an import filed, found filed and skipped.
+    Import(&'a InboxImportPayload),
 }

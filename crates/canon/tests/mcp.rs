@@ -118,6 +118,13 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
                 // A tool has no standard input and reads no file of the
                 // client's: amend's and inbox draft's tools take the change
                 // itself where the command line names a file holding it.
+                // Nor does a client name a program for canon to run or the
+                // store it reads: the import's tool always runs scribe on
+                // its own store.
+                .filter(|id| {
+                    !(name == "inbox_import"
+                        && matches!(id.as_str(), "scribe_program" | "scribe_root"))
+                })
                 .map(|id| {
                     if (name == "amend" || name == "inbox_draft") && id == "input" {
                         "change".to_owned()

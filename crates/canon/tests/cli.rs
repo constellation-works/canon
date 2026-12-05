@@ -496,6 +496,9 @@ fn documented_examples_run_through_the_binary() {
         ),
     )
     .unwrap();
+    // The import examples read a scribe: a fake one, first on PATH, with
+    // no new entry.
+    let scribe_path = fx.fake_scribe(&serde_json::json!({"entries": [], "truncated": false}));
     let mut sources = Vec::new();
     for (path, _) in canon::every_command() {
         let mut args: Vec<_> = path.split_whitespace().skip(1).collect();
@@ -525,6 +528,7 @@ fn documented_examples_run_through_the_binary() {
             let output = fx
                 .cmd(&args)
                 .current_dir(&work)
+                .env("PATH", &scribe_path)
                 .output_with_deadline()
                 .unwrap();
             assert!(

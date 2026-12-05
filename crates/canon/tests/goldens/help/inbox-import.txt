@@ -1,0 +1,28 @@
+File each new scribe standard entry once, as a correction
+
+Usage: canon inbox import [OPTIONS] --from <SOURCE> [DIR]
+
+Arguments:
+  [DIR]  The directory whose canon.toml names the canon [default: .]
+
+Options:
+      --from <SOURCE>             Where the entries come from: scribe [default: none; required] [possible values: scribe]
+      --canon <NAME>              File them for this canon [default: the one DIR names]
+      --scribe-program <PROGRAM>  The scribe program, found on PATH unless a path [default: scribe]
+      --scribe-root <DIR>         Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else ~/.scribe]
+  -h, --help                      Print help
+  -V, --version                   Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon inbox import --from scribe
+  canon inbox import --from scribe --json | jq '.filed[].item.id'
+
+Each active scribe standard entry no consumer has picked up is filed once,
+as a correction for the canon DIR names, with the owner's words as its quote
+and scribe:<entry id> as its source; its pickup is then noted under the
+author canon. An entry already filed is noted, not filed again.
