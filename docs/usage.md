@@ -158,7 +158,7 @@ The fields:
   override; `rules`, `intro`, `applies_to`, `tags`, `related` and `binds`
   do not apply.
 
-A normative change (`add`, `change`, `retire`) bumps the version once per
+A normative change (`add`, `change`, `retire`, `merge`) bumps the version once per
 commit: a second one before the first is committed joins the uncommitted
 version, with one changelog entry, and the output's `pending` is `true`.
 `editorial` keeps the version and adds an editorial changelog bullet.
