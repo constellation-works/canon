@@ -472,7 +472,9 @@ repository. The cost is that a change to `binds`, which is editorial, reaches an
 its next sync and not at once. To make that visible, `canon status` compares each standard's
 tree hash as well as its version and reports `behind: editorial`.
 
-**As built.** `--paths` takes a bare path, read as a file, and also the plugin's `file:`,
+**As built.** The owner accepted the six choices below as proposed, in formation request
+req-g-11-866f5595 (option a), then confirmed two later additions: an index rule is
+`{id, text, check}`, and each error entry carries its own code. `--paths` takes a bare path, read as a file, and also the plugin's `file:`,
 `dir:` and `symbol:` selectors, so a task's `context_files` pass through unchanged.
 `--paths` and `--tags` repeat or take a comma list. A bare path ending in `/` is a directory, an
 absolute path beneath the root is read relative to it, and a path outside the root, one
