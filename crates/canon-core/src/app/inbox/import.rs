@@ -10,11 +10,12 @@
 use super::backend::Inbox;
 use super::file::{canon_of, filed};
 use super::scribe::{self, Listing};
-use super::{Error, Filed, Imported, Linked, Outcome, Skipped};
+use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped};
 use crate::composition::Ctx;
 use crate::script::{CALL_VARS, Call, CallError, Why};
 use canon_store::contract::ItemId;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -68,6 +69,7 @@ pub(super) fn import(
         filed: Vec::new(),
         already: Vec::new(),
         skipped: Vec::new(),
+        deferred: Vec::new(),
         path: inbox.path(),
     };
     for entry in listing.entries.iter().filter(|entry| !entry.picked_up()) {
@@ -76,6 +78,15 @@ pub(super) fn import(
                 entry: entry.id.clone(),
                 id,
                 unnoted: pickup(&call, &entry.id),
+            });
+            continue;
+        }
+        // The owner can still cancel it: scribe refuses its pickup, and a
+        // later run files it once the window has passed.
+        if let Some(until) = entry.cancellable() {
+            imported.deferred.push(Deferred {
+                entry: entry.id.clone(),
+                until,
             });
             continue;
         }
@@ -113,6 +124,7 @@ pub(super) fn import(
         filed = imported.filed.len(),
         already = imported.already.len(),
         skipped = imported.skipped.len(),
+        deferred = imported.deferred.len(),
         "scribe entries imported"
     );
     Ok(Outcome::Imported(imported))
@@ -126,14 +138,17 @@ fn call(ctx: &Ctx<'_>, scribe: &Scribe) -> Result<Call, Error> {
             "the scribe program is empty: name it, or leave the default",
         )));
     }
-    let mut argv = vec![scribe.program.clone()];
-    if let Some(root) = &scribe.root {
-        argv.push(String::from("--root"));
-        argv.push(root.display().to_string());
-    }
     let vars = ctx.state().vars(CALL_VARS.into_iter().chain([SCRIBE_ROOT]));
-    Call::new(argv, SCRIBE_DEADLINE, vars)
-        .ok_or_else(|| Error::Invalid(String::from("the scribe program is empty")))
+    let call = Call::new(vec![scribe.program.clone()], SCRIBE_DEADLINE, vars)
+        .ok_or_else(|| Error::Invalid(String::from("the scribe program is empty")))?;
+    Ok(match &scribe.root {
+        Some(root) => {
+            let mut arg = OsString::from("--root=");
+            arg.push(root);
+            call.with_arg(arg)
+        }
+        None => call,
+    })
 }
 
 /// Note the pickup of `entry` under canon's author; why not, when it fails.
@@ -154,10 +169,18 @@ fn pickup(call: &Call, entry: &str) -> Option<String> {
     }
 }
 
-/// The ids of the items already filed from scribe, by their source.
+/// The ids of the items already filed from scribe, by their source. A bad
+/// row's source cannot be read, so while any is held the import refuses:
+/// it could file that row's entry again.
 fn sources(inbox: &Inbox<'_>) -> Result<BTreeMap<String, ItemId>, Error> {
-    Ok(inbox
-        .all()?
+    let (items, bad): (Vec<_>, Vec<_>) = inbox.all()?.into_iter().partition(Result::is_ok);
+    if !bad.is_empty() {
+        return Err(Error::ImportBlocked {
+            count: bad.len(),
+            path: inbox.path(),
+        });
+    }
+    Ok(items
         .into_iter()
         .filter_map(Result::ok)
         .filter_map(|item| {

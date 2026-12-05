@@ -799,27 +799,33 @@ are audited; `list` and `show` write nothing. The MCP tools are `gap`,
 `inbox import --from scribe [DIR]` files each active scribe `standard`
 entry that no consumer has picked up yet, once, as a correction for
 the canon DIR names (or `--canon`). The item's rule is `new`, its text the
-entry's content, its quote the owner's own words (an entry the owner
-wrote) or the quote scribe checked against the transcript (an agent's
-entry), its source `scribe:<entry id>`, its repo the entry's project
-(none for `global`) and its `at` `session:<id>`. An agent's entry with no
-quote is skipped and reported: a correction carries the owner's words.
-Each filed entry's pickup is then noted on it, `scribe entry pickup <id>
---author canon`. An entry an item already holds the source of is not
-filed again, only noted, so an import that stopped between the two files
-nothing twice; a pickup that cannot be noted is a warning, and the next
-import notes it.
+entry's content, its quote the verbatim words the entry holds (scribe's
+`quote` when it keeps a quoted turn apart from its statement, else, for
+an entry the owner wrote, the content itself; never the `#scribe` line),
+its source `scribe:<entry id>`, its repo the entry's project (none for
+`global`) and its `at` `session:<id>`. An agent's entry with no quote is
+skipped and reported, and is reported again on every import, as it is
+never picked up: a correction carries the owner's words. An entry the
+owner can still cancel is deferred, neither filed nor picked up, until
+its cancel window has passed. Each filed entry's pickup is then noted on
+it, `scribe entry pickup <id> --author canon`. An entry an item already
+holds the source of is not filed again, only noted, so an import that
+stopped between the two files nothing twice; a pickup that cannot be
+noted is a warning, and the next import notes it. While the inbox holds
+a bad row, whose source cannot be read, the import is refused
+(`inbox_import_blocked`): it could file that row's entry again. Two
+imports run at once can each file the same entry; run one at a time.
 
 Scribe runs as `--scribe-program` (default `scribe`, found on `PATH`;
-the `inbox_import` tool always runs `scribe`, so an MCP client never names
-a program),
-with `--root` when `--scribe-root` names its store, `--json` and no stdin,
+the `inbox_import` tool always runs `scribe` on its own store, so an MCP
+client names neither a program nor a store), with `--root=DIR` when
+`--scribe-root` names its store, `--json` and no stdin,
 under a 60 s deadline, with only `PATH`, `HOME` and `SCRIBE_ROOT` of the
 environment. A scribe that fails, stalls or answers a cut or malformed
 list is `scribe_failed` or `scribe_timeout`, and nothing is imported.
 With `--json` the import is `{"canon", "filed": [{"entry", "item",
 "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped":
-[{"entry", "reason"}]}`. A correction's quote stays local here too: a
+[{"entry", "reason"}], "deferred": [{"entry", "until"}]}`. A correction's quote stays local here too: a
 draft holding it is refused (`item_quote_in_draft`).
 
 ### A command backend
@@ -855,13 +861,18 @@ stdout, exit 0:
 | `{"protocol": 1, "op": "add", "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
 | `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item; `bad` may be left out |
 | `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
-| `{"protocol": 1, "op": "draft", "expect_state": STATE, "item": ITEM}` | `{"item": ITEM}`, as stored |
-| `{"protocol": 1, "op": "resolve", "expect_state": STATE, "item": ITEM}` | `{"item": ITEM}`, as stored |
+| `{"protocol": 1, "op": "draft", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
+| `{"protocol": 1, "op": "resolve", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 
 ITEM is an item as `inbox show --json` prints it. ID is the id the
 command assigned: a decimal, or a token of 1 to 64 letters, digits and
-`.`, `_`, `:` or `-`. `draft` and `resolve` replace the item, which canon
-has drafted or resolved, only while it is still in `expect_state`.
+`.`, `_`, `:` or `-` (digits with a leading zero, or past 2^63 - 1, are a
+token). `draft` and `resolve` replace the item, which canon has drafted
+or resolved, only while it is still in `expect_state` and its `updated`
+is still `expect_updated` (RFC 3339, UTC); otherwise the command refuses
+with `item_changed`. An answer is checked against its request: a shown
+item must have the id asked for, and a stored item the id, quote and
+state sent; one that does not is `inbox_backend_failed`.
 A refusal is `{"error": {"code", "message"}}`, exit 0: `item_not_found`,
 `item_closed`, `item_not_drafted` and `item_changed` (another writer
 overtook `expect_state`) keep their meaning, and any other code is

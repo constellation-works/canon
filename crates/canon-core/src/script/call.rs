@@ -25,7 +25,8 @@ const STDERR_CAP: usize = 64 << 10;
 /// gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
-    argv: Vec<String>,
+    program: String,
+    args: Vec<OsString>,
     deadline: Duration,
     vars: Vec<(OsString, OsString)>,
 }
@@ -41,18 +42,28 @@ impl Call {
         deadline: Duration,
         vars: Vec<(OsString, OsString)>,
     ) -> Option<Self> {
-        argv.first()?;
+        let mut argv = argv.into_iter();
+        let program = argv.next()?;
         Some(Self {
-            argv,
+            program,
+            args: argv.map(OsString::from).collect(),
             deadline,
             vars,
         })
     }
 
+    /// The call with `arg` after its fixed arguments: a path passes as it
+    /// is, not as text.
+    #[must_use]
+    pub fn with_arg(mut self, arg: OsString) -> Self {
+        self.args.push(arg);
+        self
+    }
+
     /// The program, as configured.
     #[must_use]
     pub fn program(&self) -> &str {
-        self.argv.first().map_or("", String::as_str)
+        &self.program
     }
 
     /// Run the program with `extra` after its fixed arguments and `input`
@@ -69,7 +80,7 @@ impl Call {
             why,
         };
         let mut command = Command::new(self.program());
-        command.args(self.argv.iter().skip(1)).args(extra);
+        command.args(&self.args).args(extra);
         let names: Vec<&str> = self
             .vars
             .iter()

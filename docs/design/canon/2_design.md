@@ -564,7 +564,8 @@ as the inbox backend, in `[inbox]` of the data directory's `config.toml`. The co
 a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/usage.md), and the
 Orbit adapter ships one that keeps items as frictions and tasks. canon keeps every rule,
 the quote guard included, and the command only stores; a write (`draft` or `resolve`) names
-the state canon read, so a command shared by hosts refuses one another host overtook. The
+the state and update time canon read, so a command shared by hosts refuses one another host
+overtook. The
 command assigns ids: a decimal, as the built-in store issues, or its own token of 1 to 64
 letters, digits and `.`, `_`, `:` or `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
 the deployment allows. There is one backend per deployment, so an item is never recorded
@@ -822,8 +823,10 @@ renamed in the same reinstall.
 ### 12.2 Scribe
 
 `canon inbox import --from scribe` reads new scribe `standard` entries and files each as a
-`correction`, with the quote scribe has already checked against the transcript and the entry
-id as its source (`scribe:<id>`). It notes the pickup on the entry under the author `canon`,
+`correction`, with the verbatim words the entry holds as its quote (scribe's `quote` when it
+keeps a quoted turn apart from its statement, else an owner's entry's content) and the entry
+id as its source (`scribe:<id>`). An entry the owner can still cancel waits for its window to
+pass. It notes the pickup on the entry under the author `canon`,
 as the intake does today; an item that already holds an entry's source is not filed again,
 so an import that stopped between filing and noting files nothing twice. An entry another
 consumer has picked up is not new to it. With Orbit

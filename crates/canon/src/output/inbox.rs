@@ -115,6 +115,8 @@ pub(crate) struct InboxImportPayload {
     pub(crate) already: Vec<InboxLinked>,
     /// The entries not filed, with why.
     pub(crate) skipped: Vec<InboxSkipped>,
+    /// The entries the owner can still cancel, left for a later run.
+    pub(crate) deferred: Vec<InboxDeferred>,
 }
 
 /// An entry filed now.
@@ -146,6 +148,16 @@ pub(crate) struct InboxSkipped {
     pub(crate) entry: String,
     /// Why.
     pub(crate) reason: String,
+}
+
+/// An entry whose cancel window is still open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct InboxDeferred {
+    /// The scribe entry's id.
+    pub(crate) entry: String,
+    /// When its cancel window ends, as scribe gives it; `null` when it
+    /// does not say.
+    pub(crate) until: Option<String>,
 }
 
 /// One row per entry, `ENTRY  ITEM  RESULT`.
@@ -180,6 +192,17 @@ pub(super) fn import_table(imported: &InboxImportPayload) -> Table {
             Cell::new(skipped.entry.clone()),
             Cell::new("-"),
             Cell::new(format!("skipped: {}", skipped.reason)).role(Role::Warn),
+        ]);
+    }
+    for deferred in &imported.deferred {
+        let until = deferred
+            .until
+            .as_ref()
+            .map_or_else(String::new, |until| format!(" until {until}"));
+        table.push([
+            Cell::new(deferred.entry.clone()),
+            Cell::new("-"),
+            Cell::new(format!("deferred: the owner can cancel it{until}")),
         ]);
     }
     table

@@ -324,6 +324,27 @@ fn a_config_that_does_not_parse_is_refused_by_its_code() {
 }
 
 #[test]
+fn a_config_that_is_a_link_or_open_to_others_is_refused_unread() {
+    let fake = Fake::new(30);
+    let config = fake.temp.path().join("data").join("config.toml");
+    for mode in [0o644, 0o640] {
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(mode)).unwrap();
+        let err = fake.run(Command::Show(ItemId::FIRST)).unwrap_err();
+        assert_eq!(err.code(), "store_permissions", "{mode:o}: {err}");
+    }
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let real = fake.temp.path().join("real.toml");
+    std::fs::rename(&config, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &config).unwrap();
+    let err = fake.run(Command::Show(ItemId::FIRST)).unwrap_err();
+    assert_eq!(err.code(), "store_symlink", "{err}");
+    assert!(
+        !fake.dir().join("req.0").exists(),
+        "the command is never run"
+    );
+}
+
+#[test]
 fn items_left_in_the_store_are_counted_not_read() {
     let fake = Fake::new(30);
     let config = fake.temp.path().join("data").join("config.toml");

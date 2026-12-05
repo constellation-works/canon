@@ -84,8 +84,10 @@ pub enum InboxError {
 /// An item's identifier. The built-in store assigns a positive integer up
 /// to [`ItemId::MAX`] when the item is filed and never reuses it; a command
 /// backend names its items its own way, with a token of 1 to 64 letters,
-/// digits, `.`, `_`, `:` and `-`. A token of digits alone is a number, so
-/// one id never has two spellings.
+/// digits, `.`, `_`, `:` and `-`. Digits alone are a number when they are
+/// one in its single spelling (no leading zero, 1 to [`ItemId::MAX`]), so a
+/// number never has two spellings; other digits (`007`, `0`, past the
+/// maximum) are a backend's token.
 ///
 /// It is serialized as a string either way, so the output shape does not
 /// depend on the backend.
@@ -136,13 +138,13 @@ impl FromStr for ItemId {
         if s.is_empty() || s.len() > Self::TOKEN_MAX {
             return Err(invalid());
         }
-        if s.bytes().all(|byte| byte.is_ascii_digit()) {
-            // Digits alone are a number, spelled one way: no leading zero.
-            if s.starts_with('0') {
-                return Err(invalid());
-            }
-            let value: u64 = s.parse().map_err(|_| invalid())?;
-            return Self::try_from(value).map_err(|_| invalid());
+        let number = s
+            .parse::<u64>()
+            .ok()
+            .filter(|_| !s.starts_with(['0', '+']))
+            .and_then(|value| Self::try_from(value).ok());
+        if let Some(number) = number {
+            return Ok(number);
         }
         let token = s
             .bytes()

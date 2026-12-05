@@ -1,6 +1,7 @@
 //! `canon inbox import --from scribe` against a fake scribe: each new entry
 //! filed once as a correction, its pickup noted, and a re-run filing
-//! nothing twice (design §12.2).
+//! nothing twice; an entry the owner can still cancel deferred; and the
+//! quote an item carries being the words its text restates (design §12.2).
 
 #![expect(
     clippy::disallowed_methods,
@@ -8,6 +9,7 @@
     reason = "a test writes a fake scribe and its answers; production code may not"
 )]
 
+use crate::app::amend::Input;
 use crate::app::inbox::{self, Command, Imported, Outcome, Scribe};
 use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
@@ -19,7 +21,7 @@ use std::path::{Path, PathBuf};
 /// in its root; `entry pickup` fails while `fail-pickup` exists.
 const FAKE_SCRIBE: &str = r#"#!/bin/sh
 root="$SCRIBE_ROOT"
-if [ "$1" = "--root" ]; then root="$2"; shift 2; fi
+case "$1" in --root=*) root="${1#--root=}"; shift ;; esac
 printf '%s\n' "$*" >> "$root/calls"
 case "$1 $2" in
   "entry list") cat "$root/list.json" ;;
@@ -107,7 +109,7 @@ fn entry(id: &str, author: &str, picked_up: bool) -> serde_json::Value {
             .then(|| format!("checked words of {id}")),
         "cite": {"session": "s-9", "line": 4},
         "author": {"kind": author, "name": "someone"},
-        "action": {"picked_up": picked_up, "pickups": []},
+        "action": {"picked_up": picked_up, "pickups": [], "past_cancel_window": true},
         "window": null
     })
 }
@@ -159,11 +161,7 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
             said.source.as_str(),
             user.rule.to_string().as_str()
         ),
-        (
-            "#scribe standard: words of standard-1",
-            "scribe:standard-1",
-            "new"
-        )
+        ("rule from standard-1", "scribe:standard-1", "new")
     );
     assert_eq!(
         (
@@ -232,4 +230,111 @@ fn a_scribe_that_fails_or_cuts_its_list_imports_nothing() {
     std::fs::write(fake.root().join("list.json"), listing.to_string()).unwrap();
     assert_eq!(fake.import().unwrap_err(), "scribe_failed");
     assert!(!exists(&fake.temp.path().join("data").join("store.db")));
+}
+
+/// A user entry as scribe records it: the `#scribe` line in `said`, the
+/// owner's words in `content`.
+fn owners(id: &str, said: &str, content: &str) -> serde_json::Value {
+    let mut entry = entry(id, "user", false);
+    entry["said"] = serde_json::json!(said);
+    entry["content"] = serde_json::json!(content);
+    entry
+}
+
+#[test]
+fn an_owners_entry_quotes_its_content_and_a_draft_copying_it_is_refused() {
+    let fake = Fake::new();
+    let instruction = "Tests name the behaviour they check, not the function.";
+    let approved = "Every PR states the gates it ran and their outcome.";
+    let mut spoken = entry("standard-7", "agent", false);
+    spoken["content"] = serde_json::json!("The agent's statement: never skip the gates.");
+    spoken["quote"] = serde_json::json!("don't you ever skip the gates again");
+    spoken["stated_by"] = serde_json::json!({"kind": "agent", "name": "claude"});
+    fake.list(&[
+        owners("standard-5", "#scribe standard", instruction),
+        owners("standard-6", "#scribe approve c-12", approved),
+        spoken,
+    ]);
+    let imported = fake.import().unwrap();
+    let quotes: Vec<_> = imported
+        .filed
+        .iter()
+        .map(|filed| filed.item.said.as_ref().unwrap().quote.as_str().to_owned())
+        .collect();
+    assert_eq!(
+        quotes,
+        [instruction, approved, "don't you ever skip the gates again"],
+        "never the #scribe line"
+    );
+
+    let origin = Origin::new(Surface::CLI, None);
+    for (filed, text) in imported.filed.iter().zip([instruction, approved]) {
+        let change = serde_json::json!({
+            "op": "change", "standard": "STD-02", "expect_version": 1, "rule": "R1",
+            "text": text, "why": "As asked.", "changelog": "R1 restated."
+        });
+        let command = Command::Draft {
+            id: filed.item.id.clone(),
+            input: Input::Json(change.to_string().into_bytes()),
+        };
+        let outcome = inbox::exec(&fake.runtime, &origin, command).into_parts().0;
+        assert_eq!(
+            outcome.unwrap_err().code(),
+            "item_quote_in_draft",
+            "a draft copying the text of {}",
+            filed.entry
+        );
+    }
+}
+
+#[test]
+fn an_entry_the_owner_can_still_cancel_is_deferred_and_not_picked_up() {
+    let fake = Fake::new();
+    let mut open = entry("standard-8", "user", false);
+    open["action"]["past_cancel_window"] = serde_json::json!(false);
+    open["action"]["cancel_window_ends"] = serde_json::json!("2026-12-05T12:00:00Z");
+    fake.list(std::slice::from_ref(&open));
+    let first = fake.import().unwrap();
+    assert!(first.filed.is_empty() && first.skipped.is_empty());
+    assert_eq!(
+        (
+            first.deferred[0].entry.as_str(),
+            first.deferred[0].until.as_deref()
+        ),
+        ("standard-8", Some("2026-12-05T12:00:00Z"))
+    );
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("entry pickup")),
+        "{:?}",
+        fake.calls()
+    );
+
+    open["action"]["past_cancel_window"] = serde_json::json!(true);
+    fake.list(&[open]);
+    let second = fake.import().unwrap();
+    assert_eq!((second.filed.len(), second.deferred.len()), (1, 0));
+}
+
+#[test]
+fn a_bad_row_blocks_the_import_as_its_entry_could_be_filed_again() {
+    let fake = Fake::new();
+    fake.list(&[entry("standard-1", "user", false)]);
+    assert_eq!(fake.import().unwrap().filed.len(), 1);
+    canon_store::test_support::execute(
+        fake.runtime.state().store(),
+        "UPDATE inbox SET kind = 'nonsense';",
+    )
+    .unwrap();
+    assert_eq!(fake.import().unwrap_err(), "inbox_import_blocked");
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.starts_with("entry pickup"))
+            .count(),
+        1,
+        "nothing filed or noted again"
+    );
 }

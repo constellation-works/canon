@@ -5,8 +5,8 @@
 use super::change::{input, written};
 use crate::error::usage_error;
 use crate::output::{
-    InboxBad, InboxImportPayload, InboxImported, InboxItem, InboxLinked, InboxListPayload,
-    InboxSkipped, Output, Payload,
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
+    InboxListPayload, InboxSkipped, Output, Payload,
 };
 use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
 use canon_core::contract::{ItemId, Kind, StateName};
@@ -210,7 +210,9 @@ pub(crate) struct InboxImportArgs {
     /// Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else
     /// ~/.scribe]
     #[arg(long, value_name = "DIR")]
-    #[serde(default)]
+    // Not a tool input: a client could point it at a store it wrote, and
+    // its entries would be filed as the owner's words.
+    #[serde(skip)]
     pub(crate) scribe_root: Option<PathBuf>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
@@ -389,6 +391,7 @@ fn import_output(imported: Imported) -> Output {
         filed,
         already,
         skipped,
+        deferred,
         path,
     } = imported;
     let payload = InboxImportPayload {
@@ -416,6 +419,13 @@ fn import_output(imported: Imported) -> Output {
                 reason: skipped.reason.clone(),
             })
             .collect(),
+        deferred: deferred
+            .into_iter()
+            .map(|deferred| InboxDeferred {
+                entry: deferred.entry,
+                until: deferred.until,
+            })
+            .collect(),
     };
     let unnoted = payload
         .filed
@@ -435,11 +445,12 @@ fn import_output(imported: Imported) -> Output {
         })
         .collect();
     let notice = format!(
-        "imported {} scribe entries for canon {} ({} filed before, {} skipped), in {}",
+        "imported {} scribe entries for canon {} ({} filed before, {} skipped, {} deferred), in {}",
         payload.filed.len(),
         payload.canon,
         payload.already.len(),
         payload.skipped.len(),
+        payload.deferred.len(),
         path.display()
     );
     let mut output = Output::new(Payload::Import(payload));

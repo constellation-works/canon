@@ -554,10 +554,11 @@ fn import_files_each_new_scribe_entry_once_through_the_binary() {
     let dir = canon(&fx);
     let entry = |id: &str, picked: bool| {
         serde_json::json!({
-            "id": id, "content": format!("rule from {id}"),
-            "said": format!("the owner's words in {id}"), "quote": null,
+            "id": id, "content": format!("the owner's words in {id}"),
+            "said": "#scribe standard", "quote": null,
             "project": "global", "cite": {"session": "s-1"},
-            "author": {"kind": "user"}, "action": {"picked_up": picked}
+            "author": {"kind": "user"},
+            "action": {"picked_up": picked, "past_cancel_window": true}
         })
     };
     let path = fx.fake_scribe(&serde_json::json!({

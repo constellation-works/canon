@@ -1,6 +1,6 @@
 //! `canon inbox draft`: attach a change to an open or drafted item.
 
-use super::backend::{self, Inbox};
+use super::backend::{self, Expect, Inbox};
 use super::rule;
 use super::{Error, Outcome};
 use crate::app::amend::{self, Input};
@@ -19,9 +19,9 @@ pub(super) fn draft(ctx: &Ctx<'_>, id: &ItemId, input: &Input) -> Result<Outcome
     let inbox = Inbox::open(ctx.state())?;
     if let Some(call) = inbox.command() {
         let item = rule::found(inbox.get(id)?, id, inbox.path())?;
-        let expect = item.state.name();
+        let expect = Expect::of(&item);
         let item = rule::drafted(item, draft, now)?;
-        let item = backend::draft(call, &item, expect)?;
+        let item = backend::draft(call, &item, &expect)?;
         tracing::info!(id = %item.id, "inbox item drafted");
         return Ok(Outcome::Changed {
             item,

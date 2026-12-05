@@ -646,14 +646,6 @@
         "from": {
           "description": "Where the entries come from: scribe [default: none; required]",
           "type": "string"
-        },
-        "scribe_root": {
-          "default": null,
-          "description": "Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else\n~/.scribe]",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [

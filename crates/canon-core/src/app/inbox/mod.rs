@@ -170,6 +170,9 @@ pub struct Imported {
     pub already: Vec<Linked>,
     /// The entries not filed, with why.
     pub skipped: Vec<Skipped>,
+    /// The entries the owner can still cancel: neither filed nor picked up,
+    /// so a later run reads them again.
+    pub deferred: Vec<Deferred>,
     /// The database written.
     pub path: PathBuf,
 }
@@ -204,6 +207,15 @@ pub struct Skipped {
     pub entry: String,
     /// Why.
     pub reason: String,
+}
+
+/// An entry whose cancel window is still open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deferred {
+    /// The entry's id.
+    pub entry: String,
+    /// When its cancel window ends, as scribe gives it.
+    pub until: Option<String>,
 }
 
 /// Why an `inbox` command changed nothing.
@@ -294,6 +306,18 @@ pub enum Error {
         /// The database.
         path: PathBuf,
     },
+    /// The inbox holds bad rows, so the import cannot tell which entries
+    /// were filed: one filed from an entry may be among them.
+    #[error(
+        "{} holds {count} bad item(s); an import could file their entries again: resolve them first (inbox list)",
+        path.display()
+    )]
+    ImportBlocked {
+        /// How many.
+        count: usize,
+        /// The store or command.
+        path: PathBuf,
+    },
     /// The deployment's `config.toml` in the data directory does not parse.
     #[error("{}: {reason}", path.display())]
     HostConfig {
@@ -334,6 +358,7 @@ impl Error {
             Self::QuoteInDraft { .. } => "item_quote_in_draft",
             Self::Declaration { code, .. } => code,
             Self::IdExhausted { .. } => "item_id_exhausted",
+            Self::ImportBlocked { .. } => "inbox_import_blocked",
             Self::HostConfig { .. } => "host_config_invalid",
             Self::Backend(err) => err.code(),
             Self::Scribe(err) if err.timed_out() => "scribe_timeout",
@@ -355,7 +380,8 @@ impl Error {
             | Self::NotDrafted { .. }
             | Self::OtherCanon { .. }
             | Self::QuoteInDraft { .. }
-            | Self::IdExhausted { .. } => Kind::Refused,
+            | Self::IdExhausted { .. }
+            | Self::ImportBlocked { .. } => Kind::Refused,
             Self::HostConfig { .. } => Kind::Config,
             Self::Scribe(_) => Kind::Io,
             Self::Backend(BackendError::Call(_)) => Kind::Io,
@@ -392,6 +418,7 @@ impl From<Error> for cw_base::Error {
             | Error::QuoteInDraft { .. }
             | Error::Declaration { .. }
             | Error::IdExhausted { .. }
+            | Error::ImportBlocked { .. }
             | Error::HostConfig { .. }
             | Error::Backend(_)
             | Error::Scribe(_)) => {

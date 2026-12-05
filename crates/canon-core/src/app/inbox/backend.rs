@@ -114,6 +114,25 @@ impl<'a> Inbox<'a> {
     }
 }
 
+/// The item as canon read it, which a write names: the command refuses
+/// with `item_changed` when its item has another state or another update
+/// time, so a write another host made in between is never overwritten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Expect {
+    state: StateName,
+    updated: String,
+}
+
+impl Expect {
+    /// What `item`, as read, is expected to still be.
+    pub(super) fn of(item: &Item) -> Self {
+        Self {
+            state: item.state.name(),
+            updated: WireItem::from(item).updated,
+        }
+    }
+}
+
 /// A refusal or failure of the command, naming it.
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
@@ -191,10 +210,12 @@ pub(super) fn add(call: &Call, item: &Item) -> Result<Item, Error> {
     if let Value::Object(map) = &mut wire {
         map.remove("id");
     }
-    one(
+    let stored = one(
         call,
         &json!({"protocol": PROTOCOL, "op": "add", "item": wire}),
-    )
+    )?;
+    same(call, item, &stored, false)?;
+    Ok(stored)
 }
 
 /// `list`: every item the command holds, each checked through the
@@ -226,34 +247,64 @@ fn listed(call: &Call) -> Result<Vec<Stored>, Error> {
 fn shown(call: &Call, id: &ItemId) -> Result<Option<Stored>, Error> {
     let request = json!({"protocol": PROTOCOL, "op": "show", "id": id.to_string()});
     match request_item(call, &request) {
-        Ok(value) => Ok(Some(checked(value, &PathBuf::from(call.program())))),
+        Ok(value) => match checked(value, &PathBuf::from(call.program())) {
+            Ok(item) if item.id != *id => Err(malformed(
+                call,
+                &format!("asked for item {id}, it answered with item {}", item.id),
+            )),
+            stored => Ok(Some(stored)),
+        },
         Err(Error::Backend(refused)) if refused.code() == "item_not_found" => Ok(None),
         Err(err) => Err(err),
     }
 }
 
-/// `draft`: replace the item the command holds in `expect` with `item`,
+/// `draft`: replace the item the command holds as `expect` with `item`,
 /// drafted.
-pub(super) fn draft(call: &Call, item: &Item, expect: StateName) -> Result<Item, Error> {
+pub(super) fn draft(call: &Call, item: &Item, expect: &Expect) -> Result<Item, Error> {
     replace(call, "draft", item, expect)
 }
 
-/// `resolve`: replace the item the command holds in `expect` with `item`,
+/// `resolve`: replace the item the command holds as `expect` with `item`,
 /// resolved.
-pub(super) fn resolve(call: &Call, item: &Item, expect: StateName) -> Result<Item, Error> {
+pub(super) fn resolve(call: &Call, item: &Item, expect: &Expect) -> Result<Item, Error> {
     replace(call, "resolve", item, expect)
 }
 
-/// A write of `op`: the command replaces the item it holds in `expect`
+/// A write of `op`: the command replaces the item it holds as `expect`
 /// with `item`, or refuses with `item_changed`.
-fn replace(call: &Call, op: &str, item: &Item, expect: StateName) -> Result<Item, Error> {
+fn replace(call: &Call, op: &str, item: &Item, expect: &Expect) -> Result<Item, Error> {
     let request = json!({
         "protocol": PROTOCOL,
         "op": op,
-        "expect_state": expect.as_str(),
+        "expect_state": expect.state.as_str(),
+        "expect_updated": expect.updated,
         "item": WireItem::from(item),
     });
-    one(call, &request)
+    let stored = one(call, &request)?;
+    same(call, item, &stored, true)?;
+    Ok(stored)
+}
+
+/// Refuse a write's answer that is not the item sent: another id (when
+/// the request named one), another quote or another state.
+fn same(call: &Call, sent: &Item, stored: &Item, by_id: bool) -> Result<(), Error> {
+    let field = if by_id && stored.id != sent.id {
+        "id"
+    } else if stored.said != sent.said {
+        "quote"
+    } else if stored.state != sent.state {
+        "state"
+    } else {
+        return Ok(());
+    };
+    Err(malformed(
+        call,
+        &format!(
+            "it stored item {} with another {field} than sent",
+            stored.id
+        ),
+    ))
 }
 
 /// The one item a write answers with, checked through the contract.
