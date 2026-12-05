@@ -5,10 +5,12 @@
 //! file is unlisted (`.DS_Store` aside, as a sync's tree read skips it),
 //! and the instruction file holds the generated managed block.
 //! Only when that holds does it run each adopted standard's `checks/*.sh`
-//! from the repository root, so a tampered script never runs. It exits 0
-//! (intact and clean), 1 (tampered, or a check found something) or 2
-//! (cannot run: no SHA-256 tool, or a check that could not run and none
-//! that found something).
+//! from the repository root. A script changed without its `SHA256SUMS` entry
+//! never runs; one changed together with its entry runs, because the manifest
+//! is local and unauthenticated, so the caller must trust the checkout and
+//! its manifest for provenance. It exits 0 (intact and clean), 1 (tampered,
+//! or a check found something) or 2 (cannot run: no SHA-256 tool, or a check
+//! that could not run and none that found something).
 
 /// The script, with its settings in `@…@` placeholders.
 const TEMPLATE: &str = r#"#!/bin/sh
