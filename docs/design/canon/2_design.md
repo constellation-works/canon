@@ -782,9 +782,8 @@ UTF-8 or does not parse.
 
 Both commands read; neither files anything. Both take `--json`.
 
-**As built.** The surface and the choices below were proposed to formation-0-capt and
-built on its working settlement; the owner's formation request req-g-11-8c0aa075 holds them,
-with option (a) assumed. The settlement can touch only the empty inbox and the rule changes.
+**As built.** The owner settled the surface and the choices below in formation request
+req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox accepted.
 `docs/usage.md` gives the readings and their reasons.
 
 - **Surface.** `canon health [DIR] [--rev] [--clones]` reads the canon from git objects at
@@ -793,7 +792,8 @@ with option (a) assumed. The settlement can touch only the empty inbox and the r
   `health`. Each reading is `{reading, available, reason, ...values}`; an unavailable one
   carries a stable reason and no values.
 - **The inbox.** No store at all makes the inbox readings unavailable (`inbox_unused`). A
-  store that exists but holds no item for this canon is a measured zero. A store that cannot
+  store that exists but holds no item for this canon is a measured zero, not unavailable:
+  the proposal's `inbox_unused` for an empty inbox was dropped in the settlement. A store that cannot
   be read makes only the inbox readings unavailable, with its code: health is a report of
   independent readings, unlike upkeep's pass.
 - **Corrections per adopter.** By the item's `repo`, every state, rejected included: the
