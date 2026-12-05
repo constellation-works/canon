@@ -1156,3 +1156,128 @@ fn an_explicit_number_at_or_below_the_highest_used_is_refused() {
         "{error}"
     );
 }
+
+/// Add two rules to `id` under the cluster of its highest rule and commit
+/// them: the survivor and the absorbed rule a merge test starts from.
+fn two_new_rules(canon: &Canon, id: &str) -> (u32, u32) {
+    let top = canon.max_rule(id);
+    let cluster = canon.cluster_of(id, top);
+    canon.amend(add(id, cluster.as_deref(), "Keeps one MUST hold."));
+    canon.commit("first rule");
+    canon.amend(add(id, cluster.as_deref(), "Folds in MUST hold."));
+    canon.commit("second rule");
+    (top + 1, top + 2)
+}
+
+#[test]
+fn merge_retires_the_absorbed_rules_into_the_survivor_in_one_bump() {
+    let canon = Canon::new();
+    for id in FORMS {
+        let (keep, fold) = two_new_rules(&canon, id);
+        let head = canon.head_version(id).unwrap();
+        let out = canon.amend(json!({
+            "op": "merge", "standard": id, "rule": format!("R{keep}"),
+            "absorbs": [format!("R{fold}")], "text": "Keeps both MUST hold.",
+            "why": "One rule reads better than two.", "changelog": "merges two rules.",
+        }));
+        assert_eq!(out["op"], "merge");
+        assert_eq!(
+            out["rules"],
+            json!([format!("R{keep}"), format!("R{fold}")])
+        );
+        assert_eq!(out["to_version"], head + 1);
+        let main = canon.read(id, "main");
+        assert!(
+            main.contains(&format!("- **R{keep}.** Keeps both MUST hold.")),
+            "{id}"
+        );
+        assert!(
+            main.contains(&format!(
+                "- **R{fold}.** *Retired in v{}.* Merged into R{keep}.",
+                head + 1
+            )),
+            "{id}"
+        );
+        assert!(
+            canon
+                .read(id, "checks.md")
+                .contains(&format!("merged into R{keep} in v{}", head + 1)),
+            "{id}"
+        );
+        let index = canon.read(id, "rules.toml");
+        let table = &index[index.find(&format!("[R{fold}]")).unwrap()..];
+        assert!(table.contains("state = \"retired\""), "{id}: {table}");
+        assert!(
+            table.contains(&format!("merged_into = \"R{keep}\"")),
+            "{id}"
+        );
+        let log = canon.read(id, "CHANGELOG.md");
+        assert_eq!(log.matches(&format!("v{} (", head + 1)).count(), 1, "{id}");
+        canon.assert_lints();
+
+        // A merged_into that leads nowhere fails the lint.
+        let pointed = index.replace(
+            &format!("merged_into = \"R{keep}\""),
+            "merged_into = \"R999\"",
+        );
+        canon.write(id, "rules.toml", &pointed);
+        let out = canon.run(&["lint", "--json"]);
+        assert_ne!(out.status.code(), Some(0), "{id}");
+        assert!(text(&out.stdout).contains("merge_invalid"), "{id}");
+        canon.reset();
+    }
+}
+
+#[test]
+fn an_invalid_merge_is_refused_and_writes_nothing() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (keep, fold) = two_new_rules(&canon, id);
+    canon.amend(json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    }));
+    canon.commit("retire");
+    let retired = format!("R{fold}");
+    let merge = |survivor: String, absorbs: Value| {
+        json!({
+            "op": "merge", "standard": id, "rule": survivor, "absorbs": absorbs,
+            "text": "Merged.", "changelog": "merges.",
+        })
+    };
+    let survivor = format!("R{keep}");
+    for (case, change) in [
+        ("unknown", merge(survivor.clone(), json!(["R999"]))),
+        ("retired", merge(survivor.clone(), json!([retired.clone()]))),
+        ("same", merge(survivor.clone(), json!([survivor.clone()]))),
+        (
+            "across standards",
+            merge(survivor.clone(), json!(["STD-01 R1"])),
+        ),
+        ("empty", merge(survivor.clone(), json!([]))),
+        (
+            "twice",
+            merge("R1".to_owned(), json!([survivor.clone(), survivor.clone()])),
+        ),
+        (
+            "retired survivor",
+            merge(retired.clone(), json!([survivor.clone()])),
+        ),
+        (
+            "unknown survivor",
+            merge("R999".to_owned(), json!([survivor.clone()])),
+        ),
+    ] {
+        let error = canon.refused("merge_invalid", change);
+        assert!(error["error"].is_string(), "{case}");
+    }
+    canon.refused(
+        "invalid_input",
+        json!({"op": "merge", "standard": id, "rule": survivor, "text": "X.", "changelog": "x."}),
+    );
+    canon.refused(
+        "invalid_input",
+        json!({"op": "change", "standard": id, "rule": "R1", "absorbs": ["R2"], "text": "X.",
+            "changelog": "x."}),
+    );
+}

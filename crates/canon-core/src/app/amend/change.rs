@@ -18,6 +18,8 @@ pub enum Op {
     Change,
     /// A rule retired in place.
     Retire,
+    /// One rule takes new text; the rules it absorbs are retired into it.
+    Merge,
     /// Wording, `binds` or an example; the version stays.
     Editorial,
 }
@@ -26,7 +28,7 @@ impl Op {
     /// Whether the op bumps the version.
     #[must_use]
     pub fn normative(self) -> bool {
-        matches!(self, Self::Add | Self::Change | Self::Retire)
+        matches!(self, Self::Add | Self::Change | Self::Retire | Self::Merge)
     }
 
     /// The op's name, as the input spells it.
@@ -37,6 +39,7 @@ impl Op {
             Self::Add => "add",
             Self::Change => "change",
             Self::Retire => "retire",
+            Self::Merge => "merge",
             Self::Editorial => "editorial",
         }
     }
@@ -53,8 +56,11 @@ pub struct Change {
     /// The version at `HEAD` the change was prepared against; `0` for a
     /// standard not committed yet. `create` takes none.
     pub expect_version: Option<u32>,
-    /// `Rn`: the rule changed, or for `add` the number to take.
+    /// `Rn`: the rule changed, or for `add` the number to take; for
+    /// `merge`, the rule that survives.
     pub rule: Option<String>,
+    /// `merge`: the rules retired into `rule`, each `Rn`.
+    pub absorbs: Option<Vec<String>>,
     /// `add`: the `###` cluster the rule goes under.
     pub cluster: Option<String>,
     /// The rule's words, without its `- **Rn.**` lead.
@@ -166,6 +172,9 @@ impl Change {
         if self.changelog.as_deref().is_none_or(str::is_empty) {
             missing.push("changelog");
         }
+        if op == Op::Merge && self.absorbs.is_none() {
+            missing.push("absorbs");
+        }
         if op != Op::Add
             && (op != Op::Editorial || rule_field)
             && self.rule.as_deref().is_none_or(str::is_empty)
@@ -186,6 +195,9 @@ impl Change {
             return Err(invalid(
                 "editorial needs at least one of binds, text, why, check, exemplar or a rules.toml fact to change",
             ));
+        }
+        if op != Op::Merge && self.absorbs.is_some() {
+            return Err(invalid("absorbs applies to merge only"));
         }
         if op != Op::Add && self.cluster.is_some() {
             return Err(invalid(
@@ -215,6 +227,9 @@ impl Change {
         one_line("exemplar", self.exemplar.as_deref(), true)?;
         for reference in self.refs.iter().flatten() {
             one_line("refs entry", Some(reference), false)?;
+        }
+        for absorbed in self.absorbs.iter().flatten() {
+            one_line("absorbs entry", Some(absorbed), false)?;
         }
         if self.text.as_deref().is_some_and(has_lead) {
             return Err(invalid(
@@ -254,6 +269,7 @@ impl Change {
         }
         let single = [
             ("rule", self.rule.is_some()),
+            ("absorbs", self.absorbs.is_some()),
             ("cluster", self.cluster.is_some()),
             ("text", self.text.is_some()),
             ("why", self.why.is_some()),
