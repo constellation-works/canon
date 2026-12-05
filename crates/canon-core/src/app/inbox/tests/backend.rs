@@ -261,6 +261,30 @@ fn a_draft_reaches_the_backend_under_its_own_token_id_after_canon_checks_it() {
 }
 
 #[test]
+fn a_write_echoes_the_backends_own_updated_byte_for_byte() {
+    let fake = Fake::new(30);
+    let updated = "2026-12-05T01:00:00.500+01:00";
+    let mut open = item("7", "open", None);
+    open["updated"] = json!(updated);
+    fake.answer("show", &json!({"item": open}));
+    fake.answer(
+        "resolve",
+        &json!({"item": item("7", "rejected", Some("no"))}),
+    );
+    fake.run(Command::Resolve {
+        id: "7".parse().unwrap(),
+        resolution: Resolution::Rejected(String::from("no")),
+    })
+    .unwrap();
+    let request = fake.request(1);
+    assert_eq!(
+        (&request["expect_state"], &request["expect_updated"]),
+        (&json!("open"), &json!(updated)),
+        "never re-formatted to UTC"
+    );
+}
+
+#[test]
 fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
     let fake = Fake::new(1);
     let id = ItemId::FIRST;

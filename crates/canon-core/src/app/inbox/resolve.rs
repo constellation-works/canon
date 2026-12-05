@@ -1,6 +1,6 @@
 //! `canon inbox resolve`: record an item's outcome.
 
-use super::backend::{self, Expect, Inbox};
+use super::backend::{self, Inbox};
 use super::rule::{self, Resolution};
 use super::{Error, Outcome};
 use crate::composition::Ctx;
@@ -18,8 +18,7 @@ pub(super) fn resolve(
     let now = now.replace_nanosecond(0).unwrap_or(now);
     let inbox = Inbox::open(ctx.state())?;
     if let Some(call) = inbox.command() {
-        let item = rule::found(inbox.get(id)?, id, inbox.path())?;
-        let expect = Expect::of(&item);
+        let (item, expect) = backend::for_write(call, id, inbox.path())?;
         let item = rule::resolved(item, resolution, now)?;
         let item = backend::resolve(call, &item, &expect)?;
         tracing::info!(id = %item.id, state = %item.state.name(), "inbox item resolved");

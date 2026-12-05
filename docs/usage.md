@@ -869,13 +869,16 @@ command assigned: a decimal, or a token of 1 to 64 letters, digits and
 `.`, `_`, `:` or `-` (digits with a leading zero, or past 2^63 - 1, are a
 token). `draft` and `resolve` replace the item, which canon has drafted
 or resolved, only while it is still in `expect_state` and its `updated`
-is still `expect_updated` (RFC 3339, UTC); otherwise the command refuses
-with `item_changed`. An answer is checked against its request: a shown
+is still `expect_updated`; otherwise the command refuses with
+`item_changed`. `expect_updated` is opaque: canon echoes the `updated`
+string the command's `show` gave, byte for byte, and never re-formats
+it. A command should give a value that changes on every write: an
+RFC 3339 time to the second lets two writes in one second pass as one. An answer is checked against its request: a shown
 item must have the id asked for, and a stored item the id, quote and
 state sent; one that does not is `inbox_backend_failed`.
 A refusal is `{"error": {"code", "message"}}`, exit 0: `item_not_found`,
 `item_closed`, `item_not_drafted` and `item_changed` (another writer
-overtook `expect_state`) keep their meaning, and any other code is
+overtook `expect_state` or `expect_updated`) keep their meaning, and any other code is
 `inbox_backend_refused`. A listed item the contract refuses is a bad row.
 A command that cannot start, exits other than 0, is stopped at its
 deadline or answers what canon cannot read is `inbox_backend_failed` or

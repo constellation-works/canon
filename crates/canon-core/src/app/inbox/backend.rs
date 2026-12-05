@@ -115,22 +115,14 @@ impl<'a> Inbox<'a> {
 }
 
 /// The item as canon read it, which a write names: the command refuses
-/// with `item_changed` when its item has another state or another update
-/// time, so a write another host made in between is never overwritten.
+/// with `item_changed` when its item has another state or another
+/// `updated`, so a write another host made in between is never
+/// overwritten. `updated` is the command's own string, echoed byte for
+/// byte: canon never re-formats it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Expect {
     state: StateName,
     updated: String,
-}
-
-impl Expect {
-    /// What `item`, as read, is expected to still be.
-    pub(super) fn of(item: &Item) -> Self {
-        Self {
-            state: item.state.name(),
-            updated: WireItem::from(item).updated,
-        }
-    }
 }
 
 /// A refusal or failure of the command, naming it.
@@ -245,17 +237,44 @@ fn listed(call: &Call) -> Result<Vec<Stored>, Error> {
 
 /// `show`: the item with `id`, or `None` when the command holds none.
 fn shown(call: &Call, id: &ItemId) -> Result<Option<Stored>, Error> {
+    Ok(read(call, id)?.map(|(stored, _)| stored))
+}
+
+/// The item with `id` for a write, as `found` reads it, and what the write
+/// expects of it: its state, and its `updated` exactly as the command gave
+/// it.
+pub(super) fn for_write(call: &Call, id: &ItemId, path: PathBuf) -> Result<(Item, Expect), Error> {
+    let (stored, updated) = match read(call, id)? {
+        Some((stored, updated)) => (Some(stored), updated),
+        None => (None, String::new()),
+    };
+    let item = super::rule::found(stored, id, path)?;
+    let expect = Expect {
+        state: item.state.name(),
+        updated,
+    };
+    Ok((item, expect))
+}
+
+/// `show`'s item and its `updated` as the command spelled it.
+fn read(call: &Call, id: &ItemId) -> Result<Option<(Stored, String)>, Error> {
     let request = json!({"protocol": PROTOCOL, "op": "show", "id": id.to_string()});
-    match request_item(call, &request) {
-        Ok(value) => match checked(value, &PathBuf::from(call.program())) {
-            Ok(item) if item.id != *id => Err(malformed(
-                call,
-                &format!("asked for item {id}, it answered with item {}", item.id),
-            )),
-            stored => Ok(Some(stored)),
-        },
-        Err(Error::Backend(refused)) if refused.code() == "item_not_found" => Ok(None),
-        Err(err) => Err(err),
+    let value = match request_item(call, &request) {
+        Ok(value) => value,
+        Err(Error::Backend(refused)) if refused.code() == "item_not_found" => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let updated = value
+        .get("updated")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    match checked(value, &PathBuf::from(call.program())) {
+        Ok(item) if item.id != *id => Err(malformed(
+            call,
+            &format!("asked for item {id}, it answered with item {}", item.id),
+        )),
+        stored => Ok(Some((stored, updated))),
     }
 }
 

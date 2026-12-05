@@ -88,6 +88,9 @@ pub(super) struct Cite {
 pub(super) struct Author {
     /// `user`, `agent` or `scribe`.
     pub(super) kind: String,
+    /// Which one: `assistant` for an approved assistant claim.
+    #[serde(default)]
+    pub(super) name: String,
 }
 
 /// An entry's pickup state.
@@ -110,7 +113,8 @@ pub(super) struct Action {
 /// wrote, `content` itself. An owner's `said` is not read: it is the
 /// `#scribe` line, or only `#scribe approve <id>` for an approved
 /// candidate, not the rule's words. An agent's entry with no quote files
-/// nothing, as a correction carries the owner's words.
+/// nothing, as a correction carries the owner's words; nor does an
+/// approved assistant claim, whose quote is the assistant's own words.
 pub(super) fn correction(entry: &Entry, canon: &str, dir: &Path) -> Result<NewItem, String> {
     let words = |text: &Option<String>| {
         text.as_deref()
@@ -118,6 +122,11 @@ pub(super) fn correction(entry: &Entry, canon: &str, dir: &Path) -> Result<NewIt
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
+    if entry.author.kind == "agent" && entry.author.name == "assistant" {
+        return Err(String::from(
+            "an approved assistant claim: its quote is the assistant's words, not the owner's",
+        ));
+    }
     let quote = words(&entry.quote).or_else(|| {
         (entry.author.kind == "user")
             .then(|| words(&Some(entry.content.clone())))

@@ -279,7 +279,14 @@ onto an item.
   from one routine or by hand, so no lock is kept.
 - A write names the state and the update time canon read (`expect_state`,
   `expect_updated`), so a re-draft another host made in between is refused, not overwritten.
-  Each answer is checked against its request (id, quote, state).
+  Each answer is checked against its request (id, quote, state). `expect_updated` is the
+  command's own `updated` string echoed byte for byte: re-formatting it would make every
+  write of a command that keeps another offset or precision fail as `item_changed`. A
+  command should change `updated` on every write; a time to the second lets two writes in
+  one second pass as one.
+- An approved assistant claim (an agent entry whose author is `assistant`) is skipped and
+  reported like a quote-less agent entry: its quote is the assistant's words, and a
+  correction carries the owner's.
 - `inbox_import` takes neither the scribe program nor its store: a client could point it at
   a store it wrote, and its entries would be filed as the owner's words.
 - Only entries no consumer has picked up are imported: the existing Orbit intake has taken
@@ -290,7 +297,9 @@ onto an item.
   are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}`, so a backend that
   keys items by its own records needs no mapping; the built-in store keeps issuing decimals.
   Digits are a number only in its one spelling (no leading zero, up to `i64::MAX`); other
-  digits, such as `007`, are a token, so no backend id is refused for looking numeric.
+  digits, such as `007`, are a token, so no backend id is refused for looking numeric. On
+  the built-in store such an id names no item: `inbox show 01` is `item_not_found`, not a
+  usage error.
 - `inbox_import` is a tool like every other command,
   without `--scribe-program`: a client never names a program for canon to run, so the tool
   always runs `scribe` (STD-05: an agent's input does not choose what executes).

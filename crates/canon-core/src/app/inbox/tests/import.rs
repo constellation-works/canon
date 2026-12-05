@@ -338,3 +338,27 @@ fn a_bad_row_blocks_the_import_as_its_entry_could_be_filed_again() {
         "nothing filed or noted again"
     );
 }
+
+#[test]
+fn an_approved_assistant_claim_is_skipped_not_filed_as_the_owners_words() {
+    let fake = Fake::new();
+    let mut claim = entry("standard-9", "agent", false);
+    claim["author"]["name"] = serde_json::json!("assistant");
+    claim["quote"] = serde_json::json!("I will always run the gates first.");
+    fake.list(&[claim]);
+    let imported = fake.import().unwrap();
+    assert!(imported.filed.is_empty());
+    assert_eq!(imported.skipped[0].entry, "standard-9");
+    assert!(
+        imported.skipped[0].reason.contains("assistant"),
+        "{}",
+        imported.skipped[0].reason
+    );
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("entry pickup")),
+        "a skipped entry is not picked up"
+    );
+}
