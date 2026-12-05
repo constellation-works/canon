@@ -415,7 +415,7 @@ impl Worktree {
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => new_permissions(mode),
             Err(source) => return Err(classify(path, source)),
         };
-        let (parent, temp) = staged(&full, path, permissions, bytes)?;
+        let (parent, temp, _file) = staged(&full, path, permissions, bytes)?;
         let result = std::fs::rename(&temp, &full).and_then(|()| sync_dir(parent));
         if result.is_err() {
             let _ignored = std::fs::remove_file(&temp);
@@ -437,7 +437,10 @@ impl Worktree {
     /// failure, each cleanup failure, and any path that may still be present.
     pub fn create(&self, path: &str, bytes: &[u8], mode: Mode) -> Result<(), Error> {
         let full = self.contained(path)?;
-        let (parent, temp) = staged(&full, path, new_permissions(mode), bytes)?;
+        // `_open` stays open until this call returns: while it is open the
+        // inode in `identity` cannot be freed and handed to a replacement,
+        // so rollback never mistakes a peer's new file for the one linked here.
+        let (parent, temp, _open) = staged(&full, path, new_permissions(mode), bytes)?;
         let identity = match file_identity(&temp) {
             Ok(identity) => identity,
             Err(source) => {
@@ -716,14 +719,17 @@ struct FileIdentity {
 }
 
 /// A synced temporary file beside `full` holding `bytes`, with
-/// `permissions` when given, and its parent directory. A failure removes
-/// the temporary file.
+/// `permissions` when given, its parent directory, and the open file. A
+/// failure removes the temporary file.
+///
+/// Holding the open file keeps its inode allocated after every name for it
+/// is gone, so an identity taken from it cannot be reused by a later file.
 fn staged<'full>(
     full: &'full Path,
     path: &str,
     permissions: Option<std::fs::Permissions>,
     bytes: &[u8],
-) -> Result<(&'full Path, PathBuf), Error> {
+) -> Result<(&'full Path, PathBuf, std::fs::File), Error> {
     let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
         path: path.to_owned(),
     })?;
@@ -742,7 +748,7 @@ fn staged<'full>(
         file.sync_all()
     })();
     match result {
-        Ok(()) => Ok((parent, temp)),
+        Ok(()) => Ok((parent, temp, file)),
         Err(source) => {
             let _ignored = std::fs::remove_file(&temp);
             Err(Error::Io {
