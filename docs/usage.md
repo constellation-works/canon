@@ -486,7 +486,8 @@ The readings, in order:
   answered, from the standard's `CHANGELOG.md` entry `- vN (YYYY-MM-DD)`.
   An item whose version has no dated entry is counted as `undated`, and
   one whose version is dated before it was filed as `early`; neither is in
-  the median or the maximum. The median is the lower middle of an even
+  the median or the maximum. For each kind, `answered`, `undated` and
+  `early` add up to its `applied` items. The median is the lower middle of an even
   count.
 - `rule_changes`: rules added, changed, merged and retired per month,
   from the earliest dated change to the current month. A change is each

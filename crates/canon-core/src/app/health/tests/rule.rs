@@ -152,6 +152,11 @@ fn by_rule_splits_states_and_times_applied_items_to_their_versions_date() {
         ("gap", 3, 1, Some(10), Some(20)),
         "2, 10 and 20 days; v9 has no date"
     );
+    assert_eq!(
+        gap.answered + gap.undated + gap.early,
+        found.rules[1].applied,
+        "every applied item is answered, undated or early"
+    );
     let miss = &found.answered[1];
     assert_eq!((miss.answered, miss.median_days), (0, None));
 }

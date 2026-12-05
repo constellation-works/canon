@@ -806,7 +806,8 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
 - **Time to answer.** For `applied` items, the days from filing to the date of the version
   in the standard's `CHANGELOG.md`, the version's own date rather than when the item was
   resolved. A version with no date is `undated`, never 0, and one dated before filing is
-  `early`; neither enters the median or the maximum per kind.
+  `early`; neither enters the median or the maximum per kind. Per kind, answered, undated
+  and early add up to the applied items.
 - **Coverage per adopter.** Needs `--clones`; portable rules count for every adopter, since
   the script ships with the canon; a gate naming no live rule is `stale`.
 - **Rule changes from the history.** The history of each `rules.toml` is walked, both sides
