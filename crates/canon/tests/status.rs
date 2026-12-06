@@ -413,6 +413,63 @@ fn a_name_that_is_not_one_plain_segment_names_no_clone() {
 }
 
 #[test]
+fn status_lint_counts_match_rev_lint_for_foresight_problems() {
+    let fx = Fixture::new();
+    let dir = fx.canon("canon");
+    fx.git(&dir, &["init", "-q"]);
+    commit(&fx, &dir, "canon v1");
+    let canon = dir.display().to_string();
+
+    // A value outside a table is malformed: `lint --rev` fails it.
+    std::fs::write(dir.join("standards/foresight.toml"), "orphan = \"x\"\n").unwrap();
+    commit(&fx, &dir, "malformed foresight");
+
+    let lint = fx.run(&["lint", &canon, "--rev", "HEAD", "--json"]);
+    assert_eq!(lint.status.code(), Some(1), "{}", text(&lint.stderr));
+    let linted: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    assert_eq!(linted["ok"], false);
+    let errors = linted["error_count"].as_u64().unwrap();
+    assert!(errors > 0, "{linted}");
+    assert_eq!(
+        linted["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|problem| problem["severity"] == "error")
+            .count() as u64,
+        errors,
+        "{linted}"
+    );
+    assert_eq!(linted["problems"][0]["code"], "foresight_invalid");
+
+    // `status` reads the same commit and reports the same lint.
+    let out = fx.run(&["status", &canon, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(read["lint"]["ok"], false, "{read}");
+    assert_eq!(read["lint"]["error_count"], errors, "{read}");
+
+    // A well-formed `foresight.toml` lints clean in both.
+    std::fs::write(
+        dir.join("standards/foresight.toml"),
+        "[Q-secrets-1]\nrule = \"STD-01 §R1\"\n\n[Q-spending-1]\nnot_applicable = \"The project spends nothing.\"\n\n[Q-publishing-4]\naccepted = \"The release check calls home until a mirror exists.\"\n",
+    )
+    .unwrap();
+    commit(&fx, &dir, "well-formed foresight");
+
+    let lint = fx.run(&["lint", &canon, "--rev", "HEAD", "--json"]);
+    assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+    let linted: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    assert_eq!(linted["ok"], true, "{linted}");
+
+    let out = fx.run(&["status", &canon, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(read["lint"]["ok"], true, "{read}");
+    assert_eq!(read["lint"]["error_count"], 0, "{read}");
+}
+
+#[test]
 fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
     let fx = Fixture::new();
     let (dir, clones) = canon(&fx);

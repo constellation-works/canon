@@ -6,7 +6,7 @@
 
 use super::rule::{self, Recorded};
 use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
-use crate::app::lint::missing;
+use crate::app::lint::{answers, missing};
 use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::config::{self, Adopt, Canon, Refusal};
@@ -110,7 +110,11 @@ pub(crate) fn lint_at(
     path: &str,
 ) -> Result<Report, Error> {
     match repository.tree(commit, path) {
-        Ok(tree) => Ok(lint::canon(text, &tree)),
+        Ok(tree) => {
+            let mut report = lint::canon(text, &tree);
+            report.problems.extend(answers(text, &tree));
+            Ok(report)
+        }
         // A name inside the directory that is not plain is that file's
         // error, not a missing directory.
         Err(GitError::OutsideRoot { path: bad }) if bad != path => {
