@@ -1,7 +1,7 @@
 //! `rules.toml` (docs/format.md §4): the facts a machine needs about each
 //! rule of a standard, one table per rule number.
 
-use super::rule;
+use super::{Tree, rule, standard_id};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -143,6 +143,21 @@ pub struct Kept {
     pub date: String,
     /// Why it was kept.
     pub reason: String,
+}
+
+/// Each standard's parsed index in the tree, keyed by `STD-nn`; an
+/// unparsable file counts as none, as lint reports it.
+pub(crate) fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
+    tree.files
+        .keys()
+        .filter_map(|path| {
+            let (directory, file) = path.split_once('/')?;
+            (file == "rules.toml").then_some(())?;
+            let id = standard_id(directory)?;
+            let parsed = parse(&tree.text(path)?).ok()?;
+            Some((id, parsed))
+        })
+        .collect()
 }
 
 /// Parse `rules.toml`.
