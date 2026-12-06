@@ -1094,7 +1094,7 @@ it lets setup install; for Codex that includes `HOME`, `~/.agents` and
 (uninstall the plugin there first). A provider directory that is a symbolic
 link is refused too, since setup never writes through a link: point
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the
-link with it. Directories setup creates are `0755` whatever the umask. With no provider directory at all, setup refuses with
+link with it. Directories setup creates are never writable by group or other users, whatever the umask (`0755` at most). With no provider directory at all, setup refuses with
 `no_provider`; when every provider is skipped, with `setup_conflict`. Either
 way it writes nothing.
 
