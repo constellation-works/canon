@@ -3,7 +3,7 @@
 //! every app that reads what a change or a repository cites.
 
 /// The most rules one range may name; a wider one is read as malformed.
-pub const MAX_RANGE: u64 = 1000;
+pub(crate) const MAX_RANGE: u64 = 1000;
 
 /// What a citation names within a standard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub fn citations(text: &str) -> Vec<(String, String)> {
 
 /// The `(STD-nn, rule digits)` pairs of `reading`, once each, in the order
 /// first cited; a principle is left out, and so is a malformed range.
-pub fn rules(reading: &Reading) -> Vec<(String, String)> {
+pub(crate) fn rules(reading: &Reading) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for cited in &reading.cited {
         if cited.kind == Kind::Rule
