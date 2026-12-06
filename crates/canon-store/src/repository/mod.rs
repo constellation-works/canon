@@ -13,7 +13,10 @@
 
 pub(crate) mod inbox;
 
+pub(crate) mod setup;
+
 pub use inbox::{Inbox, InboxMut, Stored};
+pub use setup::{Setup, SetupMut};
 
 use cw_sqlite::Reader;
 use cw_sqlite::rusqlite::Connection;
@@ -51,6 +54,16 @@ impl Snapshot {
     pub fn inbox(&self) -> Inbox<'_> {
         Inbox::new(self.reader.as_deref(), &self.path)
     }
+
+    /// The setup receipt over this snapshot. A database from before the
+    /// receipt's schema step has no `setup` table and reads as an empty
+    /// receipt; the next write migrates it.
+    #[must_use]
+    pub fn setup(&self) -> Setup<'_> {
+        let current = self.format().is_some_and(|format| format >= setup::SINCE);
+        let reader = self.reader.as_deref().filter(|_| current);
+        Setup::new(reader, &self.path)
+    }
 }
 
 /// The store inside one write transaction.
@@ -70,6 +83,11 @@ impl Tx<'_> {
     /// The inbox repository inside this write.
     pub fn inbox(&mut self) -> InboxMut<'_> {
         InboxMut::new(self.conn, self.path)
+    }
+
+    /// The setup receipt inside this write.
+    pub fn setup(&mut self) -> SetupMut<'_> {
+        SetupMut::new(self.conn, self.path)
     }
 }
 

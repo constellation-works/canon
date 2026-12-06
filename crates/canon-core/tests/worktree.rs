@@ -342,3 +342,20 @@ fn a_failed_directory_sync_after_link_removes_rules_and_config_files() {
         );
     }
 }
+
+#[test]
+fn a_file_is_removed_only_while_it_holds_what_was_read() {
+    let (_temp, tree) = fixture();
+    let err = tree.remove_unchanged("docs/a.md", b"other\n").unwrap_err();
+    assert_eq!(err.code(), "concurrent_edit");
+    assert_eq!(tree.read("docs/a.md").unwrap(), b"a\n");
+    tree.remove_unchanged("docs/a.md", b"a\n").unwrap();
+    assert!(!tree.exists("docs/a.md").unwrap());
+    let gone = tree.remove_unchanged("docs/a.md", b"a\n").unwrap_err();
+    assert_eq!(gone.code(), "concurrent_edit");
+    let names: Vec<_> = std::fs::read_dir(tree.root().join("docs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}

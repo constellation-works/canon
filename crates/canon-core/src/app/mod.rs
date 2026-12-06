@@ -30,6 +30,8 @@ pub mod migrate;
 
 pub mod resolve;
 
+pub mod setup;
+
 pub mod status;
 
 pub mod sync;

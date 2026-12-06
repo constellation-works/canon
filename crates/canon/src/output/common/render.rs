@@ -14,6 +14,7 @@ use crate::output::init;
 use crate::output::lint;
 use crate::output::migrate;
 use crate::output::resolve;
+use crate::output::setup;
 use crate::output::status;
 use crate::output::sync;
 use crate::output::upkeep;
@@ -90,6 +91,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::UpkeepKept(kept) => sink.emit_text(&json, |_| upkeep::kept_text(kept)),
         Payload::UpkeepClosed(closed) => sink.emit_text(&json, |_| upkeep::closed_text(closed)),
         Payload::Import(imported) => sink.emit(&json, |_| inbox::import_table(imported)),
+        Payload::Setup(setup) => sink.emit(&json, |_| setup::to_table(setup)),
     };
 
     emitted

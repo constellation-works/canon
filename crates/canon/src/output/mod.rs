@@ -33,6 +33,8 @@ mod migrate;
 
 mod resolve;
 
+mod setup;
+
 mod status;
 
 mod upkeep;
@@ -59,6 +61,7 @@ pub(crate) use resolve::{
     ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,
     ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
 };
+pub(crate) use setup::{SetupFile, SetupPayload, SetupProvider};
 pub(crate) use status::{
     PATHS_SHOWN, StatusAdopter, StatusInbox, StatusIntegrity, StatusLint, StatusOldest,
     StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
