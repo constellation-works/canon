@@ -24,6 +24,71 @@ impl Drop for ClearRemoval {
     }
 }
 
+struct ClearRename;
+
+impl Drop for ClearRename {
+    fn drop(&mut self) {
+        crate::worktree::install_after_dir_rename(None);
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test publishes a peer mirror at the interleaving"
+)]
+fn publish_peer(source: &std::path::Path, target: &std::path::Path) {
+    if is_staging(target) {
+        std::fs::create_dir(source).unwrap();
+        std::fs::write(source.join("peer"), b"peer mirror").unwrap();
+    }
+}
+
+fn publish_peer_and_fail_sync(source: &std::path::Path, target: &std::path::Path) {
+    if is_staging(target) {
+        publish_peer(source, target);
+        crate::worktree::fail_sync_at(Some(1));
+    }
+}
+
+fn is_public_key(path: &std::path::Path) -> bool {
+    !is_staging(path)
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test inspects a peer mirror in its private root"
+)]
+fn withdrawal_preserves_a_peer_published_after_rename() {
+    for (hook, fail_removal) in [
+        (
+            publish_peer as fn(&std::path::Path, &std::path::Path),
+            false,
+        ),
+        (publish_peer, true),
+        (publish_peer_and_fail_sync, false),
+        (publish_peer_and_fail_sync, true),
+    ] {
+        let (_temp, mirror, canons) = upstream_mirror();
+        let _sync = ClearSync;
+        let _rename = ClearRename;
+        let _removal = ClearRemoval;
+        crate::worktree::fail_sync_at(Some(2));
+        if fail_removal {
+            crate::worktree::fail_dir_removal_when(Some(is_public_key));
+        }
+        crate::worktree::install_after_dir_rename(Some(hook));
+        let _err = mirror.fetch().unwrap_err();
+        assert_eq!(
+            std::fs::read(mirror.path().join("peer")).unwrap(),
+            b"peer mirror"
+        );
+        assert!(!mirror.path().join(".canon-unsettled").exists());
+        let entries: Vec<_> = std::fs::read_dir(canons).unwrap().collect();
+        assert_eq!(entries.len(), 1, "failed attempt's staging must be cleaned");
+    }
+}
+
 #[test]
 fn a_url_becomes_one_directory_name() {
     for (url, name) in [
