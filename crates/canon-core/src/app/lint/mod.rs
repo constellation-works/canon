@@ -7,7 +7,7 @@
 
 mod canon;
 
-pub(crate) use canon::missing;
+pub(crate) use canon::{answers, missing};
 
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::lint::Report;

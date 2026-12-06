@@ -154,7 +154,7 @@ fn probed(worktree: &Worktree, path: &str, mut tree: Tree) -> Result<Tree, Error
 
 /// The problems of the canon's `foresight.toml`, when it has one. A
 /// directory or a link at that name is not a regular file.
-fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
+pub(crate) fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
     let Some(canon) = config::parse(config).ok().and_then(|parsed| parsed.canon) else {
         return Vec::new();
     };
