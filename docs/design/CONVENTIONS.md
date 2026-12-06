@@ -5,7 +5,7 @@ status: Accepted
 type: design
 summary: How a feature's design docs under docs/design/ are laid out, what their frontmatter carries, and what earns a decision entry.
 created_date: 2026-09-26
-updated_date: 2026-11-27
+updated_date: 2026-12-06
 ---
 
 # Design Doc Conventions
@@ -24,7 +24,7 @@ Use the full track for a subsystem that needs several design documents.
 ```
 docs/design/<feature>/
 ├── 1_overview.md     what and why
-├── 2_design.md       how it works today; ends with Concerns & Honest Limitations
+├── 2_design.md       how it works today; ends with Concerns & Honest Limitations, then Task References
 ├── 3_vision.md       open questions and directions, labelled as speculation
 ├── 4_decisions.md    titled decisions with Context · Decision · Consequences (Cost:)
 ├── specs/            one prescriptive mechanism contract per file
@@ -33,7 +33,7 @@ docs/design/<feature>/
 
 Start a feature by copying the scaffold:
 
-```sh
+```bash
 mkdir -p docs/design/<feature>
 cp docs/design/_templates/{1_overview,2_design,3_vision,4_decisions}.md docs/design/<feature>/
 cp -r docs/design/_templates/{specs,references} docs/design/<feature>/
