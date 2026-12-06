@@ -4,4 +4,6 @@ mod adopt;
 
 mod cite;
 
+mod config;
+
 mod format;

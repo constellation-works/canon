@@ -88,6 +88,12 @@ pub enum FileKind {
     Other,
 }
 
+/// Whether `segment` is a plain path segment: not empty, `.`, `..` or `.git`
+/// in any case.
+pub(crate) fn is_plain_segment(segment: &str) -> bool {
+    !segment.is_empty() && !matches!(segment, "." | "..") && !segment.eq_ignore_ascii_case(".git")
+}
+
 /// The id `STD-nn` of a standard directory named `STD-nn-<slug>` (docs/format.md §3).
 pub(crate) fn standard_id(directory: &str) -> Option<String> {
     let rest = directory.strip_prefix("STD-")?;
