@@ -144,6 +144,52 @@ fn it_installs_the_plugins_skill_file_for_file_for_each_provider_present() {
     assert!(!fx.home().join(".codex/config.toml").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_provider_failure_after_handling_files_is_named_in_table_output() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    home(&fx, ".codex");
+    let claude_skill = claude.join("skills/canon");
+    let claude_references = claude_skill.join("references");
+    std::fs::create_dir_all(&claude_references).unwrap();
+    set_mode(claude_skill.parent().unwrap(), 0o755);
+    set_mode(&claude_references, 0o555);
+
+    let out = fx.run(&[
+        "setup",
+        "--provider",
+        "claude",
+        "--provider",
+        "codex",
+        "--format",
+        "table",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    assert!(claude_skill.join("evals/cases.md").is_file());
+    assert!(
+        fx.home()
+            .join(".agents/skills/canon/evals/cases.md")
+            .is_file()
+    );
+
+    let table = support::text(&out.stdout);
+    let skipped_row = table
+        .lines()
+        .find(|line| line.contains("claude") && line.contains("skipped"));
+    assert!(
+        skipped_row.is_some_and(|line| line.contains("Permission denied")),
+        "expected a skipped claude row with the write failure reason:\n{table}"
+    );
+    let handled_row = table
+        .lines()
+        .find(|line| line.contains("claude") && line.contains("evals/cases.md"));
+    assert!(
+        handled_row.is_some_and(|line| line.contains("created")),
+        "expected the already handled claude file in the table:\n{table}"
+    );
+}
+
 #[test]
 fn a_rerun_keeps_what_ships_and_preserves_an_edit_and_remove_leaves_it() {
     let fx = Fixture::new();

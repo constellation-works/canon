@@ -51,7 +51,7 @@ pub(super) fn to_table(setup: &SetupPayload) -> Table {
         Column::new("REASON"),
     ]);
     for provider in &setup.providers {
-        if provider.files.is_empty() {
+        if provider.files.is_empty() || provider.reason.is_some() {
             table.push([
                 Cell::new(provider.provider.clone()),
                 Cell::new(provider.state.clone()),
