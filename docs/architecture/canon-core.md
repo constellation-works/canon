@@ -69,7 +69,11 @@ For the template's own example, start with
   `upkeep` computes an upkeep pass's candidates from the canon at one
   commit, read as `status` reads it, with the inbox's items through the
   inbox app's list read, and writes `kept` and the line that
-  closes a pass under `amend`'s lock and through its guarded write.
+  closes a pass under `amend`'s lock and through its guarded write;
+  `health` reports the readings of design §10 at one commit, read as
+  `status` reads it, with the history of each `rules.toml`, each
+  adopter's `[adopt.gates]` and the inbox's items; a reading whose source
+  is missing is unavailable with its reason.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
@@ -183,6 +187,10 @@ app/                 Defines one app per subject; imports composition, format, g
     keep.rs          one flow: kept on one live rule in the working tree's rules.toml
     close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
     rule.rs          pure: each kind's selection, signals since a pass, kept skips, overlap by wording and citation, a rule id, a closed pass's line
+  health/
+    mod.rs           Command, Outcome, Error, Reading, exec, as for init; HealthApp (nothing audited)
+    read.rs          one flow: the canon at one commit, then its rules.toml history, each adopter's gates, the inbox, UPKEEP.md and foresight.toml, each reading or its reason
+    rule.rs          pure: rule counts, coverage, origins, gates, corrections by week, gaps and misses by rule and their waits, changes by month, the last pass's line
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
@@ -203,7 +211,7 @@ format/              Defines the canon format 1 and its lint; imports no sibling
     tests/           unit tests for foresight and its questions
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
-  history.rs         citations in a tree and in commit messages, and when a commit, a file or a line was made
+  history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path
 script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
   call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.

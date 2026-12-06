@@ -22,6 +22,8 @@ mod foresight;
 
 mod gap;
 
+mod health;
+
 mod inbox;
 
 mod init;
@@ -50,6 +52,7 @@ pub(crate) use check::CheckArgs;
 pub(crate) use fetch::FetchArgs;
 pub(crate) use foresight::ForesightArgs;
 pub(crate) use gap::GapArgs;
+pub(crate) use health::HealthArgs;
 pub(crate) use inbox::{
     InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs,
     InboxShowArgs,
@@ -81,6 +84,9 @@ pub(crate) enum Command {
     /// Compute an upkeep pass's candidates, keep a rule, or close the pass
     #[command(after_help = upkeep::UPKEEP_EXAMPLES)]
     Upkeep(UpkeepArgs),
+    /// Report the readings that say whether the canon is governing
+    #[command(after_help = health::HEALTH_EXAMPLES)]
+    Health(HealthArgs),
     /// Add standards to, or remove them from, this repository's declared set
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
@@ -122,6 +128,7 @@ impl Command {
             Self::Migrate(_) => "migrate",
             Self::Status(_) => "status",
             Self::Upkeep(_) => "upkeep",
+            Self::Health(_) => "health",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
             Self::Fetch(_) => "fetch",
@@ -151,6 +158,7 @@ pub(crate) fn run<R>(
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Status(args) => status::run(args, runtime, origin, finish),
         Command::Upkeep(args) => upkeep::run(args, runtime, origin, finish),
+        Command::Health(args) => health::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),

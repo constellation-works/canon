@@ -9,6 +9,7 @@ use crate::output::amend;
 use crate::output::check;
 use crate::output::fetch;
 use crate::output::foresight;
+use crate::output::health;
 use crate::output::inbox;
 use crate::output::init;
 use crate::output::lint;
@@ -91,6 +92,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::UpkeepKept(kept) => sink.emit_text(&json, |_| upkeep::kept_text(kept)),
         Payload::UpkeepClosed(closed) => sink.emit_text(&json, |_| upkeep::closed_text(closed)),
         Payload::Import(imported) => sink.emit(&json, |_| inbox::import_table(imported)),
+        Payload::Health(health) => sink.emit_text(&json, |_| health::to_text(health)),
         Payload::Setup(setup) => sink.emit(&json, |_| setup::to_table(setup)),
     };
 

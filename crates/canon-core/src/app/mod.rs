@@ -20,6 +20,8 @@ pub mod fetch;
 
 pub mod foresight;
 
+pub mod health;
+
 pub mod inbox;
 
 pub mod init;

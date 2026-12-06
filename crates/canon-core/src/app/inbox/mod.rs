@@ -478,6 +478,19 @@ pub(crate) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
     read::list(ctx, filter)
 }
 
+/// Whether the deployment has no inbox at all: no command backend
+/// configured and no store database yet. Reads only; creates nothing.
+///
+/// # Errors
+///
+/// The data directory's `config.toml` or the store cannot be read.
+pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
+    match backend::Inbox::open(state)? {
+        backend::Inbox::Command(_) => Ok(false),
+        backend::Inbox::Store(store) => Ok(store.read()?.format().is_none()),
+    }
+}
+
 /// The unresolved items of `canon` in the deployment's inbox, by kind, with
 /// the oldest: what `canon status` reports. A store that does not exist
 /// reads as none.

@@ -41,6 +41,7 @@ const GROUPS: &[Group<'_>] = &[
             "amend",
             "foresight",
             "upkeep",
+            "health",
         ],
     },
     Group {

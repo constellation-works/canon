@@ -1,7 +1,8 @@
 //! What a repository's history and tree say about rule citations, for
-//! upkeep's signals: the citations in the tree at a commit, the commit
-//! messages that cite a rule, and when a commit, a file or a line was
-//! made. Each read is one bounded `git` call.
+//! upkeep's signals and health's counts: the citations in the tree at a
+//! commit, the commit messages that cite a rule, the commits that changed
+//! a path, and when a commit, a file or a line was made. Each read is one
+//! bounded `git` call.
 
 use super::{Error, Repository, object, plain, translate};
 use cw_git::{Call, Rev};
@@ -122,6 +123,40 @@ impl Repository {
                 let text = parts.next()?.to_owned();
                 (!commit.is_empty()).then_some(Message { commit, time, text })
             })
+            .collect())
+    }
+
+    /// Every commit reachable from `commit` that changed `path`, newest
+    /// first: the versions of a file `health` counts rule changes across.
+    /// Every merge's side is walked (`--full-history`), so a commit on a
+    /// branch whose result one parent already holds is still listed.
+    /// Renames are not followed: a path is its history under that name.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` is not plain segments, the commit is unknown,
+    /// or `git` fails or prints past its cap.
+    pub fn commits(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
+        const CALL: &str = "log";
+        let git = self.git(CALL)?;
+        let commit = object(&git, commit)?;
+        let path = plain(path)?;
+        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("--format=%H")
+                    .flag("--full-history")
+                    .rev(&rev)
+                    .path(path.as_str())
+                    .stdout_cap(HISTORY_CAP),
+            )
+            .map_err(|err| translate(err, &path))?;
+        Ok(String::from_utf8_lossy(&reply.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
             .collect())
     }
 

@@ -79,6 +79,7 @@ output/              Renders payloads and command views through the kit; imports
   resolve.rs         the resolve payload and its text view
   inbox.rs           an inbox item and its detail text; a listing, its bad rows and its table (gap and inbox share them)
   upkeep.rs          the upkeep payloads: a pass's candidates, a kept rule, a closed pass; their text views
+  health.rs          the health payload: each reading, available with its values or unavailable with its reason; its text view
 error.rs             Defines surface failures and remedies; imports no sibling modules.
 ```
 
