@@ -1,11 +1,20 @@
 //! The lint of a canon (docs/format.md §8): every problem in `canon.toml`
-//! and in each standard, as one line with a stable code.
+//! and in each standard, as one line with a stable code. A format 1 canon
+//! is linted here; a format 2 canon's standards and root by `structure`,
+//! and a format 2 adopter's record against what it vendors and the canon by
+//! [`adopter`].
 
-use super::adopt;
-use super::config::{self, Canon};
-use super::index::{self, Check, Entry, Index, Stamp, State};
-use super::rule::{self, Bullet};
-use super::{FileKind, Tree, date, frontmatter, wrap};
+pub mod adopter;
+
+mod structure;
+
+pub use structure::{Gone, PartSummary, Summary, View, view};
+
+use crate::format::adopt;
+use crate::format::config::{self, Canon};
+use crate::format::index::{self, Check, Entry, Index, Stamp, State};
+use crate::format::rule::{self, Bullet};
+use crate::format::{FileKind, Tree, date, frontmatter, wrap};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The prose files every standard holds, the rules file aside.
@@ -30,6 +39,9 @@ pub enum Severity {
     Error,
     /// Reported; does not fail the lint.
     Warning,
+    /// Information that needs no change now (format 2); does not fail the
+    /// lint.
+    Note,
 }
 
 /// One problem the lint found.
@@ -99,6 +111,16 @@ impl Findings<'_> {
         self.push(code, Severity::Error, message);
     }
 
+    /// Record a warning.
+    fn warning(&mut self, code: &'static str, message: String) {
+        self.push(code, Severity::Warning, message);
+    }
+
+    /// Record a note.
+    fn note(&mut self, code: &'static str, message: String) {
+        self.push(code, Severity::Note, message);
+    }
+
     /// Record a problem.
     fn push(&mut self, code: &'static str, severity: Severity, message: String) {
         self.problems.push(Problem {
@@ -113,14 +135,15 @@ impl Findings<'_> {
 /// Lint a repository's `canon.toml`: `config` is its text, `tree` the
 /// files of the directory its `[canon] path` names. A `[canon]` table is
 /// linted with its standards; an `[adopt]` table's declaration is linted
-/// under `adopt`; a file may hold both, and must hold one.
+/// under `adopt`; a file may hold both, and must hold one. Each table is
+/// read in format 1 or 2 ([`config::read`]).
 #[must_use]
 pub fn canon(config: &str, tree: &Tree) -> Report {
     let mut report = Report::default();
-    let parsed = match config::parse(config) {
+    let parsed = match config::read(config) {
         Ok(parsed) => parsed,
         Err(refusal) => {
-            let message = refusal.message();
+            let message = refusal.message_for(config::LATEST);
             report.findings("canon").error(refusal.code(), message);
             return report;
         }
@@ -150,6 +173,7 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
 
 /// Lint the canon `[canon]` declares and the standards in `tree`.
 fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
+    let mut format_two = (canon.format >= 2).then(|| structure::Context::new(canon, tree, report));
     let retired: BTreeSet<&str> = canon
         .retired
         .iter()
@@ -207,9 +231,15 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
             );
         }
         for directory in directories {
-            let standard = lint_standard(canon, tree, id, directory, report);
+            let standard = match format_two.as_mut() {
+                Some(context) => context.standard(id, directory, report),
+                None => lint_standard(canon, tree, id, directory, report),
+            };
             report.standards.push(standard);
         }
+    }
+    if let Some(context) = &format_two {
+        context.canon_wide(report);
     }
     for (path, file) in &tree.files {
         let is_index = path
@@ -440,7 +470,7 @@ fn lint_rule_numbers(
         }
     }
     if !seen.is_empty() {
-        lint_rule_gaps(findings, id, &seen);
+        lint_rule_gaps(findings, id, 'R', &seen);
     } else if !main.is_empty() {
         findings.error(
             "rules_missing",
@@ -450,19 +480,20 @@ fn lint_rule_numbers(
     seen
 }
 
-/// Report each run of numbers that no rule defines: below the lowest rule,
-/// or between two defined rules. One problem per run, so the work and the
-/// report follow the defined rules, not the size of the gaps: a typo such as
-/// `R100000000` yields one problem naming the run it opens.
-fn lint_rule_gaps(findings: &mut Findings<'_>, id: &str, seen: &BTreeSet<u32>) {
+/// Report each run of numbers that no rule (`letter` `R`) or principle
+/// (`P`) defines: below the lowest, or between two defined ones. One problem
+/// per run, so the work and the report follow the defined rules, not the
+/// size of the gaps: a typo such as `R100000000` yields one problem naming
+/// the run it opens.
+fn lint_rule_gaps(findings: &mut Findings<'_>, id: &str, letter: char, seen: &BTreeSet<u32>) {
     let mut below = 0;
     for &number in seen {
         if number - below > 1 {
             let (first, last) = (below + 1, number - 1);
             let missing = if first == last {
-                format!("R{first} is")
+                format!("{letter}{first} is")
             } else {
-                format!("R{first} to R{last} are")
+                format!("{letter}{first} to {letter}{last} are")
             };
             findings.error(
                 "rule_gap",

@@ -116,12 +116,12 @@ fn checks_coverage_requires_the_rule_in_the_first_cell() {
 #[test]
 fn an_unknown_format_is_refused_naming_the_one_needed() {
     let (config, tree) = example();
-    let report = lint::canon(&config.replace("format = 1", "format = 2"), &tree);
+    let report = lint::canon(&config.replace("format = 1", "format = 3"), &tree);
     assert_eq!(report.problems.len(), 1);
     assert_eq!(report.problems[0].code, "format_unsupported");
     assert_eq!(
         report.problems[0].message,
-        "canon.toml: format 2 is not supported; this tool needs format 1"
+        "canon.toml: format 3 is not supported; this tool reads formats 1 and 2"
     );
 }
 

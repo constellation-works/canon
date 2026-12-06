@@ -1,11 +1,134 @@
 //! `canon.toml` (docs/format.md §2): the `[canon]` table of a repository
-//! that hosts a canon and the `[adopt]` table of one that adopts.
+//! that hosts a canon and the `[adopt]` table of one that adopts, in format
+//! 1 and in format 2, which adds keys to both.
+
+/// What a format 1 table holds: the shapes format 1 defines, read strictly
+/// before the format 2 superset, so a format 2 key in a format 1 table is an
+/// unknown key as it always was.
+mod one {
+    use super::{Adopter, Budget, Upkeep};
+    use serde::Deserialize;
+    use serde::de::IgnoredAny;
+    use std::collections::BTreeMap;
+
+    /// The whole file, both tables format 1.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    pub(super) struct Both {
+        /// `[canon]`.
+        canon: Option<Canon>,
+        /// `[adopt]`.
+        adopt: Option<Adopt>,
+    }
+
+    /// The whole file, `[canon]` format 1 and `[adopt]` later.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    pub(super) struct CanonOnly {
+        /// `[canon]`.
+        canon: Option<Canon>,
+        /// `[adopt]`, read by its own format.
+        adopt: Option<IgnoredAny>,
+    }
+
+    /// The whole file, `[adopt]` format 1 and `[canon]` later.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    pub(super) struct AdoptOnly {
+        /// `[canon]`, read by its own format.
+        canon: Option<IgnoredAny>,
+        /// `[adopt]`.
+        adopt: Option<Adopt>,
+    }
+
+    /// `[canon]` in format 1.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    struct Canon {
+        /// The format version.
+        format: u32,
+        /// The canon's name.
+        name: String,
+        /// The standards directory.
+        path: Option<String>,
+        /// Retired ids.
+        #[serde(default)]
+        retired: Vec<Retired>,
+        /// Budget lines.
+        #[serde(default)]
+        budget: BTreeMap<String, Budget>,
+        /// The upkeep cadence.
+        upkeep: Option<Upkeep>,
+        /// The adopters.
+        #[serde(default)]
+        adopter: Vec<Adopter>,
+    }
+
+    /// One retired id in format 1.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    struct Retired {
+        /// The id.
+        id: String,
+        /// Where its rules went.
+        into: Option<String>,
+    }
+
+    /// `[adopt]` in format 1.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    struct Adopt {
+        /// The format version.
+        format: Option<u32>,
+        /// The canon URL.
+        canon: String,
+        /// The adopted ids.
+        standards: Vec<String>,
+        /// The vendored copy.
+        path: Option<String>,
+        /// The instruction file.
+        instruction_file: Option<String>,
+        /// Added globs.
+        #[serde(default)]
+        binds: BTreeMap<String, Vec<String>>,
+        /// Local gates.
+        #[serde(default)]
+        gates: BTreeMap<String, String>,
+        /// Deviations.
+        #[serde(default)]
+        deviation: Vec<Deviation>,
+    }
+
+    /// One deviation in format 1.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "read only to refuse what format 1 lacks")]
+    struct Deviation {
+        /// The rule.
+        rule: String,
+        /// The decision.
+        decision: String,
+    }
+}
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// The format version this tool reads.
+/// The format version this tool writes, and the one every command but
+/// `lint` reads: `sync`, `status`, `check`, `adopt` and `amend` refuse a later
+/// one by name.
 pub const FORMAT: u32 = 1;
+
+/// The latest format `lint` reads (docs/format.md §1): format 2 adds
+/// subgroups, the vocabulary, the canon principles and the adopter's
+/// profile, declines and deviation kinds.
+pub const LATEST: u32 = 2;
 
 /// The file a repository holds its declaration in.
 pub const FILE: &str = "canon.toml";
@@ -45,6 +168,10 @@ pub struct Canon {
     /// The repositories that adopt the canon.
     #[serde(default)]
     pub adopter: Vec<Adopter>,
+    /// Format 2: the sizes the charter warns on.
+    pub charter: Option<Charter>,
+    /// Format 2: the one renumbering of standards.
+    pub renumbering: Option<Renumbering>,
 }
 
 /// One retired standard id.
@@ -55,6 +182,35 @@ pub struct Retired {
     pub id: String,
     /// The standard that took its rules, if one did.
     pub into: Option<String>,
+    /// Format 2: every rule and principle number the standard defined, `Rn`
+    /// or `Pn`, with the ids that took it over (`STD-nn §Rn` or `CP-n`).
+    pub rules: Option<BTreeMap<String, Vec<String>>>,
+    /// Format 2: where the text of a number went outside the canon.
+    #[serde(default)]
+    pub relocated: BTreeMap<String, String>,
+    /// Format 2: the last version the id held before it was given out again.
+    pub until: Option<u32>,
+}
+
+/// `[canon.charter]` (format 2): the canon's own thresholds; the tool ships
+/// none.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Charter {
+    /// The fewest live rules a standard is created with.
+    pub standard_min: Option<u32>,
+    /// The fewest live rules a subgroup is created with.
+    pub subgroup_min: Option<u32>,
+}
+
+/// `[canon.renumbering]` (format 2).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Renumbering {
+    /// When it took effect, `YYYY-MM-DD`.
+    pub date: String,
+    /// Each old standard id with its new one.
+    pub map: BTreeMap<String, String>,
 }
 
 /// A standard's budget line.
@@ -111,15 +267,60 @@ pub struct Adopt {
     /// Recorded deviations.
     #[serde(default)]
     pub deviation: Vec<Deviation>,
+    /// Format 2: the profile keys the repository declares; `None` puts every
+    /// key in effect.
+    pub profile: Option<Vec<String>>,
+    /// Format 2: the standards and subgroups declined.
+    #[serde(default)]
+    pub declined: Vec<Declined>,
+}
+
+impl Adopt {
+    /// The format the declaration follows: its `format`, or 1 when absent.
+    #[must_use]
+    pub fn format(&self) -> u32 {
+        self.format.unwrap_or(FORMAT)
+    }
 }
 
 /// One `[[adopt.deviation]]`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Deviation {
     /// The rule at the version decided against, `STD-nn@v §Rn`.
     pub rule: String,
+    /// The decision's path, with an optional anchor. Format 1 requires the
+    /// key; in format 2 an absent one reads as empty, which the lint refuses
+    /// (`deviation_invalid`).
+    #[serde(default)]
+    pub decision: String,
+    /// Format 2: `waiver` or `debt`; a waiver when absent.
+    pub kind: Option<String>,
+    /// Format 2: one line on where the deviation holds.
+    pub scope: Option<String>,
+    /// Format 2: the task or date a debt is due by.
+    pub until: Option<String>,
+    /// Format 2: the repository whose decision this one copies.
+    pub from: Option<String>,
+}
+
+/// One `[[adopt.declined]]` (format 2). Every key reads as empty when absent,
+/// so the lint names each missing one (`declined_invalid`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Declined {
+    /// The standard declined, `STD-nn`.
+    #[serde(default)]
+    pub standard: String,
+    /// The subgroup declined, when only one is.
+    pub subgroup: Option<String>,
+    /// The version of the standard it was decided against.
+    pub version: Option<u32>,
+    /// One line on why.
+    #[serde(default)]
+    pub reason: String,
     /// The decision's path, with an optional anchor.
+    #[serde(default)]
     pub decision: String,
 }
 
@@ -144,9 +345,40 @@ impl Refusal {
         }
     }
 
-    /// A one-line message.
+    /// A one-line message, from a reader of format 1 ([`parse`]).
     #[must_use]
     pub fn message(&self) -> String {
+        self.message_for(FORMAT)
+    }
+
+    /// A one-line message from a reader of every format up to `newest`
+    /// ([`read`] reads up to [`LATEST`]).
+    #[must_use]
+    pub fn message_for(&self, newest: u32) -> String {
+        if newest != FORMAT {
+            let reads = format!("formats {FORMAT} to {newest}");
+            let reads = if newest == FORMAT + 1 {
+                format!("formats {FORMAT} and {newest}")
+            } else {
+                reads
+            };
+            match self {
+                Self::FormatUnsupported(Some(found)) => {
+                    return format!(
+                        "canon.toml: format {found} is not supported; this tool reads {reads}"
+                    );
+                }
+                Self::FormatUnsupported(None) => {
+                    return format!("canon.toml: [canon] has no format; this tool reads {reads}");
+                }
+                Self::AdoptFormatUnsupported(found) => {
+                    return format!(
+                        "canon.toml: [adopt] format {found} is not supported; this tool reads {reads}"
+                    );
+                }
+                Self::Invalid(_) => {}
+            }
+        }
         match self {
             Self::FormatUnsupported(Some(found)) => {
                 format!(
@@ -166,38 +398,68 @@ impl Refusal {
     }
 }
 
-/// Parse `canon.toml`. The format of each table is read before its fields
-/// are parsed strictly, so a later format's new keys are reported as the
-/// format, not as unknown keys. `[canon]` is read first; `[adopt]`'s
-/// `format` may be absent, which means [`FORMAT`].
+/// Parse `canon.toml` for a command that reads format 1 only: `sync`,
+/// `status`, `check`, `adopt` and `amend`. The format of each table is read
+/// before its fields are parsed strictly, so a later format's new keys are
+/// reported as the format, not as unknown keys. `[canon]` is read first;
+/// `[adopt]`'s `format` may be absent, which means [`FORMAT`].
 ///
 /// # Errors
 ///
 /// A [`Refusal`] naming what is wrong.
 pub fn parse(text: &str) -> Result<Config, Refusal> {
+    parse_up_to(text, FORMAT)
+}
+
+/// Parse `canon.toml` as `lint` reads it: each table in format 1 or 2, a
+/// format 1 table holding only format 1's keys.
+///
+/// # Errors
+///
+/// A [`Refusal`] naming what is wrong; a format past [`LATEST`] is refused
+/// by name.
+pub fn read(text: &str) -> Result<Config, Refusal> {
+    parse_up_to(text, LATEST)
+}
+
+/// Parse `canon.toml`, each table in a format from 1 to `newest`.
+fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
     let table: toml::Table =
         toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
-    if let Some(canon) = table.get("canon").and_then(toml::Value::as_table) {
-        let format = canon.get("format").and_then(toml::Value::as_integer);
-        if format != Some(i64::from(FORMAT)) {
-            return Err(Refusal::FormatUnsupported(format));
-        }
-    }
-    if let Some(format) = table
-        .get("adopt")
-        .and_then(toml::Value::as_table)
-        .and_then(|adopt| adopt.get("format"))
-    {
-        match format.as_integer() {
-            Some(found) if found == i64::from(FORMAT) => {}
-            Some(found) => return Err(Refusal::AdoptFormatUnsupported(found)),
-            None => {
-                return Err(Refusal::Invalid(
-                    "[adopt] format must be an integer".to_owned(),
-                ));
+    let known = |found: i64| (1..=i64::from(newest)).contains(&found);
+    let canon_format = match table.get("canon").and_then(toml::Value::as_table) {
+        Some(canon) => {
+            let format = canon.get("format").and_then(toml::Value::as_integer);
+            match format {
+                Some(found) if known(found) => Some(found),
+                _ => return Err(Refusal::FormatUnsupported(format)),
             }
         }
-    }
+        None => None,
+    };
+    let adopt_format = match table.get("adopt").and_then(toml::Value::as_table) {
+        Some(adopt) => match adopt.get("format") {
+            None => Some(i64::from(FORMAT)),
+            Some(format) => match format.as_integer() {
+                Some(found) if known(found) => Some(found),
+                Some(found) => return Err(Refusal::AdoptFormatUnsupported(found)),
+                None => {
+                    return Err(Refusal::Invalid(
+                        "[adopt] format must be an integer".to_owned(),
+                    ));
+                }
+            },
+        },
+        None => None,
+    };
+    let first = i64::from(FORMAT);
+    let strict = match (canon_format == Some(first), adopt_format == Some(first)) {
+        (true, true) => toml::from_str::<one::Both>(text).map(drop),
+        (true, false) => toml::from_str::<one::CanonOnly>(text).map(drop),
+        (false, true) => toml::from_str::<one::AdoptOnly>(text).map(drop),
+        (false, false) => Ok(()),
+    };
+    strict.map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
     let config: Config =
         toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
     if let Some(canon) = &config.canon {

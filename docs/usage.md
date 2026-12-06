@@ -63,16 +63,17 @@ canon lint --rev HEAD
 canon lint --json | jq '.problems[] | select(.severity == "error")'
 ```
 
-`lint` checks that a canon follows format 1 ([format.md](format.md)): it reads
+`lint` checks that a canon follows format 1 or 2 ([format.md](format.md)): it reads
 `canon.toml` in the directory given (default `.`) and the standards under its
-`path`, and prints one row per problem: the standard, `error` or `warning`, a
-stable code (format.md §8) and one line. A clean canon prints nothing on
+`path`, and prints one row per problem: the standard, `error`, `warning` or `note`, a
+stable code (format.md §8, §9.9) and one line. A clean canon prints nothing on
 stdout and a notice on stderr. Any error makes it exit 1 after the rows, with
-`lint_failed`; a warning does not. In a repository whose `canon.toml` has `[adopt]`, `lint` also validates the declaration, under the standard `adopt`: each id in `standards`, `[adopt.binds]` and the keys of `[adopt.gates]` and `[[adopt.deviation]]` (format.md §8). With both tables, one report holds both. `--rev <REV>` reads the canon at that
+`lint_failed`; a warning or a note does not. In format 2 it also lints `vocabulary.toml`,
+`principles/`, each standard's subgroups and `INDEX.md`, and where retired ids are forwarded. In a repository whose `canon.toml` has `[adopt]`, `lint` also validates the declaration, under the standard `adopt`: each id in `standards`, `[adopt.binds]` and the keys of `[adopt.gates]` and `[[adopt.deviation]]` (format.md §8). A format 2 record is also checked against the files beside it: its profile keys against the vendored `vocabulary.toml`, each decision's path and anchor, and the vendored `check.sh`'s record of the profile and declines (format.md §9.7). With both tables, one report holds both. `--rev <REV>` reads the canon at that
 commit from git objects instead of the working tree, so the directory must be
 a repository's root; a revision that names no commit fails with `rev_unknown`
 and a hint to pass one that exists or to commit first. With `--json`, the result is
-`{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`.
+`{"dir", "commit", "ok", "error_count", "warning_count", "standards", "problems"}`; a note counts in neither count.
 A directory with no `canon.toml` fails with `canon_not_found`; a well-formed
 `path` that names no directory beneath it is a `layout_missing` row, while an
 unsafe `path` (a `.`, `..` or `.git` segment, an absolute path, empty, or a
@@ -654,7 +655,7 @@ finishes, sharing one id. If the `started` line cannot be written,
 `adopt` runs nothing and fails with `audit_start_failed`. If the `outcome`
 line cannot be written, `adopt` has already run and succeeds or fails on its
 own, then prints a warning on stderr after its output. Run `canon lint` next:
-in an adopter it validates the declaration (format.md §2.2) and does not read the vendored copy.
+in an adopter it validates the declaration (format.md §2.2) and, for a format 1 record, does not read the vendored copy.
 `adopt` checks an id's form only. `canon sync` resolves each id at the commit it vendors (the
 mirror's `origin/HEAD`, `HEAD` of `--canon <dir>`, or `--to`) and refuses one that names no
 standard there (`standard_unknown`) or one the canon retired (`standard_retired`),

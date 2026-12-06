@@ -1,15 +1,17 @@
 ---
 type: reference
-summary: "The canon format, version 1: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract and the codes lint reports."
+summary: "The canon format, versions 1 and 2: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract, format 2's subgroups, vocabulary and principles, and the codes lint reports."
 created_date: 2026-11-29
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 ---
 
-# The canon format, version 1
+# The canon format, versions 1 and 2
 
 This is the contract between a canon, the repositories that adopt it and the `canon` tool. The
 [design](design/canon/2_design.md#3-the-canon-format) gives the reasons; this page gives the
-shapes. [`crates/canon-core/tests/fixture/canon/`](../crates/canon-core/tests/fixture/canon/), the canon the tests lint, follows it.
+shapes. Sections 1 to 8 give format 1, and section 9 what format 2 adds.
+[`crates/canon-core/tests/fixture/canon/`](../crates/canon-core/tests/fixture/canon/), the canon the tests lint, follows format 1, and
+[`crates/canon-core/tests/fixture/canon-two/`](../crates/canon-core/tests/fixture/canon-two/) format 2.
 
 The keywords MUST, MUST NOT, SHOULD and MAY are normative. Paths are relative to the root of the
 repository that holds the file, and every text file is UTF-8.
@@ -24,6 +26,7 @@ repository that holds the file, and every text file is UTF-8.
 - [6. Other files at the canon root](#6-other-files-at-the-canon-root)
 - [7. An adopter's vendored copy](#7-an-adopters-vendored-copy)
 - [8. Lint codes](#8-lint-codes)
+- [9. Format 2](#9-format-2)
 
 ## 1. Versions of the format
 
@@ -34,7 +37,8 @@ carries the format it was written in. The tool refuses a format it does not know
 `format_unsupported`, naming the version found and the version it needs, and writes nothing:
 it never reads a later file as an unknown key, a malformed one or a missing one, and never
 takes the data from another place instead. A later format adds files and keys; a key or file
-this page defines keeps its name and meaning in every later format.
+this page defines keeps its name and meaning in every later format. Format 2 is the latest;
+section 9.1 says which commands read it and what a format 1 reader does with it.
 
 ## 2. `canon.toml`
 
@@ -157,7 +161,7 @@ A tool that reads citations in free text reads these spellings, matched ignoring
   malformed: it is reported as such and yields no rule. Both ends must be of one kind (`R1 to P3`
   is the rule `R1` alone).
 
-A citation is read once, in the order first cited. Reading `CP-n` belongs to format 2.
+A citation is read once, in the order first cited. Reading `CP-n` belongs to format 2 (9.8).
 
 The file also holds `## Applies to` and `## Deviations`, and MAY hold other `##` sections; the
 tool parses none of them.
@@ -385,8 +389,8 @@ followed, within the repository, and kept.
 
 ## 8. Lint codes
 
-`canon lint` reports each problem as one line with a stable code. A warning does not fail the
-lint.
+`canon lint` reports each problem as one line with a stable code, an error, a warning or a
+note. A warning or a note does not fail the lint. Section 9.9 lists the codes format 2 adds.
 
 | Code | Kind | Reported when |
 |---|---|---|
@@ -427,3 +431,244 @@ lint.
 | `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship, or a merged question (its message names the question that asks it now) |
 
 The `foresight_*` codes are reported under the standard `foresight.toml`.
+
+## 9. Format 2
+
+Format 2 keeps every file and key of format 1 with its meaning and adds subgroups, a
+vocabulary, canon principles, a generated index per standard and a richer adopter's record.
+A canon declares it with `[canon] format = 2`, and an adopter with `[adopt] format = 2`.
+
+### 9.1 Who reads format 2
+
+This release's `lint` reads formats 1 and 2. Every other command that reads `canon.toml`
+(`sync`, `status`, `adopt`, `amend`, `inbox`, `fetch`, `foresight`, `health` and `upkeep`)
+reads format 1 only: it refuses a format 2 table with `format_unsupported`
+(`canon.toml: format 2 is not supported; this tool needs format 1`) and writes nothing.
+
+A format 1 reader, whether an earlier release of `canon` or one of the commands above,
+reads `format` first, refuses format 2 by name and stops. It never takes a format 2 canon
+for a broken format 1 one: a subgroup directory is not reported as an extra entry, and a new
+key is not reported as unknown, because the reader goes no further. A format later than 2 is
+refused the same way by `lint` (`this tool reads formats 1 and 2`).
+
+A format 1 canon reads and lints in this release exactly as before. A key this section adds
+is still unknown in a format 1 table (`config_invalid`), and the new files are read only
+when the table says format 2.
+
+### 9.2 The canon root
+
+Beside the entries of section 6, the root of a format 2 canon holds:
+
+| Entry | Required | Holds |
+|---|---|---|
+| `vocabulary.toml` | yes | The profile keys and topic keys |
+| `principles/` | no | The canon principles: `principles.md`, `CHANGELOG.md` and an optional `why.md`, nothing else |
+| `charter.md`, `retired/` | no | The owner's charter and the last text of each retired standard; not read |
+
+`vocabulary.toml` holds one table per key:
+
+```toml
+[profile.rust]
+title = "Rust source"
+kind = "language"          # language | surface | property
+detect = ["**/*.rs"]       # a repository whose files match has the key
+means = "The repository holds Rust source it builds or ships"
+aliases = ["rs"]           # earlier spellings, still read in a profile
+
+[topic.errors]
+title = "Errors and failure reporting"
+```
+
+A key is lowercase letters, digits and hyphens, and is in one table only. A `[profile.*]`
+key names a subgroup and stands in `applies` and in an adopter's `profile`; a `[topic.*]`
+key is a keyword and binds nothing. `title` is required; an alias is spelt as a key and is
+no other key's spelling.
+
+`principles/principles.md` carries frontmatter with `title`, `version` (a positive integer)
+and `status` (`draft` or `active`). Under `## Principles` each live principle is one bullet,
+`- **CP-n. <title>.** <statement>`, and the order of the bullets is their rank. A retired
+principle keeps a bullet under `## Retired`: `- **CP-n. <title>.** *Retired in vN.*`, and
+`Replaced by CP-m.` when another took it over. A number is given once and never reused.
+`principles/CHANGELOG.md` has an entry for the current version, as in section 3.4.
+
+### 9.3 A standard
+
+`STD-nn.md` gains four frontmatter fields:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `status` | string | yes | `draft`, `active` or `deprecated` |
+| `successor` | string | no | `STD-nn`, another standard of the canon; only with `deprecated` |
+| `applies` | list | no | Profile keys: the standard concerns a repository that has any of them; absent means every repository |
+| `concern` | string | yes | One sentence: the question a reviewer asks of a change |
+
+Every entry of `tags` after the first, `standard`, is a key of `vocabulary.toml`.
+
+A standard's directory MAY hold one subgroup per profile key, `<key>/`, holding exactly
+`rules.md`, `why.md`, `checks.md` and `exemplars.md`. Subgroups do not nest, and `checks/`
+is never a subgroup. `rules.md` opens with frontmatter:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `subgroup` | string | yes | The profile key, equal to the directory name |
+| `title` | string | yes | The subgroup's name |
+| `status` | string | yes | `draft`, `active`, `deprecated` or `retired` |
+| `tags` | list | no | Keys of `vocabulary.toml` |
+| `binds` | mapping | no | `tags` and `globs`, as a standard's `binds` |
+
+A `draft` subgroup binds nothing and is left out of the index. The common rules stay under
+`## Rules` of `STD-nn.md`; a subgroup's rules are under `## Rules` of its `rules.md`, with
+`###` clusters as in section 3.2, and its reasons, gates and examples are in its own
+`why.md`, `checks.md` and `exemplars.md`. A principle bullet starts `- **Pn.**` under
+`## Principles` of either file.
+
+A standard has one rule sequence and one principle sequence across all its files: a number
+is defined in exactly one file, and numbers run from 1 with no gap over the union. Besides
+format 1's retired forms, a retired rule MAY end `Moved to STD-mm §Rk.` or
+`Gave way to CP-n.` The directory also holds `INDEX.md` (9.5).
+
+### 9.4 `rules.toml`
+
+A rule's table MAY hold, beside section 4's keys:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `subgroup` | string | The subgroup the rule is in; absent for a common rule |
+| `realizes` | list of `"Rn"` | Live common rules of this standard that this subgroup rule enforces for its profile |
+| `moved_to` | list of `"STD-mm §Rk"` or `"CP-n"` | On a retired rule: the rules of other standards, or the canon principle, that took it over |
+| `moved_from` | list of `"STD-mm §Rk"` | On a live rule: the retired rules it took over |
+| `split_from` | list of `"Rn"` | On a live rule: another live rule of this standard it was split out of |
+| `relocated` | string | On a retired rule: one line naming where its text went outside the canon |
+
+A principle has a table `[Pn]` with `state`, `added`, `changed` and `retired` as a rule
+has, `subgroup`, and `refines`: the live canon principles, as `"CP-n"`, it applies to its
+concern.
+
+### 9.5 `INDEX.md`
+
+Generated by the tool from the binding files and `rules.toml`, and never edited. Its first
+line records the generator that wrote it:
+
+```markdown
+<!-- canon index generator 1: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
+
+# STD-02 index
+
+## common
+
+### Form
+
+- R1 · portable · A TODO comment MUST name a tracked item, as `TODO(<id>)`.
+  - R3 · rust · review · A Rust TODO MUST be a `// TODO(<id>):` line comment, never a doc comment.
+- R2 · review · A TODO SHOULD say what is left in one sentence.
+
+## Retired
+
+- R4 · merged into R2
+```
+
+Each part that is not a draft has a `## <part>` section, `common` first, listing its live
+principles (`- Pn · <summary>`), then its rules outside a cluster, then each cluster under
+`### <cluster>` (`- Rn · <check> · <summary>`). A summary is the first sentence cut at 120
+characters. A subgroup rule that realizes a live common rule is listed once, nested under the
+first one, with its key; a part with nothing left to list has no section. The file ends with
+`## Retired`, one line per retired number and where it went: `merged into`, `moved to`,
+`gave way to`, `relocated` or `retired`. `lint` regenerates the file and reports a copy that
+differs (`index_stale`); a copy written by another generator number is not compared.
+
+### 9.6 `[canon]`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `retired[].rules` | table of `"Rn"` or `"Pn"` to a list of `"STD-mm §Rk"` or `"CP-n"` | Every number the retired standard defined, each with its successors; an empty list when it has none |
+| `retired[].relocated` | table of `"Rn"` to a string | For a number in `rules`, one line naming where its text went outside the canon |
+| `retired[].until` | integer | The last version the retired standard held under its number, when the number was given out again |
+| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns |
+| `[canon.renumbering]` | `date`, `map` | The one renumbering of standards: its date and a table of old id to new |
+
+```toml
+[canon]
+format = 2
+retired = [{ id = "STD-03", into = "STD-01", rules = { R1 = ["STD-01 §R1"], R2 = ["CP-1"] } }]
+
+[canon.charter]
+standard_min = 8
+subgroup_min = 5
+```
+
+### 9.7 `[adopt]`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `profile` | list of strings | The profile keys the repository declares; absent puts every key in effect, as in format 1 |
+| `[[adopt.declined]]` | `standard`, `subgroup`, `version`, `reason`, `decision` | A standard, or one subgroup of it, the repository declines: the version it was decided against, a one-line reason and the decision that allows it |
+| `[[adopt.deviation]]` `kind` | `"waiver"` or `"debt"` | Waiver when absent; a debt needs `until` |
+| `[[adopt.deviation]]` `scope` | string | One line saying where the deviation holds |
+| `[[adopt.deviation]]` `until` | string | A task id (`TEAM-12`) or a date (`YYYY-MM-DD`) by which a debt is paid |
+| `[[adopt.deviation]]` `from` | string | The repository whose decision the deviation copies |
+
+In format 2 a deviation MUST name its `decision`, and a key of `[adopt.binds]` MAY name a
+subgroup, `STD-nn/<key>`. The profile in effect is the declared keys, an alias read as its
+key, together with every key whose `detect` globs match a file of the repository.
+
+`check.sh` (section 7) records what it was generated for in two lines, each list sorted:
+`# canon profile: <keys>` (`*` for a record with no `profile`) and
+`# canon declined: <STD-nn or STD-nn/key …>`.
+
+In an adopter, `lint` reads beside a format 2 record, from the working tree or the commit
+`--rev` names: `<path>/vocabulary.toml` for the keys the record names, each decision file
+for its path and anchor (a heading's slug, `id="…"` or `{#…}`), and `<path>/check.sh` for
+its two record lines. A vendored file that is missing is not checked.
+
+### 9.8 Citations of principles
+
+A canon principle is cited `CP-n`, and at a version of the principles `CP-n@v`, matched
+ignoring case and not inside a word (`XCP-1` is no citation). A number the principles never
+defined, or a version past theirs, is no citation, since the same string names code pages
+(`CP-1252`). A retired `CP-n` resolves through each `Replaced by` to the live principles it
+ended in.
+
+### 9.9 Lint codes added
+
+Format 2 adds these codes to section 8, and reports section 8's codes on subgroup files as
+on a standard's. A note, like a warning, does not fail the lint. The adopter's codes are
+reported under the standard `adopt`; `vocabulary.toml` and `principles/` are reported under
+their own names.
+
+| Code | Kind | Reported by | Reported when |
+|---|---|---|---|
+| `status_invalid` | error | `lint` | A standard's or subgroup's `status` is missing or not allowed |
+| `successor_invalid` | error | `lint` | `successor` is not `STD-nn`, names no other standard, or the standard is not deprecated |
+| `applies_unknown` | error | `lint` | `applies` names a key that is not a profile key |
+| `tag_unknown` | error | `lint` | A tag is not a key of `vocabulary.toml` |
+| `concern_missing` | error | `lint` | A standard has no `concern` |
+| `subgroup_unknown_key` | error | `lint` | A subgroup directory's name is not a profile key |
+| `subgroup_invalid` | error | `lint` | A subgroup's `rules.md` has no frontmatter, lacks a required key, or names another `subgroup` than its directory |
+| `subgroup_layout` | error | `lint` | A subgroup directory lacks one of its four files or holds another |
+| `rule_two_places` | error | `lint` | One number is defined in two files of a standard |
+| `realizes_invalid` | error | `lint` | `realizes` is on a common rule or names a rule that is not a live common rule of the standard |
+| `realizes_stale` | note | `lint` | A rule's realized common rule changed after the rule did |
+| `forward_invalid` | error | `lint` | A `moved_to` or `retired … rules` target is not a rule or a canon principle the canon defined, a live rule has `moved_to`, a `rules` map misses a number, or `relocated` names a number the map lacks |
+| `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
+| `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
+| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation, or does not open with the generator line |
+| `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
+| `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
+| `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |
+| `subgroup_small`, `standard_small` | warning | `lint` | A subgroup or a standard has fewer live rules than `[canon.charter]` asks |
+| `profile_unknown` | error | `lint` | The record names a profile key, in `profile`, a decline or a bind, that is not a key or alias of the vendored vocabulary, or names one twice |
+| `declined_invalid` | error | `lint` | A decline lacks a field, its standard is also adopted, or it is listed twice |
+| `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision`, a `kind` other than waiver or debt, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
+| `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
+| `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
+| `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
+| `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |
+| `decline_due`, `debt_due` | warning | `status` | A decline's standard changed in a part that would bind the repository since the decline's version; a debt's date passed or its task closed |
+| `deviation_forwarded` | note | `status` | A deviation names a retired rule with one rule as successor; the message names it |
+| `deviation_lapsed` | warning | `status` | A deviation names a retired rule with no single rule as successor |
+| `standard_retired` | error | `status`, `sync` | The record adopts a retired standard; the message names where each of its rules went |
+| `citation_forwarded` | note | `status` | A citation in the repository names a retired id; the message gives the live rule or principle |
+
+The codes `status` and `sync` report need the canon or the repository's whole file list, which
+`lint` does not read. Those commands read format 1 only in this release, so the codes are
+defined here and reported once they read format 2.

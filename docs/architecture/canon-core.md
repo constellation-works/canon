@@ -22,7 +22,7 @@ For the template's own example, start with
 - Composition: the runtime every command runs against (the data
   directory, the `State` of the store and the search path `git` is found
   on, the clock and the audit log), built from the captured environment.
-- The canon format 1 and its lint, as pure functions over a file tree.
+- The canon format, versions 1 and 2, and its lint, as pure functions over a file tree.
 - A repository's files: its working tree, read and written beneath a root,
   and its commits, read from git objects through a `git` child.
 - The one read of the process environment (`capture_env`).
@@ -112,7 +112,9 @@ and touches no terminal; the full list is the table in
 ## Entry points
 
 - `capture_env()`: the process environment, once, for `main`.
-- `format::lint::canon(config, tree)`: the lint of a canon, and
+- `format::lint::canon(config, tree)`: the lint of a canon, in format 1 or 2,
+  `format::lint::view(canon, tree)` what a format 2 canon says to an adopter's
+  record, the checks of `format::lint::adopter` over that record, and
   `format::foresight::lint(text, canon, tree)` the lint of its answers, and
   `format::foresight::citing(text, canon, tree, standard)` the citation errors for one
   standard's rules, which `amend` checks before it writes.
@@ -194,15 +196,23 @@ app/                 Defines one app per subject; imports composition, format, g
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
-format/              Defines the canon format 1 and its lint; imports no sibling modules.
-  config.rs          canon.toml: [canon] and [adopt]
+format/              Defines the canon format, versions 1 and 2, and its lint; imports no sibling modules.
+  config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
-  cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, and a standard id alone
-  frontmatter.rs     a rules file's frontmatter fields and binds
-  rule.rs            the rule bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name
-  index.rs           rules.toml, the facts of each rule
+  cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, a standard id alone, and CP-n
+  frontmatter.rs     a rules file's frontmatter fields, lists and binds
+  rule.rs            the rule and principle bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name; a rule's summary
+  glob.rs            the path globs of binds and detect, shared by resolve and the format
+  index.rs           rules.toml, the facts of each rule, and format 2's reach and principle tables
+  part.rs            format 2: a standard's common part and its subgroups
+  listing.rs         format 2: INDEX.md, generated
+  vocabulary.rs      format 2: vocabulary.toml, the profile and topic keys
+  principle.rs       format 2: principles/, the CP-n ids and what a CP-n citation resolves to
   wrap.rs            the one-line-per-block rule of a canon's Markdown
-  lint.rs            the lint of a canon: every problem as a stable code and one line
+  lint/              the lint of a canon: every problem as a stable code and one line
+    mod.rs           canon(): the declaration, then each standard by its format; Report, Problem, Severity
+    structure.rs     format 2: the root, each standard's parts and facts, forwarding across the canon; view()
+    adopter.rs       format 2: an adopter's record against its vocabulary, decisions, check.sh and the canon's view
   vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report; a copy's integrity and a pin's distance
   foresight/         foresight.toml: the answers, parsed, and the lint of the rules they name
     mod.rs           answers and lint

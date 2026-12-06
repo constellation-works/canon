@@ -16,7 +16,7 @@ pub(crate) struct LintPayload {
     pub(crate) ok: bool,
     /// How many problems are errors.
     pub(crate) error_count: usize,
-    /// How many problems are warnings.
+    /// How many problems are warnings; a note is counted in neither.
     pub(crate) warning_count: usize,
     /// Every standard the lint read, in directory order.
     pub(crate) standards: Vec<StandardPayload>,
@@ -38,7 +38,10 @@ impl LintPayload {
             commit,
             ok: error_count == 0,
             error_count,
-            warning_count: problems.len() - error_count,
+            warning_count: problems
+                .iter()
+                .filter(|problem| problem.severity == "warning")
+                .count(),
             standards: report.standards.iter().map(StandardPayload::from).collect(),
             problems,
         }
@@ -79,7 +82,7 @@ pub(crate) struct ProblemPayload {
     pub(crate) standard: String,
     /// Its stable code (docs/format.md §8).
     pub(crate) code: &'static str,
-    /// `error` or `warning`.
+    /// `error`, `warning` or `note`.
     pub(crate) severity: &'static str,
     /// One line naming the file and what is wrong.
     pub(crate) message: String,
@@ -93,6 +96,7 @@ impl From<&Problem> for ProblemPayload {
             severity: match problem.severity {
                 Severity::Error => "error",
                 Severity::Warning => "warning",
+                Severity::Note => "note",
             },
             message: problem.message.clone(),
         }

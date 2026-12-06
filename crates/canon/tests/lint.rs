@@ -1,7 +1,9 @@
 //! `canon lint` through the built binary: a clean canon exits 0 with a
 //! notice, a broken one prints every problem and exits 1, `--rev` reads a
-//! commit rather than the working tree, and a directory without a canon is
-//! named. Each test copies `tests/fixture/canon/` into its own temp root.
+//! commit rather than the working tree, a directory without a canon is
+//! named, and a format 2 adopter's record is checked against the files
+//! beside it. Each test copies `tests/fixture/canon/` into its own temp root
+//! or writes its adopter there.
 #![cfg_attr(
     test,
     allow(
@@ -446,4 +448,68 @@ fn a_standard_entry_that_is_not_a_directory_is_layout_extra_and_never_followed()
             );
         }
     }
+}
+
+/// A format 2 adopter in `fx`'s `adopter/`: a record whose profile names a
+/// key its vendored vocabulary lacks, a deviation whose decision has no
+/// such anchor, and a `check.sh` generated for the profile `rust`.
+fn format_two_adopter(fx: &Fixture) -> PathBuf {
+    let dir = fx.base().join("adopter");
+    let vendored = dir.join("docs/standards");
+    std::fs::create_dir_all(&vendored).unwrap();
+    std::fs::create_dir_all(dir.join("docs/design/history")).unwrap();
+    let record = "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\nstandards = \
+        [\"STD-01\"]\nprofile = [\"go\"]\n\n[[adopt.deviation]]\nrule = \"STD-01@3 §R1\"\n\
+        decision = \"docs/design/history/4_decisions.md#long-subjects\"\nkind = \"waiver\"\n";
+    std::fs::write(dir.join("canon.toml"), record).unwrap();
+    std::fs::write(
+        vendored.join("vocabulary.toml"),
+        "[profile.rust]\ntitle = \"Rust\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        vendored.join("check.sh"),
+        "#!/bin/sh\n# canon profile: rust\n# canon declined:\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Short subjects\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn a_format_two_record_is_checked_against_the_files_beside_it_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+    let expected: Vec<(String, String)> = [
+        "profile_unknown",
+        "deviation_decision_missing",
+        "checks_stale",
+    ]
+    .iter()
+    .map(|code| ("adopt".to_owned(), (*code).to_owned()))
+    .collect();
+
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+    assert_eq!(lint_codes(&fx, &dir, true), expected);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]"),
+    )
+    .unwrap();
+    let out = lint_in(&fx, &dir, &["."]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }

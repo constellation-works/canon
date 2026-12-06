@@ -1,13 +1,16 @@
-//! Defines the canon format 1 and its lint; imports no sibling modules.
+//! Defines the canon format, versions 1 and 2, and its lint; imports no sibling modules.
 //!
-//! The canon format, version 1 (docs/format.md), as pure functions over
+//! The canon format, versions 1 and 2 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
 //! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), the owner's answers to
 //! the foresight questions ([`foresight`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
 //! one-line-per-block rule ([`wrap`]), the lint that holds them together
-//! ([`lint`]) and what a sync vendors into an adopter ([`vendor`]). Nothing here
+//! ([`lint`]) and what a sync vendors into an adopter ([`vendor`]). Format 2
+//! adds a standard's parts ([`part`]), its generated `INDEX.md` ([`listing`]),
+//! the vocabulary ([`vocabulary`]) and the canon principles ([`principle`]);
+//! path globs ([`glob`]) serve both formats. Nothing here
 //! reads a file: a caller hands in a [`Tree`], so a working tree and a git
 //! commit are linted the same way.
 
@@ -23,13 +26,23 @@ pub mod foresight;
 
 pub mod frontmatter;
 
+pub mod glob;
+
 pub mod index;
 
 pub mod lint;
 
+pub mod listing;
+
+pub mod part;
+
+pub mod principle;
+
 pub mod rule;
 
 pub mod vendor;
+
+pub mod vocabulary;
 
 pub mod wrap;
 

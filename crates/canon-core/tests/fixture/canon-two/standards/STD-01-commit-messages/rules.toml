@@ -1,0 +1,36 @@
+[R1]
+state = "live"
+cluster = "Subject"
+added = { version = 1, date = "2026-01-10" }
+origin = "incident"
+refs = ["task-a"]
+check = "local"
+
+[R2]
+state = "retired"
+cluster = "Subject"
+added = { version = 1, date = "2026-01-10" }
+origin = "unrecorded"
+check = "review"
+retired = { version = 3, date = "2026-03-02" }
+merged_into = "R4"
+
+[R3]
+state = "live"
+cluster = "Body"
+added = { version = 2, date = "2026-02-01" }
+origin = "unrecorded"
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Subject"
+added = { version = 3, date = "2026-03-02" }
+origin = "direction"
+refs = ["note-b"]
+check = "review"
+
+[P1]
+state = "live"
+added = { version = 1, date = "2026-01-10" }
+refines = ["CP-1"]

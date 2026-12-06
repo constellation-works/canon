@@ -80,6 +80,43 @@ pub fn first_item(text: &str, key: &str) -> Option<String> {
     Some(unquote(first.trim()).to_owned())
 }
 
+/// Every item of a top-level list field, written as a flow list
+/// (`key: [a, b]`) or a block list (`key:` then `- a` lines), quotes
+/// stripped; `None` when the field is absent or not a list.
+#[must_use]
+pub fn items(text: &str, key: &str) -> Option<Vec<String>> {
+    let lines = block_lines(text)?;
+    let position = lines
+        .iter()
+        .position(|line| line.split_once(':').is_some_and(|(name, _)| name == key))?;
+    let value = strip_comment(lines[position].split_once(':')?.1).trim();
+    if let Some(inner) = value.strip_prefix('[') {
+        let found = split_flow(inner.strip_suffix(']')?).ok()?;
+        return Some(
+            found
+                .iter()
+                .map(|item| unquote(item.trim()).to_owned())
+                .filter(|item| !item.is_empty())
+                .collect(),
+        );
+    }
+    if !value.is_empty() {
+        return None;
+    }
+    let mut found = Vec::new();
+    for line in &lines[position + 1..] {
+        let trimmed = strip_comment(line).trim();
+        let Some(item) = trimmed
+            .strip_prefix('-')
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        else {
+            break;
+        };
+        found.push(unquote(item.trim()).to_owned());
+    }
+    Some(found)
+}
+
 /// The `binds` mapping of `text`'s frontmatter, empty when absent.
 ///
 /// # Errors

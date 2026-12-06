@@ -5,6 +5,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The longest summary, in characters, its ellipsis included.
+const SUMMARY_LIMIT: usize = 120;
+
+/// What ends a cut summary.
+const ELLIPSIS: char = '…';
+
+/// Words whose trailing `.` does not end a sentence.
+const ABBREVIATIONS: [&str; 5] = ["e.g", "i.e", "etc", "vs", "cf"];
+
 /// One rule bullet of a standard's `## Rules` section.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bullet {
@@ -32,17 +41,84 @@ pub struct Release {
 /// The rule bullets of `text`'s `## Rules` section, in order.
 #[must_use]
 pub fn bullets(text: &str) -> Vec<Bullet> {
+    section_bullets(text, "Rules", 'R')
+}
+
+/// The principle bullets of `text`'s `## Principles` section, in order
+/// (format 2): each starts `- **Pn.`.
+#[must_use]
+pub fn principle_bullets(text: &str) -> Vec<Bullet> {
+    section_bullets(text, "Principles", 'P')
+}
+
+/// A bullet's one-line summary from its text after the `**Rn.**` marker:
+/// its first sentence, after the italic name it may open with (`*Declared
+/// layer order.* Code ...` gives `Declared layer order. Code ...`),
+/// emphasis marks dropped and code kept whole, cut to 120 characters.
+#[must_use]
+pub fn summary(text: &str) -> String {
+    let (name, body) = label(text.trim_start());
+    let body = body.replace('*', "");
+    let sentence = first_sentence(body.trim());
+    let name = name.map(|name| name.trim().trim_end_matches('.'));
+    let whole = match name {
+        Some(name) if !sentence.is_empty() => format!("{name}. {sentence}"),
+        Some(name) => format!("{name}."),
+        None => sentence.to_owned(),
+    };
+    let whole = whole.trim();
+    if whole.chars().count() <= SUMMARY_LIMIT {
+        return whole.to_owned();
+    }
+    let cut: String = whole.chars().take(SUMMARY_LIMIT - 1).collect();
+    format!("{}{ELLIPSIS}", cut.trim_end())
+}
+
+/// The italic name `*...*` a text opens with, and the text after it.
+fn label(text: &str) -> (Option<&str>, &str) {
+    let Some(inner) = text.strip_prefix('*') else {
+        return (None, text);
+    };
+    match inner.find('*') {
+        Some(end) if end > 0 => (Some(&inner[..end]), inner[end + 1..].trim_start()),
+        _ => (None, text),
+    }
+}
+
+/// The text up to its first `.`, `!` or `?` followed by a space or the
+/// end, outside backticks and not after an abbreviation.
+fn first_sentence(text: &str) -> &str {
+    let mut ticks = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        let ends = chars.peek().is_none_or(|(_, next)| next.is_whitespace());
+        if ch == '`' {
+            ticks = !ticks;
+        } else if matches!(ch, '.' | '!' | '?') && !ticks && ends {
+            let before = text[..index].to_lowercase();
+            if ch == '.' && ABBREVIATIONS.iter().any(|word| before.ends_with(word)) {
+                continue;
+            }
+            return &text[..index + ch.len_utf8()];
+        }
+    }
+    text
+}
+
+/// The bullets marked `letter` (`R` or `P`) in `text`'s `## <heading>`
+/// section, in order, each with the `###` cluster above it.
+fn section_bullets(text: &str, heading: &str, letter: char) -> Vec<Bullet> {
     let mut found = Vec::new();
     let mut inside = false;
     let mut cluster: Option<String> = None;
     for line in text.lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            inside = heading.trim() == "Rules";
+        if let Some(title) = line.strip_prefix("## ") {
+            inside = title.trim() == heading;
             cluster = None;
         } else if !inside {
-        } else if let Some(heading) = line.strip_prefix("### ") {
-            cluster = Some(heading.trim().to_owned());
-        } else if let Some((number, rest)) = rule_marker(line) {
+        } else if let Some(title) = line.strip_prefix("### ") {
+            cluster = Some(title.trim().to_owned());
+        } else if let Some((number, rest)) = marker(line, letter) {
             let text = rest.trim().to_owned();
             found.push(Bullet {
                 number,
@@ -150,13 +226,14 @@ pub fn changelog_versions(text: &str) -> BTreeSet<u32> {
 }
 
 /// `(n, rest)` for a line that starts a rule: `- **Rn.**`, `* **Rn`, or a
-/// bare `**Rn`, with a word boundary after the number.
-fn rule_marker(line: &str) -> Option<(u32, &str)> {
+/// bare `**Rn`, with a word boundary after the number; `letter` is `R`, or
+/// `P` for a principle.
+fn marker(line: &str, letter: char) -> Option<(u32, &str)> {
     let rest = line
         .strip_prefix(['-', '*'])
         .filter(|after| after.starts_with(char::is_whitespace))
         .map_or(line, str::trim_start);
-    let digits_and_rest = rest.strip_prefix("**R")?;
+    let digits_and_rest = rest.strip_prefix("**")?.strip_prefix(letter)?;
     let (number, after) = leading_rule_number(digits_and_rest)?;
     if after.starts_with(|character: char| character.is_alphanumeric() || character == '_') {
         return None;
@@ -213,6 +290,13 @@ fn range_end(after: &str) -> Option<(u32, &str)> {
 #[must_use]
 pub fn parse_rule_number(text: &str) -> Option<u32> {
     let (number, after) = leading_rule_number(text.strip_prefix('R')?)?;
+    after.is_empty().then_some(number)
+}
+
+/// The principle `text` names in full: `P` and a number, as `P3`.
+#[must_use]
+pub fn parse_principle_number(text: &str) -> Option<u32> {
+    let (number, after) = leading_rule_number(text.strip_prefix('P')?)?;
     after.is_empty().then_some(number)
 }
 
