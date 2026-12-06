@@ -100,7 +100,7 @@ fn lock_holder(dir: &std::fs::File) -> Option<u32> {
     let entries = std::io::BufReader::new(std::fs::File::open("/proc/locks").ok()?);
     for line in entries.lines().map_while(Result::ok) {
         let fields: Vec<_> = line.split_whitespace().collect();
-        if fields.len() < 6 || fields[1] != "FLOCK" || fields[3] != "WRITE" {
+        if fields.len() < 6 || fields[1] != "FLOCK" || !matches!(fields[3], "READ" | "WRITE") {
             continue;
         }
         let mut key = fields[5].split(':');
@@ -112,8 +112,10 @@ fn lock_holder(dir: &std::fs::File) -> Option<u32> {
                     .and_then(|part| u64::from_str_radix(part, 16).ok()),
             )
             .zip(key.next().and_then(|part| part.parse::<u64>().ok()));
-        if parsed == Some(((major, minor), metadata.ino())) {
-            return fields[4].parse::<u32>().ok().filter(|pid| *pid != 0);
+        if parsed == Some(((major, minor), metadata.ino()))
+            && let Some(pid) = fields[4].parse::<u32>().ok().filter(|pid| *pid != 0)
+        {
+            return Some(pid);
         }
     }
     None

@@ -367,11 +367,30 @@ Three properties are part of the design:
 
 As built, settled by formation-0-capt:
 
-- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory, the key
+- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory (cloned
+  beside it in a fresh per-attempt staging directory and renamed into place, then its default is
+  settled in the final directory, so path-scoped Git configuration applies as in an update; an
+  unsettled marker hides the clone from readers until discovery succeeds, including after an
+  interrupted first fetch; a clone whose discovery fails, or whose readiness transition (the
+  marker's removal and the sync of its directory) fails, is renamed out of sight and removed
+  when withdrawal succeeds. A leftover private staging directory alone does not block another
+  fetch: the error names it and says the fetch can be retried without removing it. If the final
+  key remains occupied, the error names that key and reports the unsettled marker only when its
+  state was verified; inspect the entry before retrying. A clone whose rename landed but whose
+  parent directory sync then failed is reported as published then removed only after withdrawal
+  is confirmed. A concurrent mirror at the public key is left alone and reported as the remaining
+  key occupant),
+  the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
-  any clone. A later `fetch` runs `git fetch --prune` and `git remote set-head origin --auto`.
+  any clone. A later `fetch` runs `git fetch --prune`, then discovers the remote's
+  default: when Git can infer one from the remote's symbolic `HEAD` or a
+  detached `HEAD` at exactly one branch tip, it sets `origin/HEAD` with
+  `git remote set-head origin --auto`. If the remote is reachable but has no
+  inferable default (empty, unborn, dangling, or detached at no branch tip or
+  at several), it clears `origin/HEAD` instead of keeping an earlier default.
+  Transport failures still fail the fetch.
   `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
 - **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
@@ -575,8 +594,14 @@ ignoring case and runs of whitespace
 (`item_quote_in_draft`), because the draft can be written into a canon file (`why.md`, the
 changelog, refs or `rules.toml`). The draft restates the rule in the canon's own words. An
 imported correction quotes the verbatim words the entry holds: scribe's `quote` when it is
-set, else an owner's entry's content, never the `#scribe` line. Its text is that content too,
-so a draft that copies the text holds the quote and is refused.
+set, else an owner's entry's content, never the `#scribe` line. Its text is that entry's
+content. A draft is refused when, ignoring case and runs of whitespace, it contains the
+item's quote (`item_quote_in_draft`): for an owner's entry whose content is also its quote,
+a draft copying the text holds the quote and is refused, while for an entry where scribe
+keeps a quoted turn apart from its statement, the text is the statement, and a draft copying
+it is refused only when the statement holds the separate quote after the same folding. A
+statement that excludes the normalized quote is allowed, and one that contains it is refused
+even though the quote has its own field. A draft copying the quote is refused in either case.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the

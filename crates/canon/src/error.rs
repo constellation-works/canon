@@ -70,7 +70,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "concurrent_edit",
-        "wait for any other writer to finish, review any intervening changes, then run the command again",
+        "wait for any other operation to finish, review any intervening changes, then run the command again",
     ),
     (
         "lint_failed",
@@ -134,7 +134,7 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
     (
         "amend",
         "canon_invalid",
-        "fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>' with the corrected input",
+        "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
     ),
 ];
 

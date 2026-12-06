@@ -30,33 +30,111 @@ use support::{ChildGuard, Fixture};
 /// A bounded wait leaves time for fixture setup under the nextest deadline.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// Release the shim even when an assertion unwinds. Opening the FIFO for both
-/// reading and writing never waits for a peer, including after an early exit.
-struct Release(std::fs::File);
+/// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
+const TRUE: &str = "/usr/bin/true";
+
+/// The utilities the vendored check calls besides its checksum tool, and the
+/// `sleep` a pausing shim polls with.
+const CHECK_TOOLS: &[&str] = &[
+    "sh", "dirname", "find", "sed", "awk", "sort", "grep", "sleep",
+];
+
+/// The checksum utilities the vendored check accepts: it prefers
+/// `sha256sum` and falls back to `shasum -a 256`.
+#[derive(Clone, Copy)]
+enum Checksum {
+    Sha256sum,
+    Shasum,
+}
+
+impl Checksum {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sha256sum => "sha256sum",
+            Self::Shasum => "shasum",
+        }
+    }
+
+    /// The program the pausing shim runs once released: the host's own tool
+    /// when it has one, else the other utility behind the same arguments, so
+    /// either variant runs on a host that carries only one of the two.
+    fn backing(self, fx: &Fixture) -> String {
+        let find = |tool: &str| {
+            let real = fx.command("which").arg(tool).output().unwrap();
+            real.status
+                .success()
+                .then(|| text(&real.stdout).trim().to_owned())
+        };
+        if let Some(real) = find(self.name()) {
+            return real;
+        }
+        let (other, args) = match self {
+            Self::Sha256sum => ("shasum", "-a 256 \"$@\""),
+            Self::Shasum => ("sha256sum", "\"$@\""),
+        };
+        let real = find(other).unwrap_or_else(|| panic!("the host has neither checksum tool"));
+        // `shasum` calls arrive as `-a 256 ...`; `sha256sum` takes the rest.
+        let drop_algorithm = match self {
+            Self::Sha256sum => "",
+            Self::Shasum => "shift 2\n",
+        };
+        let script = format!("#!/bin/sh\n{drop_algorithm}exec {real:?} {args}\n");
+        let path = fx.elsewhere(&format!("backing/{}", self.name()));
+        std::fs::write(&path, script).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path.display().to_string()
+    }
+}
+
+/// Release the shim even when an assertion unwinds. The release is a file, not
+/// a pipe: it stays once made, so a shim that starts its wait after the release
+/// finds it and goes on. A pipe would drop the token with its last descriptor
+/// and leave a late shim blocked for good.
+struct Release(PathBuf);
 
 impl Release {
-    fn new(fx: &Fixture, path: &Path) -> Self {
-        assert!(fx.command("mkfifo").arg(path).status().unwrap().success());
-        Self(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .unwrap(),
-        )
+    fn new(path: &Path) -> Self {
+        Self(path.to_path_buf())
     }
 
     fn signal(&mut self) {
-        use std::io::Write;
-        self.0.write_all(b"go\n").unwrap();
+        std::fs::write(&self.0, b"go\n").unwrap();
     }
 }
 
 impl Drop for Release {
     fn drop(&mut self) {
-        use std::io::Write;
-        let _ = self.0.write_all(b"go\n");
+        let _ = std::fs::write(&self.0, b"go\n");
     }
+}
+
+/// Write an executable `#!/bin/sh` shim at `path`. On its first call (the
+/// `marker` is absent) it signals `ready`, waits until `release` exists, then
+/// runs `real`; every later call runs `real` at once. The wait polls for the
+/// file, so it ends whether the release came before or after the wait began.
+/// The release lives in the fixture's folder, which a teardown removes with the
+/// release in it; a shim still waiting then exits rather than poll forever.
+fn pausing_shim(path: &Path, real: &str, ready: &Path, release: &Path, marker: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = release.parent().unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
+             while [ ! -e {release:?} ]; do [ -d {folder:?} ] || exit 1; sleep 0.05; done\n\
+             fi\nexec {real:?} \"$@\"\n",
+            marker = marker.display().to_string(),
+            ready = ready.display().to_string(),
+            release = release.display().to_string(),
+            folder = folder.display().to_string(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Wait for the shim's marker while watching the real CLI for an early exit.
@@ -89,7 +167,7 @@ fn an_early_cli_exit_is_reported_without_waiting_for_the_barrier() {
     let fx = Fixture::new();
     let ready = fx.elsewhere("never-ready");
     let release = fx.elsewhere("release");
-    let _release_guard = Release::new(&fx, &release);
+    let _release_guard = Release::new(&release);
     let mut child = ChildGuard::new(
         fx.cmd(&["check", "--unknown-option"])
             .stdout(Stdio::piped())
@@ -103,6 +181,73 @@ fn an_early_cli_exit_is_reported_without_waiting_for_the_barrier() {
     assert!(started.elapsed() < Duration::from_secs(5), "{error}");
     let output = child.finish();
     assert!(!output.status.success());
+}
+
+/// A shim whose release came first, as when an assertion unwinds between the
+/// ready marker and the shim's wait: it signals ready, finds the release already
+/// made and runs on. Ordered by construction, with no sleep or load.
+#[test]
+fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let marker = fx.elsewhere("paused");
+    let shim = fx.elsewhere("bin/shim");
+    pausing_shim(&shim, TRUE, &ready, &release, &marker);
+    drop(Release::new(&release));
+    assert!(!ready.exists(), "the shim has not started yet");
+
+    let mut child = ChildGuard::new(
+        std::process::Command::new(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = child.child().try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the late shim stayed blocked");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "{status}");
+    assert!(ready.exists());
+}
+
+/// An unwind writes the release and then removes the fixture, so a shim still
+/// waiting by then must stop rather than poll for a file the removal took.
+#[test]
+fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let marker = fx.elsewhere("paused");
+    let shim = fx.elsewhere("bin/shim");
+    pausing_shim(&shim, TRUE, &ready, &release, &marker);
+    let mut child = ChildGuard::new(
+        std::process::Command::new(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    within_wait(&mut child, &ready).unwrap();
+    drop(Release::new(&release));
+    std::fs::remove_dir_all(release.parent().unwrap()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while child.child().try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the shim kept polling a fixture that was removed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The goldens folder.
@@ -550,7 +695,6 @@ fn a_vendored_path_that_starts_with_a_dash_is_a_path_not_an_option() {
 
 #[test]
 fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
     let fx = Fixture::new();
@@ -562,18 +706,13 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
     commit(&fx, &canon, "version 2");
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
+    let mut release_guard = Release::new(&release);
     let bin = fx.elsewhere("bin/git");
     let real_git = fx.command("which").arg("git").output().unwrap();
     assert!(real_git.status.success());
     let real_git = text(&real_git.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
-    std::fs::write(&bin, format!(
-        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
-        marker = marker.display().to_string(), ready = ready.display().to_string(),
-        release = release.display().to_string(),
-    )).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    pausing_shim(&bin, &real_git, &ready, &release, &marker);
     let inherited = fx
         .command("true")
         .get_envs()
@@ -608,7 +747,6 @@ fn check_rejects_pins_changed_by_a_completed_sync_during_measurement() {
 
 #[test]
 fn check_rejects_an_oversized_lock_restored_during_measurement() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
     let fx = Fixture::new();
@@ -618,18 +756,13 @@ fn check_rejects_an_oversized_lock_restored_during_measurement() {
     std::fs::write(&lock, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
+    let mut release_guard = Release::new(&release);
     let bin = fx.elsewhere("bin/git");
     let real_git = fx.command("which").arg("git").output().unwrap();
     assert!(real_git.status.success());
     let real_git = text(&real_git.stdout).trim().to_owned();
     let marker = fx.elsewhere("paused");
-    std::fs::write(&bin, format!(
-        "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n read -r ignored < {release:?}\nfi\nexec {real_git:?} \"$@\"\n",
-        marker = marker.display().to_string(), ready = ready.display().to_string(),
-        release = release.display().to_string(),
-    )).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    pausing_shim(&bin, &real_git, &ready, &release, &marker);
     let inherited = fx
         .command("true")
         .get_envs()
@@ -677,42 +810,37 @@ fn check_refuses_a_worktree_locked_by_a_writer() {
     assert_eq!(error["code"], "concurrent_edit");
 }
 
-/// A `PATH` whose `sha256sum` pauses the first script that calls it: it
-/// signals `ready`, then waits for `release`, then runs the real tool.
-fn pausing_sha256sum(fx: &Fixture, ready: &Path, release: &Path) -> std::ffi::OsString {
-    use std::os::unix::fs::PermissionsExt;
+/// A `PATH` with only the chosen checksum tool, so the check takes that
+/// branch on every host: `sha256sum` alone is its first choice and `shasum`
+/// alone is its fallback, as on macOS. A folder that links the
+/// [`CHECK_TOOLS`] and a shim named for the tool which pauses the first
+/// script that calls it. The shim signals `ready`, waits for `release`, then
+/// runs the tool.
+fn pausing_checksum(
+    fx: &Fixture,
+    tool: Checksum,
+    ready: &Path,
+    release: &Path,
+) -> std::ffi::OsString {
+    use std::os::unix::fs::symlink;
 
-    let real = fx.command("which").arg("sha256sum").output().unwrap();
-    assert!(real.status.success());
-    let real = text(&real.stdout).trim().to_owned();
-    let bin = fx.elsewhere("bin/sha256sum");
+    let shim = fx.elsewhere(&format!("tools/{}", tool.name()));
+    let dir = shim.parent().unwrap().to_path_buf();
+    for tool in CHECK_TOOLS {
+        let real = fx.command("which").arg(tool).output().unwrap();
+        assert!(real.status.success(), "which {tool} failed");
+        symlink(text(&real.stdout).trim(), dir.join(tool)).unwrap();
+    }
+    let real = tool.backing(fx);
     let marker = fx.elsewhere("paused");
-    std::fs::write(
-        &bin,
-        format!(
-            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
-             read -r ignored < {release:?}\nfi\nexec {real:?} \"$@\"\n",
-            marker = marker.display().to_string(),
-            ready = ready.display().to_string(),
-            release = release.display().to_string(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let inherited = fx
-        .command("true")
-        .get_envs()
-        .find(|(name, _)| *name == "PATH")
-        .and_then(|(_, value)| value.map(ToOwned::to_owned))
-        .unwrap();
-    let mut path = bin.parent().unwrap().as_os_str().to_os_string();
-    path.push(":");
-    path.push(inherited);
-    path
+    pausing_shim(&shim, &real, ready, release, &marker);
+    dir.into_os_string()
 }
 
-/// Start `canon check --json` in `dir` with `path`, and return once its
-/// script is paused inside `sha256sum`.
+/// Start `canon check --json` in `dir` with `path`, and return once the
+/// checksum shim that [`pausing_checksum`] built into `path` (`sha256sum` or
+/// `shasum`, whichever tool it was given) reaches the barrier: it has
+/// signaled `ready` and waits for `release`.
 fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
     use std::process::Stdio;
 
@@ -729,15 +857,14 @@ fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path
     child
 }
 
-#[test]
-fn overlapping_checks_both_run_the_script_without_a_writer_error() {
+fn overlapping_checks_both_run(tool: Checksum) {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
-    let path = pausing_sha256sum(&fx, &ready, &release);
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, tool, &ready, &release);
     let child = paused_check(&fx, &dir, path, &ready);
     let (code, payload, error) = check(&fx, &dir, &[]);
     release_guard.signal();
@@ -748,19 +875,22 @@ fn overlapping_checks_both_run_the_script_without_a_writer_error() {
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
 }
 
-#[test]
-fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
+fn sync_is_refused_while_a_check_verifies(tool: Checksum) {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
-    let mut release_guard = Release::new(&fx, &release);
-    let path = pausing_sha256sum(&fx, &ready, &release);
-    let child = paused_check(&fx, &dir, path, &ready);
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, tool, &ready, &release);
+    let mut child = paused_check(&fx, &dir, path, &ready);
+    let holder = child.child().id();
     let at = canon.display().to_string();
     let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    #[cfg(target_os = "linux")]
+    support::assert_lock_holder(&text(&refused.stderr), &dir, holder);
+    let adopt = run_in(&fx, &dir, &["adopt", "STD-02", "--json"]);
     let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
     release_guard.signal();
     let first = child.finish();
@@ -773,6 +903,41 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation() {
         "{}",
         text(&refused.stderr)
     );
+    let sync_error = text(&refused.stderr);
+    assert!(
+        sync_error.contains("wait for any other operation to finish"),
+        "{sync_error}"
+    );
+    #[cfg(not(target_os = "linux"))]
+    let _ = holder;
+    let adopt_error = text(&adopt.stderr);
+    assert!(!adopt.status.success(), "{adopt_error}");
+    assert!(adopt_error.contains("concurrent_edit"), "{adopt_error}");
+    assert!(
+        adopt_error.contains("another operation holds the worktree lock"),
+        "{adopt_error}"
+    );
+    assert!(!adopt_error.contains("writer"), "{adopt_error}");
     assert_eq!(before, unchanged, "a refused sync wrote");
     assert_eq!(retried.status.code(), Some(0), "{}", text(&retried.stderr));
+}
+
+#[test]
+fn overlapping_checks_both_run_the_script_with_only_sha256sum() {
+    overlapping_checks_both_run(Checksum::Sha256sum);
+}
+
+#[test]
+fn overlapping_checks_both_run_the_script_with_only_shasum() {
+    overlapping_checks_both_run(Checksum::Shasum);
+}
+
+#[test]
+fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_sha256sum() {
+    sync_is_refused_while_a_check_verifies(Checksum::Sha256sum);
+}
+
+#[test]
+fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_shasum() {
+    sync_is_refused_while_a_check_verifies(Checksum::Shasum);
 }

@@ -212,11 +212,19 @@ The fields:
   (`check_required`); `refs` are cited in the changelog entry and in the
   rule's `why.md` entry: in a new reason when the change gives one, else in
   the entry already there. A rewording's reason also keeps the refs the rule
-  already records, so it need not restate them. A `kind`, changed or restated,
-  keeps the compatible field when that field is not repeated (`script` when
-  the kind is `portable`, `partial` when it is `local`) and drops the field
-  the kind cannot hold; a `script` or `partial` given explicitly replaces
-  what is there.
+  already records, so it need not restate them. `retire` takes none of these
+  facts: it keeps the rule's existing facts and refuses any explicit `kind`,
+  `script`, `partial`, `origin` or `refs` as `invalid_input`, writing
+  nothing. A `kind`, changed or restated,
+  drops the field the kind cannot hold (`script` unless the kind is
+  `portable`, `partial` unless it is `local`). A `script` or `partial` the
+  kind can hold is kept when the change omits it, and replaces what is there
+  when the change gives it. On an otherwise valid change of an op that takes
+  these facts (`add`, `change`, `merge` or `editorial`), an explicit `script`
+  the kind cannot hold, or a `partial` of `true` it cannot hold, is refused:
+  the kind is the change's, or the rule's current one when the change gives
+  none. Such a change fails as `canon_invalid`, with the lint's problem, and
+  writes nothing.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.
@@ -225,7 +233,9 @@ The fields:
   with `cluster`, `text`, `why`, `topic`, `check`, `kind`, `script`,
   `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is the
   canonical id to take (a retired id is refused as `standard_retired`, a taken
-  one as `standard_exists`); when omitted the id is the next one never used.
+  one as `standard_exists`); when omitted the id is the next one never used,
+  and once the largest id is used or retired the create is refused as
+  `standard_ids_exhausted` (an unused lower id can still be named).
   `create` takes no `expect_version` (or `0`); a new standard starts at
   version 1.
 - `absorbs` (`merge`) lists the rules, each `Rn` of the same standard,
@@ -264,14 +274,18 @@ writing nothing, with `invalid_input` for a change it cannot read or
 whose fields do not fit the op; `unknown_standard`, `unknown_rule` or
 `unknown_cluster`; `rule_exists`, `rule_retired`, `rule_number_used` (an
 explicit `rule` on `add` at or below the highest number the standard has
-used), `standard_exists`,
-`standard_retired` or `slug_exists`; `merge_invalid` for a merge whose
+used), `standard_exists`, `standard_retired`, `standard_ids_exhausted` or
+`slug_exists`; `merge_invalid` for a merge whose
 rule or absorbed rules are not live rules of the standard, each named
 once; `source_not_found` for a `from` canon, revision or standard that is
 not there (a `canon` that is not a repository's root included), or a source
 standard that is not format 1 (a file missing, an unreadable `rules.toml`),
 while any other failure reading the source keeps its own code
-(`file_too_large`, `git_failed`, …); `cluster_required`,
+(`file_too_large`, `git_failed`, …); `file_too_large` also for a created or
+seeded file, wrapper included, past the per-file read cap, or one that takes the
+standards directory past the tree cap. The latter names the standards root and
+its aggregate byte limit, and a per-file refusal names the file.
+Other refusals include `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
 result would not lint clean (with each problem), or when it would leave a
@@ -282,7 +296,14 @@ finding outside the amended standard); `canon_not_found`,
 `config_invalid` or `vendored_copy` for DIR's `canon.toml`;
 `workspace_not_a_checkout`; `format_unsupported` for a `canon.toml` of a
 format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a
-file it writes changed while it ran. A failure while writing puts back
+file it writes changed while it ran. An edit (`add`, `change`, `retire`, `merge` or `editorial`) also
+refuses with `concurrent_edit` when a foresight answer it used for citation validation changed while it
+ran: those answers are checked before standard files are written. A directory or a link at
+`foresight.toml` is not an answers file: it neither refuses an edit nor is read. A `create`,
+ordinary or with `from`, validates its citations against the answers too but does not recheck them
+before writing, so a change to `foresight.toml` during it is not refused; a later `lint` reports any
+citation it leaves broken. No
+amendment overwrites the answers. A failure while writing puts back
 every file it had written, so the tree is as it was; only when putting
 back also fails does it exit with `rollback_failed`, naming the files that
 may hold some of the change. A standard whose live rules pass its line in
@@ -509,10 +530,19 @@ the ids change or none do. Only the list's bytes change: an id is appended
 after the last element, and a removed one goes with its comma, so comments,
 order and layout everywhere else are kept, comments inside the list
 included. The new text is read back before it is written, and replaces
-`canon.toml` whole (staged and renamed, keeping its mode). Each `adopt`
-holds a lock on the repository directory from before it reads `canon.toml`
-through the write. A second `adopt` at the same directory fails immediately
-with `concurrent_edit`, even when it uses a different Canon data directory.
+`canon.toml` whole (staged and renamed, keeping its mode). Each `adopt` makes a
+nonblocking attempt to take an exclusive lock on the repository directory
+before it reads `canon.toml`, and holds the lock through the write. It fails
+immediately with `concurrent_edit` if that attempt finds the lock held.
+Holders can include another `adopt` on the same repository (even when the
+operations use different Canon data directories), a `sync` from its
+declaration read through its write, or a `check` during its locked pin recheck
+and `check.sh` run. A `check` reads `canon.toml` and measures its pins before
+taking a shared repository lock, so the pin measurement holds no repository
+lock. If `adopt` overlaps that measurement, command start time alone does not
+determine the outcome: `check` can acquire its shared lock before `adopt` makes
+its exclusive attempt. The check then rechecks only `canon.lock`, which
+`adopt` does not change, and it does not read `canon.toml` again.
 A final byte check before rename also returns `concurrent_edit` if it
 detects an outside edit. Run the command again after the edit completes.
 
@@ -570,6 +600,8 @@ the remote has none (empty, unborn or dangling, or detached at no branch tip
 or at several), both the initial fetch and later updates succeed with
 `commit: null`; an earlier default is cleared until the remote has one again.
 Transport failures still fail the fetch.
+During an initial fetch the mirror is unavailable to sync until default
+discovery completes; an interrupted first fetch remains unavailable.
 
 `sync` makes the directory `[adopt] path` names (default `docs/standards`)
 equal to the declaration at one canon commit: the mirror's `origin/HEAD`,
@@ -616,8 +648,8 @@ directory from before it reads the declaration until after it writes the files,
 even across different data directories, so overlapping syncs never mix pins;
 a check holds it shared while `check.sh` runs, so checks overlap but a sync is refused until they finish;
 the refused one writes nothing, run it again once the other
-finishes). On Linux the error includes the holder process ID when the kernel
-exposes it; the identity is diagnostic and can be unavailable or change as
+finishes). On Linux the error includes one shared or exclusive holder's process
+ID when the kernel exposes it; the identity is diagnostic and can be unavailable or change as
 the lock is released. Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 
@@ -676,9 +708,13 @@ exit 1, including `canon_not_fetched` when `--to` is used without a mirror, or
 exit 2 for the usage error above (a `--to` whose canon URL names no mirror).
 
 For pin measurement, a regular `canon.lock` larger than 4 MiB produces a
-notice that the pins are not measured, then the integrity script still runs.
-A lock path that is not a regular file (including a symbolic link or FIFO), or
-any other I/O error reading it, refuses the check before the script runs. A
+notice that the pins are not measured. If it is still oversized at the locked
+recheck, the integrity script runs with pin distances unavailable. If the lock
+changes size availability between the initial read and locked recheck, check
+refuses with `concurrent_edit` before launching the script, whether an
+oversized lock becomes readable or a readable lock becomes oversized. A lock
+path that is not a regular file (including a symbolic link or FIFO), or any
+other I/O error reading it, refuses the check before the script runs. A
 missing lock supplies no pins; with the generated `SHA256SUMS`, the script
 reports the missing vendored file as an integrity failure. Malformed lock
 contents also supply no pins without a lock-read notice, so `standards` is

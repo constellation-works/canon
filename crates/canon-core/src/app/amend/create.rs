@@ -12,7 +12,7 @@ use crate::composition::Ctx;
 use crate::format::index::{self, Dated, Entry, Index, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
 use crate::format::{FileKind, Tree};
-use crate::worktree::{Error as WorktreeError, Mode};
+use crate::worktree::{Error as WorktreeError, FILE_CAP, Mode, TREE_CAP};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -20,8 +20,13 @@ use std::path::PathBuf;
 const TEMPLATE: &str = "_template";
 
 /// Create the standard `change` describes in the canon in `dir`.
-pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Amended, Error> {
-    let canon = canon::open(ctx, dir.clone())?;
+pub(super) fn create(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    change: &Change,
+    expected: Option<&str>,
+) -> Result<Amended, Error> {
+    let canon = canon::open_for(ctx, dir.clone(), expected)?;
     let today = ctx.now().date().to_string();
     let id = free_id(&canon, change.standard.as_deref())?;
     let slug = change.slug.as_deref().unwrap_or_default();
@@ -105,7 +110,9 @@ pub(super) fn create(ctx: &Ctx<'_>, dir: PathBuf, change: &Change) -> Result<Ame
 }
 
 /// The id the new standard takes: the one asked for, unless retired or
-/// taken, else one above every id used or retired.
+/// taken, else one above every id used or retired. When the highest id is
+/// used or retired, no automatic id remains (`standard_ids_exhausted`);
+/// an unused lower id can still be asked for.
 pub(super) fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Error> {
     let (tree_dirs, head_dirs) = canon.directories();
     let used: BTreeSet<u32> = tree_dirs
@@ -119,28 +126,48 @@ pub(super) fn free_id(canon: &Canon, wanted: Option<&str>) -> Result<String, Err
         .iter()
         .filter_map(|retired| canonical_number(&retired.id))
         .collect();
-    let next = used.union(&retired).max().copied().unwrap_or(0) + 1;
+    let next = used
+        .union(&retired)
+        .max()
+        .copied()
+        .unwrap_or(0)
+        .checked_add(1)
+        .map(|number| format!("STD-{number:02}"));
     let Some(wanted) = wanted else {
-        return Ok(format!("STD-{next:02}"));
+        return next.ok_or_else(exhausted);
     };
+    let hint = next.as_deref().map_or_else(
+        || "no id above the highest is left to take".to_owned(),
+        |next| format!("next free: {next}"),
+    );
     let number = canonical_id(wanted).unwrap_or_default();
     if retired.contains(&number) || canon.retired(wanted) {
         return Err(Error::Refused {
             code: "standard_retired",
-            message: format!(
-                "{wanted} is a retired standard id; an id is never reused (next free: STD-{next:02})"
-            ),
+            message: format!("{wanted} is a retired standard id; an id is never reused ({hint})"),
         });
     }
     if used.contains(&number) {
         return Err(Error::Refused {
             code: "standard_exists",
             message: format!(
-                "{wanted} already exists; omit standard to take the next free id (STD-{next:02})"
+                "{wanted} already exists; omit standard to take the next free id ({hint})"
             ),
         });
     }
     Ok(wanted.to_owned())
+}
+
+/// The refusal when the largest id is used or retired, leaving no id to take
+/// automatically.
+fn exhausted() -> Error {
+    Error::Refused {
+        code: "standard_ids_exhausted",
+        message: format!(
+            "no automatic standard id is left: STD-{} is used or retired; name an unused lower id in standard",
+            u32::MAX
+        ),
+    }
 }
 
 /// Refuse `slug` when a standard in the working tree or at `HEAD` has it.
@@ -272,6 +299,7 @@ pub(super) fn check_lint(
     for (file, content) in &files.files {
         tree.files.insert(format!("{name}/{file}"), content.clone());
     }
+    within_read_caps(canon, name, files, &tree)?;
     let report = lint::canon(&canon.config, &tree);
     let mut problems: Vec<Problem> = report
         .problems
@@ -296,6 +324,39 @@ pub(super) fn check_lint(
         });
     }
     Ok(standard::rules(&text::lines(&main)).len())
+}
+
+/// Refuse generated files the next ordinary read would refuse: one past
+/// [`FILE_CAP`], or the standards directory (with them) past [`TREE_CAP`].
+/// Seeding wraps scripts after the source's own size checks, so a source
+/// within the caps can still produce a copy beyond them.
+fn within_read_caps(canon: &Canon, name: &str, files: &Tree, tree: &Tree) -> Result<(), Error> {
+    let size = |file: &crate::format::File| u64::try_from(file.bytes.len()).unwrap_or(u64::MAX);
+    if let Some(file) = files
+        .files
+        .iter()
+        .find(|(_, file)| size(file) > FILE_CAP)
+        .map(|(file, _)| file)
+    {
+        return Err(WorktreeError::TooLarge {
+            path: canon.at(&format!("{name}/{file}")),
+        }
+        .into());
+    }
+    let total = tree
+        .files
+        .values()
+        .fold(0_u64, |total, file| total.saturating_add(size(file)));
+    if total > TREE_CAP {
+        return Err(Error::Refused {
+            code: "file_too_large",
+            message: format!(
+                "{}: aggregate size exceeds the {TREE_CAP}-byte read cap",
+                canon.path
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Write the new directory beside the others under a temporary name, then

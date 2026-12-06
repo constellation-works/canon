@@ -28,6 +28,14 @@ const INDEX: &str = "rules.toml";
 /// A standard's files, by name, as lines.
 type Files = BTreeMap<String, Vec<String>>;
 
+#[cfg(test)]
+type WriteProbe = std::cell::Cell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_WRITE: WriteProbe = const { std::cell::Cell::new(None) };
+}
+
 /// The standard a change names, as read.
 struct Standard {
     /// `STD-nn`.
@@ -57,8 +65,14 @@ struct RuleEdit<'edit> {
 }
 
 /// Write `change`, an `op` other than `create`, into the canon in `dir`.
-pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Result<Amended, Error> {
-    let canon = canon::open(ctx, dir.clone())?;
+pub(super) fn edit(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    op: Op,
+    change: &Change,
+    expected: Option<&str>,
+) -> Result<Amended, Error> {
+    let canon = canon::open_for(ctx, dir.clone(), expected)?;
     let today = ctx.now().date().to_string();
     let read = standard(&canon, change.standard.as_deref().unwrap_or_default())?;
     let expect = change.expect_version.unwrap_or_default();
@@ -198,6 +212,12 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
     }
     let verbatim = change.text.as_deref().filter(|_| op != Op::Editorial);
     let live = check_lint(&canon, &read, &after, verbatim)?;
+    #[cfg(test)]
+    BEFORE_WRITE.with(|slot| {
+        if let Some(probe) = slot.take() {
+            probe();
+        }
+    });
     let changed: Vec<canon::Write> = after
         .iter()
         .filter(|(name, content)| read.before.get(*name) != Some(*content))
@@ -209,6 +229,7 @@ pub(super) fn edit(ctx: &Ctx<'_>, dir: PathBuf, op: Op, change: &Change) -> Resu
             )
         })
         .collect();
+    canon.check_answers()?;
     canon.write(&changed)?;
     let directory = canon.at(&read.directory);
     let mut follow_up = Vec::new();

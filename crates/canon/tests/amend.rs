@@ -724,6 +724,92 @@ fn a_new_rule_must_say_its_origin_and_check_kind() {
     }
 }
 
+/// The `rules.toml` table of `rule` in `toml`: its `[Rn]` header and keys.
+fn rule_table(toml: &str, rule: &str) -> String {
+    let header = format!("[{rule}]");
+    let start = toml.find(&header).expect("the rule has a table");
+    let rest = &toml[start + header.len()..];
+    let end = rest.find("\n[").unwrap_or(rest.len());
+    rest[..end].to_owned()
+}
+
+#[test]
+fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let cluster = canon.cluster_of(id, 1).unwrap();
+    // A local rule with `partial`, the one kind that holds it.
+    let mut local = add(id, Some(&cluster), "Local.");
+    local["kind"] = json!("local");
+    local["check"] = json!("`cargo test`");
+    local["partial"] = json!(true);
+    canon.amend(local);
+    let rule = format!("R{}", canon.max_rule(id));
+    let facts = |canon: &Canon| rule_table(&canon.read(id, "rules.toml"), &rule);
+    assert!(facts(&canon).contains("partial = true"));
+
+    // An omitted compatible field is kept.
+    canon.amend(json!({
+        "op": "change", "standard": id, "rule": rule, "text": "Local, narrower.",
+        "changelog": "narrows the local rule.",
+    }));
+    assert!(
+        facts(&canon).contains("partial = true"),
+        "an omitted partial is kept"
+    );
+
+    // An explicit incompatible field is refused, writing nothing.
+    let error = canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
+        "script": "checks/todo-item.sh", "changelog": "x."}),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("only a portable rule names a script")),
+        "{error}"
+    );
+    let error = canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
+        "partial": true, "changelog": "x."}),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("partial is only for a local check")),
+        "{error}"
+    );
+    canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "local",
+        "script": "checks/todo-item.sh", "changelog": "x."}),
+    );
+    canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule,
+        "script": "checks/todo-item.sh", "changelog": "x."}),
+    );
+    canon.refused(
+        "canon_invalid",
+        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "portable",
+        "script": "checks/todo-item.sh", "partial": true, "changelog": "x."}),
+    );
+    assert!(facts(&canon).contains("partial = true"));
+
+    // An explicit compatible field replaces what is there.
+    canon.amend(json!({
+        "op": "editorial", "standard": id, "rule": rule, "partial": false,
+        "changelog": "drops the partial.",
+    }));
+    assert!(
+        !facts(&canon).contains("partial = true"),
+        "an explicit partial replaces the one there"
+    );
+    canon.assert_lints();
+}
+
 #[test]
 fn refusals_write_nothing() {
     let canon = Canon::new();
@@ -759,6 +845,10 @@ fn refusals_write_nothing() {
         .as_str()
         .expect("canon_invalid carries a hint");
     assert!(hint.contains("canon amend --input <FILE>"), "{hint}");
+    assert!(
+        hint.contains("fix the reported lint problem in the change"),
+        "{hint}"
+    );
     assert!(!hint.contains("--to"), "{hint}");
     canon.refused(
         "unknown_rule",
@@ -886,6 +976,78 @@ fn passing_the_budget_warns_and_still_writes() {
         canon
             .read("STD-08", "main")
             .contains("One past the line MUST still be written.")
+    );
+}
+
+#[test]
+fn create_refuses_aggregate_read_cap_at_the_standards_root() {
+    let canon = Canon::new();
+    let used: u64 = canon
+        .files()
+        .iter()
+        .filter(|(path, _)| path.starts_with("docs/standards/"))
+        .map(|(_, bytes)| u64::try_from(bytes.len()).unwrap())
+        .sum();
+    let mut remaining = canon_core::worktree::TREE_CAP - used - 1;
+    let mut index = 0;
+    while remaining > 0 {
+        let size = remaining.min(canon_core::worktree::FILE_CAP);
+        let path = canon
+            .standard_dir("STD-01")
+            .join(format!("padding-{index}"));
+        std::fs::write(path, vec![0; usize::try_from(size).unwrap()]).unwrap();
+        remaining -= size;
+        index += 1;
+    }
+    let error = canon.refused(
+        "file_too_large",
+        json!({
+            "op": "create", "slug": "new-rule-set", "title": "New rule set",
+            "summary": "Rules for one surface.", "applies_to": ["universal"],
+            "rules": [{"text": "A rule MUST hold.", "why": "A reason.",
+                "check": "review-only", "kind": "review", "origin": "direction"}],
+            "changelog": "Initial publication."
+        }),
+    );
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains("docs/standards: "), "{message}");
+    assert!(message.contains("aggregate"), "{message}");
+    assert!(
+        message.contains(&canon_core::worktree::TREE_CAP.to_string()),
+        "{message}"
+    );
+    assert!(
+        !canon
+            .dir
+            .join("docs/standards/STD-13-new-rule-set")
+            .exists()
+    );
+}
+
+#[test]
+fn create_with_missing_template_file_reports_a_repair() {
+    let canon = Canon::new();
+    std::fs::remove_file(canon.dir.join("docs/standards/_template/why.md")).unwrap();
+    let error = canon.refused(
+        "canon_invalid",
+        json!({
+            "op": "create", "expect_version": 0, "slug": "plain-rules", "title": "Plain rules",
+            "summary": "A minimal standard.", "changelog": "initial publication, R1.",
+            "rules": [{"text": "Keep it simple MUST hold.", "why": "Clarity.",
+                "check": "review-only", "kind": "review", "origin": "direction"}],
+        }),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("_template/why.md"),
+        "{error}"
+    );
+    let hint = error["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("repair") && hint.contains("template"),
+        "{hint}"
     );
 }
 
@@ -1069,6 +1231,56 @@ fn create_never_takes_a_retired_id() {
     wanted["standard"] = json!("STD-13");
     wanted["slug"] = json!("other");
     canon.refused("standard_retired", wanted);
+}
+
+#[test]
+fn create_with_the_largest_id_retired_refuses_automatic_ids_but_takes_a_lower_one() {
+    let canon = Canon::new();
+    let config = std::fs::read_to_string(canon.dir.join("canon.toml")).unwrap();
+    let config = config.replacen(
+        "path = \"docs/standards\"\n",
+        "path = \"docs/standards\"\nretired = [{ id = \"STD-4294967295\" }]\n",
+        1,
+    );
+    std::fs::write(canon.dir.join("canon.toml"), config).unwrap();
+    canon.commit("retire the largest id");
+    let change = json!({
+        "op": "create", "slug": "lower-id", "title": "Lower", "summary": "S.",
+        "changelog": "initial.",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    let error = canon.refused("standard_ids_exhausted", change.clone());
+    assert!(!canon.files().keys().any(|path| path.contains("STD-00")));
+    assert!(error["error"].as_str().unwrap().contains("STD-4294967295"));
+    let mut largest = change.clone();
+    largest["standard"] = json!("STD-4294967295");
+    canon.refused("standard_retired", largest);
+    let mut wanted = change;
+    wanted["standard"] = json!("STD-40");
+    let out = canon.amend(wanted);
+    assert_eq!(out["standard"], "STD-40");
+    canon.assert_lints();
+}
+
+#[test]
+fn create_with_the_largest_id_used_refuses_automatic_ids() {
+    let canon = Canon::new();
+    let largest = json!({
+        "op": "create", "slug": "largest", "title": "Largest", "summary": "S.",
+        "changelog": "initial.", "standard": "STD-4294967295",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    assert_eq!(canon.amend(largest)["standard"], "STD-4294967295");
+    canon.commit("add the largest id");
+    let change = json!({
+        "op": "create", "slug": "next", "title": "Next", "summary": "S.",
+        "changelog": "initial.",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    canon.refused("standard_ids_exhausted", change);
 }
 
 #[test]
@@ -1498,6 +1710,17 @@ fn an_invalid_merge_is_refused_and_writes_nothing() {
     );
 }
 
+#[test]
+fn amendment_ignores_a_foresight_directory() {
+    let canon = Canon::new();
+    std::fs::create_dir(canon.dir.join("docs/standards/foresight.toml")).unwrap();
+    canon.amend(json!({
+        "op": "change", "standard": "STD-11", "rule": "R1",
+        "text": "A context file MUST state its purpose.", "why": "Clarifies purpose.",
+        "changelog": "clarifies R1."
+    }));
+}
+
 /// Write `answers` as the canon's `foresight.toml` and commit it.
 fn answer(canon: &Canon, answers: &str) {
     std::fs::write(canon.dir.join("docs/standards/foresight.toml"), answers).unwrap();
@@ -1541,6 +1764,66 @@ fn a_merge_or_retirement_that_would_orphan_a_foresight_answer_is_refused() {
     }));
     let lint = canon.run(&["lint"]);
     assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
+}
+
+#[test]
+fn a_malformed_unrelated_answer_does_not_hide_a_broken_citation_or_block_an_amend() {
+    let canon = Canon::new();
+    let id = "STD-11";
+    let (keep, fold) = two_new_rules(&canon, id);
+    // One valid citation beside an unrelated table with no usable answer.
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = \"{id} §R{fold}\"\n[Q-unshipped]\naccepted = false\n"),
+    )
+    .unwrap();
+    canon.commit("answers");
+    // The full lint reports only the malformed table.
+    let lint = canon.run(&["lint", "--json"]);
+    assert_eq!(lint.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0]["code"], "foresight_invalid");
+    let merge = json!({
+        "op": "merge", "standard": id, "rule": format!("R{keep}"), "absorbs": [format!("R{fold}")],
+        "text": "Merged MUST hold.", "why": "One rule reads better than two.",
+        "changelog": "merges two rules.",
+    });
+    let retire = json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    });
+    for change in [merge, retire] {
+        let error = canon.refused("canon_invalid", change);
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("[Q-secrets-1] {id} §R{fold} is retired")),
+            "{message}"
+        );
+    }
+    // An amend that leaves the valid citation intact is written.
+    canon.amend(json!({
+        "op": "change", "standard": id, "rule": format!("R{keep}"),
+        "text": "Keeps one MUST still hold.", "why": "Reworded.", "changelog": "rewords it.",
+    }));
+    assert_eq!(canon.run(&["lint"]).status.code(), Some(1));
+
+    // Syntactically invalid TOML has no usable citations, so it does not
+    // block an amend even though the full lint still rejects the file.
+    std::fs::write(
+        canon.dir.join("docs/standards/foresight.toml"),
+        "not toml [",
+    )
+    .unwrap();
+    canon.commit("invalid answers");
+    let lint = canon.run(&["lint"]);
+    assert_eq!(lint.status.code(), Some(1));
+    assert!(text(&lint.stdout).contains("foresight.toml: is not TOML"));
+    canon.amend(json!({
+        "op": "retire", "standard": id, "rule": format!("R{fold}"), "text": "Gone.",
+        "changelog": "retires it.",
+    }));
 }
 
 #[test]
@@ -1678,6 +1961,60 @@ fn seeded_portable_findings_name_the_new_standard_and_keep_provenance() {
             "{id} §R1 src/main.rs:1: TODO names no tracked item"
         )),
         "{lines}"
+    );
+}
+
+#[test]
+fn seeded_check_preserves_final_shell_continuation() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' 'STD-01 §R1 file: finding'\nexit 1\\\n",
+    )
+    .unwrap();
+    let direct = canon.fx.command("sh").arg(&script).output().unwrap();
+    assert_eq!(direct.status.code(), Some(1), "{}", text(&direct.stderr));
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "final continuation"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap();
+    assert_ne!(id, "STD-01");
+    canon.commit("seeded standard");
+    let repo = canon.fx.elsewhere("continuation-adopter");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("canon.toml"),
+        format!("[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"{id}\"]\n"),
+    )
+    .unwrap();
+    let sync = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{}", text(&sync.stderr));
+    let check = canon
+        .fx
+        .cmd(&["check", "--json"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert_eq!(
+        check.status.code(),
+        direct.status.code(),
+        "{}",
+        text(&check.stderr)
+    );
+    let payload: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert!(
+        payload["lines"]
+            .to_string()
+            .contains(&format!("{id} §R1 file: finding"))
     );
 }
 
@@ -1856,6 +2193,23 @@ fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
 }
 
 #[test]
+fn create_from_ignores_unsupported_sibling_directory_names() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let unrelated = source.join("standards/unrelated\\name");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("note.txt"), b"unrelated").unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "unsupported sibling directory"]);
+
+    let out = canon.amend(seeded(&source, "HEAD"));
+    assert_eq!(out["op"], "create");
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
+}
+
+#[test]
 fn create_from_ignores_invalid_names_in_other_standards() {
     let canon = Canon::new();
     let (source, _) = seed_source(&canon);
@@ -1963,4 +2317,67 @@ fn create_from_copies_a_retired_rule_retired_in_version_1() {
     );
     assert!(canon.read(&id, "checks.md").contains("retired in v1"));
     canon.assert_lints();
+}
+
+/// Pad the source's portable script with comment lines to exactly `size`
+/// bytes and commit it.
+fn pad_script(canon: &Canon, source: &Path, size: usize) {
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    let mut bytes = std::fs::read(&script).unwrap();
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    let gap = size.checked_sub(bytes.len()).expect("script fits the size");
+    // A two-byte `#\n` line is the smallest step; a one-byte gap ends the
+    // script with a bare newline.
+    bytes.extend(std::iter::repeat_n(b'#', gap.saturating_sub(1)));
+    bytes.push(b'\n');
+    assert_eq!(bytes.len(), size);
+    std::fs::write(&script, &bytes).unwrap();
+    canon.fx.git(source, &["add", "-A"]);
+    canon.fx.git(source, &["commit", "-qm", "pad script"]);
+}
+
+#[test]
+fn create_from_refuses_a_wrapped_script_past_the_file_cap_and_writes_nothing() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    // The source script sits exactly at the cap, so reading it passes; the
+    // wrapper the copy adds would put the committed file past it.
+    let cap = usize::try_from(canon_core::worktree::FILE_CAP).unwrap();
+    pad_script(&canon, &source, cap);
+    let error = canon.refused("file_too_large", seeded(&source, "HEAD"));
+    assert!(error.to_string().contains("checks/todo-item.sh"), "{error}");
+    canon.assert_lints();
+}
+
+#[test]
+fn create_from_keeps_a_wrapped_script_that_fits_usable_by_lint_and_sync() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    // Room for the wrapper: the copy lands within the cap.
+    let cap = usize::try_from(canon_core::worktree::FILE_CAP).unwrap();
+    pad_script(&canon, &source, cap - 4096);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap().to_owned();
+    let copied = canon.standard_dir(&id).join("checks/todo-item.sh");
+    let size = std::fs::metadata(&copied).unwrap().len();
+    assert!(size > (cap - 4096) as u64 && size <= cap as u64, "{size}");
+    canon.assert_lints();
+    canon.commit("seeded standard");
+    // The committed copy reads back through the ordinary git read.
+    let repo = canon.fx.elsewhere("adopter");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("canon.toml"),
+        format!("[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"{id}\"]\n"),
+    )
+    .unwrap();
+    let sync = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{}", text(&sync.stderr));
 }
