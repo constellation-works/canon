@@ -30,6 +30,9 @@ use support::{ChildGuard, Fixture};
 /// A bounded wait leaves time for fixture setup under the nextest deadline.
 const WAIT: Duration = Duration::from_secs(30);
 
+/// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
+const TRUE: &str = "/usr/bin/true";
+
 /// The utilities the vendored check calls besides its checksum tool, and the
 /// `sleep` a pausing shim polls with.
 const CHECK_TOOLS: &[&str] = &[
@@ -192,7 +195,7 @@ fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
     let release = fx.elsewhere("release");
     let marker = fx.elsewhere("paused");
     let shim = fx.elsewhere("bin/shim");
-    pausing_shim(&shim, "/bin/true", &ready, &release, &marker);
+    pausing_shim(&shim, TRUE, &ready, &release, &marker);
     drop(Release::new(&release));
     assert!(!ready.exists(), "the shim has not started yet");
 
@@ -226,7 +229,7 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     let release = fx.elsewhere("release");
     let marker = fx.elsewhere("paused");
     let shim = fx.elsewhere("bin/shim");
-    pausing_shim(&shim, "/bin/true", &ready, &release, &marker);
+    pausing_shim(&shim, TRUE, &ready, &release, &marker);
     let mut child = ChildGuard::new(
         std::process::Command::new(&shim)
             .stdout(Stdio::null())
