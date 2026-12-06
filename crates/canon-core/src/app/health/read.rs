@@ -37,7 +37,7 @@ pub(super) fn read(
     let report = lint_at(&repository, &commit, &text, &canon.path)?;
     let due = upkeep(&repository, &commit, &canon, &report)?;
     let tree = repository.tree_or_empty(&commit, &canon.path)?;
-    let facts = indexes(&tree);
+    let facts = index::indexes(&tree);
     let now = ctx.now();
     let adopters = match clones {
         Some(clones) => Reading::Available(adopters(&canon.adopter, clones, &search_path, &facts)),
@@ -143,22 +143,6 @@ fn adopters(
         .collect()
 }
 
-/// Each standard's parsed `rules.toml` in `tree`, the standards directory,
-/// by `STD-nn`; a file that does not parse counts as none, as `lint`
-/// reports it.
-fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
-    tree.files
-        .keys()
-        .filter_map(|path| {
-            let (directory, file) = path.split_once('/')?;
-            (file == "rules.toml").then_some(())?;
-            let id = standard_id(directory)?;
-            let parsed = index::parse(&tree.text(path)?).ok()?;
-            Some((id, parsed))
-        })
-        .collect()
-}
-
 /// The date of each standard's version, from its `CHANGELOG.md` in
 /// `tree`, by `(STD-nn, v)`; a version with no date is left out.
 fn dated(tree: &Tree) -> BTreeMap<(String, u32), Date> {
@@ -208,7 +192,7 @@ fn changed(
             Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => continue,
             Err(other) => return Err(other),
         };
-        for (id, index) in indexes(&tree) {
+        for (id, index) in index::indexes(&tree) {
             for (number, entry) in index {
                 if let Some(change) = entry.changed {
                     found
