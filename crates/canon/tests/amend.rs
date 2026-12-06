@@ -1889,6 +1889,60 @@ fn seeded_portable_findings_name_the_new_standard_and_keep_provenance() {
 }
 
 #[test]
+fn seeded_check_preserves_final_shell_continuation() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' 'STD-01 §R1 file: finding'\nexit 1\\\n",
+    )
+    .unwrap();
+    let direct = canon.fx.command("sh").arg(&script).output().unwrap();
+    assert_eq!(direct.status.code(), Some(1), "{}", text(&direct.stderr));
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "final continuation"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap();
+    assert_ne!(id, "STD-01");
+    canon.commit("seeded standard");
+    let repo = canon.fx.elsewhere("continuation-adopter");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("canon.toml"),
+        format!("[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"{id}\"]\n"),
+    )
+    .unwrap();
+    let sync = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{}", text(&sync.stderr));
+    let check = canon
+        .fx
+        .cmd(&["check", "--json"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert_eq!(
+        check.status.code(),
+        direct.status.code(),
+        "{}",
+        text(&check.stderr)
+    );
+    let payload: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert!(
+        payload["lines"]
+            .to_string()
+            .contains(&format!("{id} §R1 file: finding"))
+    );
+}
+
+#[test]
 fn seeded_check_preserves_legacy_citation_in_predicate() {
     let canon = Canon::new();
     let (source, _) = seed_source(&canon);

@@ -211,8 +211,11 @@ fn rebind_findings(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     {
         delimiter.push('_');
     }
+    // The non-newline sentinel keeps command substitution from stripping the
+    // script's final newlines. The extra blank line terminates a continuation,
+    // and the sentinel is a shell comment rather than part of the program.
     let mut result = format!(
-        "#!/bin/sh\nexec 4>&1\nstatus=$( {{ {{ sh -c 'eval \"$(cat <&5)\" 5<&-' \
+        "#!/bin/sh\nexec 4>&1\nstatus=$( {{ {{ sh -c 'eval \"$(cat <&5; printf \"\\n#\")\" 5<&-' \
          \"$0\" 3>&- 4>&- 5<<'{delimiter}'\n"
     )
     .into_bytes();
