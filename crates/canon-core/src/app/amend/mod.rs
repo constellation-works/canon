@@ -142,6 +142,14 @@ pub enum Error {
         /// Every error the lint found in the standard.
         problems: Vec<Problem>,
     },
+    /// An inbox draft names a different canon from the loaded declaration.
+    #[error("expected canon {expected}, found {actual}")]
+    CanonMismatch {
+        /// The canon named by the draft.
+        expected: String,
+        /// The canon in the loaded declaration.
+        actual: String,
+    },
     /// `dir` holds no `canon.toml`.
     #[error("{dir}: no canon.toml; amend writes into a canon's root", dir = dir.display())]
     NoConfig {
@@ -181,6 +189,7 @@ impl Error {
             Self::Refused { code, .. } => code,
             Self::Unclean { .. } => "canon_invalid",
             Self::NoConfig { .. } => "canon_not_found",
+            Self::CanonMismatch { .. } => "item_other_canon",
             Self::Worktree(err) => err.code(),
             Self::Rollback { .. } => "rollback_failed",
             Self::Git(err) => err.code(),
@@ -203,6 +212,7 @@ impl Error {
             },
             Self::Unclean { .. } => Kind::Refused,
             Self::NoConfig { .. } => Kind::NotFound,
+            Self::CanonMismatch { .. } => Kind::Refused,
             Self::Worktree(err) => err.kind(),
             Self::Rollback { .. } => Kind::Io,
             Self::Git(err) => err.kind(),
@@ -222,6 +232,7 @@ impl From<Error> for cw_base::Error {
             err @ (Error::Refused { .. }
             | Error::Unclean { .. }
             | Error::NoConfig { .. }
+            | Error::CanonMismatch { .. }
             | Error::Rollback { .. }) => {
                 let kind = err.kind();
                 let code = err.code();
@@ -249,7 +260,7 @@ impl App for AmendApp {
     /// chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Apply { dir, input } => Ok(Outcome::Amended(apply(ctx, dir, &input)?)),
+            Command::Apply { dir, input } => Ok(Outcome::Amended(apply(ctx, dir, &input, None)?)),
         }
     }
 
@@ -263,14 +274,19 @@ impl App for AmendApp {
 /// Read `input` and write the change into the canon whose root is `dir`:
 /// the whole of an `amend`, for the inbox app's `amend --item`, which
 /// audits it as `amend` itself.
-pub(crate) fn apply(ctx: &Ctx<'_>, dir: PathBuf, input: &Input) -> Result<Amended, Error> {
+pub(crate) fn apply(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    input: &Input,
+    expected: Option<&str>,
+) -> Result<Amended, Error> {
     let change = change::read(input)?;
     let op = change.op()?;
     change.check_shape(op)?;
     match (op, &change.from) {
-        (Op::Create, Some(from)) => seed::seed(ctx, dir, &change, from),
-        (Op::Create, None) => create::create(ctx, dir, &change),
-        _ => edit::edit(ctx, dir, op, &change),
+        (Op::Create, Some(from)) => seed::seed(ctx, dir, &change, from, expected),
+        (Op::Create, None) => create::create(ctx, dir, &change, expected),
+        _ => edit::edit(ctx, dir, op, &change, expected),
     }
 }
 

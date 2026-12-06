@@ -307,10 +307,11 @@ fn open(item: &Item) -> Result<(), Error> {
     Ok(())
 }
 
-/// Refuse a draft that carries a correction's quote. The quote stays in the
-/// local store: every string of an amend input can land in a canon file
-/// (`why.md`, the changelog, refs or `rules.toml`), so none may hold it.
-/// Case and runs of whitespace are ignored when comparing.
+/// Refuse a draft that carries a correction's quote into a canon file. The
+/// built-in backend stores the quote with its item locally; a configured
+/// command backend receives it with the item on add, draft and resolve. This
+/// guard only controls what the draft can copy into `why.md`, the changelog,
+/// refs or `rules.toml`. Case and runs of whitespace are ignored when comparing.
 fn quote_free(item: &Item, draft: &Draft) -> Result<(), Error> {
     let Some(said) = &item.said else {
         return Ok(());

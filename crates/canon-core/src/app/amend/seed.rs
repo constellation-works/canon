@@ -42,8 +42,9 @@ pub(super) fn seed(
     dir: PathBuf,
     change: &Change,
     from: &Seed,
+    expected: Option<&str>,
 ) -> Result<Amended, Error> {
-    let canon = canon::open(ctx, dir.clone())?;
+    let canon = canon::open_for(ctx, dir.clone(), expected)?;
     let today = ctx.now().date().to_string();
     let source = source(ctx, &dir, from)?;
     let id = free_id(&canon, change.standard.as_deref())?;
@@ -151,7 +152,7 @@ pub(super) fn seed(
         .collect();
     files.insert("rules.toml".to_owned(), index::render(&index, &order));
     let mut files = staged(&files);
-    // Rebind conventional finding labels while retaining all other bytes and mode.
+    // Keep the source program intact and translate its finding output at runtime.
     for script in index
         .values()
         .filter(|entry| entry.check == Check::Portable)
@@ -201,28 +202,40 @@ pub(super) fn seed(
     })
 }
 
-/// Rebind literal conventional finding prefixes, without decoding script bytes.
-/// Other identifiers, versioned citations, and rule-less references stay intact.
+/// Run the original script unchanged, translating only stdout finding prefixes.
 fn rebind_findings(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
-    let prefix = format!("{from} §R");
-    let prefix = prefix.as_bytes();
-    let mut result = Vec::with_capacity(bytes.len());
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let rest = &bytes[offset..];
-        let boundary = offset == 0
-            || !matches!(bytes[offset - 1], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-');
-        if boundary
-            && rest.starts_with(prefix)
-            && rest.get(prefix.len()).is_some_and(u8::is_ascii_digit)
-        {
-            result.extend_from_slice(to.as_bytes());
-            offset += from.len();
-        } else {
-            result.push(bytes[offset]);
-            offset += 1;
-        }
+    let mut delimiter = "CANON_SEEDED_SCRIPT".to_owned();
+    while bytes
+        .split(|byte| *byte == b'\n')
+        .any(|line| line == delimiter.as_bytes())
+    {
+        delimiter.push('_');
     }
+    // The non-newline sentinel keeps command substitution from stripping the
+    // script's final newlines. The extra blank line terminates a continuation,
+    // and the sentinel is a shell comment rather than part of the program.
+    //
+    // The here-document is never inside a command substitution: bash 3.2,
+    // macOS's /bin/sh, parses a here-document's body inside `$( )` as code,
+    // so a `case` pattern's `)` in the script closes the substitution. The
+    // exit status reaches the last stage of the pipeline on fd 3 instead.
+    let mut result = format!(
+        "#!/bin/sh\nexec 4>&1\n{{ {{ sh -c 'eval \"$(cat <&5; printf \"\\n#\")\" 5<&-' \
+         \"$0\" 3>&- 4>&- 5<<'{delimiter}'\n"
+    )
+    .into_bytes();
+    result.extend_from_slice(bytes);
+    if !bytes.ends_with(b"\n") {
+        result.push(b'\n');
+    }
+    result.extend_from_slice(
+        format!(
+            "{delimiter}\nprintf '%s' \"$?\" >&3; }} | \
+             sed 's/^{from} §R\\([0-9]\\)/{to} §R\\1/' >&4 || \
+             printf 'x' >&3; }} 3>&1 | {{ read -r status || :; exit \"$status\"; }}\n"
+        )
+        .as_bytes(),
+    );
     result
 }
 

@@ -2,6 +2,7 @@
 //! creating, renaming, removing and pruning a directory beneath it.
 
 use super::error::classify;
+use super::probe::dir_removal_failure;
 use super::write::sync_dir;
 use super::{Error, Worktree, join};
 use std::path::PathBuf;
@@ -125,6 +126,7 @@ impl Worktree {
             });
         }
         std::fs::rename(&source_dir, &target).map_err(|source| classify(to, source))?;
+        super::probe::after_dir_rename(&source_dir, &target);
         let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
             path: to.to_owned(),
         })?;
@@ -143,6 +145,9 @@ impl Worktree {
     /// something other than a directory, or the removal fails.
     pub fn remove_dir(&self, path: &str) -> Result<(), Error> {
         let full = self.contained(path)?;
+        if let Some(source) = dir_removal_failure(&full) {
+            return Err(classify(path, source));
+        }
         match std::fs::symlink_metadata(&full) {
             Ok(meta) if meta.is_dir() => {
                 std::fs::remove_dir_all(&full).map_err(|source| classify(path, source))

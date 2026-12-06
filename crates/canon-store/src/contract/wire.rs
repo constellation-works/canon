@@ -66,7 +66,7 @@ impl WireItem {
             (Some(_), None) | (None, Some(_)) => return Err(InboxError::QuoteUnpaired),
         };
         let state: StateName = self.state.parse()?;
-        Ok(Item {
+        let item = Item {
             id: self.id.parse::<ItemId>()?,
             canon: Line::new("canon", &self.canon)?,
             kind: self.kind.parse::<Kind>()?,
@@ -79,7 +79,13 @@ impl WireItem {
             state: State::from_parts(state, self.outcome)?,
             filed: time("filed", &self.filed)?,
             updated: time("updated", &self.updated)?,
-        })
+        };
+        // Applied needs a drafted change, so both states hold the draft they
+        // name: an item without one is isolated, never read as a valid item.
+        if item.draft.is_none() && matches!(item.state, State::Drafted | State::Applied(_)) {
+            return Err(InboxError::DraftMissing(item.state.name()));
+        }
+        Ok(item)
     }
 }
 

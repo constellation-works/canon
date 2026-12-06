@@ -53,19 +53,30 @@ impl Repository {
         origin(&self.git("config")?)
     }
 
-    /// Whether git itself accepts the root as a checkout: it holds a `.git`
-    /// entry and `git rev-parse --show-toplevel` succeeds there. An empty or
-    /// invalid `.git` entry, a missing `git` and any other failure are
-    /// `false`.
+    /// Whether git itself accepts the root as a checkout's root: it holds a
+    /// `.git` entry and `git rev-parse --show-toplevel` names the root
+    /// itself. An empty or invalid `.git` entry, a `core.worktree` that
+    /// redirects the working tree elsewhere, a missing `git` and any other
+    /// failure are `false`.
     #[must_use]
     pub fn is_checkout(&self) -> bool {
         const CALL: &str = "rev-parse";
-        self.git(CALL)
-            .and_then(|git| {
-                git.run(&Call::new(CALL).flag("--show-toplevel"))
-                    .map_err(|err| translate(err, ""))
-            })
-            .is_ok()
+        let Ok(git) = self.git(CALL) else {
+            return false;
+        };
+        let Ok(reply) = git.run(&Call::new(CALL).flag("--show-toplevel")) else {
+            return false;
+        };
+        let Some(top) = toplevel(&reply.stdout) else {
+            return false;
+        };
+        match (
+            Worktree::new(top).resolved(),
+            Worktree::new(self.root.clone()).resolved(),
+        ) {
+            (Ok(top), Ok(root)) => top == root,
+            _ => false,
+        }
     }
 
     /// The full commit id `rev` names.
@@ -79,11 +90,14 @@ impl Repository {
     }
 
     /// The immediate directories beneath `path` (`""` for the root) at
-    /// `commit`, without traversing or reading their contents.
+    /// `commit`, without traversing or reading their contents. Directories
+    /// whose names are not UTF-8 plain path segments are omitted so callers
+    /// can select a relevant directory without validating unrelated siblings.
     ///
     /// # Errors
     ///
-    /// [`Error`] as for [`Repository::tree`], except the size caps.
+    /// [`Error`] when `path` is not plain segments, the commit is unknown,
+    /// `git` fails, or its listing cannot be read.
     pub fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
         const CALL: &str = "ls-tree";
         let git = self.git(CALL)?;
@@ -118,10 +132,12 @@ impl Repository {
             if !meta.starts_with(b"040000 tree ") {
                 continue;
             }
-            let name = std::str::from_utf8(name).map_err(|_| Error::NameInvalid {
-                name: String::from_utf8_lossy(name).into_owned(),
-            })?;
-            paths.push(plain(name)?);
+            let Ok(name) = std::str::from_utf8(name) else {
+                continue;
+            };
+            if let Ok(name) = plain(name) {
+                paths.push(name);
+            }
         }
         Ok(paths)
     }
@@ -551,6 +567,27 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
+    }
+}
+
+/// The path `git rev-parse --show-toplevel` printed: its bytes less the one
+/// newline that ends the line, and nothing else. A path's own trailing
+/// carriage return or newline is part of its name, and on Unix a path need
+/// not be UTF-8. `None` for no path, or, where paths are text, bytes that
+/// are not UTF-8.
+fn toplevel(stdout: &[u8]) -> Option<PathBuf> {
+    let path = stdout.strip_suffix(b"\n").unwrap_or(stdout);
+    if path.is_empty() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(path).ok().map(PathBuf::from)
     }
 }
 

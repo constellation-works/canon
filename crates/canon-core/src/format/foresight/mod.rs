@@ -33,6 +33,16 @@ pub enum Answer {
 /// Every answer in the file, by question id.
 pub type Answers = BTreeMap<String, Answer>;
 
+/// One table's question id and the answer it holds, or why it is malformed.
+type Read = (String, Result<Answer, String>);
+
+/// A citation error retains its identity independently of its rendered hint.
+pub(crate) struct CitationProblem {
+    pub(crate) question: String,
+    pub(crate) citation: Citation,
+    pub(crate) problem: Problem,
+}
+
 /// Parse `foresight.toml`.
 ///
 /// # Errors
@@ -41,34 +51,47 @@ pub type Answers = BTreeMap<String, Answer>;
 /// table with no answer or two, an unknown key, a reason that is not one
 /// non-empty line, or a rule that is not `STD-nn §Rn`.
 pub fn parse(text: &str) -> Result<Answers, String> {
+    let mut answers = Answers::new();
+    for (id, read) in read(text)? {
+        answers.insert(id, read?);
+    }
+    Ok(answers)
+}
+
+/// Each table of `text` by question id, in id order, as the answer it holds
+/// or the one line saying why it is malformed. Only a file that is not TOML
+/// fails as a whole.
+fn read(text: &str) -> Result<Vec<Read>, String> {
     let table: toml::Table = toml::from_str(text).map_err(|err| {
         let message = err.message().split_whitespace().collect::<Vec<_>>();
         format!("{FILE}: is not TOML: {}", message.join(" "))
     })?;
-    let mut answers = Answers::new();
+    let mut reads = Vec::new();
     for (id, value) in table {
-        let fields = match value {
-            toml::Value::Table(fields) => fields,
+        let diagnostic_id = diagnostic_id(&id);
+        let read = match value {
+            toml::Value::Table(fields) => {
+                answer(&fields).map_err(|reason| format!("{FILE}: [{diagnostic_id}] {reason}"))
+            }
             toml::Value::Array(items)
                 if !items.is_empty() && items.iter().all(toml::Value::is_table) =>
             {
-                return Err(format!(
-                    "{FILE}: [[{id}]] is an array of tables; an answer is one [{id}] table"
-                ));
+                Err(format!(
+                    "{FILE}: [[{diagnostic_id}]] is an array of tables; an answer is one [{diagnostic_id}] table"
+                ))
             }
             toml::Value::String(_)
             | toml::Value::Integer(_)
             | toml::Value::Float(_)
             | toml::Value::Boolean(_)
             | toml::Value::Datetime(_)
-            | toml::Value::Array(_) => {
-                return Err(format!("{FILE}: {id} is a value outside a table"));
-            }
+            | toml::Value::Array(_) => Err(format!(
+                "{FILE}: {diagnostic_id} is a value outside a table"
+            )),
         };
-        let answer = answer(&fields).map_err(|reason| format!("{FILE}: [{id}] {reason}"))?;
-        answers.insert(id, answer);
+        reads.push((id, read));
     }
-    Ok(answers)
+    Ok(reads)
 }
 
 /// The problems of `text`, the canon's `foresight.toml`, against the canon
@@ -78,35 +101,84 @@ pub fn parse(text: &str) -> Result<Answers, String> {
 #[must_use]
 pub fn lint(text: &str, canon: &Canon, tree: &Tree) -> Vec<Problem> {
     check(text, canon, tree, None)
+        .into_iter()
+        .map(|(_, problem)| problem)
+        .collect()
 }
 
-/// The errors among `lint`'s problems for a `rule` answer that cites a rule
-/// of `standard`: the rule is gone, unknown or retired. A malformed file, a
-/// question this release does not ship and every other standard's citations
-/// are not looked at, so an amend of `standard` answers for its own rules
-/// alone.
+/// The citation errors for a `rule` answer that cites a rule of `standard`:
+/// the rule is gone, unknown or retired.
+///
+/// This is a citation-only scan over the well-formed answers, not the subset
+/// of `lint`'s problems for that standard: it can still report a citation
+/// error from a well-formed answer beside a malformed answer table, where
+/// `lint` reports only the malformed table as `foresight_invalid`. A file
+/// that is not TOML, a question this release does not ship and every other
+/// standard's citations are not looked at, so an amend of `standard` answers
+/// for its own rules alone.
 #[must_use]
 pub fn citing(text: &str, canon: &Canon, tree: &Tree, standard: &str) -> Vec<Problem> {
+    citation_problems(text, canon, tree, standard)
+        .into_iter()
+        .map(|item| item.problem)
+        .collect()
+}
+
+/// Citation errors with stable identities for comparing two canon states.
+pub(crate) fn citation_problems(
+    text: &str,
+    canon: &Canon,
+    tree: &Tree,
+    standard: &str,
+) -> Vec<CitationProblem> {
     check(text, canon, tree, Some(standard))
+        .into_iter()
+        .filter_map(|(identity, problem)| {
+            identity.map(|(question, citation)| CitationProblem {
+                question,
+                citation,
+                problem,
+            })
+        })
+        .collect()
 }
 
 /// `lint`, or with `only` the citation errors for that standard's rules.
-fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Problem> {
+fn check(
+    text: &str,
+    canon: &Canon,
+    tree: &Tree,
+    only: Option<&str>,
+) -> Vec<(Option<(String, Citation)>, Problem)> {
     let mut problems = Vec::new();
-    let answers = match parse(text) {
-        Ok(answers) => answers,
+    let reads = match read(text) {
+        Ok(reads) => reads,
         Err(message) => {
             if only.is_none() {
-                problems.push(problem("foresight_invalid", Severity::Error, message));
+                problems.push((None, problem("foresight_invalid", Severity::Error, message)));
             }
             return problems;
         }
     };
+    let mut answers = Vec::new();
+    for (id, read) in reads {
+        match read {
+            Ok(answer) => answers.push((id, answer)),
+            // The full lint reports the first malformed table alone; an
+            // amend looks at the answers that are well formed.
+            Err(message) if only.is_none() => {
+                problems.push((None, problem("foresight_invalid", Severity::Error, message)));
+                return problems;
+            }
+            Err(_) => {}
+        }
+    }
     let shipped: BTreeMap<String, Option<String>> = foresight::every()
         .into_iter()
         .map(|question| (question.id, question.merged_into))
         .collect();
     for (id, answer) in &answers {
+        let diagnostic_id = diagnostic_id(id);
         let unasked = match shipped.get(id) {
             None => Some("answers no question this release ships".to_owned()),
             Some(Some(target)) => Some(format!(
@@ -116,10 +188,13 @@ fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Prob
         };
         if let Some(why) = unasked {
             if only.is_none() {
-                problems.push(problem(
-                    "foresight_question_unknown",
-                    Severity::Warning,
-                    format!("{FILE}: [{id}] {why}"),
+                problems.push((
+                    None,
+                    problem(
+                        "foresight_question_unknown",
+                        Severity::Warning,
+                        format!("{FILE}: [{diagnostic_id}] {why}"),
+                    ),
                 ));
             }
             continue;
@@ -133,15 +208,26 @@ fn check(text: &str, canon: &Canon, tree: &Tree, only: Option<&str>) -> Vec<Prob
             }
             let cited = format!("{} §R{}", citation.id, citation.rule);
             if let Some((code, why)) = resolve(canon, tree, citation) {
-                problems.push(problem(
-                    code,
-                    Severity::Error,
-                    format!("{FILE}: [{id}] {cited} {why}"),
+                problems.push((
+                    Some((id.clone(), citation.clone())),
+                    problem(
+                        code,
+                        Severity::Error,
+                        format!("{FILE}: [{diagnostic_id}] {cited} {why}"),
+                    ),
                 ));
             }
         }
     }
     problems
+}
+
+/// Escape an answer id before putting it in a diagnostic. `escape_debug`
+/// turns a line break and other unprintable characters into escapes, and
+/// quotes and backslashes too, so the message stays one line and an escape
+/// reads back unambiguously.
+fn diagnostic_id(id: &str) -> String {
+    id.escape_debug().to_string()
 }
 
 /// The answer one table holds.

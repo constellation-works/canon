@@ -736,7 +736,8 @@ fn path_of(path: &std::ffi::OsStr) -> PathBuf {
 
 /// With no `--repo`, the filing directory's name is inferred only when git
 /// accepts it as a checkout's root: an empty or invalid `.git` entry and a
-/// plain directory leave `repo` unset, an ordinary or linked checkout root
+/// plain directory leave `repo` unset, as does a `.git` whose `core.worktree`
+/// redirects git's toplevel elsewhere, an ordinary or linked checkout root
 /// names itself, and an explicit `--repo` wins.
 #[test]
 fn the_repo_is_inferred_only_for_a_real_checkout_root() {
@@ -758,6 +759,20 @@ fn the_repo_is_inferred_only_for_a_real_checkout_root() {
     let plain = fx.elsewhere("plain");
     std::fs::create_dir_all(&plain).unwrap();
     assert_eq!(file(&plain, &[]), Value::Null, "a plain directory");
+    let redirected = fx.elsewhere("redirected");
+    let target = fx.elsewhere("redirect-target");
+    std::fs::create_dir_all(&redirected).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    fx.git(&redirected, &["init", "-q"]);
+    fx.git(
+        &redirected,
+        &["config", "core.worktree", target.to_str().unwrap()],
+    );
+    assert_eq!(
+        file(&redirected, &[]),
+        Value::Null,
+        "a core.worktree that redirects the toplevel"
+    );
     let main = fx.elsewhere("ordinary");
     std::fs::create_dir_all(&main).unwrap();
     fx.git(&main, &["init", "-q"]);
@@ -779,5 +794,60 @@ fn the_repo_is_inferred_only_for_a_real_checkout_root() {
         file(&marker, &["--repo", "named"]),
         Value::from("named"),
         "an explicit repo wins"
+    );
+}
+
+/// The inference reads the checkout's physical path as git printed it: a
+/// parent whose name is not UTF-8 does not hide a UTF-8 checkout, a checkout
+/// whose name ends in a carriage return is still its own root (the inbox
+/// then normalizes the label), and a `core.worktree` that redirects to a
+/// sibling named only by a trailing newline is not the filing directory.
+#[test]
+fn the_repo_is_inferred_from_the_physical_checkout_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    let fx = Fixture::new();
+    let file = |dir: &PathBuf| {
+        let args = ["gap", "--canon", "example", "--rule", "new", "--text", "x"];
+        let (code, item) = json(&fx, dir, &args);
+        assert_eq!(code, 0, "{item}");
+        item["repo"].clone()
+    };
+    let init = |dir: &PathBuf| {
+        std::fs::create_dir_all(dir).unwrap();
+        fx.git(dir, &["init", "-q"]);
+    };
+    let base = fx.elsewhere("native");
+    // APFS refuses a name that is not UTF-8 (EILSEQ), so macOS cannot hold
+    // such a parent.
+    if !cfg!(target_os = "macos") {
+        let odd = base.join(OsStr::from_bytes(b"parent-\xff"));
+        let under = odd.join("checkout");
+        init(&under);
+        assert_eq!(
+            file(&under),
+            Value::from("checkout"),
+            "a checkout below a parent that is not UTF-8"
+        );
+    }
+    let carriage = base.join(OsStr::from_bytes(b"carriage\r"));
+    init(&carriage);
+    assert_eq!(
+        file(&carriage),
+        Value::from("carriage"),
+        "a checkout whose name ends in a carriage return"
+    );
+    let filing = base.join("checkout");
+    let sibling = base.join(OsStr::from_bytes(b"checkout\n"));
+    init(&filing);
+    std::fs::create_dir_all(&sibling).unwrap();
+    fx.git(
+        &filing,
+        &["config", "core.worktree", sibling.to_str().unwrap_or("")],
+    );
+    assert_eq!(
+        file(&filing),
+        Value::Null,
+        "a core.worktree that redirects to a sibling named by a trailing newline"
     );
 }

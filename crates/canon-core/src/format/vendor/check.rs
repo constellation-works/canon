@@ -62,34 +62,19 @@ else
     fail "vendored files do not match $vendored/SHA256SUMS:"
     printf '%s\n' "$out" | grep -v ': OK$' | sed 's/^/    /' >&2
   fi
-  inventory_tmp=$(mktemp "${TMPDIR:-/tmp}/canon-check.XXXXXX" 2>/dev/null) || {
+  # The scan keeps its results in shell variables, never in a file: a scratch
+  # file under TMPDIR would be listed by `find` when TMPDIR is inside this
+  # directory, and reported as an unlisted file.
+  inventory_failed() {
     printf 'canon check: cannot run: file inventory failed\n' >&2
     exit 2
   }
-  inventory_tmp2="$inventory_tmp.2"
-  if ! find . \( -type f -o -type l \) ! -name .DS_Store >"$inventory_tmp"; then
-    printf 'canon check: cannot run: file inventory failed\n' >&2
-    rm -f "$inventory_tmp" "$inventory_tmp2"
-    exit 2
-  fi
-  if ! sed 's|^\./||' "$inventory_tmp" >"$inventory_tmp2"; then
-    printf 'canon check: cannot run: file inventory failed\n' >&2
-    rm -f "$inventory_tmp" "$inventory_tmp2"
-    exit 2
-  fi
-  if ! awk '
+  found=$(find . \( -type f -o -type l \) ! -name .DS_Store) || inventory_failed
+  found=$(printf '%s\n' "$found" | sed 's|^\./||') || inventory_failed
+  unlisted=$(printf '%s\n' "$found" | awk '
     BEGIN { while ((getline l < "SHA256SUMS") > 0) { sub(/^[0-9a-fA-F]+ [ *]/, "", l); listed[l] = 1 } }
-    $0 != "SHA256SUMS" && !($0 in listed)' "$inventory_tmp2" >"$inventory_tmp"; then
-    printf 'canon check: cannot run: file inventory failed\n' >&2
-    rm -f "$inventory_tmp" "$inventory_tmp2"
-    exit 2
-  fi
-  if ! unlisted=$(LC_ALL=C sort "$inventory_tmp"); then
-    printf 'canon check: cannot run: file inventory failed\n' >&2
-    rm -f "$inventory_tmp" "$inventory_tmp2"
-    exit 2
-  fi
-  rm -f "$inventory_tmp" "$inventory_tmp2"
+    $0 != "" && $0 != "SHA256SUMS" && !($0 in listed)') || inventory_failed
+  unlisted=$(printf '%s\n' "$unlisted" | LC_ALL=C sort) || inventory_failed
   if [ -n "$unlisted" ]; then
     printf '%s\n' "$unlisted" | while IFS= read -r file; do
       printf 'canon check: FAIL: %s is not listed in SHA256SUMS\n' "$vendored/$file" >&2

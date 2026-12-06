@@ -8,7 +8,7 @@ use crate::composition::Ctx;
 use crate::format::config::{self, Refusal};
 use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::lint::Problem;
-use crate::format::{Tree, standard_id};
+use crate::format::{FileKind, Tree, standard_id};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use canon_store::Hold;
@@ -57,17 +57,21 @@ impl Canon {
         let Some(text) = after.text(FORESIGHT) else {
             return Vec::new();
         };
-        let before: Vec<String> = self
+        let before = self
             .tree
             .text(FORESIGHT)
-            .map(|text| foresight::citing(&text, &self.declaration, &self.tree, standard))
-            .unwrap_or_default()
+            .map(|text| {
+                foresight::citation_problems(&text, &self.declaration, &self.tree, standard)
+            })
+            .unwrap_or_default();
+        foresight::citation_problems(&text, &self.declaration, after, standard)
             .into_iter()
-            .map(|problem| problem.message)
-            .collect();
-        foresight::citing(&text, &self.declaration, after, standard)
-            .into_iter()
-            .filter(|problem| !before.contains(&problem.message))
+            .filter(|problem| {
+                !before.iter().any(|prior| {
+                    prior.question == problem.question && prior.citation == problem.citation
+                })
+            })
+            .map(|problem| problem.problem)
             .collect()
     }
 
@@ -77,6 +81,36 @@ impl Canon {
             .retired
             .iter()
             .any(|retired| retired.id == id)
+    }
+
+    /// Recheck the answers file before publishing: a regular `foresight.toml`
+    /// that appeared, changed or went away since the tree was read refuses
+    /// the change. A directory, a link or any other entry that is not a
+    /// regular file is not an answers file on either side of the check, as
+    /// `Tree::text` ignores it; it is not read through.
+    pub(super) fn check_answers(&self) -> Result<(), Error> {
+        let answers = self.at(FORESIGHT);
+        let now = match self.worktree.read(&answers) {
+            Ok(bytes) => Some(bytes),
+            Err(
+                WorktreeError::NotFound { .. }
+                | WorktreeError::NotRegular { .. }
+                | WorktreeError::Link { .. },
+            ) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let before = self
+            .tree
+            .files
+            .get(FORESIGHT)
+            .filter(|file| file.kind != FileKind::Other)
+            .map(|file| &file.bytes);
+        if now.as_ref() != before {
+            return Err(concurrent(&format!(
+                "{answers} changed while the change was prepared; nothing was written, retry"
+            )));
+        }
+        Ok(())
     }
 
     /// Write `files` (each relative to the standards directory, with the
@@ -174,6 +208,15 @@ type Touched<'files> = (String, Option<&'files [u8]>, &'files [u8]);
 /// Open the canon whose `canon.toml` is in `dir` for one change: take its
 /// lock, then read its declaration, its standards and its `HEAD`.
 pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
+    open_for(ctx, dir, None)
+}
+
+/// Open a canon and check an optional inbox destination against its declaration.
+pub(super) fn open_for(
+    ctx: &Ctx<'_>,
+    dir: PathBuf,
+    expected: Option<&str>,
+) -> Result<Canon, Error> {
     let worktree = Worktree::new(dir.clone());
     // A missing root or `canon.toml` is `canon_not_found`, before the lock
     // resolves the root's path; the file is read again under the lock.
@@ -216,6 +259,14 @@ pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
             });
         }
     };
+    if let Some(expected) = expected
+        && expected != declaration.name
+    {
+        return Err(Error::CanonMismatch {
+            expected: expected.to_owned(),
+            actual: declaration.name.clone(),
+        });
+    }
     let path = declaration.path.clone();
     let repository = Repository::new(dir.clone(), ctx.state().search_path().cloned());
     let commit = repository.commit("HEAD").map_err(|err| {

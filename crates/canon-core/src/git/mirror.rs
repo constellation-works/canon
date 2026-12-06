@@ -10,12 +10,13 @@
 //! helpers, ssh agent and proxies apply.
 
 use super::{Error, Repository, origin, translate};
-use crate::worktree::Worktree;
+use crate::worktree::{Mode, Worktree};
 use cw_git::{Call, Git};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The ref a mirror's default commit is read from.
@@ -23,6 +24,15 @@ pub const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
 
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
+
+/// The most `ls-remote` output read: a remote may hold many branches.
+const LISTING: usize = 16 << 20;
+
+/// Marks a first clone whose default has not yet been settled.
+const UNSETTLED: &str = ".canon-unsettled";
+
+/// Distinguishes staging directories created by concurrent fetches in one process.
+static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A canon's mirror.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +84,8 @@ impl Mirror {
     /// Whether the mirror has been fetched.
     #[must_use]
     pub fn exists(&self) -> bool {
-        Worktree::new(self.path()).holds_git()
+        let mirror = Worktree::new(self.path());
+        mirror.holds_git() && matches!(mirror.exists(UNSETTLED), Ok(false))
     }
 
     /// The mirror as a repository to read commits from, finding `git` on
@@ -107,37 +118,7 @@ impl Mirror {
                     .flag("--prune")
                     .flag("origin"),
             )?;
-            // A reachable remote may have no advertised default branch.
-            // Keep transport failures distinct from that successful result.
-            let refs = git
-                .run(
-                    &Call::new("ls-remote")
-                        .flag("--symref")
-                        .flag("origin")
-                        .flag("HEAD"),
-                )
-                .map_err(|err| translate(err, ""))?;
-            if refs
-                .stdout
-                .split(|byte| *byte == b'\n')
-                .any(|line| line.starts_with(b"ref: ") && line.ends_with(b"\tHEAD"))
-            {
-                run(
-                    &git,
-                    &Call::new("remote")
-                        .flag("set-head")
-                        .flag("origin")
-                        .flag("--auto"),
-                )?;
-            } else {
-                run(
-                    &git,
-                    &Call::new("update-ref")
-                        .flag("--no-deref")
-                        .flag("-d")
-                        .flag(DEFAULT_REV),
-                )?;
-            }
+            settle_head(&git)?;
             return Ok(Fetched::Updated);
         }
         let canons = Worktree::new(self.canons.clone());
@@ -147,14 +128,66 @@ impl Mirror {
             detail: err.to_string(),
         })?;
         let root = resolved(&canons, "clone")?;
-        run(
+        // Clone beside the mirror, then move it into place and settle its
+        // default in the final directory, where an update settles it too: a
+        // Git configuration scoped to the mirror's path (`includeIf "gitdir:"`)
+        // must reach the first discovery as it reaches later ones. Until
+        // discovery finishes the marker keeps it unavailable to readers. If it
+        // fails the mirror is removed. The staging directory is
+        // created exclusively under a name this attempt chose, so a clone
+        // another process is making is never touched.
+        let staging = staging_name();
+        canons
+            .create_new_dir(&staging)
+            .map_err(|err| failed("clone", &err))?;
+        let cloned = run(
             &self.git(root),
             &Call::new("clone")
                 .flag("--quiet")
                 .flag("--no-checkout")
                 .path(&self.url)
-                .path(&self.key),
-        )?;
+                .path(&staging),
+        )
+        .and_then(|()| {
+            Worktree::new(self.canons.join(&staging))
+                .create(UNSETTLED, b"", Mode::Plain)
+                .map_err(|err| failed("clone", &err))?;
+            canons.rename_dir(&staging, &self.key).map_err(|err| {
+                // The rename can land and the sync of its parent fail after:
+                // then the mirror is already visible and this attempt owns it.
+                if matches!(canons.exists(&staging), Ok(false)) {
+                    published_unsettled(&canons, &self.key, &staging, &err)
+                } else {
+                    failed("clone", &err)
+                }
+            })
+        });
+        if let Err(err) = cloned {
+            // Best effort: this attempt created the directory, so it may remove
+            // it. A leftover from an interrupted run is never exposed and never
+            // removed, since no later attempt can prove it owns one.
+            let _ignored = canons.remove_dir(&staging);
+            return Err(err);
+        }
+        // Clone installs whatever default Git picks for an ambiguous detached
+        // `HEAD`; apply the policy an update does.
+        let settled = resolved(&Worktree::new(self.path()), "clone")
+            .and_then(|root| settle_head(&self.git(root)));
+        if let Err(err) = settled {
+            return Err(withdrawn(&canons, &self.key, &staging, err));
+        }
+        let mirror = Worktree::new(self.path());
+        if let Err(err) = mirror.remove_file(UNSETTLED) {
+            // The unlink may have succeeded before its directory sync failed.
+            // Restore the guard before withdrawal in case withdrawal fails.
+            let _ignored = mirror.create(UNSETTLED, b"", Mode::Plain);
+            return Err(withdrawn(
+                &canons,
+                &self.key,
+                &staging,
+                failed("clone", &err),
+            ));
+        }
         Ok(Fetched::Cloned)
     }
 
@@ -186,11 +219,332 @@ pub enum Fetched {
     Updated,
 }
 
+/// Why the published mirror could not be cleanly withdrawn.
+enum WithdrawalFailure {
+    /// An entry occupies the public key after this attempt's clone failed.
+    FinalKeyOccupied {
+        key: PathBuf,
+        reason: String,
+        marker: Option<bool>,
+        staging: Option<PathBuf>,
+    },
+    /// The public key is clear, but private staging cleanup failed.
+    StagingLeft {
+        path: PathBuf,
+        reason: String,
+        marker: Option<bool>,
+    },
+    /// The filesystem did not let us verify whether the final key is clear.
+    Unconfirmed { path: PathBuf, reason: String },
+}
+
+impl WithdrawalFailure {
+    /// The location and recovery action to include in a fetch error.
+    fn recovery(&self) -> String {
+        match self {
+            Self::FinalKeyOccupied {
+                key,
+                reason,
+                marker,
+                staging,
+            } => {
+                let marker = marker_note(key, *marker);
+                let staging = staging.as_ref().map_or_else(String::new, |path| {
+                    format!(
+                        "; a private staging path also remains at {}",
+                        path.display()
+                    )
+                });
+                format!(
+                    "the final mirror key remains occupied at {} ({reason}){marker}{staging}; inspect that entry before retrying",
+                    key.display()
+                )
+            }
+            Self::StagingLeft {
+                path,
+                reason,
+                marker,
+            } => {
+                let marker = marker_note(path, *marker);
+                format!(
+                    "the public mirror key is clear; a private staging directory remains at {} ({reason}){marker}; retry the fetch without removing it",
+                    path.display()
+                )
+            }
+            Self::Unconfirmed { path, reason } => format!(
+                "mirror withdrawal could not be confirmed at {} ({reason}); inspect the final mirror key before retrying",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// Make `origin/HEAD` match the remote's default: set it when Git can infer
+/// one, and delete it otherwise, so a clone and an update agree.
+fn settle_head(git: &Git) -> Result<(), Error> {
+    // A reachable remote may have no default branch Git can name.
+    // Keep transport failures distinct from that successful result.
+    if inferable_head(git)? {
+        run(
+            git,
+            &Call::new("remote")
+                .flag("set-head")
+                .flag("origin")
+                .flag("--auto"),
+        )
+    } else {
+        run(
+            git,
+            &Call::new("update-ref")
+                .flag("--no-deref")
+                .flag("-d")
+                .flag(DEFAULT_REV),
+        )
+    }
+}
+
+/// Whether the remote advertises a `HEAD` that `remote set-head --auto` can
+/// resolve: a symbolic `HEAD`, or a detached one that is the tip of exactly
+/// one branch, which Git infers. An empty or unborn remote, a dangling
+/// `HEAD` and a detached one at no branch tip or at several advertise no
+/// default. A transport failure is an error, never `false`.
+fn inferable_head(git: &Git) -> Result<bool, Error> {
+    let head = git
+        .run(
+            &Call::new("ls-remote")
+                .flag("--symref")
+                .flag("origin")
+                .flag("HEAD")
+                .flag("refs/heads/*")
+                .stdout_cap(LISTING),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let mut detached = None;
+    for line in head.stdout.split(|byte| *byte == b'\n') {
+        let Some(name) = line.strip_suffix(b"\tHEAD") else {
+            continue;
+        };
+        if name.starts_with(b"ref: ") {
+            return Ok(true);
+        }
+        detached = Some(name);
+    }
+    let Some(tip) = detached else {
+        return Ok(false);
+    };
+    let at_tip = head
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| {
+            line.strip_prefix(tip)
+                .is_some_and(|rest| rest.starts_with(b"\trefs/heads/"))
+        })
+        .count();
+    Ok(at_tip == 1)
+}
+
 /// Run `call`, translating the kit's failure.
 fn run(git: &Git, call: &Call) -> Result<(), Error> {
     git.run(call)
         .map(|_reply| ())
         .map_err(|err| translate(err, ""))
+}
+
+/// The name of one clone attempt's staging directory, beside the mirror. The
+/// process, time and sequence distinguish attempts. It holds no part of the
+/// key, since a key near the filesystem's component limit would push the name
+/// past that limit; its leading `.` keeps it apart from every key, which never
+/// begins with one.
+fn staging_name() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let sequence = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!(".{}-{nanos}-{sequence}.clone", std::process::id())
+}
+
+/// Whether the unsettled marker's state could be checked beneath `root`.
+fn marker_state(root: &Path) -> Option<bool> {
+    let worktree = Worktree::new(root.to_path_buf());
+    match worktree.exists(UNSETTLED) {
+        Ok(false) => Some(false),
+        Ok(true) => worktree.read(UNSETTLED).ok().map(|_| true),
+        Err(_) => None,
+    }
+}
+
+/// A marker claim is included only when the working-tree check succeeded.
+fn marker_note(root: &Path, state: Option<bool>) -> String {
+    let marker = root.join(UNSETTLED).display().to_string();
+    match state {
+        Some(true) => format!("; unsettled marker is present at {marker}"),
+        Some(false) => format!("; unsettled marker is absent at {marker}"),
+        None => String::new(),
+    }
+}
+
+/// Take back the mirror this attempt published: rename it out of sight
+/// first, then remove it, so no failed fetch leaves a visible mirror.
+fn take_back(canons: &Worktree, key: &str, staging: &str) -> Result<(), WithdrawalFailure> {
+    let key_path = canons.root().join(key);
+    let staging_path = canons.root().join(staging);
+    match canons.exists(staging) {
+        Ok(false) => {}
+        Ok(true) => {
+            return match canons.exists(key) {
+                Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+                    key: key_path.clone(),
+                    reason: format!(
+                        "the private staging name {} is already occupied",
+                        staging_path.display()
+                    ),
+                    marker: marker_state(&key_path),
+                    staging: Some(staging_path),
+                }),
+                Ok(false) => Err(WithdrawalFailure::Unconfirmed {
+                    path: key_path,
+                    reason: format!(
+                        "the private staging name {} is occupied while the final key is clear",
+                        staging_path.display()
+                    ),
+                }),
+                Err(err) => Err(WithdrawalFailure::Unconfirmed {
+                    path: key_path,
+                    reason: format!(
+                        "the private staging name {} is occupied; cannot check the final key: {err}",
+                        staging_path.display()
+                    ),
+                }),
+            };
+        }
+        Err(err) => {
+            return Err(WithdrawalFailure::Unconfirmed {
+                path: key_path,
+                reason: format!("cannot check the private staging name: {err}"),
+            });
+        }
+    }
+
+    if let Err(err) = canons.rename_dir(key, staging) {
+        // A sync failure can follow a successful rename. Since this attempt
+        // created the private name and checked it was clear before renaming,
+        // its presence proves the rename landed; the public name may now be
+        // occupied by a peer.
+        match canons.exists(staging) {
+            Ok(true) => {}
+            Ok(false) => {
+                return match canons.exists(key) {
+                    Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+                        key: key_path.clone(),
+                        reason: err.to_string(),
+                        marker: marker_state(&key_path),
+                        staging: None,
+                    }),
+                    Ok(false) => Err(WithdrawalFailure::Unconfirmed {
+                        path: key_path,
+                        reason: err.to_string(),
+                    }),
+                    Err(check) => Err(WithdrawalFailure::Unconfirmed {
+                        path: key_path,
+                        reason: format!("{err}; cannot check the final key: {check}"),
+                    }),
+                };
+            }
+            Err(check) => {
+                return Err(WithdrawalFailure::Unconfirmed {
+                    path: key_path,
+                    reason: format!("{err}; cannot check the private staging name: {check}"),
+                });
+            }
+        }
+    }
+
+    if let Err(err) = canons.remove_dir(staging) {
+        let _ignored = Worktree::new(staging_path.clone()).create(UNSETTLED, b"", Mode::Plain);
+        let marker = marker_state(&staging_path);
+        return match canons.exists(key) {
+            Ok(false) => Err(WithdrawalFailure::StagingLeft {
+                path: staging_path,
+                reason: err.to_string(),
+                marker,
+            }),
+            Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+                key: key_path.clone(),
+                reason: format!("{err}; private staging cleanup also failed"),
+                marker: marker_state(&key_path),
+                staging: Some(staging_path),
+            }),
+            Err(check) => Err(WithdrawalFailure::Unconfirmed {
+                path: key_path,
+                reason: format!(
+                    "private staging cleanup failed at {} ({err}); cannot check the final key: {check}",
+                    staging_path.display()
+                ),
+            }),
+        };
+    }
+
+    match canons.exists(key) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+            key: key_path.clone(),
+            reason: "the failed mirror was withdrawn, but another entry now occupies it".to_owned(),
+            marker: marker_state(&key_path),
+            staging: None,
+        }),
+        Err(err) => Err(WithdrawalFailure::Unconfirmed {
+            path: key_path,
+            reason: format!("the staging directory was removed; cannot check the final key: {err}"),
+        }),
+    }
+}
+
+/// `cause` as the error of an attempt that took its mirror back. An incomplete
+/// withdrawal adds the final-key state and any leftover staging path.
+fn withdrawn(canons: &Worktree, key: &str, staging: &str, cause: Error) -> Error {
+    match take_back(canons, key, staging) {
+        Ok(()) => cause,
+        Err(failure) => Error::Failed {
+            call: "clone",
+            status: None,
+            detail: format!("{cause}; {}", failure.recovery()),
+        },
+    }
+}
+
+/// The error of a clone whose rename into place landed but whose parent
+/// directory sync failed. It reports successful withdrawal only when the
+/// final key is clear, and otherwise reports the occupied key and verified
+/// marker state.
+fn published_unsettled(
+    canons: &Worktree,
+    key: &str,
+    staging: &str,
+    cause: &dyn std::fmt::Display,
+) -> Error {
+    let detail = match take_back(canons, key, staging) {
+        Ok(()) => format!(
+            "published the mirror, then could not make it durable ({cause}); it was removed, so run the fetch again"
+        ),
+        Err(failure) => format!(
+            "published the mirror, then could not make it durable ({cause}); {}",
+            failure.recovery()
+        ),
+    };
+    Error::Failed {
+        call: "clone",
+        status: None,
+        detail,
+    }
+}
+
+/// A failed `call` that ended in the filesystem.
+fn failed(call: &'static str, err: &dyn std::fmt::Display) -> Error {
+    Error::Failed {
+        call,
+        status: None,
+        detail: err.to_string(),
+    }
 }
 
 /// The physical path of `worktree`'s root.

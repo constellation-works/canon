@@ -237,6 +237,21 @@ fn a_pass_lists_overlapping_pairs_and_never_reports_an_absent_source_as_empty() 
 }
 
 #[test]
+fn keep_and_close_ignore_a_foresight_directory() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    std::fs::create_dir(dir.join("standards/foresight.toml")).unwrap();
+    let kept = upkeep(
+        &fx,
+        &dir,
+        &["keep", "STD-01 §R2", "--reason", "still useful"],
+    );
+    assert_eq!(kept["rule"], "STD-01 §R2");
+    let closed = upkeep(&fx, &dir, &["close"]);
+    assert_eq!(closed["file"], "standards/UPKEEP.md");
+}
+
+#[test]
 fn keep_writes_kept_on_a_live_rule_and_writes_again_with_a_new_reason() {
     let fx = Fixture::new();
     let dir = canon(&fx);

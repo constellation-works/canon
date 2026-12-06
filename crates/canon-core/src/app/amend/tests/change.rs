@@ -28,6 +28,18 @@ fn a_ref_or_a_binds_tag_must_be_one_clean_word_or_line() {
         ..change.clone()
     };
     assert_eq!(code(&retire, Op::Retire), "invalid_input");
+    let retire_script = Change {
+        script: Some("checks/todo-item.sh".to_owned()),
+        refs: None,
+        ..change.clone()
+    };
+    assert_eq!(code(&retire_script, Op::Retire), "invalid_input");
+    let retire_partial = Change {
+        partial: Some(false),
+        refs: None,
+        ..change.clone()
+    };
+    assert_eq!(code(&retire_partial, Op::Retire), "invalid_input");
     let bad_rule = Change {
         rule: Some("R01".to_owned()),
         refs: None,

@@ -206,11 +206,18 @@ Dates are `YYYY-MM-DD`. A version in `added`, `changed` or `retired` is at most 
 `change` sets `changed`, unless the rule was added in the same version; `retire` sets `state` and
 `retired`; `merge` sets `changed` on the surviving rule, unless the survivor was added in the same version, and `state`, `retired` and `merged_into` on
 each rule it absorbs; `create` with `from` writes every rule `seeded`, its one ref the source canon
-and commit; any op sets the facts it is given, `refs` adding to those already there; a `check`,
-changed or restated, drops only the field its kind cannot hold (`script` unless the kind is
-`portable`, `partial` unless it is `local`): a compatible `script` or `partial` is kept even when not
-repeated, and a `script` or `partial` given explicitly replaces what is there. When it writes the
-file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
+and commit; any op but `retire` sets the facts it is given, `refs` adding to those already there.
+`retire` keeps the rule's existing facts and refuses any explicit `kind`, `script`, `partial`,
+`origin` or `refs` as `invalid_input`, writing nothing. amend's `kind`
+input is the one that changes the rule's `check` key. A `script` or `partial` is judged against the
+kind the rule has after the change: the change's `kind`, or else its current `check`. A `kind`,
+changed or restated, drops only the field that kind cannot hold (`script` unless the kind is
+`portable`, `partial` unless it is `local`). An omitted `script` or `partial` that the kind can hold is
+kept as it is, and an explicitly given one that the kind can hold replaces what is there. On an
+otherwise valid change of an op that takes those facts (`add`, `change`, `merge` or `editorial`),
+an explicit `script` on a kind other than `portable`, or an explicit `partial` of `true` on a kind
+other than `local`, is incompatible: `amend` refuses it as `canon_invalid`, naming the lint problem,
+and writes nothing. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
 so its first write reorders a hand-ordered file.
 
 ## 5. `checks/`
@@ -227,10 +234,13 @@ is named by the `script` of at least one rule. A script:
 with only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` in its environment and a
 600-second deadline, so a script relies on nothing else.
 
-When `amend create` seeds a standard, it rebinds literal source-ID prefixes of the form
-`STD-nn §R<digits>` in portable scripts to the new ID, including occurrences in comments.
-It preserves other bytes and the executable bit. Dynamically constructed or unconventional
-finding labels require author review. Seeded rule references retain the source canon and commit.
+When `amend create` seeds a standard, each portable script is wrapped with its original program
+unchanged and its executable bit preserved. The wrapper changes a source-ID `STD-nn §R<digits>`
+prefix at the start of a stdout line to the new ID, leaving other output and stderr alone. Script
+literals, including predicates, comments and dynamically constructed values, are not rewritten.
+Any stdout line beginning with that prefix is treated as a finding even if its author meant it as
+ordinary output; unconventional finding labels are not remapped and need author review. Scripts
+must emit newline-terminated text findings as above. Seeded rule references retain the source canon and commit.
 
 ## 6. Other files at the canon root
 

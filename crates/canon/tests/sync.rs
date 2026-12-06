@@ -28,7 +28,7 @@ use cw_testkit::Goldens;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::Fixture;
+use support::{ChildGuard, Fixture};
 
 /// The vendored directory's files a sync of STD-01 and STD-02 writes.
 const VENDORED: [&str; 22] = [
@@ -55,6 +55,55 @@ const VENDORED: [&str; 22] = [
     "instructions/task-implement.md",
     "instructions/task-review.md",
 ];
+
+/// Releases the discovery shim before waiting for its parent, even on unwind.
+struct PausedFetch {
+    child: ChildGuard,
+    release: PathBuf,
+}
+
+impl PausedFetch {
+    fn release(&self) -> std::io::Result<()> {
+        std::fs::write(&self.release, "release\n")
+    }
+
+    fn wait_ready(&mut self, ready: &Path, timeout: std::time::Duration) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if let Some(status) = self
+                .child
+                .child()
+                .try_wait()
+                .map_err(|error| error.to_string())?
+            {
+                return Err(format!("fetch exited before release: {status}"));
+            }
+            if ready.is_file() {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("discovery readiness timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for PausedFetch {
+    fn drop(&mut self) {
+        // A regular file never waits for a reader. Let fetch reap its own git
+        // descendants after releasing the shim; ChildGuard kills and reaps it
+        // if it does not finish within the deadline.
+        let _ = self.release();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match self.child.child().try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+    }
+}
 
 /// The goldens folder.
 fn goldens() -> Goldens {
@@ -690,6 +739,487 @@ fn fetch_clears_a_stale_default_and_recovers_when_it_returns() {
     assert_eq!(payload["commit"], commit);
 }
 
+/// The JSON payload of a successful `canon fetch --json` in `dir`.
+fn fetched(fx: &Fixture, dir: &Path) -> serde_json::Value {
+    let out = run_in(fx, dir, &["fetch", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn fetch_keeps_a_detached_remote_head_at_one_branch_tip_across_fetches() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    for cloned in [true, false, false] {
+        let payload = fetched(&fx, &dir);
+        assert_eq!(payload["cloned"], cloned);
+        assert_eq!(payload["commit"], commit, "{payload}");
+    }
+    let out = run_in(&fx, &dir, &["sync", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(synced["commit"], commit);
+}
+
+#[test]
+fn fetch_keeps_default_when_detached_head_and_branch_advance_during_discovery() {
+    let fx = Fixture::new();
+    let (upstream, old) = canon(&fx);
+    let branch = fx
+        .command("git")
+        .arg("-C")
+        .arg(&upstream)
+        .args(["symbolic-ref", "HEAD"])
+        .output()
+        .unwrap();
+    let branch = text(&branch.stdout).trim().to_owned();
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    std::fs::write(upstream.join("note.txt"), "next\n").unwrap();
+    let new = commit(&fx, &upstream, "next");
+    fx.git(&upstream, &["reset", "--hard", "-q", &old]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let initial = fetched(&fx, &dir);
+    let mirror = PathBuf::from(initial["mirror"].as_str().unwrap());
+    let script = fx.elsewhere("upload-pack");
+    let counter = fx.elsewhere("upload-count");
+    // The first transport is fetch, the second advertises discovery. Move
+    // both refs after that advertisement and before the next transport.
+    std::fs::write(&script, format!(
+        "#!/bin/sh\ngit-upload-pack \"$@\" || exit $?\ncount=0\n[ ! -f {counter:?} ] || count=$(cat {counter:?})\ncount=$((count + 1))\nprintf '%s' \"$count\" > {counter:?}\nif [ \"$count\" = 2 ]; then\n git -C {upstream:?} update-ref HEAD {new}\n git -C {upstream:?} update-ref {branch} {new}\nfi\n",
+        counter = counter.display().to_string(), upstream = upstream.display().to_string(),
+    )).unwrap();
+    chmod(&fx, "700", &script);
+    fx.git(
+        &mirror,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            script.to_str().unwrap(),
+        ],
+    );
+
+    let payload = fetched(&fx, &dir);
+    assert_eq!(payload["commit"], old, "{payload}");
+    for reference in ["HEAD", branch.as_str()] {
+        let tip = fx
+            .command("git")
+            .arg("-C")
+            .arg(&upstream)
+            .args(["rev-parse", reference])
+            .output()
+            .unwrap();
+        assert_eq!(text(&tip.stdout).trim(), new);
+    }
+}
+
+#[test]
+fn fetch_reports_no_default_for_a_detached_remote_head_at_no_single_branch_tip() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], commit);
+
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let ambiguous = fetched(&fx, &dir);
+    assert!(ambiguous["commit"].is_null(), "{ambiguous}");
+
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    let single = fetched(&fx, &dir);
+    assert_eq!(single["commit"], commit, "{single}");
+
+    std::fs::write(upstream.join("note.txt"), "tip moved off every branch\n").unwrap();
+    fx.git(&upstream, &["add", "-A"]);
+    fx.git(&upstream, &["commit", "-q", "-m", "detached only"]);
+    let off = fetched(&fx, &dir);
+    assert!(off["commit"].is_null(), "{off}");
+}
+
+#[test]
+fn fetch_applies_the_ambiguous_detached_head_policy_on_the_first_clone_too() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    for cloned in [true, false, false] {
+        let payload = fetched(&fx, &dir);
+        assert_eq!(payload["cloned"], cloned);
+        assert!(payload["commit"].is_null(), "{payload}");
+    }
+
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    let single = fetched(&fx, &dir);
+    assert_eq!(single["commit"], commit, "{single}");
+}
+
+#[test]
+fn paused_fetch_guard_handles_exit_timeout_and_unwind() {
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("guard-ready");
+    let release = fx.elsewhere("guard-release");
+    let mut exited = PausedFetch {
+        child: ChildGuard::new(fx.command("sh").args(["-c", "exit 7"]).spawn().unwrap()),
+        release: release.clone(),
+    };
+    let started = std::time::Instant::now();
+    assert!(
+        exited
+            .wait_ready(&ready, std::time::Duration::from_secs(5))
+            .unwrap_err()
+            .contains("exited")
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    drop(exited);
+    // Releasing after the reader has exited must also be nonblocking.
+    assert!(release.is_file());
+    std::fs::remove_file(&release).unwrap();
+
+    let script = format!(
+        "while [ ! -f {release:?} ]; do sleep 0.01; done",
+        release = release.display().to_string()
+    );
+    let child = fx.command("sh").args(["-c", &script]).spawn().unwrap();
+    let pid = child.id();
+    let mut missing = PausedFetch {
+        child: ChildGuard::new(child),
+        release: release.clone(),
+    };
+    assert!(
+        missing
+            .wait_ready(&ready, std::time::Duration::from_millis(100))
+            .unwrap_err()
+            .contains("timed out")
+    );
+    drop(missing);
+    assert!(
+        !fx.command("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::remove_file(&release).unwrap();
+
+    let script = format!(
+        ": > {ready:?}; {script}",
+        ready = ready.display().to_string()
+    );
+    let child = fx.command("sh").args(["-c", &script]).spawn().unwrap();
+    let pid = child.id();
+    let result = std::panic::catch_unwind(|| {
+        let mut paused = PausedFetch {
+            child: ChildGuard::new(child),
+            release: release.clone(),
+        };
+        paused
+            .wait_ready(&ready, std::time::Duration::from_secs(5))
+            .unwrap();
+        panic!("injected harness failure");
+    });
+    assert!(result.is_err());
+    assert!(release.is_file());
+    assert!(
+        !fx.command("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn sync_cannot_read_a_first_clone_during_default_discovery() {
+    for (fail, unwind) in [(true, false), (false, false), (true, true)] {
+        let fx = Fixture::new();
+        let (upstream, _) = canon(&fx);
+        fx.git(&upstream, &["checkout", "-q", "--detach"]);
+        fx.git(&upstream, &["branch", "-q", "twin"]);
+        let url = served(&fx, "canon", &upstream);
+        let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+        let script = fx.elsewhere("upload-pack");
+        let entered = fx.elsewhere("entered");
+        let release = fx.elsewhere("release");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho $$ > {staged:?} && mv {staged:?} {entered:?} || exit 1\ni=0\nwhile [ ! -f {release:?} ]; do\n [ -d {folder:?} ] || exit 1\n [ \"$i\" -lt 2000 ] || exit 1\n i=$((i + 1))\n sleep 0.01\ndone\n{}\n",
+                if fail {
+                    "echo injected >&2; exit 1"
+                } else {
+                    "exec git-upload-pack \"$@\""
+                },
+                entered = entered.display().to_string(),
+                staged = entered.with_extension("tmp").display().to_string(),
+                release = release.display().to_string(),
+                folder = release.parent().unwrap().display().to_string(),
+            ),
+        )
+        .unwrap();
+        chmod(&fx, "700", &script);
+        let config = fx.home().join(".gitconfig");
+        let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+        gitconfig.push_str(&format!(
+            "[remote \"origin\"]\n\tuploadpack = {}\n",
+            script.display()
+        ));
+        std::fs::write(&config, gitconfig).unwrap();
+        let mut fetch = PausedFetch {
+            child: ChildGuard::new(
+                fx.cmd(&["fetch", "--json"])
+                    .current_dir(&dir)
+                    .spawn()
+                    .unwrap(),
+            ),
+            release,
+        };
+        fetch
+            .wait_ready(&entered, std::time::Duration::from_secs(20))
+            .unwrap();
+        if unwind {
+            let fetch_pid = fetch.child.child().id();
+            let shim_pid = std::fs::read_to_string(&entered).unwrap();
+            let result = std::panic::catch_unwind(|| {
+                let _fetch = fetch;
+                panic!("injected failure after discovery readiness");
+            });
+            assert!(result.is_err());
+            for pid in [fetch_pid.to_string(), shim_pid.trim().to_owned()] {
+                assert!(
+                    !fx.command("kill")
+                        .args(["-0", &pid])
+                        .output()
+                        .unwrap()
+                        .status
+                        .success(),
+                    "process {pid} survived unwind"
+                );
+            }
+            continue;
+        }
+        let during = run_in(&fx, &dir, &["sync", "--json"]);
+        let vendored = dir.join("docs/standards/canon.lock").exists();
+        fetch.release().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = fetch.child.child().try_wait().unwrap() {
+                break status;
+            }
+            assert!(std::time::Instant::now() < deadline, "fetch did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(during.status.code(), Some(1), "{}", text(&during.stdout));
+        let error: serde_json::Value = serde_json::from_slice(&during.stderr).unwrap();
+        assert_eq!(error["code"], "canon_not_fetched", "{error}");
+        assert!(!vendored, "sync vendored the provisional default");
+        assert_eq!(status.success(), !fail);
+        let after = run_in(&fx, &dir, &["sync", "--json"]);
+        assert_eq!(after.status.code(), Some(1), "{}", text(&after.stdout));
+    }
+}
+
+#[test]
+fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    // Git's clone ignores the configured `uploadpack`, while the `ls-remote` of
+    // default discovery uses it: that one fails while `fail` exists.
+    let script = fx.elsewhere("upload-pack");
+    let fail = fx.elsewhere("upload-fail");
+    std::fs::write(&fail, "").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ -f {fail:?} ]; then\n echo injected >&2\n exit 1\nfi\nexec git-upload-pack \"$@\"\n",
+            fail = fail.display().to_string(),
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "700", &script);
+    let config = fx.home().join(".gitconfig");
+    let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+    gitconfig.push_str(&format!(
+        "[remote \"origin\"]\n\tuploadpack = {}\n",
+        script.display()
+    ));
+    std::fs::write(&config, gitconfig).unwrap();
+
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed", "{error}");
+    assert!(error.to_string().contains("injected"), "{error}");
+
+    let refused = run_in(&fx, &dir, &["sync", "--json"]);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched", "{error}");
+    assert!(!dir.join("canon.lock").exists(), "a sync vendored");
+
+    std::fs::remove_file(&fail).unwrap();
+    for cloned in [true, false] {
+        let payload = fetched(&fx, &dir);
+        assert_eq!(payload["cloned"], cloned);
+        assert!(payload["commit"].is_null(), "{payload}");
+    }
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], commit);
+}
+
+/// `path` through its nearest existing ancestor's physical path: git
+/// matches an `includeIf "gitdir:"` against the resolved Git directory, and
+/// a temp root on macOS sits under the `/var` link to `/private/var`.
+fn physical(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        rest.push(existing.file_name().unwrap());
+        existing = existing.parent().unwrap();
+    }
+    let mut resolved = std::fs::canonicalize(existing).unwrap();
+    resolved.extend(rest.into_iter().rev());
+    resolved
+}
+
+#[test]
+fn a_first_fetch_honors_a_config_include_scoped_to_its_mirror_in_discovery() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "--detach"]);
+    fx.git(&upstream, &["branch", "-q", "twin"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let canons = fx.root().join("canons");
+    // An upload-pack that fails while `fail` exists, reached only through an
+    // include that applies to the published mirror's Git directory.
+    let script = fx.elsewhere("upload-pack");
+    let fail = fx.elsewhere("upload-fail");
+    std::fs::write(&fail, "").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ -f {fail:?} ]; then\n echo injected >&2\n exit 1\nfi\nexec git-upload-pack \"$@\"\n",
+            fail = fail.display().to_string(),
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "700", &script);
+    let included = fx.elsewhere("mirror.gitconfig");
+    std::fs::write(
+        &included,
+        format!("[remote \"origin\"]\n\tuploadpack = {}\n", script.display()),
+    )
+    .unwrap();
+    let config = fx.home().join(".gitconfig");
+    let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+    gitconfig.push_str(&format!(
+        "[includeIf \"gitdir:{}/example.invalid-*/\"]\n\tpath = {}\n",
+        physical(&canons).display(),
+        included.display()
+    ));
+    std::fs::write(&config, gitconfig).unwrap();
+
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed", "{error}");
+    assert!(error.to_string().contains("injected"), "{error}");
+    assert!(entries(&canons).is_empty(), "{:?}", entries(&canons));
+    let refused = run_in(&fx, &dir, &["sync", "--json"]);
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched", "{error}");
+
+    std::fs::remove_file(&fail).unwrap();
+    let payload = fetched(&fx, &dir);
+    assert_eq!(payload["cloned"], true);
+    assert!(payload["commit"].is_null(), "{payload}");
+    assert_eq!(entries(&canons).len(), 1, "{:?}", entries(&canons));
+    fx.git(&upstream, &["branch", "-q", "-D", "twin"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], commit);
+}
+
+/// The names in `dir`, sorted, hidden ones included.
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_first_fetch_of_a_key_at_the_component_limit_clones_and_publishes_it() {
+    let fx = Fixture::new();
+    let (upstream, commit) = canon(&fx);
+    // `example.invalid-`, the name, `-` and 8 hex digits: a 255-byte key, the
+    // longest one name a filesystem component may hold.
+    let name = "a".repeat(230);
+    let url = served(&fx, &name, &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let canons = fx.root().join("canons");
+    // Default discovery fails while `fail` exists, as in the test above.
+    let script = fx.elsewhere("upload-pack");
+    let fail = fx.elsewhere("upload-fail");
+    std::fs::write(&fail, "").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ -f {fail:?} ]; then\n echo injected >&2\n exit 1\nfi\nexec git-upload-pack \"$@\"\n",
+            fail = fail.display().to_string(),
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "700", &script);
+    let config = fx.home().join(".gitconfig");
+    let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+    gitconfig.push_str(&format!(
+        "[remote \"origin\"]\n\tuploadpack = {}\n",
+        script.display()
+    ));
+    std::fs::write(&config, gitconfig).unwrap();
+
+    // A failed first fetch publishes no mirror and leaves no staging directory.
+    let failed = run_in(&fx, &dir, &["fetch", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&failed.stderr).unwrap();
+    assert_eq!(error["code"], "git_failed", "{error}");
+    assert!(error.to_string().contains("injected"), "{error}");
+    assert!(entries(&canons).is_empty(), "{:?}", entries(&canons));
+    let refused = run_in(&fx, &dir, &["sync", "--json"]);
+    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "canon_not_fetched", "{error}");
+
+    std::fs::remove_file(&fail).unwrap();
+    let payload = fetched(&fx, &dir);
+    assert_eq!(payload["cloned"], true);
+    assert_eq!(payload["commit"], commit);
+    let mirror = PathBuf::from(payload["mirror"].as_str().unwrap());
+    let key = mirror.file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(key.len(), 255, "{key}");
+    assert!(
+        key.starts_with(&format!("example.invalid-{name}-")),
+        "{key}"
+    );
+    assert_eq!(entries(&canons), vec![key], "a staging directory was left");
+    let synced = run_in(&fx, &dir, &["sync", "--json"]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+    assert_eq!(synced["commit"], commit);
+}
+
 #[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();
@@ -892,6 +1422,52 @@ fn check_sh_fails_closed_when_the_file_inventory_cannot_run() {
 }
 
 #[test]
+fn check_sh_scan_leaves_no_file_of_its_own_in_a_writable_tmpdir_inside_the_vendored_tree() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let vendored = dir.join("docs/standards");
+    let mark = dir.join("ran-a-canon-script");
+    let scan_in = |tmpdir: &Path| {
+        fx.command("sh")
+            .arg("docs/standards/check.sh")
+            .env("TMPDIR", tmpdir)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+
+    // The scan must not list a scratch file of its own as tampering.
+    let inside = scan_in(&vendored);
+    let inside_stderr = text(&inside.stderr);
+    let scratch: Vec<String> = files(&vendored)
+        .into_keys()
+        .filter(|name| name.contains("canon-check"))
+        .collect();
+
+    assert_eq!(inside.status.code(), Some(0), "{inside_stderr}");
+    assert!(mark.exists(), "a clean check runs the portable checks");
+    assert!(scratch.is_empty(), "the scan left {scratch:?} behind");
+    std::fs::remove_file(&mark).unwrap();
+
+    // A genuine unlisted file, even one named like a scratch file, still fails.
+    std::fs::write(vendored.join("canon-check.abc123"), "extra\n").unwrap();
+    let extra = scan_in(&vendored);
+    let extra_stderr = text(&extra.stderr);
+
+    assert_eq!(extra.status.code(), Some(1), "{extra_stderr}");
+    assert!(
+        extra_stderr.contains("canon-check.abc123 is not listed in SHA256SUMS"),
+        "{extra_stderr}"
+    );
+    assert!(
+        !mark.exists(),
+        "check.sh ran a portable check after an integrity failure"
+    );
+}
+
+#[test]
 fn sync_review_output_shows_each_note_joined_to_one_version() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
@@ -999,15 +1575,17 @@ fn busy_sync_reports_holder_and_retry_hint() {
     let before = files(&dir);
     let held = std::fs::File::open(&dir).unwrap();
     held.try_lock().unwrap();
-    let out = run_in(&fx, &dir, &["sync"]);
+    let out = run_in(&fx, &dir, &["sync", "--json"]);
     let stderr = text(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit");
     assert!(
         stderr.contains("another operation holds this repository's worktree lock"),
         "{stderr}"
     );
     assert!(
-        stderr.contains("wait for any other writer to finish"),
+        stderr.contains("wait for any other operation to finish"),
         "{stderr}"
     );
     assert!(
@@ -1015,10 +1593,7 @@ fn busy_sync_reports_holder_and_retry_hint() {
         "{stderr}"
     );
     #[cfg(target_os = "linux")]
-    assert!(
-        stderr.contains(&format!("pid {}", std::process::id())),
-        "{stderr}"
-    );
+    support::assert_lock_holder(&stderr, &dir, std::process::id());
     assert_eq!(files(&dir), before);
     held.unlock().unwrap();
 }

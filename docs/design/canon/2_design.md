@@ -367,11 +367,30 @@ Three properties are part of the design:
 
 As built, settled by formation-0-capt:
 
-- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory, the key
+- **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory (cloned
+  beside it in a fresh per-attempt staging directory and renamed into place, then its default is
+  settled in the final directory, so path-scoped Git configuration applies as in an update; an
+  unsettled marker hides the clone from readers until discovery succeeds, including after an
+  interrupted first fetch; a clone whose discovery fails, or whose readiness transition (the
+  marker's removal and the sync of its directory) fails, is renamed out of sight and removed
+  when withdrawal succeeds. A leftover private staging directory alone does not block another
+  fetch: the error names it and says the fetch can be retried without removing it. If the final
+  key remains occupied, the error names that key and reports the unsettled marker only when its
+  state was verified; inspect the entry before retrying. A clone whose rename landed but whose
+  parent directory sync then failed is reported as published then removed only after withdrawal
+  is confirmed. A concurrent mirror at the public key is left alone and reported as the remaining
+  key occupant),
+  the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
-  any clone. A later `fetch` runs `git fetch --prune` and `git remote set-head origin --auto`.
+  any clone. A later `fetch` runs `git fetch --prune`, then discovers the remote's
+  default: when Git can infer one from the remote's symbolic `HEAD` or a
+  detached `HEAD` at exactly one branch tip, it sets `origin/HEAD` with
+  `git remote set-head origin --auto`. If the remote is reachable but has no
+  inferable default (empty, unborn, dangling, or detached at no branch tip or
+  at several), it clears `origin/HEAD` instead of keeping an earlier default.
+  Transport failures still fail the fetch.
   `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
 - **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
@@ -458,8 +477,10 @@ and the `ahead` distance in req-g-11-107312d8 (option a: reported, never refused
 or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is raised after
 the payload is printed; refusals before it runs (no `check.sh`, a declaration lint rejects,
 an explicit canon selection cannot be read, or `concurrent_edit`) print none. A missing
-`check.sh` exits 2; the other refusals exit 1, the code findings use. Without `--to` or
-`--canon`, an unreadable canon only produces a notice; check continues toward the script
+`check.sh` exits 2, as does an explicit `--to` with no `--canon` whose canon URL names no
+mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). The
+other refusals exit 1, the code findings use. Without `--to` or `--canon`, an unreadable
+canon only produces a notice; check continues toward the script
 unless the later lock and pin recheck refuses with `concurrent_edit`. The payload is
 `{root, path, exit, lines,
 canon, standards}`: `exit` is `null` when the script did not exit on its own, `canon` is
@@ -563,14 +584,24 @@ directory's `canon.toml` or lock, or by `--canon`, and `status` counts only that
 Filing a gap never licenses working around a rule: until the item is resolved the adopter
 follows the rule or records a deviation, as the README says today.
 
-**A correction's quote stays local.** The quote and its source live only in the inbox's store.
-Neither `inbox draft` nor `amend --item` writes the quote into a canon file (`why.md`, the
-changelog, refs or `rules.toml`): both refuse a draft any of whose strings, keys included,
-contains the item's quote, ignoring case and runs of whitespace (`item_quote_in_draft`). The
-draft restates the rule in the canon's own words. A correction imported from scribe (12.2) quotes the
-verbatim words the entry holds: scribe's `quote` when it is set, else an owner's entry's
-content, never the `#scribe` line. Its text is that content too, kept in the private store
-only, so a draft that copies the text holds the quote and is refused.
+**A correction's quote stays with its inbox item.** In the built-in inbox backend, the quote
+and its source are stored with the item in the local SQLite database. A configured command
+backend receives item data including the quote and source on `add`, `draft` and `resolve`
+(`add` leaves id assignment to the backend); this also applies when a correction imported
+from scribe (12.2) is filed. The quote guard is separate from storage: `inbox draft` and
+`amend --item` refuse a draft if any of its strings or keys contain the item's quote,
+ignoring case and runs of whitespace
+(`item_quote_in_draft`), because the draft can be written into a canon file (`why.md`, the
+changelog, refs or `rules.toml`). The draft restates the rule in the canon's own words. An
+imported correction quotes the verbatim words the entry holds: scribe's `quote` when it is
+set, else an owner's entry's content, never the `#scribe` line. Its text is that entry's
+content. A draft is refused when, ignoring case and runs of whitespace, it contains the
+item's quote (`item_quote_in_draft`): for an owner's entry whose content is also its quote,
+a draft copying the text holds the quote and is refused, while for an entry where scribe
+keeps a quoted turn apart from its statement, the text is the statement, and a draft copying
+it is refused only when the statement holds the separate quote after the same folding. A
+statement that excludes the normalized quote is allowed, and one that contains it is refused
+even though the quote has its own field. A draft copying the quote is refused in either case.
 
 **Where items live.** By default in the tool's own store in its data directory (`--root`,
 else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A row the
@@ -831,14 +862,16 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
   and is mirrored to each provider's plugin as scribe's is.
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
-- **An MCP server** over the kit's surface: one tool per command that runs, `canon mcp`
-  aside, each calling the same app and returning the payload `--json` prints, and failing
-  with the command's code. `lint`, `status`, `upkeep`, `foresight`, `resolve`, `inbox list`,
-  `inbox show` and `health` read; `init`, `migrate`, `upkeep keep`, `upkeep close`, `adopt`,
-  `amend`, `fetch`, `sync`, `check`, `gap`, `inbox draft`, `inbox import` and `inbox resolve`
-  may write, `check` because it runs the vendored script. docs/usage.md lists them, checked
-  against `tools/list`, with the parameters a tool does not take
-  ([4_decisions.md](4_decisions.md#the-mcp-surface)).
+- **An MCP server** over the kit's surface: one tool per registered command that runs,
+  `canon mcp` aside, each calling the same app and returning the payload `--json` prints,
+  and failing with the command's code. `lint`, `status`, `upkeep`, `foresight`, `resolve`,
+  `inbox list` and `inbox show` read; `init`, `migrate`, `upkeep keep`, `upkeep close`,
+  `adopt`, `amend`, `fetch`, `sync`, `check`, `gap`, `inbox draft`, `inbox import` and
+  `inbox resolve` may write, `check` because it runs the vendored script. The tools are
+  registered explicitly and checked against the command tree; docs/usage.md lists them,
+  checked against `tools/list`, with the parameters a tool does not take
+  ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is planned:
+  it joins the registry with its command, with parity cases beside the others.
 
 The command line:
 

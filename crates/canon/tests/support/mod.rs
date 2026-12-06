@@ -301,6 +301,41 @@ pub fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf-8 output")
 }
 
+/// Check the PID only when the kernel exposes this specific held lock.
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::print_stderr,
+    reason = "a missing test capability must be visible"
+)]
+pub fn assert_lock_holder(error: &str, dir: &Path, holder: u32) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let metadata = std::fs::metadata(dir).expect("stat locked directory");
+    let device = metadata.dev();
+    let major = ((device >> 8) & 0xfff) | ((device >> 32) & 0xffff_f000);
+    let minor = (device & 0xff) | ((device >> 12) & 0xffff_ff00);
+    let visible = std::fs::read_to_string("/proc/locks").is_ok_and(|locks| {
+        locks.lines().any(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            if fields.len() < 6 || fields[1] != "FLOCK" || fields[4] != holder.to_string() {
+                return false;
+            }
+            let key: Vec<_> = fields[5].split(':').collect();
+            key.len() == 3
+                && u64::from_str_radix(key[0], 16) == Ok(major)
+                && u64::from_str_radix(key[1], 16) == Ok(minor)
+                && key[2].parse::<u64>() == Ok(metadata.ino())
+        })
+    });
+    if visible {
+        assert!(error.contains(&format!("pid {holder}")), "{error}");
+    } else {
+        let reason = "holder PID assertion skipped: /proc/locks cannot report the held lock";
+        assert!(std::env::var_os("CI").is_none(), "{reason}");
+        eprintln!("{reason}");
+    }
+}
+
 /// Copy `from` into `to`, recursively, keeping each file's mode.
 pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("create the copy's folder");
