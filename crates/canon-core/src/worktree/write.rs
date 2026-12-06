@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Worktree {
-    /// Remove the regular file `path`; nothing there is not a failure.
+    /// Remove the regular file `path` and sync its parent; nothing there is
+    /// not a failure. A sync failure can follow a successful removal.
     ///
     /// # Errors
     ///
@@ -30,7 +31,11 @@ impl Worktree {
         let full = self.contained(path)?;
         match std::fs::symlink_metadata(&full) {
             Ok(meta) if meta.file_type().is_file() => {
-                std::fs::remove_file(&full).map_err(|source| classify(path, source))
+                let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
+                    path: path.to_owned(),
+                })?;
+                std::fs::remove_file(&full).map_err(|source| classify(path, source))?;
+                sync_dir(parent).map_err(|source| classify(path, source))
             }
             Ok(_) => Err(Error::NotRegular {
                 path: path.to_owned(),
