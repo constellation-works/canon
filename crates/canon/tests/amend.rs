@@ -976,6 +976,51 @@ fn passing_the_budget_warns_and_still_writes() {
 }
 
 #[test]
+fn create_refuses_aggregate_read_cap_at_the_standards_root() {
+    let canon = Canon::new();
+    let used: u64 = canon
+        .files()
+        .iter()
+        .filter(|(path, _)| path.starts_with("docs/standards/"))
+        .map(|(_, bytes)| u64::try_from(bytes.len()).unwrap())
+        .sum();
+    let mut remaining = canon_core::worktree::TREE_CAP - used - 1;
+    let mut index = 0;
+    while remaining > 0 {
+        let size = remaining.min(canon_core::worktree::FILE_CAP);
+        let path = canon
+            .standard_dir("STD-01")
+            .join(format!("padding-{index}"));
+        std::fs::write(path, vec![0; usize::try_from(size).unwrap()]).unwrap();
+        remaining -= size;
+        index += 1;
+    }
+    let error = canon.refused(
+        "file_too_large",
+        json!({
+            "op": "create", "slug": "new-rule-set", "title": "New rule set",
+            "summary": "Rules for one surface.", "applies_to": ["universal"],
+            "rules": [{"text": "A rule MUST hold.", "why": "A reason.",
+                "check": "review-only", "kind": "review", "origin": "direction"}],
+            "changelog": "Initial publication."
+        }),
+    );
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains("docs/standards: "), "{message}");
+    assert!(message.contains("aggregate"), "{message}");
+    assert!(
+        message.contains(&canon_core::worktree::TREE_CAP.to_string()),
+        "{message}"
+    );
+    assert!(
+        !canon
+            .dir
+            .join("docs/standards/STD-13-new-rule-set")
+            .exists()
+    );
+}
+
+#[test]
 fn create_writes_a_standard_from_the_template_under_the_next_free_id() {
     let canon = Canon::new();
     let out = canon.amend(json!({
