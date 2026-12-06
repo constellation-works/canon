@@ -1,20 +1,4 @@
-use crate::format::{Tree, index, standard_id};
-
-#[test]
-fn indexes_include_only_parseable_standard_root_files() {
-    let valid = b"[R1]\nstate = 'live'\nadded = 'unknown'\norigin = 'seeded'\ncheck = 'review'\n";
-    let tree = Tree::default()
-        .with("STD-01-a/rules.toml", valid)
-        .with("STD-02-b/rules.toml", b"not toml [")
-        .with("notes/rules.toml", valid)
-        .with("STD-03-c/sub/rules.toml", valid);
-    let indexes = index::indexes(&tree);
-    assert_eq!(indexes.len(), 1);
-    assert_eq!(
-        indexes["STD-01"],
-        index::parse(std::str::from_utf8(valid).unwrap()).unwrap()
-    );
-}
+use crate::format::standard_id;
 
 #[test]
 fn directory_naming_rule_accepts_valid_and_rejects_invalid() {

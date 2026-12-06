@@ -764,3 +764,25 @@ fn a_command_backend_is_the_inbox_and_no_store_is_created() {
         .collect();
     assert_eq!(entries, ["config.toml"], "the store is never created");
 }
+
+#[test]
+fn only_a_parseable_standard_root_index_counts() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let valid = std::fs::read_to_string(standard(&dir).join("rules.toml")).unwrap();
+    std::fs::create_dir_all(dir.join("standards/notes")).unwrap();
+    std::fs::write(dir.join("standards/notes/rules.toml"), &valid).unwrap();
+    std::fs::create_dir_all(dir.join("standards/STD-02-broken")).unwrap();
+    std::fs::write(dir.join("standards/STD-02-broken/rules.toml"), "not toml [").unwrap();
+    std::fs::create_dir_all(dir.join("standards/STD-03-extra/sub")).unwrap();
+    std::fs::write(dir.join("standards/STD-03-extra/sub/rules.toml"), &valid).unwrap();
+    commit(&fx, &dir, "decoy indexes");
+
+    let payload = health(&fx, &dir, &[]);
+
+    assert_eq!(
+        reading(&payload, "rules")["standards"],
+        json!([{"id": "STD-01", "live": 4, "retired": 2, "budget": 3, "over": true}]),
+        "a valid standard-root index counts; malformed, non-standard and nested files do not"
+    );
+}
