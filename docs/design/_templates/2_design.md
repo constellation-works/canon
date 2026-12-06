@@ -27,7 +27,7 @@ related_artifacts: []
 
 ## N. Concerns & Honest Limitations
 
-<!-- MANDATORY final section. Name the known sharp edges, failure modes, and
+<!-- MANDATORY section, the last one before Task References. Name the known sharp edges, failure modes, and
      things deliberately left unsolved. A design doc with no limitations section
      reads as either incomplete or dishonest — do not omit it. -->
 
