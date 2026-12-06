@@ -69,11 +69,7 @@ pub(super) fn pass(
         Some(pass) => Some(repository.commit_time(pass)?),
         None => None,
     };
-    let tree = match repository.tree(&commit, &canon.path) {
-        Ok(tree) => tree,
-        Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => Tree::default(),
-        Err(other) => return Err(other.into()),
-    };
+    let tree = repository.tree_or_empty(&commit, &canon.path)?;
     let live = live(&tree);
     let evidence = match clones {
         Some(clones) => adopters(&canon.adopter, clones, &search_path),

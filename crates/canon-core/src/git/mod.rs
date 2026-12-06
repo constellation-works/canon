@@ -213,6 +213,20 @@ impl Repository {
         Ok(tree)
     }
 
+    /// [`Repository::tree`], or an empty [`Tree`] when `path` is absent at
+    /// `commit`: [`Error::NotFound`] and [`Error::NotDirectory`] both mean
+    /// the commit holds no directory there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] as [`Repository::tree`], except that absence is not one.
+    pub fn tree_or_empty(&self, commit: &str, path: &str) -> Result<Tree, Error> {
+        match self.tree(commit, path) {
+            Err(Error::NotFound { .. } | Error::NotDirectory { .. }) => Ok(Tree::default()),
+            other => other,
+        }
+    }
+
     /// The bytes of the file `path` at `commit`.
     ///
     /// # Errors
