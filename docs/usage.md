@@ -291,9 +291,11 @@ finding outside the amended standard); `canon_not_found`,
 format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a
 file it writes changed while it ran. An edit (`add`, `change`, `retire`, `merge` or `editorial`) also
 refuses with `concurrent_edit` when a foresight answer it used for citation validation changed while it
-ran: those answers are checked before standard files are written. A `create`, ordinary or with `from`,
-validates its citations against the answers too but does not recheck them before writing, so a change to
-`foresight.toml` during it is not refused; a later `lint` reports any citation it leaves broken. No
+ran: those answers are checked before standard files are written. A directory or a link at
+`foresight.toml` is not an answers file: it neither refuses an edit nor is read. A `create`,
+ordinary or with `from`, validates its citations against the answers too but does not recheck them
+before writing, so a change to `foresight.toml` during it is not refused; a later `lint` reports any
+citation it leaves broken. No
 amendment overwrites the answers. A failure while writing puts back
 every file it had written, so the tree is as it was; only when putting
 back also fails does it exit with `rollback_failed`, naming the files that

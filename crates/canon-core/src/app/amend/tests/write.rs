@@ -260,3 +260,78 @@ fn new_foresight_after_validation_refuses_before_writing() {
     assert_eq!(files(&dir.join("standards/STD-02-todo-comments")), before);
     assert_eq!(std::fs::read_to_string(answers).unwrap(), answer);
 }
+
+/// Commit everything in the fixture copy at `dir`, in a fresh repository.
+fn commit_fixture(temp: &TempRoot, dir: &Path) {
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "canon",
+        ],
+    ] {
+        assert!(
+            temp.command("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
+/// Apply `CHANGE` to the canon at `dir`: the refusal code, or `None` when
+/// the amendment proceeds.
+fn amend_std_02(temp: &TempRoot, dir: &Path) -> Option<&'static str> {
+    let data = temp.path().join("data");
+    let state = State::new(Store::open(&data)).with_search_path(Some(OsString::from(SEARCH_PATH)));
+    let runtime = Runtime::new(&data, state);
+    let origin = Origin::new(Surface::CLI, None);
+    let command = Command::Apply {
+        dir: dir.to_path_buf(),
+        input: Input::Json(CHANGE.as_bytes().to_vec()),
+    };
+    let (outcome, _) = amend::exec(&runtime, &origin, command).into_parts();
+    outcome.err().map(|err| err.code())
+}
+
+#[test]
+fn a_directory_at_foresight_after_validation_does_not_refuse() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let dir = temp.path().join("canon");
+    copy(Path::new(CANON), &dir);
+    commit_fixture(&temp, &dir);
+    let before = files(&dir.join("standards/STD-02-todo-comments"));
+    let answers = dir.join("standards/foresight.toml");
+    crate::app::amend::edit::BEFORE_WRITE.with(|slot| {
+        slot.set(Some(Box::new(move || {
+            std::fs::create_dir(answers).unwrap()
+        })))
+    });
+    assert_eq!(amend_std_02(&temp, &dir), None);
+    assert_ne!(files(&dir.join("standards/STD-02-todo-comments")), before);
+    assert!(dir.join("standards/foresight.toml").is_dir());
+}
+
+#[test]
+fn a_link_at_foresight_is_not_an_answers_file() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let dir = temp.path().join("canon");
+    copy(Path::new(CANON), &dir);
+    std::fs::write(
+        dir.join("elsewhere.toml"),
+        "[Q-test]\nrule = \"STD-01 §R1\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../elsewhere.toml", dir.join("standards/foresight.toml")).unwrap();
+    commit_fixture(&temp, &dir);
+    assert_eq!(amend_std_02(&temp, &dir), None);
+}
