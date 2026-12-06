@@ -153,7 +153,7 @@ app/                 Defines one app per subject; imports composition, format, g
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
   inbox/
-    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() (crate-private) for status
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve
     host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write

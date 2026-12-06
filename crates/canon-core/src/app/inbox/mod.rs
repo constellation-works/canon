@@ -498,7 +498,7 @@ pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
 /// # Errors
 ///
 /// The store's or the command backend's error when it cannot be read.
-pub fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_base::Error> {
+pub(crate) fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_base::Error> {
     let inbox = backend::Inbox::open(state)?;
     let mut unresolved = rule::unresolved(inbox.all()?, canon);
     unresolved.shadowed = inbox.shadowed(state);
