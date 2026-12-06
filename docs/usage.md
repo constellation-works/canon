@@ -591,6 +591,8 @@ the remote has none (empty, unborn or dangling, or detached at no branch tip
 or at several), both the initial fetch and later updates succeed with
 `commit: null`; an earlier default is cleared until the remote has one again.
 Transport failures still fail the fetch.
+During an initial fetch the mirror is unavailable to sync until default
+discovery completes; an interrupted first fetch remains unavailable.
 
 `sync` makes the directory `[adopt] path` names (default `docs/standards`)
 equal to the declaration at one canon commit: the mirror's `origin/HEAD`,

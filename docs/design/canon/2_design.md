@@ -369,8 +369,10 @@ As built, settled by formation-0-capt:
 
 - **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory (cloned
   beside it in a fresh per-attempt staging directory and renamed into place, then its default is
-  settled in the final directory, so path-scoped Git configuration applies as in an update; a
-  clone whose discovery fails, or whose rename landed but whose parent directory sync then failed,
+  settled in the final directory, so path-scoped Git configuration applies as in an update; an
+  unsettled marker hides the clone from readers until discovery succeeds, including after an
+  interrupted first fetch; a clone whose discovery fails, or whose rename landed but whose parent
+  directory sync then failed,
   is renamed out of sight and removed, the latter reported as published then removed rather than
   as a clone that never finished, and no other attempt's staging is removed),
   the key

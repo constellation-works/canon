@@ -10,7 +10,7 @@
 //! helpers, ssh agent and proxies apply.
 
 use super::{Error, Repository, origin, translate};
-use crate::worktree::Worktree;
+use crate::worktree::{Mode, Worktree};
 use cw_git::{Call, Git};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
@@ -27,6 +27,9 @@ const DEADLINE: Duration = Duration::from_secs(300);
 
 /// The most `ls-remote` output read: a remote may hold many branches.
 const LISTING: usize = 16 << 20;
+
+/// Marks a first clone whose default has not yet been settled.
+const UNSETTLED: &str = ".canon-unsettled";
 
 /// Distinguishes staging directories created by concurrent fetches in one process.
 static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -81,7 +84,8 @@ impl Mirror {
     /// Whether the mirror has been fetched.
     #[must_use]
     pub fn exists(&self) -> bool {
-        Worktree::new(self.path()).holds_git()
+        let mirror = Worktree::new(self.path());
+        mirror.holds_git() && matches!(mirror.exists(UNSETTLED), Ok(false))
     }
 
     /// The mirror as a repository to read commits from, finding `git` on
@@ -124,12 +128,12 @@ impl Mirror {
             detail: err.to_string(),
         })?;
         let root = resolved(&canons, "clone")?;
-        // Clone beside the mirror, then publish it by rename and settle its
+        // Clone beside the mirror, then move it into place and settle its
         // default in the final directory, where an update settles it too: a
         // Git configuration scoped to the mirror's path (`includeIf "gitdir:"`)
-        // must reach the first discovery as it reaches later ones. If that
-        // fails the mirror is hidden again before it is removed, so a failed
-        // discovery leaves no default visible. The staging directory is
+        // must reach the first discovery as it reaches later ones. Until
+        // discovery finishes the marker keeps it unavailable to readers. If it
+        // fails the mirror is removed. The staging directory is
         // created exclusively under a name this attempt chose, so a clone
         // another process is making is never touched.
         let staging = staging_name();
@@ -145,6 +149,9 @@ impl Mirror {
                 .path(&staging),
         )
         .and_then(|()| {
+            Worktree::new(self.canons.join(&staging))
+                .create(UNSETTLED, b"", Mode::Plain)
+                .map_err(|err| failed("clone", &err))?;
             canons.rename_dir(&staging, &self.key).map_err(|err| {
                 // The rename can land and the sync of its parent fail after:
                 // then the mirror is already visible and this attempt owns it.
@@ -169,6 +176,11 @@ impl Mirror {
         if let Err(err) = settled {
             take_back(&canons, &self.key, &staging);
             return Err(err);
+        }
+        let mirror = Worktree::new(self.path());
+        if let Err(err) = mirror.remove_file(UNSETTLED) {
+            take_back(&canons, &self.key, &staging);
+            return Err(failed("clone", &err));
         }
         Ok(Fetched::Cloned)
     }
