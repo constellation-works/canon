@@ -818,14 +818,18 @@ fn the_repo_is_inferred_from_the_physical_checkout_path() {
         fx.git(dir, &["init", "-q"]);
     };
     let base = fx.elsewhere("native");
-    let odd = base.join(OsStr::from_bytes(b"parent-\xff"));
-    let under = odd.join("checkout");
-    init(&under);
-    assert_eq!(
-        file(&under),
-        Value::from("checkout"),
-        "a checkout below a parent that is not UTF-8"
-    );
+    // APFS refuses a name that is not UTF-8 (EILSEQ), so macOS cannot hold
+    // such a parent.
+    if !cfg!(target_os = "macos") {
+        let odd = base.join(OsStr::from_bytes(b"parent-\xff"));
+        let under = odd.join("checkout");
+        init(&under);
+        assert_eq!(
+            file(&under),
+            Value::from("checkout"),
+            "a checkout below a parent that is not UTF-8"
+        );
+    }
     let carriage = base.join(OsStr::from_bytes(b"carriage\r"));
     init(&carriage);
     assert_eq!(

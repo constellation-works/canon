@@ -212,14 +212,19 @@ The fields:
   (`check_required`); `refs` are cited in the changelog entry and in the
   rule's `why.md` entry: in a new reason when the change gives one, else in
   the entry already there. A rewording's reason also keeps the refs the rule
-  already records, so it need not restate them. A `kind`, changed or restated,
+  already records, so it need not restate them. `retire` takes none of these
+  facts: it keeps the rule's existing facts and refuses any explicit `kind`,
+  `script`, `partial`, `origin` or `refs` as `invalid_input`, writing
+  nothing. A `kind`, changed or restated,
   drops the field the kind cannot hold (`script` unless the kind is
   `portable`, `partial` unless it is `local`). A `script` or `partial` the
   kind can hold is kept when the change omits it, and replaces what is there
-  when the change gives it. An explicit `script` the kind cannot hold, or a
-  `partial` of `true` it cannot hold, is refused: the kind is the change's,
-  or the rule's current one when the change gives none. Such a change fails
-  as `canon_invalid`, with the lint's problem, and writes nothing.
+  when the change gives it. On an otherwise valid change of an op that takes
+  these facts (`add`, `change`, `merge` or `editorial`), an explicit `script`
+  the kind cannot hold, or a `partial` of `true` it cannot hold, is refused:
+  the kind is the change's, or the rule's current one when the change gives
+  none. Such a change fails as `canon_invalid`, with the lint's problem, and
+  writes nothing.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.
@@ -278,7 +283,9 @@ standard that is not format 1 (a file missing, an unreadable `rules.toml`),
 while any other failure reading the source keeps its own code
 (`file_too_large`, `git_failed`, …); `file_too_large` also for a created or
 seeded file, wrapper included, past the per-file read cap, or one that takes the
-standards directory past the tree cap; `cluster_required`,
+standards directory past the tree cap. The latter names the standards root and
+its aggregate byte limit, and a per-file refusal names the file.
+Other refusals include `cluster_required`,
 `rule_incomplete`, `origin_required` or `check_required`;
 `version_conflict` or `pending_version_invalid`; `canon_invalid` when the
 result would not lint clean (with each problem), or when it would leave a
@@ -291,9 +298,11 @@ finding outside the amended standard); `canon_not_found`,
 format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a
 file it writes changed while it ran. An edit (`add`, `change`, `retire`, `merge` or `editorial`) also
 refuses with `concurrent_edit` when a foresight answer it used for citation validation changed while it
-ran: those answers are checked before standard files are written. A `create`, ordinary or with `from`,
-validates its citations against the answers too but does not recheck them before writing, so a change to
-`foresight.toml` during it is not refused; a later `lint` reports any citation it leaves broken. No
+ran: those answers are checked before standard files are written. A directory or a link at
+`foresight.toml` is not an answers file: it neither refuses an edit nor is read. A `create`,
+ordinary or with `from`, validates its citations against the answers too but does not recheck them
+before writing, so a change to `foresight.toml` during it is not refused; a later `lint` reports any
+citation it leaves broken. No
 amendment overwrites the answers. A failure while writing puts back
 every file it had written, so the tree is as it was; only when putting
 back also fails does it exit with `rollback_failed`, naming the files that
@@ -591,6 +600,8 @@ the remote has none (empty, unborn or dangling, or detached at no branch tip
 or at several), both the initial fetch and later updates succeed with
 `commit: null`; an earlier default is cleared until the remote has one again.
 Transport failures still fail the fetch.
+During an initial fetch the mirror is unavailable to sync until default
+discovery completes; an interrupted first fetch remains unavailable.
 
 `sync` makes the directory `[adopt] path` names (default `docs/standards`)
 equal to the declaration at one canon commit: the mirror's `origin/HEAD`,

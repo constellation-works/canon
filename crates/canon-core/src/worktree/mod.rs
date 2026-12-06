@@ -42,8 +42,8 @@ pub(crate) use lock::RootLock;
 pub(crate) use probe::UndoCleanupProbe;
 #[cfg(test)]
 pub(crate) use probe::{
-    fail_next_create_after_link, fail_sync_at, fail_undo_cleanup_when, install_after_compare,
-    install_after_link, install_before_compare,
+    fail_dir_removal_when, fail_next_create_after_link, fail_sync_at, fail_undo_cleanup_when,
+    install_after_compare, install_after_dir_rename, install_after_link, install_before_compare,
 };
 
 use error::classify;

@@ -348,10 +348,13 @@ fn within_read_caps(canon: &Canon, name: &str, files: &Tree, tree: &Tree) -> Res
         .values()
         .fold(0_u64, |total, file| total.saturating_add(size(file)));
     if total > TREE_CAP {
-        return Err(WorktreeError::TooLarge {
-            path: canon.at(name),
-        }
-        .into());
+        return Err(Error::Refused {
+            code: "file_too_large",
+            message: format!(
+                "{}: aggregate size exceeds the {TREE_CAP}-byte read cap",
+                canon.path
+            ),
+        });
     }
     Ok(())
 }

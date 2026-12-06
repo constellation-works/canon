@@ -369,10 +369,17 @@ As built, settled by formation-0-capt:
 
 - **The mirror.** `fetch` clones with no checkout into `canons/<key>` in the data directory (cloned
   beside it in a fresh per-attempt staging directory and renamed into place, then its default is
-  settled in the final directory, so path-scoped Git configuration applies as in an update; a
-  clone whose discovery fails, or whose rename landed but whose parent directory sync then failed,
-  is renamed out of sight and removed, the latter reported as published then removed rather than
-  as a clone that never finished, and no other attempt's staging is removed),
+  settled in the final directory, so path-scoped Git configuration applies as in an update; an
+  unsettled marker hides the clone from readers until discovery succeeds, including after an
+  interrupted first fetch; a clone whose discovery fails, or whose readiness transition (the
+  marker's removal and the sync of its directory) fails, is renamed out of sight and removed
+  when withdrawal succeeds. A leftover private staging directory alone does not block another
+  fetch: the error names it and says the fetch can be retried without removing it. If the final
+  key remains occupied, the error names that key and reports the unsettled marker only when its
+  state was verified; inspect the entry before retrying. A clone whose rename landed but whose
+  parent directory sync then failed is reported as published then removed only after withdrawal
+  is confirmed. A concurrent mirror at the public key is left alone and reported as the remaining
+  key occupant),
   the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
