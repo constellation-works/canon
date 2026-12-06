@@ -499,6 +499,16 @@ fn documented_examples_run_through_the_binary() {
     // The import examples read a scribe: a fake one, first on PATH, with
     // no new entry.
     let scribe_path = fx.fake_scribe(&serde_json::json!({"entries": [], "truncated": false}));
+    // The setup examples install for the harnesses whose directories exist.
+    for harness in ["", ".claude", ".codex"] {
+        let dir = fx.home().join(harness);
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
     let mut sources = Vec::new();
     for (path, _) in canon::every_command() {
         let mut args: Vec<_> = path.split_whitespace().skip(1).collect();

@@ -24,6 +24,7 @@ Inbox:
   inbox      List, show, draft and resolve inbox items
 
 Agents:
+  setup      Install the canon skill for an agent harness, or remove it
   mcp        Serve every command as an MCP tool on stdin and stdout
 
 Help:

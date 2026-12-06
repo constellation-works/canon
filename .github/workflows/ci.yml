@@ -6,9 +6,12 @@ on:
 permissions:
   contents: read
 # One run per branch or pull request: a newer push cancels the run it
-# supersedes, except on agent-main, where every merged commit keeps its run.
+# supersedes. On agent-main every merged commit keeps its run, so each
+# commit gets its own group: a shared group holds only one pending run, and
+# GitHub cancels a pending run when a newer one queues, even with
+# cancel-in-progress off.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/agent-main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/agent-main' }}
 jobs:
   ci:

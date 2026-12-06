@@ -1,0 +1,40 @@
+---
+name: canon
+description: Applies, amends and maintains versioned engineering standards through the `canon` CLI or its MCP tools. Use when a change in a repository that adopts a canon (a `canon.toml` with `[adopt]`, a vendored `docs/standards/`) must follow its rules, when citing `STD-nn §Rn`, when a rule is missing, wrong or was missed, or when the owner says something that amounts to a rule. Also covers writing a rule change with `canon amend`, adopting or syncing standards, triaging the inbox, the upkeep pass and answering foresight questions. Not for Orbit task records or a scribe lookup: use the orbit or scribe skill.
+---
+
+# canon
+
+canon keeps a canon of versioned rules and vendors a pinned copy into each repository that adopts it. This skill applies the adopted rules to a change and feeds what they miss back to the canon's owner, who approves every rule change. Each command below is also an MCP tool named after it, words joined by `_` (`inbox_list`), taking the same arguments as JSON fields.
+
+## Applying the standards to a change
+
+1. Check that `canon --version` runs. If it does not, stop and ask the user to install canon from its repository with `cargo install --path crates/canon --locked`; never download a binary.
+2. Resolve the rules that bind the change, from the adopter's root:
+   `canon resolve --paths <each file the change touches> --json`. Add `--tags <tags>` for the kind of change and `--text '<STD-nn §Rn>'` for a rule someone cited. When `bound.reduced` is true, run it again with `--standard STD-nn` for each standard you need whole.
+3. Read the rules: open `STD-nn.md` of each bound standard in the vendored directory (`[adopt] path`, default `docs/standards`), not the canon's own copy, which may be at another version. An error entry (`not_synced`, `standard_not_vendored`) means the copy needs a sync: read [adopting and syncing](references/adopt.md).
+4. Follow every bound rule. To depart from one, record a decision in the adopter's design docs citing `STD-nn@<version> §Rn` and its reason, add an `[[adopt.deviation]]` with `rule` and `decision` to `canon.toml`, and run `canon lint`.
+5. Cite each rule you applied or departed from as `STD-nn §Rn` in the commit message or PR description. A review finding cites `STD-nn §Rn` with `file:line` evidence.
+6. Ship the gate each rule's `check` names: for `portable`, run `canon check` and fix what it reports; for `local`, run the command `[adopt.gates]` maps the rule to; for `review`, say in the PR description that a reviewer checks it.
+7. File a gap when no rule covers the case, or a rule proved wrong, ambiguous or impractical:
+   `canon gap --rule 'STD-nn@<version> §Rn' --text '<what happened>' --at <file:line, task or PR>`. Use `STD-nn@<version> new` for a rule the standard lacks and `new` when no standard fits.
+
+## Rules on every use
+
+- Never edit the vendored copy; `canon check` and the vendored `check.sh` fail on any change to it. Only `canon sync` writes it.
+- A filed gap never licenses working around a rule. Until the item is resolved, follow the rule or record a deviation.
+- File a miss (`canon gap --miss --rule 'STD-nn@<version> §Rn' …`) only as a reviewer, when a change broke a rule it had not been pointed at.
+- When the owner says something that amounts to a rule or a change to one, file it: `canon gap --correction --rule <rule> --text '<the rule in your words>' --quote '<the owner's exact words>' --source '<where they said it>'`.
+- Never copy a correction's quote into a canon file, a draft or public text; restate the rule in your own words. `inbox draft` and `amend --item` refuse a draft holding it (`item_quote_in_draft`).
+- A rule change is the owner's decision. `canon amend` writes the working tree and commits nothing: show the owner the diff, and commit only on their approval.
+- `canon check` runs the adopter's `check.sh` with your access. Run it only in a checkout whose vendored copy came from a reviewed sync.
+- `canon fetch` is the only command that uses the network. It writes the data directory (`--root`, else `$CANON_ROOT`, else `~/.canon`), outside the working tree.
+- A refusal is a JSON object on stderr with a stable `code`; read the code, fix the cause, and run the command again. Never retry a `concurrent_edit` until the other writer has finished.
+
+## Bundled files
+
+- Read [amending a rule](references/amend.md) before writing a change to a canon with `canon amend`, by hand or from a drafted inbox item.
+- Read [adopting and syncing](references/adopt.md) before adopting or removing a standard, starting `[adopt]` in a repository, or moving its pins to a newer canon commit.
+- Read [inbox triage](references/inbox-triage.md) when going through the inbox's open items with the owner, or importing corrections from scribe.
+- Read [the upkeep pass](references/upkeep.md) when `canon status` says a pass is due or the owner asks to prune the canon.
+- Read [foresight questions](references/foresight.md) when answering the canon's unanswered foresight questions with the owner.

@@ -63,6 +63,9 @@ For the template's own example, start with
   `resolve` says which adopted standards bind a change, read from the
   declaration and the vendored copy, its pure `rule.rs` matching globs
   and summarising rules;
+  `setup` installs the skill the binary embeds from `plugin/` into each
+  agent harness's user-scope directories, keeping its receipt in the
+  store's `setup` table, and removes what it installed;
   `upkeep` computes an upkeep pass's candidates from the canon at one
   commit, read as `status` reads it, with the inbox's items through the
   inbox app's list read, and writes `kept` and the line that
@@ -172,6 +175,12 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
+  setup/
+    mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
+    flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
+    provider.rs      pure but for one read: each provider's directories from the captured environment, and whether its own plugin holds canon
+    payload.rs       the plugin/ files embedded with include_bytes!, SKILL.md last
+    rule.rs          pure: a file's step from what is there, what ships and what the receipt recorded; the SHA-256 digest
   upkeep/
     mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
     read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, the inbox's items, then each kind whose sources are present
@@ -209,8 +218,8 @@ worktree/            Reads and writes a repository's working tree beneath a root
   mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
   read.rs            read, tree, exists, exists_unlinked, is_dir, exists_at and is_executable
-  dir.rs             make and remove the root; create, rename, remove and prune a directory
-  write.rs           write, replace_unchanged, create and remove_file: staged temporaries, the rollback of a failed create, permissions
+  dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
+  write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
   probe.rs           test-only failure injection for the write path, with its no-op production twins
   tests/mod.rs       the test modules, one per source file

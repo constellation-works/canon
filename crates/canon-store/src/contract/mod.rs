@@ -9,12 +9,15 @@
 
 mod inbox;
 
+mod setup;
+
 mod wire;
 
 pub use inbox::{
     Cite, Draft, InboxError, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, StdId,
     Text,
 };
+pub use setup::Installed;
 pub use wire::WireItem;
 
 #[cfg(test)]

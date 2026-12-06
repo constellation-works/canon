@@ -1,0 +1,346 @@
+//! `canon setup` through the built binary: it installs the plugin's skill
+//! file for file for each provider whose home exists, keeps a receipt, updates
+//! only what it wrote, preserves an edit or a link, removes only what it
+//! installed, leaves a provider whose own plugin holds canon, and refuses
+//! when no provider can install. An update and the removal of a file that
+//! no longer ships need a receipt from another version, so the core's
+//! setup tests seed one.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test reads what the binary wrote and sets a directory's mode"
+)]
+
+mod support;
+
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use support::Fixture;
+
+/// The plugin tree the binary embeds.
+const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin");
+
+/// Every file under `dir`, relative to it, with its bytes; empty when `dir`
+/// is missing.
+fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let rel = path
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            found.insert(rel, std::fs::read(&path).unwrap());
+        }
+    }
+    found
+}
+
+/// A provider home under the fixture's home, created `0755`.
+fn home(fx: &Fixture, name: &str) -> PathBuf {
+    let dir = fx.home().join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_mode(&fx.home(), 0o755);
+    set_mode(&dir, 0o755);
+    dir
+}
+
+#[cfg(unix)]
+fn set_mode(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(not(unix))]
+fn set_mode(_dir: &Path, _mode: u32) {}
+
+/// `canon setup <args> --json`, its exit code and its payload or error.
+fn setup(fx: &Fixture, args: &[&str]) -> (Option<i32>, Value) {
+    let mut all = vec!["setup"];
+    all.extend_from_slice(args);
+    all.push("--json");
+    let out = fx.run(&all);
+    let stream = if out.status.success() {
+        &out.stdout
+    } else {
+        &out.stderr
+    };
+    let value = serde_json::from_slice(stream)
+        .unwrap_or_else(|err| panic!("{err}: {}", support::text(stream)));
+    (out.status.code(), value)
+}
+
+/// Each file's status for `provider` in a payload, by path.
+fn statuses(payload: &Value, provider: &str) -> BTreeMap<String, String> {
+    payload["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["provider"] == provider)
+        .flat_map(|entry| entry["files"].as_array().unwrap().iter())
+        .map(|file| {
+            (
+                file["path"].as_str().unwrap().to_owned(),
+                file["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn it_installs_the_plugins_skill_file_for_file_for_each_provider_present() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    home(&fx, ".codex");
+    let gemini = home(&fx, ".gemini");
+    let (code, payload) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{payload}");
+    let skill = files(&Path::new(PLUGIN).join("skills/canon"));
+    assert_eq!(files(&claude.join("skills/canon")), skill);
+    assert_eq!(files(&fx.home().join(".agents/skills/canon")), skill);
+    let antigravity = gemini.join("config/plugins/canon");
+    assert_eq!(files(&antigravity.join("skills/canon")), skill);
+    for manifest in ["plugin.json", "mcp.json"] {
+        assert_eq!(
+            std::fs::read(antigravity.join(manifest)).unwrap(),
+            std::fs::read(Path::new(PLUGIN).join(manifest)).unwrap()
+        );
+    }
+    let next: Vec<&str> = payload["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step.as_str().unwrap())
+        .collect();
+    assert!(
+        next.contains(&"claude mcp add --scope user canon -- canon mcp"),
+        "{payload}"
+    );
+    assert!(
+        next.contains(&"codex mcp add canon -- canon mcp"),
+        "{payload}"
+    );
+    // It never edits another program's configuration.
+    assert!(!fx.home().join(".claude.json").exists());
+    assert!(!fx.home().join(".codex/config.toml").exists());
+}
+
+#[test]
+fn a_rerun_keeps_what_ships_and_preserves_an_edit_and_remove_leaves_it() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    let edited = claude.join("skills/canon/SKILL.md");
+    std::fs::write(&edited, "my own skill\n").unwrap();
+    let (code, again) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{again}");
+    let status = statuses(&again, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "preserved");
+    assert_eq!(status["skills/canon/references/amend.md"], "unchanged");
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    let status = statuses(&removed, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "preserved");
+    assert_eq!(status["skills/canon/references/amend.md"], "removed");
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my own skill\n");
+    assert_eq!(
+        files(&claude.join("skills/canon"))
+            .into_keys()
+            .collect::<Vec<_>>(),
+        vec!["SKILL.md".to_owned()]
+    );
+    // The receipt still holds the preserved file, so a second removal
+    // preserves it again and removes nothing else.
+    let (_, twice) = setup(&fx, &["--remove"]);
+    assert_eq!(statuses(&twice, "claude").len(), 1, "{twice}");
+}
+
+#[test]
+fn a_file_setup_did_not_write_is_preserved() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let theirs = claude.join("skills/canon/SKILL.md");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, "someone else's\n").unwrap();
+    let (code, payload) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{payload}");
+    assert_eq!(
+        statuses(&payload, "claude")["skills/canon/SKILL.md"],
+        "preserved"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&theirs).unwrap(),
+        "someone else's\n"
+    );
+}
+
+#[test]
+fn a_provider_whose_plugin_holds_canon_is_skipped() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    home(&fx, ".codex");
+    std::fs::create_dir_all(claude.join("plugins")).unwrap();
+    std::fs::write(
+        claude.join("plugins/installed_plugins.json"),
+        r#"{"plugins": {"canon@canon-local": []}}"#,
+    )
+    .unwrap();
+    let (code, payload) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{payload}");
+    let entry = payload["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "claude")
+        .unwrap()
+        .clone();
+    assert_eq!(entry["state"], "skipped", "{payload}");
+    assert!(!claude.join("skills/canon").exists());
+    assert!(fx.home().join(".agents/skills/canon/SKILL.md").is_file());
+}
+
+#[test]
+fn it_refuses_when_no_provider_can_install() {
+    let fx = Fixture::new();
+    let (code, error) = setup(&fx, &[]);
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "no_provider");
+    let (code, error) = setup(&fx, &["--provider", "codex"]);
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "setup_conflict");
+    assert!(!fx.home().join(".agents").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_others_can_write_to_is_refused() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    set_mode(&claude, 0o777);
+    let (code, error) = setup(&fx, &[]);
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "setup_conflict");
+    assert!(!claude.join("skills").exists());
+}
+
+#[test]
+fn setup_is_audited() {
+    let fx = Fixture::new();
+    home(&fx, ".claude");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    let audit = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
+    let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["command"], "setup", "{line}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_file_or_directory_is_preserved() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let elsewhere = fx.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("mine.md"), "mine\n").unwrap();
+    let skill = claude.join("skills/canon");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::os::unix::fs::symlink(elsewhere.join("mine.md"), skill.join("SKILL.md")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, skill.join("references")).unwrap();
+    let (code, payload) = setup(&fx, &[]);
+    assert_eq!(code, Some(0), "{payload}");
+    let status = statuses(&payload, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "preserved");
+    assert_eq!(status["skills/canon/references/amend.md"], "preserved");
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("mine.md")).unwrap(),
+        "mine\n"
+    );
+    assert!(!elsewhere.join("amend.md").exists());
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    assert!(skill.join("SKILL.md").is_symlink());
+    assert!(skill.join("references").is_symlink());
+}
+
+#[test]
+fn remove_leaves_a_file_setup_did_not_install() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    let theirs = claude.join("skills/canon/notes.md");
+    std::fs::write(&theirs, "my notes\n").unwrap();
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    assert!(!statuses(&removed, "claude").contains_key("skills/canon/notes.md"));
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "my notes\n");
+    assert!(!claude.join("skills/canon/SKILL.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn directories_setup_creates_stay_closed_under_a_group_writable_umask() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    home(&fx, ".claude");
+    home(&fx, ".codex");
+    home(&fx, ".gemini");
+    let under_umask = |args: &[&str]| {
+        let mut cmd = fx.command("/bin/sh");
+        cmd.args(["-c", "umask 002; exec \"$0\" \"$@\"", support::BIN, "setup"])
+            .args(args)
+            .arg("--json");
+        cmd.output_with_deadline().unwrap()
+    };
+    let out = under_umask(&[]);
+    assert!(out.status.success(), "{}", support::text(&out.stderr));
+    for dir in [
+        ".claude/skills",
+        ".agents",
+        ".agents/skills",
+        ".gemini/config",
+        ".gemini/config/plugins",
+    ] {
+        let mode = std::fs::metadata(fx.home().join(dir))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o022, 0, "{dir}: {mode:o}");
+    }
+    // A rerun and a removal still reach every provider.
+    let again = under_umask(&[]);
+    assert!(again.status.success(), "{}", support::text(&again.stderr));
+    let removed = under_umask(&["--remove"]);
+    assert!(
+        removed.status.success(),
+        "{}",
+        support::text(&removed.stderr)
+    );
+    let payload: Value = serde_json::from_slice(&removed.stdout).unwrap();
+    let states: Vec<&str> = payload["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, vec!["removed"; 3], "{payload}");
+    assert!(!fx.home().join(".agents/skills/canon").exists());
+}

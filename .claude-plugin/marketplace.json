@@ -1,0 +1,14 @@
+{
+  "name": "canon-local",
+  "owner": {
+    "name": "constellation-works"
+  },
+  "plugins": [
+    {
+      "name": "canon",
+      "source": "./plugin",
+      "version": "0.1.0"
+    }
+  ],
+  "description": "Local distribution of the canon plugin."
+}

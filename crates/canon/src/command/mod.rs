@@ -34,6 +34,8 @@ mod migrate;
 
 mod resolve;
 
+mod setup;
+
 mod status;
 
 mod sync;
@@ -59,6 +61,7 @@ pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
 pub(crate) use resolve::ResolveArgs;
+pub(crate) use setup::SetupArgs;
 pub(crate) use status::StatusArgs;
 pub(crate) use sync::SyncArgs;
 pub(crate) use upkeep::{Action as UpkeepAction, CloseArgs, KeepArgs, PassArgs, UpkeepArgs};
@@ -111,6 +114,9 @@ pub(crate) enum Command {
     /// List, show, draft and resolve inbox items
     #[command(after_help = inbox::INBOX_EXAMPLES)]
     Inbox(InboxArgs),
+    /// Install the canon skill for an agent harness, or remove it
+    #[command(after_help = setup::SETUP_EXAMPLES)]
+    Setup(SetupArgs),
 }
 
 impl Command {
@@ -132,6 +138,7 @@ impl Command {
             Self::Resolve(_) => "resolve",
             Self::Gap(_) => "gap",
             Self::Inbox(_) => "inbox",
+            Self::Setup(_) => "setup",
         }
     }
 }
@@ -161,5 +168,6 @@ pub(crate) fn run<R>(
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
         Command::Gap(args) => gap::run(args, runtime, origin, finish),
         Command::Inbox(args) => inbox::run(args, runtime, origin, finish),
+        Command::Setup(args) => setup::run(args, runtime, origin, finish),
     }
 }
