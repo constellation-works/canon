@@ -206,15 +206,18 @@ Dates are `YYYY-MM-DD`. A version in `added`, `changed` or `retired` is at most 
 `change` sets `changed`, unless the rule was added in the same version; `retire` sets `state` and
 `retired`; `merge` sets `changed` on the surviving rule, unless the survivor was added in the same version, and `state`, `retired` and `merged_into` on
 each rule it absorbs; `create` with `from` writes every rule `seeded`, its one ref the source canon
-and commit; any op sets the facts it is given, `refs` adding to those already there. amend's `kind`
+and commit; any op but `retire` sets the facts it is given, `refs` adding to those already there.
+`retire` keeps the rule's existing facts and refuses any explicit `kind`, `script`, `partial`,
+`origin` or `refs` as `invalid_input`, writing nothing. amend's `kind`
 input is the one that changes the rule's `check` key. A `script` or `partial` is judged against the
 kind the rule has after the change: the change's `kind`, or else its current `check`. A `kind`,
 changed or restated, drops only the field that kind cannot hold (`script` unless the kind is
 `portable`, `partial` unless it is `local`). An omitted `script` or `partial` that the kind can hold is
-kept as it is, and an explicitly given one that the kind can hold replaces what is there. An explicit
-`script` on a kind other than `portable`, or an explicit `partial` of `true` on a kind other than
-`local`, is incompatible: `amend` refuses it as `canon_invalid`, naming the lint problem, and writes
-nothing. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
+kept as it is, and an explicitly given one that the kind can hold replaces what is there. On an
+otherwise valid change of an op that takes those facts (`add`, `change`, `merge` or `editorial`),
+an explicit `script` on a kind other than `portable`, or an explicit `partial` of `true` on a kind
+other than `local`, is incompatible: `amend` refuses it as `canon_invalid`, naming the lint problem,
+and writes nothing. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
 so its first write reorders a hand-ordered file.
 
 ## 5. `checks/`
