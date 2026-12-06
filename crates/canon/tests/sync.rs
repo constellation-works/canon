@@ -1078,6 +1078,21 @@ fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
     assert_eq!(fetched(&fx, &dir)["commit"], commit);
 }
 
+/// `path` through its nearest existing ancestor's physical path: git
+/// matches an `includeIf "gitdir:"` against the resolved Git directory, and
+/// a temp root on macOS sits under the `/var` link to `/private/var`.
+fn physical(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        rest.push(existing.file_name().unwrap());
+        existing = existing.parent().unwrap();
+    }
+    let mut resolved = std::fs::canonicalize(existing).unwrap();
+    resolved.extend(rest.into_iter().rev());
+    resolved
+}
+
 #[test]
 fn a_first_fetch_honors_a_config_include_scoped_to_its_mirror_in_discovery() {
     let fx = Fixture::new();
@@ -1111,7 +1126,7 @@ fn a_first_fetch_honors_a_config_include_scoped_to_its_mirror_in_discovery() {
     let mut gitconfig = std::fs::read_to_string(&config).unwrap();
     gitconfig.push_str(&format!(
         "[includeIf \"gitdir:{}/example.invalid-*/\"]\n\tpath = {}\n",
-        canons.display(),
+        physical(&canons).display(),
         included.display()
     ));
     std::fs::write(&config, gitconfig).unwrap();
