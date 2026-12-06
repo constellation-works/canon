@@ -4,7 +4,7 @@
 //! one ref naming the source canon and commit; a rule retired there stays
 //! retired, stamped `Retired in v1` (docs/design/canon/2_design.md §4).
 
-use super::canon::{self, CONFIG};
+use super::canon;
 use super::change::{Change, Seed};
 use super::create::{check_lint, free_id, slug_free, staged, write};
 use super::edit::budget;
@@ -69,7 +69,7 @@ pub(super) fn seed(
             ))
         })
     };
-    let mut index = index::parse(&read("rules.toml")?).map_err(|reason| {
+    let mut index = index::parse(&read(index::FILE)?).map_err(|reason| {
         not_found(format!(
             "{}/rules.toml at {short} is not a format 1 index: {reason}",
             source.directory
@@ -150,7 +150,7 @@ pub(super) fn seed(
         .iter()
         .map(|rule| rule.number)
         .collect();
-    files.insert("rules.toml".to_owned(), index::render(&index, &order));
+    files.insert(index::FILE.to_owned(), index::render(&index, &order));
     let mut files = staged(&files);
     // Keep the source program intact and translate its finding output at runtime.
     for script in index
@@ -261,15 +261,17 @@ fn source(ctx: &Ctx<'_>, dir: &Path, from: &Seed) -> Result<Source, Error> {
         }
     };
     let commit = repository.commit(&from.rev).map_err(missing)?;
-    let bytes = repository.read(&commit, CONFIG).map_err(missing)?;
+    let bytes = repository.read(&commit, config::FILE).map_err(missing)?;
     let declaration = String::from_utf8(bytes)
         .ok()
         .and_then(|text| config::parse(&text).ok())
         .and_then(|parsed| parsed.canon)
         .ok_or_else(|| {
             not_found(format!(
-                "{}: {CONFIG} at {} declares no [canon]; from names a canon's root",
-                from.canon, from.rev
+                "{}: {} at {} declares no [canon]; from names a canon's root",
+                from.canon,
+                config::FILE,
+                from.rev
             ))
         })?;
     let directory = repository

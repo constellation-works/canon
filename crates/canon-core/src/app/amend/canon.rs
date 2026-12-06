@@ -15,9 +15,6 @@ use canon_store::Hold;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The file a canon's root holds its declaration in.
-pub(crate) const CONFIG: &str = "canon.toml";
-
 /// A file to write: its path beneath the standards directory, the bytes it
 /// held when read (`None` for a new file), and its new bytes.
 pub(crate) type Write = (String, Option<Vec<u8>>, Vec<u8>);
@@ -220,7 +217,7 @@ pub(super) fn open_for(
     let worktree = Worktree::new(dir.clone());
     // A missing root or `canon.toml` is `canon_not_found`, before the lock
     // resolves the root's path; the file is read again under the lock.
-    if !worktree.exists(CONFIG)? {
+    if !worktree.exists(config::FILE)? {
         return Err(Error::NoConfig { dir });
     }
     let lock = lock_name(&worktree)?;
@@ -235,14 +232,14 @@ pub(super) fn open_for(
                 dir.display()
             ))
         })?;
-    let bytes = match worktree.read(CONFIG) {
+    let bytes = match worktree.read(config::FILE) {
         Ok(bytes) => bytes,
         Err(WorktreeError::NotFound { .. }) => return Err(Error::NoConfig { dir }),
         Err(other) => return Err(other.into()),
     };
     let config = String::from_utf8(bytes).map_err(|_| Error::Refused {
         code: "config_invalid",
-        message: format!("{CONFIG}: is not valid UTF-8"),
+        message: format!("{}: is not valid UTF-8", config::FILE),
     })?;
     let declaration = match config::parse(&config) {
         Ok(parsed) => parsed.canon.ok_or_else(|| Error::Refused {

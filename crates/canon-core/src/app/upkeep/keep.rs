@@ -10,9 +10,6 @@ use crate::format::index::{self, Kept as Fact, State};
 use crate::format::rule::bullets;
 use std::path::PathBuf;
 
-/// The index file of a standard's directory.
-const INDEX: &str = "rules.toml";
-
 /// Keep the rule `text` names in the canon in `dir`, for `reason`.
 pub(super) fn keep(ctx: &Ctx<'_>, dir: PathBuf, text: &str, reason: &str) -> Result<Kept, Error> {
     let reason = reason.trim();
@@ -42,7 +39,7 @@ pub(super) fn keep(ctx: &Ctx<'_>, dir: PathBuf, text: &str, reason: &str) -> Res
             format!("{id}: the canon's working tree has no such standard"),
         ));
     };
-    let file = format!("{directory}/{INDEX}");
+    let file = format!("{directory}/{}", index::FILE);
     let before = canon.tree.text(&file).unwrap_or_default();
     let mut facts = index::parse(&before)
         .map_err(|reason| refused("rules_invalid", format!("{}: {reason}", canon.at(&file))))?;

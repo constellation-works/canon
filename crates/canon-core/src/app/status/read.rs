@@ -6,7 +6,6 @@
 
 use super::rule::{self, Recorded};
 use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
-use crate::app::fetch::CONFIG;
 use crate::app::lint::missing;
 use crate::composition::Ctx;
 use crate::format::Tree;
@@ -91,7 +90,7 @@ pub(crate) fn declaration(
     repository: &Repository,
     commit: &str,
 ) -> Result<Option<(String, Canon)>, Error> {
-    let bytes = match repository.read(commit, CONFIG) {
+    let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
         Err(GitError::NotFound { .. }) => return Ok(None),
         Err(err) => return Err(err.into()),
@@ -272,7 +271,7 @@ fn adopter(
 /// The `[adopt]` table of `canon.toml` at `commit`; `None` when there is no
 /// file, or no table the format reads.
 fn adopt_at(repository: &Repository, commit: &str) -> Result<Option<Adopt>, GitError> {
-    let bytes = match repository.read(commit, CONFIG) {
+    let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
         Err(GitError::NotFound { .. } | GitError::NotRegular { .. }) => return Ok(None),
         Err(err) => return Err(err),

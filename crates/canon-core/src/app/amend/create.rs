@@ -74,7 +74,7 @@ pub(super) fn create(
         .map(|(number, rule)| (*number, entry(rule, &today)))
         .collect();
     let order: Vec<u32> = numbered.iter().map(|(number, _)| *number).collect();
-    files.insert("rules.toml".to_owned(), index::render(&index, &order));
+    files.insert(index::FILE.to_owned(), index::render(&index, &order));
     let verbatim: Vec<&str> = numbered
         .iter()
         .map(|(_, rule)| rule.text.as_str())

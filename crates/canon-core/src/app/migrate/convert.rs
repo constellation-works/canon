@@ -5,18 +5,10 @@
 use super::{Error, Outcome, Standard, rule};
 use crate::composition::Ctx;
 use crate::format::config;
+use crate::format::index;
 use crate::format::lint::{self, Severity};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use std::path::PathBuf;
-
-/// The file a canon's root holds its declaration in.
-const CONFIG: &str = "canon.toml";
-
-/// The standards directory when none is named: the format's default.
-const DEFAULT_PATH: &str = "docs/standards";
-
-/// The facts index each standard gains.
-const INDEX: &str = "rules.toml";
 
 /// Migrate the canon in `root`, named `name`, with its standards under
 /// `path`. Nothing is written when the name or path is refused, a target is
@@ -31,13 +23,13 @@ pub(super) fn convert(
     name: &str,
     path: Option<String>,
 ) -> Result<Outcome, Error> {
-    let path = path.unwrap_or_else(|| DEFAULT_PATH.to_owned());
+    let path = path.unwrap_or_else(|| config::DEFAULT_DIRECTORY.to_owned());
     let declaration = config::declaration(name, &path).map_err(Error::Invalid)?;
     let worktree = Worktree::new(root.clone());
-    if worktree.exists(CONFIG)? {
+    if worktree.exists(config::FILE)? {
         return Err(Error::Exists {
             root,
-            path: CONFIG.to_owned(),
+            path: config::FILE.to_owned(),
         });
     }
     let tree = match worktree.tree(&path) {
@@ -51,7 +43,7 @@ pub(super) fn convert(
     }
     let mut after = tree.clone();
     for standard in &migrated {
-        let at = format!("{}/{INDEX}", standard.directory);
+        let at = format!("{}/{}", standard.directory, index::FILE);
         if tree.files.contains_key(&at) {
             return Err(Error::Exists {
                 root,
@@ -128,11 +120,11 @@ fn write(
         .iter()
         .map(|standard| {
             (
-                format!("{path}/{}/{INDEX}", standard.directory),
+                format!("{path}/{}/{}", standard.directory, index::FILE),
                 standard.index.as_str(),
             )
         })
-        .chain(std::iter::once((CONFIG.to_owned(), declaration)));
+        .chain(std::iter::once((config::FILE.to_owned(), declaration)));
     for (target, text) in targets {
         worktree.create(&target, text.as_bytes(), Mode::Plain)?;
         written.push(target);
