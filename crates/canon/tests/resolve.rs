@@ -583,3 +583,60 @@ fn a_broken_rules_toml_an_ambiguous_id_and_a_huge_rule_are_error_entries() {
     let rules = &out["standards"][0]["index"]["clusters"][0]["rules"];
     assert_eq!(rules[0]["check"], Value::Null, "{rules}");
 }
+
+#[test]
+fn a_malformed_range_is_reported_and_names_no_rule_beside_valid_citations() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    // `R3 to R1` runs backwards, so it names no rule: STD-01 is bound by R2
+    // alone, and the citations on either side of the range still resolve.
+    let words = "STD-07 §R1 and STD-01 §R3 to R1, STD-01 §R2";
+    let out = resolve(&fx, &dir, &["--text", words]);
+    let cited: Vec<(&str, &str)> = out["citations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cite| {
+            (
+                cite["standard"].as_str().unwrap(),
+                cite["rule"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(cited, [("STD-07", "R1"), ("STD-01", "R2")], "{out}");
+    assert_eq!(ids(&out), ["STD-01", "STD-07"], "{out}");
+    assert_eq!(
+        out["standards"][0]["reasons"],
+        json!([{"kind": "citation", "rules": ["R2"]}])
+    );
+    let errors = out["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{out}");
+    assert_eq!(errors[0]["code"], "citation_range_invalid", "{out}");
+    assert_eq!(errors[0]["standard"], "STD-01", "{out}");
+    assert_eq!(errors[0]["rule"], Value::Null, "{out}");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("STD-01 R3 to R1 names no rule"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_malformed_range_alone_warns_on_stderr_and_binds_nothing() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx, "");
+    // A backwards range, and one spanning 1001 rules, which is too wide.
+    let words = "STD-03 R14 to R11, STD-02 R1 to R1001";
+    let out = run_in(&fx, &dir, &["--text", words]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("citation_range_invalid: STD-03 R14 to R11 names no rule"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("citation_range_invalid: STD-02 R1 to R1001 names no rule"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("no adopted standard binds"), "{stderr}");
+}

@@ -2,7 +2,7 @@
 type: guide
 summary: "How to run canon: its commands, output modes, data directory, environment variables and exit status."
 created_date: 2026-11-22
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 ---
 
 # Using canon
@@ -877,6 +877,10 @@ above `u32::MAX` are rejected), a `binds` the format rejects
 answers, its rules with no check kind) are error entries, each also a
 warning on stderr; `standard_invalid` rejects that standard, while the rest are still
 answered and the command exits 0.
+A malformed range in `--text`, such as `STD-03 §R14 to R11` (its end below its
+start, more than 1000 rules, or a number too large to count), names no rule and is
+an error entry too (`citation_range_invalid`, with no `rule`); the citations beside
+it are still answered, and the warning on stderr names the range.
 `resolve` prints text in the table and auto modes, and JSON with
 `--json`. In the MCP tool, `paths` and `tags` are arrays whose elements
 are one value each; only the command line splits on commas. With `--json`, the result

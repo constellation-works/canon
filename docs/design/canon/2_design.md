@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 status: Accepted
 feature: canon
 type: design
@@ -530,7 +530,7 @@ answered. A rejected vendored version produces `standard_invalid` for that stand
 results for the other standards are still returned. Retired state is
 read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
 one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
-`rule_not_defined`. The plugin's `workspace` input is gone: the adopter
+`rule_not_defined`. A malformed range (`R14 to R11`) names no rule and is `citation_range_invalid`, with no `rule`. The plugin's `workspace` input is gone: the adopter
 is `--dir`. The surface is in [usage.md](../../usage.md#resolve).
 
 ### 6.2 Deviations
