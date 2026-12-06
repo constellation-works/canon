@@ -15,7 +15,7 @@ use cw_git::{Call, Git};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -219,6 +219,66 @@ pub enum Fetched {
     Updated,
 }
 
+/// Why the published mirror could not be cleanly withdrawn.
+enum WithdrawalFailure {
+    /// An entry occupies the public key after this attempt's clone failed.
+    FinalKeyOccupied {
+        key: PathBuf,
+        reason: String,
+        marker: Option<bool>,
+        staging: Option<PathBuf>,
+    },
+    /// The public key is clear, but private staging cleanup failed.
+    StagingLeft {
+        path: PathBuf,
+        reason: String,
+        marker: Option<bool>,
+    },
+    /// The filesystem did not let us verify whether the final key is clear.
+    Unconfirmed { path: PathBuf, reason: String },
+}
+
+impl WithdrawalFailure {
+    /// The location and recovery action to include in a fetch error.
+    fn recovery(&self) -> String {
+        match self {
+            Self::FinalKeyOccupied {
+                key,
+                reason,
+                marker,
+                staging,
+            } => {
+                let marker = marker_note(key, *marker);
+                let staging = staging.as_ref().map_or_else(String::new, |path| {
+                    format!(
+                        "; a private staging path also remains at {}",
+                        path.display()
+                    )
+                });
+                format!(
+                    "the final mirror key remains occupied at {} ({reason}){marker}{staging}; inspect that entry before retrying",
+                    key.display()
+                )
+            }
+            Self::StagingLeft {
+                path,
+                reason,
+                marker,
+            } => {
+                let marker = marker_note(path, *marker);
+                format!(
+                    "the public mirror key is clear; a private staging directory remains at {} ({reason}){marker}; retry the fetch without removing it",
+                    path.display()
+                )
+            }
+            Self::Unconfirmed { path, reason } => format!(
+                "mirror withdrawal could not be confirmed at {} ({reason}); inspect the final mirror key before retrying",
+                path.display()
+            ),
+        }
+    }
+}
+
 /// Make `origin/HEAD` match the remote's default: set it when Git can infer
 /// one, and delete it otherwise, so a clone and an update agree.
 fn settle_head(git: &Git) -> Result<(), Error> {
@@ -303,51 +363,159 @@ fn staging_name() -> String {
     format!(".{}-{nanos}-{sequence}.clone", std::process::id())
 }
 
-/// Take back the mirror this attempt published: rename it out of sight
-/// first, then remove it, so no failed fetch leaves a visible mirror.
-///
-/// # Errors
-///
-/// A description of each directory the withdrawal could not remove, with its
-/// path and failure: the mirror may remain there, so the caller says that
-/// instead of claiming removal. Only the private staging path can be cleaned
-/// or marked after the rename, since the public key may now belong to a peer.
-fn take_back(canons: &Worktree, key: &str, staging: &str) -> Result<(), String> {
-    if let Err(err) = canons.rename_dir(key, staging) {
-        // A sync failure can follow a successful rename. The private name
-        // proves that it landed; the public name may already be a peer's.
-        if !matches!(canons.exists(staging), Ok(true)) {
-            return Err(format!("{} ({err})", canons.root().join(key).display()));
-        }
+/// Whether the unsettled marker's state could be checked beneath `root`.
+fn marker_state(root: &Path) -> Option<bool> {
+    let worktree = Worktree::new(root.to_path_buf());
+    match worktree.exists(UNSETTLED) {
+        Ok(false) => Some(false),
+        Ok(true) => worktree.read(UNSETTLED).ok().map(|_| true),
+        Err(_) => None,
     }
-    if let Err(err) = canons.remove_dir(staging) {
-        let path = canons.root().join(staging);
-        let _ignored = Worktree::new(path.clone()).create(UNSETTLED, b"", Mode::Plain);
-        return Err(format!("{} ({err})", path.display()));
-    }
-    Ok(())
 }
 
-/// `cause` as the error of an attempt that took its mirror back: unchanged
-/// when the withdrawal worked, and otherwise saying where the mirror may
-/// remain, never that it was removed.
+/// A marker claim is included only when the working-tree check succeeded.
+fn marker_note(root: &Path, state: Option<bool>) -> String {
+    let marker = root.join(UNSETTLED).display().to_string();
+    match state {
+        Some(true) => format!("; unsettled marker is present at {marker}"),
+        Some(false) => format!("; unsettled marker is absent at {marker}"),
+        None => String::new(),
+    }
+}
+
+/// Take back the mirror this attempt published: rename it out of sight
+/// first, then remove it, so no failed fetch leaves a visible mirror.
+fn take_back(canons: &Worktree, key: &str, staging: &str) -> Result<(), WithdrawalFailure> {
+    let key_path = canons.root().join(key);
+    let staging_path = canons.root().join(staging);
+    match canons.exists(staging) {
+        Ok(false) => {}
+        Ok(true) => {
+            return match canons.exists(key) {
+                Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+                    key: key_path.clone(),
+                    reason: format!(
+                        "the private staging name {} is already occupied",
+                        staging_path.display()
+                    ),
+                    marker: marker_state(&key_path),
+                    staging: Some(staging_path),
+                }),
+                Ok(false) => Err(WithdrawalFailure::Unconfirmed {
+                    path: key_path,
+                    reason: format!(
+                        "the private staging name {} is occupied while the final key is clear",
+                        staging_path.display()
+                    ),
+                }),
+                Err(err) => Err(WithdrawalFailure::Unconfirmed {
+                    path: key_path,
+                    reason: format!(
+                        "the private staging name {} is occupied; cannot check the final key: {err}",
+                        staging_path.display()
+                    ),
+                }),
+            };
+        }
+        Err(err) => {
+            return Err(WithdrawalFailure::Unconfirmed {
+                path: key_path,
+                reason: format!("cannot check the private staging name: {err}"),
+            });
+        }
+    }
+
+    if let Err(err) = canons.rename_dir(key, staging) {
+        // A sync failure can follow a successful rename. Since this attempt
+        // created the private name and checked it was clear before renaming,
+        // its presence proves the rename landed; the public name may now be
+        // occupied by a peer.
+        match canons.exists(staging) {
+            Ok(true) => {}
+            Ok(false) => {
+                return match canons.exists(key) {
+                    Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+                        key: key_path.clone(),
+                        reason: err.to_string(),
+                        marker: marker_state(&key_path),
+                        staging: None,
+                    }),
+                    Ok(false) => Err(WithdrawalFailure::Unconfirmed {
+                        path: key_path,
+                        reason: err.to_string(),
+                    }),
+                    Err(check) => Err(WithdrawalFailure::Unconfirmed {
+                        path: key_path,
+                        reason: format!("{err}; cannot check the final key: {check}"),
+                    }),
+                };
+            }
+            Err(check) => {
+                return Err(WithdrawalFailure::Unconfirmed {
+                    path: key_path,
+                    reason: format!("{err}; cannot check the private staging name: {check}"),
+                });
+            }
+        }
+    }
+
+    if let Err(err) = canons.remove_dir(staging) {
+        let _ignored = Worktree::new(staging_path.clone()).create(UNSETTLED, b"", Mode::Plain);
+        let marker = marker_state(&staging_path);
+        return match canons.exists(key) {
+            Ok(false) => Err(WithdrawalFailure::StagingLeft {
+                path: staging_path,
+                reason: err.to_string(),
+                marker,
+            }),
+            Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+                key: key_path.clone(),
+                reason: format!("{err}; private staging cleanup also failed"),
+                marker: marker_state(&key_path),
+                staging: Some(staging_path),
+            }),
+            Err(check) => Err(WithdrawalFailure::Unconfirmed {
+                path: key_path,
+                reason: format!(
+                    "private staging cleanup failed at {} ({err}); cannot check the final key: {check}",
+                    staging_path.display()
+                ),
+            }),
+        };
+    }
+
+    match canons.exists(key) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(WithdrawalFailure::FinalKeyOccupied {
+            key: key_path.clone(),
+            reason: "the failed mirror was withdrawn, but another entry now occupies it".to_owned(),
+            marker: marker_state(&key_path),
+            staging: None,
+        }),
+        Err(err) => Err(WithdrawalFailure::Unconfirmed {
+            path: key_path,
+            reason: format!("the staging directory was removed; cannot check the final key: {err}"),
+        }),
+    }
+}
+
+/// `cause` as the error of an attempt that took its mirror back. An incomplete
+/// withdrawal adds the final-key state and any leftover staging path.
 fn withdrawn(canons: &Worktree, key: &str, staging: &str, cause: Error) -> Error {
     match take_back(canons, key, staging) {
         Ok(()) => cause,
-        Err(left) => Error::Failed {
+        Err(failure) => Error::Failed {
             call: "clone",
             status: None,
-            detail: format!(
-                "{cause}; the mirror could not be removed and may remain at {left}; inspect it before fetching again"
-            ),
+            detail: format!("{cause}; {}", failure.recovery()),
         },
     }
 }
 
 /// The error of a clone whose rename into place landed but whose parent
-/// directory sync failed: the mirror is taken back, so the failure says it
-/// was published and withdrawn, not that the clone never finished. When the
-/// withdrawal fails too, it says where the mirror may remain instead.
+/// directory sync failed. It reports successful withdrawal only when the
+/// final key is clear, and otherwise reports the occupied key and verified
+/// marker state.
 fn published_unsettled(
     canons: &Worktree,
     key: &str,
@@ -358,8 +526,9 @@ fn published_unsettled(
         Ok(()) => format!(
             "published the mirror, then could not make it durable ({cause}); it was removed, so run the fetch again"
         ),
-        Err(left) => format!(
-            "published the mirror, then could not make it durable ({cause}); it could not be removed and may remain at {left}; inspect it before fetching again"
+        Err(failure) => format!(
+            "published the mirror, then could not make it durable ({cause}); {}",
+            failure.recovery()
         ),
     };
     Error::Failed {

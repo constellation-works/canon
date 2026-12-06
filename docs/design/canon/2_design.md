@@ -372,11 +372,14 @@ As built, settled by formation-0-capt:
   settled in the final directory, so path-scoped Git configuration applies as in an update; an
   unsettled marker hides the clone from readers until discovery succeeds, including after an
   interrupted first fetch; a clone whose discovery fails, or whose readiness transition (the
-  marker's removal and the sync of its directory) fails, is renamed out of sight and removed; so
-  is a clone whose rename landed but whose parent directory sync then failed, reported as
-  published then removed rather than as a clone that never finished. Once withdrawn, only that
-  attempt's staging is cleaned; a concurrent mirror at the public key is left alone. If withdrawal cannot be confirmed, the
-  error names where the mirror may remain for inspection),
+  marker's removal and the sync of its directory) fails, is renamed out of sight and removed
+  when withdrawal succeeds. A leftover private staging directory alone does not block another
+  fetch: the error names it and says the fetch can be retried without removing it. If the final
+  key remains occupied, the error names that key and reports the unsettled marker only when its
+  state was verified; inspect the entry before retrying. A clone whose rename landed but whose
+  parent directory sync then failed is reported as published then removed only after withdrawal
+  is confirmed. A concurrent mirror at the public key is left alone and reported as the remaining
+  key occupant),
   the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs

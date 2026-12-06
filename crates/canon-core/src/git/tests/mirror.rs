@@ -54,20 +54,42 @@ fn is_public_key(path: &std::path::Path) -> bool {
     !is_staging(path)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test publishes a peer mirror with an unsettled marker"
+)]
+fn publish_unsettled_peer(source: &std::path::Path, target: &std::path::Path) {
+    if is_staging(target) {
+        publish_peer(source, target);
+        std::fs::write(source.join(".canon-unsettled"), b"").unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn publish_peer_with_unverifiable_marker(source: &std::path::Path, target: &std::path::Path) {
+    if is_staging(target) {
+        publish_peer(source, target);
+        std::os::unix::fs::symlink("missing", source.join(".canon-unsettled")).unwrap();
+    }
+}
+
 #[test]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test inspects a peer mirror in its private root"
 )]
 fn withdrawal_preserves_a_peer_published_after_rename() {
-    for (hook, fail_removal) in [
+    for (hook, fail_removal, marker_present) in [
         (
             publish_peer as fn(&std::path::Path, &std::path::Path),
             false,
+            false,
         ),
-        (publish_peer, true),
-        (publish_peer_and_fail_sync, false),
-        (publish_peer_and_fail_sync, true),
+        (publish_peer, true, false),
+        (publish_peer_and_fail_sync, false, false),
+        (publish_peer_and_fail_sync, true, false),
+        (publish_unsettled_peer, false, true),
+        (publish_unsettled_peer, true, true),
     ] {
         let (_temp, mirror, canons) = upstream_mirror();
         let _sync = ClearSync;
@@ -78,15 +100,52 @@ fn withdrawal_preserves_a_peer_published_after_rename() {
             crate::worktree::fail_dir_removal_when(Some(is_public_key));
         }
         crate::worktree::install_after_dir_rename(Some(hook));
-        let _err = mirror.fetch().unwrap_err();
+        let err = mirror.fetch().unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("final mirror key remains occupied"), "{text}");
+        assert!(
+            text.contains(&mirror.path().display().to_string()),
+            "{text}"
+        );
         assert_eq!(
             std::fs::read(mirror.path().join("peer")).unwrap(),
             b"peer mirror"
         );
-        assert!(!mirror.path().join(".canon-unsettled").exists());
+        if marker_present {
+            assert!(text.contains("unsettled marker is present"), "{text}");
+            assert!(mirror.path().join(".canon-unsettled").exists());
+        } else {
+            assert!(text.contains("unsettled marker is absent"), "{text}");
+            assert!(!mirror.path().join(".canon-unsettled").exists());
+        }
         let entries: Vec<_> = std::fs::read_dir(canons).unwrap().collect();
         assert_eq!(entries.len(), 1, "failed attempt's staging must be cleaned");
     }
+}
+
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test makes a peer marker unverifiable and inspects the error"
+)]
+fn withdrawal_omits_a_peer_marker_whose_state_cannot_be_verified() {
+    let (_temp, mirror, _canons) = upstream_mirror();
+    let _clear_sync = ClearSync;
+    let _clear_rename = ClearRename;
+    crate::worktree::fail_sync_at(Some(2));
+    crate::worktree::install_after_dir_rename(Some(publish_peer_with_unverifiable_marker));
+    let err = mirror.fetch().unwrap_err();
+    crate::worktree::fail_sync_at(None);
+    crate::worktree::install_after_dir_rename(None);
+
+    let text = err.to_string();
+    assert!(text.contains("final mirror key remains occupied"), "{text}");
+    assert!(
+        !text.contains("unsettled marker"),
+        "the marker state is reported despite the link: {text}"
+    );
+    assert!(mirror.path().join(".canon-unsettled").is_symlink());
 }
 
 #[test]
@@ -304,7 +363,7 @@ fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remai
     assert!(text.contains("published the mirror"), "{text}");
     assert!(text.contains("injected directory sync failure"), "{text}");
     assert!(!text.contains("it was removed"), "claimed removal: {text}");
-    assert!(text.contains("could not be removed"), "{text}");
+    assert!(text.contains("private staging directory remains"), "{text}");
     assert!(
         text.contains("injected directory removal failure"),
         "{text}"
@@ -315,9 +374,21 @@ fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remai
         .collect();
     assert_eq!(left.len(), 1, "left behind: {left:?}");
     assert!(
+        text.contains("unsettled marker is present"),
+        "the verified marker is not reported: {text}"
+    );
+    assert!(
         text.contains(&left[0].display().to_string()),
         "the error does not name {}: {text}",
         left[0].display()
+    );
+    assert!(
+        text.contains("retry the fetch"),
+        "the private staging leftover incorrectly blocks retry: {text}"
+    );
+    assert!(
+        !text.contains("before fetching again"),
+        "the private staging leftover is presented as a retry blocker: {text}"
     );
 
     // What remains is unsettled: no reader uses it, and a retry neither
