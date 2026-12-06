@@ -23,7 +23,7 @@ mod support;
 use cw_testkit::Goldens;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use support::{Fixture, text};
+use support::{Fixture, text, tree};
 
 /// The adopters the canon declares: three cloned in the clones directory,
 /// one not cloned.
@@ -488,4 +488,105 @@ fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
     );
     assert_eq!(upkeep["unknown"], "shallow_clone");
     assert_eq!(named(&read, "kept")["state"], "read");
+}
+
+/// Replace `canon.toml` or the lock in the clone `name` and publish it.
+fn republish(fx: &Fixture, clones: &Path, name: &str, file: &str, edit: impl Fn(&str) -> String) {
+    let clone = clones.join(name);
+    let path = clone.join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, edit(&text)).unwrap();
+    publish(fx, &clone, "later format");
+}
+
+#[test]
+fn an_adopter_of_a_later_format_is_unread_by_name_and_nothing_is_written() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let lock = "docs/standards/canon.lock";
+    republish(&fx, &clones, "kept", "canon.toml", |text| {
+        text.replacen("[adopt]\n", "[adopt]\nformat = 2\nsurprise = true\n", 1)
+    });
+    republish(&fx, &clones, "second", lock, |text| {
+        text.replacen("format = 1", "format = 2", 1)
+    });
+    let (canon_before, clones_before) = (tree(&dir), tree(&clones));
+
+    let read = status(&fx, &dir, &clones);
+
+    for (name, file, found) in [
+        ("kept", "canon.toml", "[adopt] format 2"),
+        ("second", "canon.lock", "format 2"),
+    ] {
+        let adopter = named(&read, name);
+        assert_eq!(adopter["state"], "unread", "{adopter}");
+        assert_eq!(adopter["reason"], "unreadable", "{adopter}");
+        assert_eq!(adopter["error"], "format_unsupported", "{adopter}");
+        let detail = adopter["detail"].as_str().unwrap();
+        assert!(
+            detail.contains(file) && detail.contains(found) && detail.contains("needs format 1"),
+            "{detail}"
+        );
+        assert_eq!(
+            adopter["pins"],
+            serde_json::json!([]),
+            "no pins from other data"
+        );
+    }
+    assert_eq!((tree(&dir), tree(&clones)), (canon_before, clones_before));
+}
+
+#[test]
+fn a_missing_lock_is_read_from_the_rules_files_and_differs_from_a_later_one() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let clone = clones.join("kept");
+    std::fs::remove_file(clone.join("docs/standards/canon.lock")).unwrap();
+    publish(&fx, &clone, "no lock");
+
+    let read = status(&fx, &dir, &clones);
+
+    let kept = named(&read, "kept");
+    assert_eq!(kept["state"], "read", "{kept}");
+    assert_eq!(kept["lock"], false);
+    assert!(!kept["pins"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    let later = |text: &str| {
+        format!("{text}\n[adopt]\nformat = 2\nsurprise = true\ncanon = \"u\"\nstandards = []\n")
+    };
+    let adopt_only = fx.elsewhere("adopt-only");
+    std::fs::create_dir_all(&adopt_only).unwrap();
+    std::fs::write(
+        adopt_only.join("canon.toml"),
+        "[adopt]\nformat = 2\ncanon = \"u\"\nstandards = []\n",
+    )
+    .unwrap();
+    fx.git(&adopt_only, &["init", "-q"]);
+    commit(&fx, &adopt_only, "adopt only");
+    std::fs::write(dir.join("canon.toml"), later(&config)).unwrap();
+    commit(&fx, &dir, "combined, adopt at format 2");
+
+    for target in [&dir, &adopt_only] {
+        let before = tree(target);
+        let dir_arg = target.display().to_string();
+        let clones_arg = clones.display().to_string();
+        let out = fx.run(&["status", &dir_arg, "--clones", &clones_arg, "--json"]);
+
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "format_unsupported", "{error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains("[adopt] format 2 is not supported")
+                && message.contains("needs format 1"),
+            "{message}"
+        );
+        assert_eq!(tree(target), before);
+    }
 }

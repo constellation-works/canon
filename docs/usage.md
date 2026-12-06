@@ -121,7 +121,13 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
   that is not one plain path segment (`adopter_name_invalid`; `/`, `\`
   and `:` are refused), an `[adopt] path` outside the repository
   (`path_outside_root`), a `canon.toml` past the size cap, or `git`
-  failing. `lock` says whether the copy has a `canon.lock`.
+  failing; or `format_unsupported` when the clone's `canon.toml` or
+  `canon.lock` is of a format this tool does not read, with `detail` naming
+  the file, the format found and the format read (the adopter is not read
+  from other data, and the sentence also goes to stderr as a warning;
+  `detail` is `null` otherwise). `lock` says whether the copy has a
+  `canon.lock`. A `canon.toml` in DIR itself with an `[adopt] format` this
+  tool does not read fails the command with `format_unsupported`.
 - Each pin is `{"id", "pinned", "current", "behind", "distance"}`:
   `current` is the canon's version, and `behind` that less the pinned
   one. `distance` is the measure `check` reports: `current`, `behind`,
@@ -718,7 +724,8 @@ stderr after its output.
 code), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
-this tool does not read (`format_unsupported`), an instruction file whose
+this tool does not read, or an adopter's `canon.toml` (`[adopt] format`) or
+`canon.lock` of one (`format_unsupported`), an instruction file whose
 block markers are malformed (`block_malformed`), an `[adopt] instruction_file`
 that names a vendored file, directly or through a link (`config_invalid`),
 a link, a special file or
@@ -762,7 +769,9 @@ or removed file, a missing block or a check's findings (`check_failed`), and
 that exits 2, a signal, the deadline, or no `check.sh` yet (run `canon sync`).
 Whenever the script runs, what it printed comes first, on stdout, and the
 failure after it. A refusal before the script runs prints no payload: no `check.sh`
-(exit 2), and a declaration `canon lint` rejects, or a canon that `--to` or
+(exit 2), a declaration `canon lint` rejects (an `[adopt] format` this tool does not read
+among them), a `canon.lock` of a format it does not read (`format_unsupported`; a missing
+lock is not that), or a canon that `--to` or
 `--canon` names and that cannot be read (exit 1, the same code as findings;
 the error's code tells them apart). Apart from the missing `check.sh`, the one
 usage error among those refusals is a `--to` with no `--canon` whose canon URL

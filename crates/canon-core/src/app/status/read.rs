@@ -12,7 +12,7 @@ use crate::format::Tree;
 use crate::format::config::{self, Adopt, Canon, Refusal};
 use crate::format::lint::{self, Report};
 use crate::format::vendor::integrity::{self, Integrity, State};
-use crate::format::vendor::lock::Lock;
+use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{CHECK, LOCK, block, report};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
@@ -183,7 +183,7 @@ fn versions_at(
         Err(err) => return Err(err),
     };
     match repository.tree(commit, &path) {
-        Ok(tree) => Ok(report::pins(&tree)),
+        Ok(tree) => Ok(report::versions(&tree)),
         Err(
             GitError::OutsideRoot { .. }
             | GitError::NotFound { .. }
@@ -231,12 +231,13 @@ pub(crate) fn locate(
         Err(GitError::RevUnknown { .. } | GitError::RevInvalid { .. }) => {
             return located(None, Err(Unread::RefUnavailable));
         }
-        Err(err) => return located(None, Err(Unread::Unreadable { code: err.code() })),
+        Err(err) => return located(None, Err(err.into())),
     };
     match adopt_at(&repository, &commit) {
-        Ok(Some(adopt)) => located(Some(commit), Ok((repository, adopt))),
-        Ok(None) => located(Some(commit), Err(Unread::NotAdopting)),
-        Err(err) => located(Some(commit), Err(Unread::Unreadable { code: err.code() })),
+        Ok(Ok(Some(adopt))) => located(Some(commit), Ok((repository, adopt))),
+        Ok(Ok(None)) => located(Some(commit), Err(Unread::NotAdopting)),
+        Ok(Err(unread)) => located(Some(commit), Err(unread)),
+        Err(err) => located(Some(commit), Err(err.into())),
     }
 }
 
@@ -259,7 +260,7 @@ fn adopter(
         (Err(why), _) => Reading::Unread(why),
         (Ok((repository, adopt)), Some(at)) => match vendored(&repository, at, &adopt, standards) {
             Ok(vendored) => Reading::Read(vendored),
-            Err(err) => Reading::Unread(Unread::Unreadable { code: err.code() }),
+            Err(unread) => Reading::Unread(unread),
         },
         (Ok(_), None) => Reading::Unread(Unread::RefUnavailable),
     };
@@ -273,17 +274,30 @@ fn adopter(
 }
 
 /// The `[adopt]` table of `canon.toml` at `commit`; `None` when there is no
-/// file, or no table the format reads.
-fn adopt_at(repository: &Repository, commit: &str) -> Result<Option<Adopt>, GitError> {
+/// file, or no table the format reads. A file of a format this tool does
+/// not read is [`Unread::FormatUnsupported`], not a file that declares
+/// nothing.
+fn adopt_at(
+    repository: &Repository,
+    commit: &str,
+) -> Result<Result<Option<Adopt>, Unread>, GitError> {
     let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
-        Err(GitError::NotFound { .. } | GitError::NotRegular { .. }) => return Ok(None),
+        Err(GitError::NotFound { .. } | GitError::NotRegular { .. }) => return Ok(Ok(None)),
         Err(err) => return Err(err),
     };
-    Ok(String::from_utf8(bytes)
-        .ok()
-        .and_then(|text| config::parse(&text).ok())
-        .and_then(|parsed| parsed.adopt))
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(Ok(None));
+    };
+    Ok(match config::parse(&text) {
+        Ok(parsed) => Ok(parsed.adopt),
+        Err(refusal @ (Refusal::FormatUnsupported(_) | Refusal::AdoptFormatUnsupported(_))) => {
+            Err(Unread::FormatUnsupported {
+                message: refusal.message(),
+            })
+        }
+        Err(Refusal::Invalid(_)) => Ok(None),
+    })
 }
 
 /// The vendored copy `adopt` declares, at `commit`, against the canon's
@@ -295,13 +309,13 @@ fn vendored(
     commit: &str,
     adopt: &Adopt,
     standards: &[Standard],
-) -> Result<Vendored, GitError> {
+) -> Result<Vendored, Unread> {
     let (files, broken) = match repository.tree(commit, &adopt.path) {
         Ok(files) => (files, None),
         Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => (Tree::default(), None),
         Err(err) => match inside(&err, &adopt.path) {
             Some(path) => (own(repository, commit, &adopt.path)?, Some(path)),
-            None => return Err(err),
+            None => return Err(err.into()),
         },
     };
     let check = files.files.get(CHECK).map(|file| file.bytes.as_slice());
@@ -314,7 +328,7 @@ fn vendored(
             | GitError::NameInvalid { .. }
             | GitError::TooLarge { .. },
         ) => false,
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     };
     let integrity = match broken {
         None => integrity::check(&files, &adopt.path, &adopt.instruction_file, block),
@@ -330,7 +344,7 @@ fn vendored(
             }
         }
     };
-    let (lock, recorded) = recorded(&files);
+    let (lock, recorded) = recorded(&files)?;
     Ok(Vendored {
         lock,
         pins: rule::pins(recorded, standards),
@@ -392,20 +406,33 @@ fn own(repository: &Repository, commit: &str, path: &str) -> Result<Tree, GitErr
 /// The pins `files` records, and whether they come from a `canon.lock`.
 /// A lock's tree id is compared as written, so an empty one reads as
 /// editorial at an equal version, as `check` reads it.
-fn recorded(files: &Tree) -> (bool, Vec<Recorded>) {
-    if let Some(lock) = files.text(LOCK).and_then(|text| Lock::parse(&text).ok()) {
-        let pins = lock
-            .standard
-            .into_iter()
-            .map(|pin| Recorded {
-                id: pin.id,
-                version: pin.version,
-                tree: Some(pin.tree),
-            })
-            .collect();
-        return (true, pins);
+///
+/// # Errors
+///
+/// [`Unread::FormatUnsupported`] when the lock is of a format this tool
+/// does not read: it is not read as a missing one.
+fn recorded(files: &Tree) -> Result<(bool, Vec<Recorded>), Unread> {
+    match files.text(LOCK).map(|text| Lock::parse(&text)) {
+        Some(Ok(lock)) => {
+            let pins = lock
+                .standard
+                .into_iter()
+                .map(|pin| Recorded {
+                    id: pin.id,
+                    version: pin.version,
+                    tree: Some(pin.tree),
+                })
+                .collect();
+            return Ok((true, pins));
+        }
+        Some(Err(refusal @ Unreadable::FormatUnsupported(_))) => {
+            return Err(Unread::FormatUnsupported {
+                message: refusal.message(),
+            });
+        }
+        Some(Err(Unreadable::Invalid(_))) | None => {}
     }
-    let pins = report::pins(files)
+    let pins = report::versions(files)
         .into_iter()
         .map(|(id, version)| Recorded {
             id,
@@ -413,5 +440,5 @@ fn recorded(files: &Tree) -> (bool, Vec<Recorded>) {
             tree: None,
         })
         .collect();
-    (false, pins)
+    Ok((false, pins))
 }

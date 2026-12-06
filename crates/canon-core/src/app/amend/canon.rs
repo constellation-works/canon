@@ -249,7 +249,11 @@ pub(super) fn open_for(
                 dir.display()
             ),
         })?,
-        Err(refusal @ (Refusal::FormatUnsupported(_) | Refusal::Invalid(_))) => {
+        Err(
+            refusal @ (Refusal::FormatUnsupported(_)
+            | Refusal::AdoptFormatUnsupported(_)
+            | Refusal::Invalid(_)),
+        ) => {
             return Err(Error::Refused {
                 code: refusal.code(),
                 message: refusal.message(),

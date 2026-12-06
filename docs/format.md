@@ -27,9 +27,14 @@ repository that holds the file, and every text file is UTF-8.
 
 ## 1. Versions of the format
 
-`format` in `canon.toml` names the version a canon follows. The tool refuses a format it does
-not know with `format_unsupported`, naming the version it needs. A later format adds files and
-keys; a key or file this page defines keeps its name and meaning in every later format.
+`format` in `canon.toml` names the version a canon follows, and `[adopt] format` the version
+an adopter's declaration follows (absent means 1). Each table is read for its `format` before
+its other keys, so a combined file is judged table by table, `[canon]` first. `canon.lock`
+carries the format it was written in. The tool refuses a format it does not know with
+`format_unsupported`, naming the version found and the version it needs, and writes nothing:
+it never reads a later file as an unknown key, a malformed one or a missing one, and never
+takes the data from another place instead. A later format adds files and keys; a key or file
+this page defines keeps its name and meaning in every later format.
 
 ## 2. `canon.toml`
 
@@ -58,6 +63,7 @@ error (`config_invalid`), so a misspelt key never passes silently.
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
+| `format` | integer | no, default `1` | The format version the declaration follows; any other integer is refused with `format_unsupported` before the other keys are read, and a value that is not an integer is `config_invalid` |
 | `canon` | string | yes | The canon's repository URL |
 | `standards` | array of strings | yes | The adopted standard ids, `STD-nn` |
 | `path` | string | no, default `"docs/standards"` | Where the vendored copy lives |
@@ -346,7 +352,12 @@ entrypoint, for provenance (usage.md §Check). It exits 0
 (intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
 or 2 (no SHA-256 tool, or a check that could not run and none that found something).
 
-`canon.lock` is TOML:
+`canon.lock` is TOML. Its `format` is compared with the one this tool reads before any other
+field: a lock of another format is refused with `format_unsupported`, naming both, and is
+neither read as a missing lock nor replaced by the pins in the standards' own files. A lock
+that is absent, or present but not a lock, keeps its own results (`sync` vendors afresh,
+`check.sh` reports the failed integrity check, `status` reads the pins from the standards'
+files):
 
 ```toml
 # Written by canon sync; do not edit.
@@ -379,7 +390,7 @@ lint.
 
 | Code | Kind | Reported when |
 |---|---|---|
-| `format_unsupported` | error | `format` is missing or names a version the tool does not read |
+| `format_unsupported` | error | `[canon] format` is missing or names a version the tool does not read, or `[adopt] format` names one; a vendored `canon.lock` of such a version is refused by `sync` and `check`, and `status` reports its adopter as unread with the same code |
 | `config_invalid` | error | `canon.toml` is not valid UTF-8 or not TOML, holds neither `[canon]` nor `[adopt]`, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path` or `[adopt] instruction_file`) |
 | `utf8_invalid` | error | A `.md` file or a standard's `rules.toml` is not valid UTF-8 |
 | `layout_missing` | error | A standard lacks a required entry, or a well-formed `path` names no directory beneath the canon root |

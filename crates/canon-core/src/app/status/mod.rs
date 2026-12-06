@@ -59,7 +59,7 @@ pub struct Standard {
 }
 
 /// Why an adopter was not read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unread {
     /// No directory of clones was given.
     NoClones,
@@ -77,28 +77,58 @@ pub enum Unread {
         /// The stable error code.
         code: &'static str,
     },
+    /// Its `canon.toml` or `canon.lock` at the ref names a format this
+    /// tool does not read. Nothing is taken from other data instead.
+    FormatUnsupported {
+        /// The one-line message, naming the file, the format found and the
+        /// format this tool reads.
+        message: String,
+    },
 }
 
 impl Unread {
+    /// The stable code of an adopter of a format this tool does not read.
+    pub const FORMAT_UNSUPPORTED: &'static str = "format_unsupported";
+
     /// Its stable name.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::NoClones => "no_clones",
             Self::NotCloned => "not_cloned",
             Self::RefUnavailable => "ref_unavailable",
             Self::NotAdopting => "not_adopting",
-            Self::Unreadable { .. } => "unreadable",
+            Self::Unreadable { .. } | Self::FormatUnsupported { .. } => "unreadable",
         }
     }
 
     /// The error code of an unreadable adopter.
     #[must_use]
-    pub fn code(self) -> Option<&'static str> {
+    pub fn code(&self) -> Option<&'static str> {
         match self {
             Self::Unreadable { code } => Some(code),
+            Self::FormatUnsupported { .. } => Some(Self::FORMAT_UNSUPPORTED),
             Self::NoClones | Self::NotCloned | Self::RefUnavailable | Self::NotAdopting => None,
         }
+    }
+
+    /// The sentence saying why, when the code alone does not.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::FormatUnsupported { message } => Some(message),
+            Self::NoClones
+            | Self::NotCloned
+            | Self::RefUnavailable
+            | Self::NotAdopting
+            | Self::Unreadable { .. } => None,
+        }
+    }
+}
+
+impl From<crate::git::Error> for Unread {
+    fn from(err: crate::git::Error) -> Self {
+        Self::Unreadable { code: err.code() }
     }
 }
 

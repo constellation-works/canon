@@ -96,6 +96,13 @@ fn output(outcome: Outcome) -> Output {
                 .iter()
                 .filter(|adopter| adopter.reason.is_none())
                 .count();
+            let unsupported = adopters.iter().filter_map(|adopter| {
+                adopter
+                    .detail
+                    .as_ref()
+                    .map(|detail| format!("adopter {}: {detail}", adopter.name))
+            });
+            let unsupported: Vec<String> = unsupported.collect();
             let shadowed = inbox
                 .as_ref()
                 .ok()
@@ -131,6 +138,7 @@ fn output(outcome: Outcome) -> Output {
             };
             let mut output = Output::new(Payload::Status(payload));
             output.warnings.extend(shadowed);
+            output.warnings.extend(unsupported);
             output.notice = Some(notice);
             output
         }
@@ -156,6 +164,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             state: "unread",
             reason: Some(reason.as_str()),
             error: reason.code(),
+            detail: reason.detail().map(str::to_owned),
             lock: None,
             pins: Vec::new(),
             integrity: None,
@@ -179,6 +188,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                 state: "read",
                 reason: None,
                 error: None,
+                detail: None,
                 lock: Some(vendored.lock),
                 pins: vendored
                     .pins

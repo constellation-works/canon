@@ -25,7 +25,7 @@ use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
-use support::{ChildGuard, Fixture};
+use support::{ChildGuard, Fixture, tree};
 
 /// A bounded wait leaves time for fixture setup under the nextest deadline.
 const WAIT: Duration = Duration::from_secs(30);
@@ -940,4 +940,82 @@ fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_sha2
 #[test]
 fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_shasum() {
     sync_is_refused_while_a_check_verifies(Checksum::Shasum);
+}
+
+/// The message of the error line, which must name the format found and the
+/// format this tool reads.
+fn names_formats(error: &serde_json::Value, found: u32) {
+    let message = error["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(&format!("format {found} is not supported"))
+            && message.contains("needs format 1"),
+        "{error}"
+    );
+}
+
+#[test]
+fn check_refuses_an_adopter_file_of_a_later_format_without_running_or_writing() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    let later = config.replacen("[adopt]\n", "[adopt]\nformat = 2\nsurprise = true\n", 1);
+    let combined = format!(
+        "[canon]\nformat = 1\nname = \"x\"\n\n{}",
+        config.replacen("[adopt]\n", "[adopt]\nformat = 2\n", 1)
+    );
+    let at = canon.display().to_string();
+
+    for text in [&later, &combined] {
+        std::fs::write(dir.join("canon.toml"), text).unwrap();
+        let before = tree(&dir);
+        let (code, payload, error) = check(&fx, &dir, &["--canon", &at]);
+
+        assert_eq!(code, Some(1), "{error}");
+        assert_eq!(error["code"], "format_unsupported", "{error}");
+        assert!(payload.is_null(), "{payload}");
+        names_formats(&error, 2);
+        assert_eq!(tree(&dir), before, "the refusal wrote");
+    }
+    for text in [
+        config.replacen("[adopt]\n", "[adopt]\nformat = 1\n", 1),
+        config,
+    ] {
+        std::fs::write(dir.join("canon.toml"), text).unwrap();
+
+        assert_eq!(check(&fx, &dir, &["--canon", &at]).0, Some(0));
+    }
+}
+
+#[test]
+fn check_refuses_a_lock_of_a_later_format_and_a_missing_lock_is_another_result() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let at = canon.display().to_string();
+    let lock = dir.join("docs/standards/canon.lock");
+    let written = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, written.replacen("format = 1", "format = 2", 1)).unwrap();
+    let before = tree(&dir);
+
+    let (code, payload, error) = check(&fx, &dir, &["--canon", &at]);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "format_unsupported", "{error}");
+    assert!(payload.is_null(), "no script ran: {payload}");
+    names_formats(&error, 2);
+    assert!(error["error"].as_str().unwrap().contains("canon.lock"));
+    assert_eq!(tree(&dir), before, "the refusal wrote");
+
+    std::fs::remove_file(&lock).unwrap();
+    let missing = tree(&dir);
+    let (code, payload, error) = check(&fx, &dir, &["--canon", &at]);
+
+    assert!(
+        error.is_null() || error["code"] != "format_unsupported",
+        "{error}"
+    );
+    assert!(payload.is_object(), "a missing lock still runs the script");
+    assert_ne!(code, Some(0), "the missing lock fails the integrity check");
+    assert_eq!(tree(&dir), missing);
 }

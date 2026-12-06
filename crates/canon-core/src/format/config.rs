@@ -89,6 +89,9 @@ pub struct Adopter {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Adopt {
+    /// The format version the declaration follows; absent means
+    /// [`FORMAT`].
+    pub format: Option<u32>,
     /// The canon's repository URL.
     pub canon: String,
     /// The adopted standard ids.
@@ -123,8 +126,10 @@ pub struct Deviation {
 /// Why `canon.toml` could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// `[canon] format` names a version this tool does not read.
+    /// `[canon] format` is missing or names a version this tool does not read.
     FormatUnsupported(Option<i64>),
+    /// `[adopt] format` names a version this tool does not read.
+    AdoptFormatUnsupported(i64),
     /// The file is not TOML, or breaks the shape above.
     Invalid(String),
 }
@@ -134,7 +139,7 @@ impl Refusal {
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
-            Self::FormatUnsupported(_) => "format_unsupported",
+            Self::FormatUnsupported(_) | Self::AdoptFormatUnsupported(_) => "format_unsupported",
             Self::Invalid(_) => "config_invalid",
         }
     }
@@ -151,13 +156,20 @@ impl Refusal {
             Self::FormatUnsupported(None) => {
                 format!("canon.toml: [canon] has no format; this tool needs format {FORMAT}")
             }
+            Self::AdoptFormatUnsupported(found) => {
+                format!(
+                    "canon.toml: [adopt] format {found} is not supported; this tool needs format {FORMAT}"
+                )
+            }
             Self::Invalid(reason) => format!("canon.toml: {reason}"),
         }
     }
 }
 
-/// Parse `canon.toml`. The format is checked first, so a later format's new
-/// keys are reported as the format, not as unknown keys.
+/// Parse `canon.toml`. The format of each table is read before its fields
+/// are parsed strictly, so a later format's new keys are reported as the
+/// format, not as unknown keys. `[canon]` is read first; `[adopt]`'s
+/// `format` may be absent, which means [`FORMAT`].
 ///
 /// # Errors
 ///
@@ -169,6 +181,21 @@ pub fn parse(text: &str) -> Result<Config, Refusal> {
         let format = canon.get("format").and_then(toml::Value::as_integer);
         if format != Some(i64::from(FORMAT)) {
             return Err(Refusal::FormatUnsupported(format));
+        }
+    }
+    if let Some(format) = table
+        .get("adopt")
+        .and_then(toml::Value::as_table)
+        .and_then(|adopt| adopt.get("format"))
+    {
+        match format.as_integer() {
+            Some(found) if found == i64::from(FORMAT) => {}
+            Some(found) => return Err(Refusal::AdoptFormatUnsupported(found)),
+            None => {
+                return Err(Refusal::Invalid(
+                    "[adopt] format must be an integer".to_owned(),
+                ));
+            }
         }
     }
     let config: Config =
