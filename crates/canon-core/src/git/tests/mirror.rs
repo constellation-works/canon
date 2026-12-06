@@ -144,9 +144,9 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     let mirror = Mirror::new(url, canons.clone(), vars).unwrap();
 
     // The clone and the rename both succeed; only the sync of the parent
-    // after the rename fails, as the first directory sync of this fetch.
+    // after the rename fails, after the marker's directory sync.
     let _clear = ClearSync;
-    crate::worktree::fail_sync_at(Some(1));
+    crate::worktree::fail_sync_at(Some(2));
     let err = mirror.fetch().unwrap_err();
     crate::worktree::fail_sync_at(None);
 

@@ -813,6 +813,69 @@ fn fetch_applies_the_ambiguous_detached_head_policy_on_the_first_clone_too() {
 }
 
 #[test]
+fn sync_cannot_read_a_first_clone_during_default_discovery() {
+    for fail in [true, false] {
+        let fx = Fixture::new();
+        let (upstream, _) = canon(&fx);
+        fx.git(&upstream, &["checkout", "-q", "--detach"]);
+        fx.git(&upstream, &["branch", "-q", "twin"]);
+        let url = served(&fx, "canon", &upstream);
+        let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+        let script = fx.elsewhere("upload-pack");
+        let entered = fx.elsewhere("entered");
+        let fifo = fx.elsewhere("release");
+        assert!(fx.command("mkfifo").arg(&fifo).status().unwrap().success());
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n: > {entered:?}\nread release < {fifo:?}\n{}\n",
+                if fail {
+                    "echo injected >&2; exit 1"
+                } else {
+                    "exec git-upload-pack \"$@\""
+                },
+                entered = entered.display().to_string(),
+                fifo = fifo.display().to_string(),
+            ),
+        )
+        .unwrap();
+        chmod(&fx, "700", &script);
+        let config = fx.home().join(".gitconfig");
+        let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+        gitconfig.push_str(&format!(
+            "[remote \"origin\"]\n\tuploadpack = {}\n",
+            script.display()
+        ));
+        std::fs::write(&config, gitconfig).unwrap();
+        let mut fetch = fx
+            .cmd(&["fetch", "--json"])
+            .current_dir(&dir)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !entered.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !entered.exists() {
+            fetch.kill().unwrap();
+            fetch.wait().unwrap();
+            panic!("discovery did not start");
+        }
+        let during = run_in(&fx, &dir, &["sync", "--json"]);
+        let vendored = dir.join("docs/standards/canon.lock").exists();
+        std::fs::write(&fifo, "release\n").unwrap();
+        let status = fetch.wait().unwrap();
+        assert_eq!(during.status.code(), Some(1), "{}", text(&during.stdout));
+        let error: serde_json::Value = serde_json::from_slice(&during.stderr).unwrap();
+        assert_eq!(error["code"], "canon_not_fetched", "{error}");
+        assert!(!vendored, "sync vendored the provisional default");
+        assert_eq!(status.success(), !fail);
+        let after = run_in(&fx, &dir, &["sync", "--json"]);
+        assert_eq!(after.status.code(), Some(1), "{}", text(&after.stdout));
+    }
+}
+
+#[test]
 fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
     let fx = Fixture::new();
     let (upstream, commit) = canon(&fx);
