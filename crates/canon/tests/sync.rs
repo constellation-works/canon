@@ -28,7 +28,7 @@ use cw_testkit::Goldens;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::Fixture;
+use support::{ChildGuard, Fixture};
 
 /// The vendored directory's files a sync of STD-01 and STD-02 writes.
 const VENDORED: [&str; 22] = [
@@ -55,6 +55,55 @@ const VENDORED: [&str; 22] = [
     "instructions/task-implement.md",
     "instructions/task-review.md",
 ];
+
+/// Releases the discovery shim before waiting for its parent, even on unwind.
+struct PausedFetch {
+    child: ChildGuard,
+    release: PathBuf,
+}
+
+impl PausedFetch {
+    fn release(&self) -> std::io::Result<()> {
+        std::fs::write(&self.release, "release\n")
+    }
+
+    fn wait_ready(&mut self, ready: &Path, timeout: std::time::Duration) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if let Some(status) = self
+                .child
+                .child()
+                .try_wait()
+                .map_err(|error| error.to_string())?
+            {
+                return Err(format!("fetch exited before release: {status}"));
+            }
+            if ready.is_file() {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("discovery readiness timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for PausedFetch {
+    fn drop(&mut self) {
+        // A regular file never waits for a reader. Let fetch reap its own git
+        // descendants after releasing the shim; ChildGuard kills and reaps it
+        // if it does not finish within the deadline.
+        let _ = self.release();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match self.child.child().try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+    }
+}
 
 /// The goldens folder.
 fn goldens() -> Goldens {
@@ -813,8 +862,83 @@ fn fetch_applies_the_ambiguous_detached_head_policy_on_the_first_clone_too() {
 }
 
 #[test]
+fn paused_fetch_guard_handles_exit_timeout_and_unwind() {
+    let fx = Fixture::new();
+    let ready = fx.elsewhere("guard-ready");
+    let release = fx.elsewhere("guard-release");
+    let mut exited = PausedFetch {
+        child: ChildGuard::new(fx.command("sh").args(["-c", "exit 7"]).spawn().unwrap()),
+        release: release.clone(),
+    };
+    let started = std::time::Instant::now();
+    assert!(
+        exited
+            .wait_ready(&ready, std::time::Duration::from_secs(5))
+            .unwrap_err()
+            .contains("exited")
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    drop(exited);
+    // Releasing after the reader has exited must also be nonblocking.
+    assert!(release.is_file());
+    std::fs::remove_file(&release).unwrap();
+
+    let script = format!(
+        "while [ ! -f {release:?} ]; do sleep 0.01; done",
+        release = release.display().to_string()
+    );
+    let child = fx.command("sh").args(["-c", &script]).spawn().unwrap();
+    let pid = child.id();
+    let mut missing = PausedFetch {
+        child: ChildGuard::new(child),
+        release: release.clone(),
+    };
+    assert!(
+        missing
+            .wait_ready(&ready, std::time::Duration::from_millis(100))
+            .unwrap_err()
+            .contains("timed out")
+    );
+    drop(missing);
+    assert!(
+        !fx.command("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::remove_file(&release).unwrap();
+
+    let script = format!(
+        ": > {ready:?}; {script}",
+        ready = ready.display().to_string()
+    );
+    let child = fx.command("sh").args(["-c", &script]).spawn().unwrap();
+    let pid = child.id();
+    let result = std::panic::catch_unwind(|| {
+        let mut paused = PausedFetch {
+            child: ChildGuard::new(child),
+            release: release.clone(),
+        };
+        paused
+            .wait_ready(&ready, std::time::Duration::from_secs(5))
+            .unwrap();
+        panic!("injected harness failure");
+    });
+    assert!(result.is_err());
+    assert!(release.is_file());
+    assert!(
+        !fx.command("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
 fn sync_cannot_read_a_first_clone_during_default_discovery() {
-    for fail in [true, false] {
+    for (fail, unwind) in [(true, false), (false, false), (true, true)] {
         let fx = Fixture::new();
         let (upstream, _) = canon(&fx);
         fx.git(&upstream, &["checkout", "-q", "--detach"]);
@@ -823,19 +947,20 @@ fn sync_cannot_read_a_first_clone_during_default_discovery() {
         let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
         let script = fx.elsewhere("upload-pack");
         let entered = fx.elsewhere("entered");
-        let fifo = fx.elsewhere("release");
-        assert!(fx.command("mkfifo").arg(&fifo).status().unwrap().success());
+        let release = fx.elsewhere("release");
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\n: > {entered:?}\nread release < {fifo:?}\n{}\n",
+                "#!/bin/sh\necho $$ > {staged:?} && mv {staged:?} {entered:?} || exit 1\ni=0\nwhile [ ! -f {release:?} ]; do\n [ -d {folder:?} ] || exit 1\n [ \"$i\" -lt 2000 ] || exit 1\n i=$((i + 1))\n sleep 0.01\ndone\n{}\n",
                 if fail {
                     "echo injected >&2; exit 1"
                 } else {
                     "exec git-upload-pack \"$@\""
                 },
                 entered = entered.display().to_string(),
-                fifo = fifo.display().to_string(),
+                staged = entered.with_extension("tmp").display().to_string(),
+                release = release.display().to_string(),
+                folder = release.parent().unwrap().display().to_string(),
             ),
         )
         .unwrap();
@@ -847,24 +972,50 @@ fn sync_cannot_read_a_first_clone_during_default_discovery() {
             script.display()
         ));
         std::fs::write(&config, gitconfig).unwrap();
-        let mut fetch = fx
-            .cmd(&["fetch", "--json"])
-            .current_dir(&dir)
-            .spawn()
+        let mut fetch = PausedFetch {
+            child: ChildGuard::new(
+                fx.cmd(&["fetch", "--json"])
+                    .current_dir(&dir)
+                    .spawn()
+                    .unwrap(),
+            ),
+            release,
+        };
+        fetch
+            .wait_ready(&entered, std::time::Duration::from_secs(20))
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while !entered.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        if !entered.exists() {
-            fetch.kill().unwrap();
-            fetch.wait().unwrap();
-            panic!("discovery did not start");
+        if unwind {
+            let fetch_pid = fetch.child.child().id();
+            let shim_pid = std::fs::read_to_string(&entered).unwrap();
+            let result = std::panic::catch_unwind(|| {
+                let _fetch = fetch;
+                panic!("injected failure after discovery readiness");
+            });
+            assert!(result.is_err());
+            for pid in [fetch_pid.to_string(), shim_pid.trim().to_owned()] {
+                assert!(
+                    !fx.command("kill")
+                        .args(["-0", &pid])
+                        .output()
+                        .unwrap()
+                        .status
+                        .success(),
+                    "process {pid} survived unwind"
+                );
+            }
+            continue;
         }
         let during = run_in(&fx, &dir, &["sync", "--json"]);
         let vendored = dir.join("docs/standards/canon.lock").exists();
-        std::fs::write(&fifo, "release\n").unwrap();
-        let status = fetch.wait().unwrap();
+        fetch.release().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = fetch.child.child().try_wait().unwrap() {
+                break status;
+            }
+            assert!(std::time::Instant::now() < deadline, "fetch did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
         assert_eq!(during.status.code(), Some(1), "{}", text(&during.stdout));
         let error: serde_json::Value = serde_json::from_slice(&during.stderr).unwrap();
         assert_eq!(error["code"], "canon_not_fetched", "{error}");
