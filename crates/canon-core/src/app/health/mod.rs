@@ -11,11 +11,10 @@ mod read;
 
 pub(crate) mod rule;
 
+pub use crate::app::status::Error;
 pub use crate::app::status::Unread;
 use crate::composition::{Ctx, Runtime, State};
-use crate::format::config;
 use cw_app::{App, AuditMeta, Finished, Origin};
-use cw_base::Kind;
 use std::path::PathBuf;
 
 /// What the `health` app can be asked to do.
@@ -273,71 +272,6 @@ pub struct Health {
 pub enum Outcome {
     /// The readings.
     Read(Box<Health>),
-}
-
-/// Why `health` could not read the canon. A reading whose source is
-/// missing is [`Reading::Unavailable`], not an error.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// The commit holds no `canon.toml`, or one with no `[canon]` table.
-    #[error("{dir}: holds no canon at {commit}", dir = dir.display())]
-    NoCanon {
-        /// The directory as given.
-        dir: PathBuf,
-        /// The commit read.
-        commit: String,
-    },
-    /// The canon's `canon.toml` at the commit cannot be read.
-    #[error("{}", .0.message())]
-    Refused(config::Refusal),
-    /// The repository could not be read.
-    #[error(transparent)]
-    Git(#[from] crate::git::Error),
-}
-
-impl Error {
-    /// A stable `snake_case` code (STD-01 R19).
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::NoCanon { .. } => "canon_not_found",
-            Self::Refused(refusal) => refusal.code(),
-            Self::Git(err) => err.code(),
-        }
-    }
-
-    /// How this failure is classified. Exhaustive (STD-02 R27).
-    #[must_use]
-    pub fn kind(&self) -> Kind {
-        match self {
-            Self::NoCanon { .. } => Kind::NotFound,
-            Self::Refused(_) => Kind::Refused,
-            Self::Git(err) => err.kind(),
-        }
-    }
-}
-
-impl From<crate::app::status::Error> for Error {
-    fn from(err: crate::app::status::Error) -> Self {
-        use crate::app::status::Error as Status;
-        match err {
-            Status::NoCanon { dir, commit } => Self::NoCanon { dir, commit },
-            Status::Refused(refusal) => Self::Refused(refusal),
-            Status::Git(read) => Self::Git(read),
-        }
-    }
-}
-
-/// The `health` app's one translator into the workspace's error type
-/// (STD-02 R12): a read failure crosses as the reader's own error.
-impl From<Error> for cw_base::Error {
-    fn from(err: Error) -> Self {
-        match err {
-            Error::NoCanon { .. } | Error::Refused(_) => Self::new(err.kind(), err.code(), err),
-            Error::Git(read) => read.into(),
-        }
-    }
 }
 
 /// The `health` app as the kit's chokepoint sees it.
