@@ -135,6 +135,24 @@ Numbers run from `R1` with no gap and none reused, so a new rule's number is one
 highest in the standard, and its bullet goes under its own cluster. The citation of a rule is `STD-nn §Rn`, and of a
 rule at a version `STD-nn@<version> §Rn`.
 
+A tool that reads citations in free text reads these spellings, matched ignoring case:
+
+- `STD-nn Rn` and `STD-nn §Rn`, each with or without `@<version>` (`STD-02 R6`, `STD-02§R6`,
+  `STD-02@8 §R6`); the version is kept where written. The id is two digits at least (`STD-2` is
+  `STD-02`); one with a leading zero past two digits (`STD-020`) is not an id, and `STD-` must not
+  follow a word character (`XSTD-02 R6` is not a citation). A rule number is not followed by a
+  word character (`STD-02 R2D2` cites nothing);
+- a principle, `STD-nn Pn` and `STD-nn §Pn`, in the same forms;
+- a list after the first item, separated by `,`, `&`, `/` or `and`, each item with or without its
+  own `§` (`STD-01 §R4, R39`, `STD-01 §R4 and §R5`); the id and version apply to every item;
+- a range, `Rn to Rm`, `Rn–Rm`, `Rn—Rm` or `Rn-Rm` (the end with or without `§`), read as each rule
+  from `Rn` to `Rm` and usable as a list item (`STD-03 §R11 to R14, R20`). A range whose end is
+  below its start, that spans more than 1,000 rules or whose number is too large to count is
+  malformed: it is reported as such and yields no rule. Both ends must be of one kind (`R1 to P3`
+  is the rule `R1` alone).
+
+A citation is read once, in the order first cited. Reading `CP-n` belongs to format 2.
+
 The file also holds `## Applies to` and `## Deviations`, and MAY hold other `##` sections; the
 tool parses none of them.
 
