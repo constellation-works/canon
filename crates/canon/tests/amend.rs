@@ -2193,6 +2193,23 @@ fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
 }
 
 #[test]
+fn create_from_ignores_unsupported_sibling_directory_names() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let unrelated = source.join("standards/unrelated\\name");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("note.txt"), b"unrelated").unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "unsupported sibling directory"]);
+
+    let out = canon.amend(seeded(&source, "HEAD"));
+    assert_eq!(out["op"], "create");
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
+}
+
+#[test]
 fn create_from_ignores_invalid_names_in_other_standards() {
     let canon = Canon::new();
     let (source, _) = seed_source(&canon);
