@@ -174,13 +174,16 @@ impl Mirror {
         let settled = resolved(&Worktree::new(self.path()), "clone")
             .and_then(|root| settle_head(&self.git(root)));
         if let Err(err) = settled {
-            take_back(&canons, &self.key, &staging);
-            return Err(err);
+            return Err(withdrawn(&canons, &self.key, &staging, err));
         }
         let mirror = Worktree::new(self.path());
         if let Err(err) = mirror.remove_file(UNSETTLED) {
-            take_back(&canons, &self.key, &staging);
-            return Err(failed("clone", &err));
+            return Err(withdrawn(
+                &canons,
+                &self.key,
+                &staging,
+                failed("clone", &err),
+            ));
         }
         Ok(Fetched::Cloned)
     }
@@ -299,29 +302,72 @@ fn staging_name() -> String {
 
 /// Take back the mirror this attempt published: rename it out of sight
 /// first, then remove it, so no failed fetch leaves a visible mirror.
-fn take_back(canons: &Worktree, key: &str, staging: &str) {
+///
+/// # Errors
+///
+/// A description of each directory the withdrawal could not remove, with its
+/// path and failure: the mirror may remain at any of them, so the caller says
+/// that instead of claiming removal. Each is marked unsettled again, best
+/// effort, so a reader that finds it still refuses it.
+fn take_back(canons: &Worktree, key: &str, staging: &str) -> Result<(), String> {
     if canons.rename_dir(key, staging).is_err() {
+        // The rename may have landed with only its directory sync failing,
+        // and then the key is already gone and this removes nothing.
         let _ignored = canons.remove_dir(key);
     }
-    let _ignored = canons.remove_dir(staging);
+    let mut remaining = Vec::new();
+    for name in [key, staging] {
+        if let Err(err) = canons.remove_dir(name) {
+            let path = canons.root().join(name);
+            let _ignored = Worktree::new(path.clone()).create(UNSETTLED, b"", Mode::Plain);
+            remaining.push(format!("{} ({err})", path.display()));
+        }
+    }
+    if remaining.is_empty() {
+        Ok(())
+    } else {
+        Err(remaining.join(", "))
+    }
+}
+
+/// `cause` as the error of an attempt that took its mirror back: unchanged
+/// when the withdrawal worked, and otherwise saying where the mirror may
+/// remain, never that it was removed.
+fn withdrawn(canons: &Worktree, key: &str, staging: &str, cause: Error) -> Error {
+    match take_back(canons, key, staging) {
+        Ok(()) => cause,
+        Err(left) => Error::Failed {
+            call: "clone",
+            status: None,
+            detail: format!(
+                "{cause}; the mirror could not be removed and may remain at {left}; it is marked unsettled and is not used, so remove it before fetching again"
+            ),
+        },
+    }
 }
 
 /// The error of a clone whose rename into place landed but whose parent
 /// directory sync failed: the mirror is taken back, so the failure says it
-/// was published and withdrawn, not that the clone never finished.
+/// was published and withdrawn, not that the clone never finished. When the
+/// withdrawal fails too, it says where the mirror may remain instead.
 fn published_unsettled(
     canons: &Worktree,
     key: &str,
     staging: &str,
     cause: &dyn std::fmt::Display,
 ) -> Error {
-    take_back(canons, key, staging);
+    let detail = match take_back(canons, key, staging) {
+        Ok(()) => format!(
+            "published the mirror, then could not make it durable ({cause}); it was removed, so run the fetch again"
+        ),
+        Err(left) => format!(
+            "published the mirror, then could not make it durable ({cause}); it could not be removed and may remain at {left}; it is marked unsettled and is not used, so remove it before fetching again"
+        ),
+    };
     Error::Failed {
         call: "clone",
         status: None,
-        detail: format!(
-            "published the mirror, then could not make it durable ({cause}); it was removed, so run the fetch again"
-        ),
+        detail,
     }
 }
 
