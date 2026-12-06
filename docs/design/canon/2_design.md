@@ -371,11 +371,11 @@ As built, settled by formation-0-capt:
   beside it in a fresh per-attempt staging directory and renamed into place, then its default is
   settled in the final directory, so path-scoped Git configuration applies as in an update; an
   unsettled marker hides the clone from readers until discovery succeeds, including after an
-  interrupted first fetch; a clone whose discovery fails, or whose rename landed but whose parent
-  directory sync then failed,
-  is renamed out of sight and removed, the latter reported as published then removed rather than
-  as a clone that never finished. Once withdrawn, only that attempt's staging is cleaned; a
-  concurrent mirror at the public key is left alone. If withdrawal cannot be confirmed, the
+  interrupted first fetch; a clone whose discovery fails, or whose readiness transition (the
+  marker's removal and the sync of its directory) fails, is renamed out of sight and removed; so
+  is a clone whose rename landed but whose parent directory sync then failed, reported as
+  published then removed rather than as a clone that never finished. Once withdrawn, only that
+  attempt's staging is cleaned; a concurrent mirror at the public key is left alone. If withdrawal cannot be confirmed, the
   error names where the mirror may remain for inspection),
   the key
   being the URL made one directory name (scheme and user dropped, other characters folded to

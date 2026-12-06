@@ -26,7 +26,8 @@ impl Worktree {
     /// # Errors
     ///
     /// [`Error`] when the path leaves the root, crosses a link, names
-    /// something other than a regular file, or the removal fails.
+    /// something other than a regular file, or the removal or its directory
+    /// sync fails.
     pub fn remove_file(&self, path: &str) -> Result<(), Error> {
         let full = self.contained(path)?;
         match std::fs::symlink_metadata(&full) {
