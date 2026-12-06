@@ -1274,6 +1274,14 @@ fn create_with_the_largest_id_used_refuses_automatic_ids() {
     });
     assert_eq!(canon.amend(largest)["standard"], "STD-4294967295");
     canon.commit("add the largest id");
+    let too_large = json!({
+        "op": "create", "slug": "too-large", "title": "Too large", "summary": "S.",
+        "changelog": "initial.", "standard": "STD-4294967296",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    let error = canon.refused("invalid_input", too_large);
+    assert!(error["error"].as_str().unwrap().contains("STD-4294967295"));
     let change = json!({
         "op": "create", "slug": "next", "title": "Next", "summary": "S.",
         "changelog": "initial.",
