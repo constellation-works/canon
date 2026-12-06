@@ -155,7 +155,7 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
         .iter()
         .map(|entry| entry.id.as_str())
         .collect();
-    let mut by_id: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
+    let mut by_id: BTreeMap<(usize, String, String), Vec<String>> = BTreeMap::new();
     let mut misnamed = BTreeSet::new();
     for path in tree.files.keys() {
         let Some((directory, _)) = path.split_once('/') else {
@@ -169,8 +169,16 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
             }
             continue;
         };
-        if let Some((id, number)) = numbered_id(directory) {
-            let dirs = by_id.entry((number, id)).or_default();
+        if let Some((id, digits)) = numbered_id(directory) {
+            let significant = digits.trim_start_matches('0');
+            let significant = if significant.is_empty() {
+                "0"
+            } else {
+                significant
+            };
+            let dirs = by_id
+                .entry((significant.len(), significant.to_owned(), id))
+                .or_default();
             if !dirs.iter().any(|known| known == directory) {
                 dirs.push(directory.to_owned());
             }
@@ -184,7 +192,7 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
             format!("{directory} is not named STD-nn-<slug>, so it is not read as a standard"),
         );
     }
-    for ((_, id), directories) in &by_id {
+    for ((_, _, id), directories) in &by_id {
         let mut findings = report.findings(id);
         if directories.len() > 1 {
             findings.error(
@@ -239,11 +247,11 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
     }
 }
 
-/// `(STD-nn, nn)` for a directory named `STD-nn-<slug>`, when `nn` fits in `u32`.
-fn numbered_id(directory: &str) -> Option<(String, u32)> {
+/// `(STD-nn, digits)` for a directory named `STD-nn-<slug>`.
+fn numbered_id(directory: &str) -> Option<(String, String)> {
     let id = super::standard_id(directory)?;
-    let number = id[4..].parse().ok()?;
-    Some((id, number))
+    let digits = id[4..].to_owned();
+    Some((id, digits))
 }
 
 /// Lint one standard directory.

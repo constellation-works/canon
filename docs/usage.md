@@ -231,9 +231,10 @@ The fields:
 - For `create`: `slug`, `title`, `summary`, and optionally `intro`,
   `applies_to`, `tags`, `related` and `binds`; `rules` is a list of objects
   with `cluster`, `text`, `why`, `topic`, `check`, `kind`, `script`,
-  `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is the
-  canonical id to take (a retired id is refused as `standard_retired`, a taken
-  one as `standard_exists`); when omitted the id is the next one never used,
+  `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is a
+  canonical positive id through `STD-4294967295` (a larger id is refused as
+  `invalid_input`; a retired id is refused as `standard_retired`, a taken one
+  as `standard_exists`); when omitted the id is the next one never used,
   and once the largest id is used or retired the create is refused as
   `standard_ids_exhausted` (an unused lower id can still be named).
   `create` takes no `expect_version` (or `0`); a new standard starts at

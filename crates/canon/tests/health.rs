@@ -97,6 +97,24 @@ fn standard(dir: &Path) -> PathBuf {
     dir.join("standards/STD-01-todo-comments")
 }
 
+/// Copy STD-01 under `id`, renaming its main file and internal references.
+fn copy_standard(source: &Path, destination: &Path, id: &str) {
+    std::fs::create_dir_all(destination).unwrap();
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let permissions = entry.metadata().unwrap().permissions();
+        let name = entry.file_name().to_string_lossy().replace("STD-01", id);
+        let target = destination.join(name);
+        if entry.file_type().unwrap().is_dir() {
+            copy_standard(&entry.path(), &target, id);
+        } else {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            std::fs::write(&target, text.replace("STD-01", id)).unwrap();
+            std::fs::set_permissions(target, permissions).unwrap();
+        }
+    }
+}
+
 /// Commit everything in `dir`.
 fn commit(fx: &Fixture, dir: &Path, message: &str) {
     fx.git(dir, &["add", "-A"]);
@@ -555,6 +573,72 @@ fn an_absent_source_is_unavailable_with_its_reason_and_nothing_is_written() {
         .output()
         .unwrap();
     assert!(git.stdout.is_empty(), "the canon is untouched");
+}
+
+#[test]
+fn oversized_standard_ids_are_consistent_in_lint_and_health() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let fixture_index = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixture/canon/standards/STD-01-todo-comments/rules.toml");
+    std::fs::copy(fixture_index, standard(&dir).join("rules.toml")).unwrap();
+    commit(&fx, &dir, "restore the fixture's lintable index");
+    let baseline = health(&fx, &dir, &[]);
+    let ordinary_before = reading(&baseline, "rules")["standards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|standard| standard["id"] == "STD-01")
+        .unwrap()
+        .clone();
+
+    for id in ["STD-4294967295", "STD-4294967296"] {
+        copy_standard(
+            &standard(&dir),
+            &dir.join(format!("standards/{id}-todo-comments")),
+            id,
+        );
+    }
+    commit(&fx, &dir, "add large standard ids");
+
+    let lint = fx
+        .cmd(&["--root", "data", "lint", "--rev", "HEAD", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        lint.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&lint.stderr),
+        text(&lint.stdout)
+    );
+    let lint: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let lint_standards = lint["standards"].as_array().unwrap();
+    let lint_ids: Vec<&str> = lint_standards
+        .iter()
+        .map(|standard| standard["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(lint_ids, ["STD-01", "STD-4294967295", "STD-4294967296"]);
+
+    let report = health(&fx, &dir, &[]);
+    let health_standards = reading(&report, "rules")["standards"].as_array().unwrap();
+    let ordinary_after = health_standards
+        .iter()
+        .find(|standard| standard["id"] == "STD-01")
+        .unwrap();
+    assert_eq!(ordinary_after, &ordinary_before);
+    for id in ["STD-4294967295", "STD-4294967296"] {
+        let lint_standard = lint_standards
+            .iter()
+            .find(|standard| standard["id"] == id)
+            .unwrap();
+        let health_standard = health_standards
+            .iter()
+            .find(|standard| standard["id"] == id)
+            .unwrap();
+        assert_eq!(lint_standard["live"], health_standard["live"], "{id}");
+    }
 }
 
 #[test]

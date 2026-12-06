@@ -293,9 +293,12 @@ impl Change {
         if let Some(id) = &self.standard
             && canonical_id(id).is_none()
         {
-            return Err(invalid(&format!(
-                "standard {id:?} must be canonical, such as STD-13"
-            )));
+            let message = if exceeds_max_standard_id(id) {
+                format!("standard {id:?} exceeds canon amend's maximum id, STD-4294967295")
+            } else {
+                format!("standard {id:?} must be canonical, such as STD-13")
+            };
+            return Err(invalid(&message));
         }
         if let Some(seed) = &self.from {
             seed.check()?;
@@ -564,6 +567,18 @@ pub(super) fn canonical_id(id: &str) -> Option<u32> {
         && digits.bytes().all(|byte| byte.is_ascii_digit())
         && id == format!("STD-{number:02}"))
     .then_some(number)
+}
+
+/// Whether a decimal standard id is above amend's supported `u32` range.
+fn exceeds_max_standard_id(id: &str) -> bool {
+    let Some(digits) = id.strip_prefix("STD-") else {
+        return false;
+    };
+    if digits.len() < 2 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let significant = digits.trim_start_matches('0');
+    significant.len() > 10 || (significant.len() == 10 && significant > "4294967295")
 }
 
 /// The `invalid_input` refusal.
