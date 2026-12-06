@@ -1,6 +1,68 @@
-//! Citations of rules in free text (docs/format.md §3.2): `STD-nn §Rn` in
-//! its spellings, and a standard id alone. Pure; read by every app that
-//! reads what a change or a repository cites.
+//! Citations of rules in free text (docs/format.md §3.2): `STD-nn Rn` and
+//! `STD-nn §Rn` in their spellings, and a standard id alone. Pure; read by
+//! every app that reads what a change or a repository cites.
+
+/// The most rules one range may name; a wider one is read as malformed.
+const MAX_RANGE: u64 = 1000;
+
+/// What a citation names within a standard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A rule, `Rn`.
+    Rule,
+    /// A principle, `Pn`.
+    Principle,
+}
+
+/// One rule or principle a text cites.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cited {
+    /// The standard, `STD-nn`.
+    pub standard: String,
+    /// The version, digits, when the citation gave one (`STD-02@8 R6`).
+    pub version: Option<String>,
+    /// Whether it is a rule or a principle.
+    pub kind: Kind,
+    /// The number, digits, leading zeros dropped.
+    pub number: String,
+}
+
+/// A range that names no rule: backwards, too wide or too large to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Malformed {
+    /// The standard, `STD-nn`.
+    pub standard: String,
+    /// The version, digits, when the citation gave one.
+    pub version: Option<String>,
+    /// The range as written, `R14 to R11`.
+    pub text: String,
+}
+
+/// Everything a text cites.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// Each rule and principle cited, once, in the order first cited.
+    pub cited: Vec<Cited>,
+    /// Each malformed range, in the order written.
+    pub malformed: Vec<Malformed>,
+}
+
+/// One thing a citation names.
+enum Item {
+    One(Kind, String),
+    /// A well-formed range, both ends included.
+    Range(Kind, u64, u64),
+    /// A range as written that names no rule.
+    Malformed(String),
+}
+
+/// A citation as read at one place.
+struct Found {
+    standard: String,
+    version: Option<String>,
+    items: Vec<Item>,
+    end: usize,
+}
 
 /// The standard id `text` names, `STD-nn`, matched ignoring case, the
 /// number read as two digits at least (`std-2` is `STD-02`); `None` when
@@ -13,48 +75,117 @@ pub fn standard_id(text: &str) -> Option<String> {
 }
 
 /// Each `(STD-nn, rule digits)` `text` cites, once, in the order first cited:
-/// `STD-01 §R12`, `STD-07@20 §R4, R39`, `std-1 §r3 and §R5` (any case, the
-/// id read as two digits at least, a version ignored).
+/// `STD-01 §R12`, `STD-01 R12`, `STD-07@20 §R4, R39`, `std-1 §r3 and §R5`,
+/// `STD-03 §R11 to R14` (any case, the id read as two digits at least, a
+/// version ignored, a principle or a malformed range left out).
 pub fn citations(text: &str) -> Vec<(String, String)> {
-    let chars: Vec<char> = text.chars().collect();
     let mut found: Vec<(String, String)> = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        let Some((id, rules, end)) = citation_at(&chars, index) else {
-            index += 1;
-            continue;
-        };
-        for rule in rules {
-            if !found
+    for cited in read(text).cited {
+        if cited.kind == Kind::Rule
+            && !found
                 .iter()
-                .any(|(known, number)| *known == id && *number == rule)
-            {
-                found.push((id.clone(), rule));
-            }
+                .any(|(id, number)| *id == cited.standard && *number == cited.number)
+        {
+            found.push((cited.standard, cited.number));
         }
-        index = end;
     }
     found
 }
 
-/// The citation starting at `start`: its id, its rule numbers and where it
-/// ends.
-fn citation_at(chars: &[char], start: usize) -> Option<(String, Vec<String>, usize)> {
+/// Everything `text` cites: rules and principles, with the version kept,
+/// each range read as every rule in it, and each malformed range reported.
+pub fn read(text: &str) -> Reading {
+    let chars: Vec<char> = text.chars().collect();
+    let mut reading = Reading::default();
+    let mut index = 0;
+    while index < chars.len() {
+        let Some(found) = citation_at(&chars, index) else {
+            index += 1;
+            continue;
+        };
+        for item in found.items {
+            match item {
+                Item::One(kind, number) => {
+                    add(
+                        &mut reading.cited,
+                        &found.standard,
+                        &found.version,
+                        kind,
+                        number,
+                    );
+                }
+                Item::Range(kind, from, to) => {
+                    for number in from..=to {
+                        add(
+                            &mut reading.cited,
+                            &found.standard,
+                            &found.version,
+                            kind,
+                            number.to_string(),
+                        );
+                    }
+                }
+                Item::Malformed(text) => reading.malformed.push(Malformed {
+                    standard: found.standard.clone(),
+                    version: found.version.clone(),
+                    text,
+                }),
+            }
+        }
+        index = found.end;
+    }
+    reading
+}
+
+/// Adds the citation to `cited` unless it is there.
+fn add(
+    cited: &mut Vec<Cited>,
+    standard: &str,
+    version: &Option<String>,
+    kind: Kind,
+    number: String,
+) {
+    let entry = Cited {
+        standard: standard.to_owned(),
+        version: version.clone(),
+        kind,
+        number,
+    };
+    if !cited.contains(&entry) {
+        cited.push(entry);
+    }
+}
+
+/// The citation starting at `start`: `STD-nn`, a version, then a rule or a
+/// principle, with or without `§`, and the list that follows.
+fn citation_at(chars: &[char], start: usize) -> Option<Found> {
     if start > 0 && is_word(chars[start - 1]) {
         return None;
     }
     let mut at = keyword(chars, start, "std-")?;
-    let (number, after) = digits(chars, at)?;
-    at = after;
-    if chars.get(at) == Some(&'@') {
-        at = digits(chars, at + 1)?.1;
-    }
-    at = spaces(chars, at);
-    if chars.get(at) != Some(&'§') {
+    let after = digits_end(chars, at);
+    // `STD-020` is not an id: ids carry no leading zeros past two digits.
+    if after - at > 2 && chars[at] == '0' {
         return None;
     }
-    let (first, after) = rule_number(chars, spaces(chars, at + 1))?;
-    let mut rules = vec![first];
+    let (number, after) = digits(chars, at)?;
+    at = after;
+    let mut version = None;
+    if chars.get(at) == Some(&'@') {
+        let (given, after) = digits(chars, at + 1)?;
+        version = Some(given);
+        at = after;
+    }
+    let spaced = spaces(chars, at);
+    if chars.get(spaced) == Some(&'§') {
+        at = spaces(chars, spaced + 1);
+    } else if spaced == at {
+        return None;
+    } else {
+        at = spaced;
+    }
+    let (first, after) = item(chars, at)?;
+    let mut items = vec![first];
     at = after;
     loop {
         let separated = spaces(chars, at);
@@ -65,13 +196,66 @@ fn citation_at(chars: &[char], start: usize) -> Option<(String, Vec<String>, usi
         if chars.get(next) == Some(&'§') {
             next = spaces(chars, next + 1);
         }
-        let Some((rule, after)) = rule_number(chars, next) else {
+        let Some((more, after)) = item(chars, next) else {
             break;
         };
-        rules.push(rule);
+        items.push(more);
         at = after;
     }
-    Some((format!("STD-{number:0>2}"), rules, at))
+    Some(Found {
+        standard: format!("STD-{number:0>2}"),
+        version,
+        items,
+        end: at,
+    })
+}
+
+/// The rule, principle or range at `at`, and where it ends.
+fn item(chars: &[char], at: usize) -> Option<(Item, usize)> {
+    let (kind, first, end) = numbered(chars, at)?;
+    let joined = spaces(chars, end);
+    if let Some(after) = joiner(chars, joined) {
+        let mut next = spaces(chars, after);
+        if chars.get(next) == Some(&'§') {
+            next = spaces(chars, next + 1);
+        }
+        if let Some((other, last, after)) = numbered(chars, next)
+            && other == kind
+        {
+            let text: String = chars[at..after].iter().collect();
+            let range = match (first.parse::<u64>(), last.parse::<u64>()) {
+                (Ok(from), Ok(to)) if from <= to && to - from < MAX_RANGE => {
+                    Item::Range(kind, from, to)
+                }
+                _ => Item::Malformed(text),
+            };
+            return Some((range, after));
+        }
+    }
+    Some((Item::One(kind, first), end))
+}
+
+/// The kind, number and end of `R12` or `P3` at `at`, not followed by a
+/// word character.
+fn numbered(chars: &[char], at: usize) -> Option<(Kind, String, usize)> {
+    let kind = match chars.get(at)? {
+        'R' | 'r' => Kind::Rule,
+        'P' | 'p' => Kind::Principle,
+        _ => return None,
+    };
+    let (number, end) = digits(chars, at + 1)?;
+    if chars.get(end).is_some_and(|ch| is_word(*ch)) {
+        return None;
+    }
+    Some((kind, number, end))
+}
+
+/// After `to`, `-`, `–` or `—` at `at`.
+fn joiner(chars: &[char], at: usize) -> Option<usize> {
+    match chars.get(at) {
+        Some('-' | '–' | '—') => Some(at + 1),
+        _ => keyword(chars, at, "to"),
+    }
 }
 
 /// After `,`, `and`, `&` or `/` at `at`.
@@ -79,14 +263,6 @@ fn separator(chars: &[char], at: usize) -> Option<usize> {
     match chars.get(at) {
         Some(',' | '&' | '/') => Some(at + 1),
         _ => keyword(chars, at, "and"),
-    }
-}
-
-/// After `R` or `r` and its digits at `at`.
-fn rule_number(chars: &[char], at: usize) -> Option<(String, usize)> {
-    match chars.get(at) {
-        Some('R' | 'r') => digits(chars, at + 1),
-        _ => None,
     }
 }
 
@@ -106,10 +282,7 @@ fn keyword(chars: &[char], at: usize, word: &str) -> Option<usize> {
 /// and the index after them. Kept as text, so a number too large for any
 /// integer is still read whole.
 fn digits(chars: &[char], at: usize) -> Option<(String, usize)> {
-    let end = chars[at.min(chars.len())..]
-        .iter()
-        .position(|ch| !ch.is_ascii_digit())
-        .map_or(chars.len(), |offset| at + offset);
+    let end = digits_end(chars, at);
     if end == at {
         return None;
     }
@@ -117,6 +290,14 @@ fn digits(chars: &[char], at: usize) -> Option<(String, usize)> {
     let trimmed = text.trim_start_matches('0');
     let number = if trimmed.is_empty() { "0" } else { trimmed };
     Some((number.to_owned(), end))
+}
+
+/// The index after the ASCII digits at `at`; `at` when there are none.
+fn digits_end(chars: &[char], at: usize) -> usize {
+    chars[at.min(chars.len())..]
+        .iter()
+        .position(|ch| !ch.is_ascii_digit())
+        .map_or(chars.len(), |offset| at + offset)
 }
 
 /// The index after the whitespace at `at`.
