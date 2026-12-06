@@ -21,7 +21,7 @@ mod seed;
 
 mod text;
 
-pub use change::{Binds, Change, NewRule, Op, Seed};
+pub use change::Op;
 
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::lint::Problem;

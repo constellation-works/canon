@@ -17,7 +17,7 @@ mod provider;
 
 mod rule;
 
-pub use provider::{CLAUDE_CONFIG_DIR, CODEX_HOME, VARS};
+pub use provider::VARS;
 
 use crate::composition::{Ctx, Runtime, State};
 use cw_app::{App, AuditMeta, Finished, Origin};
