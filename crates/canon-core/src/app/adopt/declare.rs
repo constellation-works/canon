@@ -8,9 +8,6 @@ use crate::format::config;
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use std::path::PathBuf;
 
-/// The file a repository holds its declaration in.
-const CONFIG: &str = "canon.toml";
-
 /// Change `ids` in the declaration at `root`. The new text is computed and
 /// read back before it replaces the file whole, keeping its mode, or is
 /// created new. The worktree lock covers the read and the durable write.
@@ -28,7 +25,7 @@ pub(super) fn declare(
         root: root.clone(),
         refusal,
     };
-    let source = match worktree.read(CONFIG) {
+    let source = match worktree.read(config::FILE) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
             refused(Refusal::Config(config::Refusal::Invalid(
                 "is not valid UTF-8".to_owned(),
@@ -47,7 +44,7 @@ pub(super) fn declare(
     let created = source.is_none();
     match &source {
         None => worktree
-            .create(CONFIG, text.as_bytes(), Mode::Plain)
+            .create(config::FILE, text.as_bytes(), Mode::Plain)
             .map_err(|err| {
                 if let WorktreeError::Exists { path } = err {
                     WorktreeError::Changed { path }
@@ -55,7 +52,7 @@ pub(super) fn declare(
                     err
                 }
             })?,
-        Some(read) => worktree.replace_unchanged(CONFIG, read.as_bytes(), text.as_bytes())?,
+        Some(read) => worktree.replace_unchanged(config::FILE, read.as_bytes(), text.as_bytes())?,
     }
     Ok(Outcome::Declared {
         root,

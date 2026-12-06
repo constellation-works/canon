@@ -9,6 +9,8 @@
 
 mod inbox;
 
+mod setup;
+
 use cw_sqlite::Step;
 
 /// Every schema step, append-only (STD-03 R23): step `n` takes the database
@@ -25,4 +27,6 @@ use cw_sqlite::Step;
 pub(crate) const MIGRATIONS: &[Step] = &[
     // 1
     inbox::CREATE_INBOX,
+    // 2
+    setup::CREATE_SETUP,
 ];

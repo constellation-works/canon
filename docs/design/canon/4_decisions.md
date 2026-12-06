@@ -253,6 +253,11 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 
 - One tool per leaf command, and `upkeep`, which runs on its own as well as through `keep`
   and `close`. `canon mcp` is not a tool.
+- `canon setup` is not a tool either. It writes the skill a harness loads into that
+  harness's own user-scope directories, outside any working tree, so through MCP an agent
+  would choose what its own harness loads: an escalation of its own configuration that
+  STD-05 keeps away from an agent's input. The owner installs it from a shell. `NOT_TOOLS` in
+  `tool_parity.rs` names it, so the exemption is tested, not just an absence.
 - A tool's parameters are its command's arguments, with three exceptions, each because a
   client must not reach past the tool's input:
   - `amend` and `inbox_draft` take the change itself as `change`, not `--input FILE`: a tool
@@ -278,6 +283,79 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
   stays out of the registry until its command lands, with its cases joining then.
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
+
+## The agent plugin and its setup
+
+The skill and the MCP entry ship as one plugin for three providers (section 11).
+
+- **One `plugin/` directory, as formation's.** Claude Code reads `.claude-plugin/plugin.json`
+  and `.mcp.json`, Codex `.codex-plugin/plugin.json` with its `mcpServers` inline, and
+  Antigravity `plugin.json` and `mcp.json`, all beside one `skills/canon/`. Scribe's layout,
+  a directory per provider, needs a mirror of the skill for each; this one needs a single
+  mirror. The local marketplaces are `.claude-plugin/marketplace.json` and
+  `.agents/plugins/marketplace.json`, both named `canon-local`.
+- **One source for the skill.** `skills/canon/` is the source and `plugin/skills/canon/` its
+  mirror, which `scripts/sync-plugin.py` writes and, with `--check` in `make ci-fast`,
+  compares byte for byte (STD-11 R2). The vendored standards check reads both copies.
+- **`canon mcp` from `PATH`.** canon has no npm package, so the plugin cannot pin a version
+  through `npx` as Orbit's does, and it never downloads a binary. The user installs canon
+  with Cargo; the skill's first step checks it is there. The entry passes no `--root`, so a
+  server and the command line share the data directory, `CANON_ROOT` or `~/.canon`.
+- **One version.** Every manifest, and the Claude marketplace entry, carries the workspace
+  version in `Cargo.toml`, and the check fails when one differs.
+- **A setup command.** canon gets a setup command modelled on formation's `init`, so an
+  owner without a plugin marketplace installs the skill from the binary alone. It is
+  `canon setup`, since `init` starts a canon.
+  - Its payload is the `plugin/` tree the check covers, embedded with `include_bytes!`, the
+    skill's `SKILL.md` written last; a test compares what it installs with `plugin/` file
+    for file.
+  - It writes only the files it ships, at user scope: Claude Code's `skills/canon/`,
+    `~/.agents/skills/canon/` for Codex (formation's path), and Antigravity's
+    `config/plugins/canon/`. It never edits another program's configuration: Claude Code
+    rewrites `~/.claude.json` while it runs, and keeping the layout of Codex's
+    `config.toml` would need a TOML editor as a new dependency. So the MCP entry for those
+    two is a command the result lists (`claude mcp add`, `codex mcp add`), and
+    Antigravity's ships in its plugin directory. The plugin has no hook, so nothing is
+    marked trusted.
+  - The receipt is the store's `setup` table, one row per file with its SHA-256, held under
+    the `setup.lock` in the data directory: the store already keeps the data directory
+    owner-only, which a loose JSON file would not. Each provider's rows are written in one
+    transaction once its files are handled, so a provider that fails part way leaves the
+    others recorded, and its own rows say what it did write; it is reported skipped with
+    its error code, and the command fails only when every provider did. A store from
+    before the table reads as an empty receipt until the write adds the table.
+  - A rerun writes a missing file, leaves one that holds what ships, replaces one that still
+    holds what it wrote, and preserves anything else, as formation's `init` does; a file it
+    no longer ships is removed when unedited. `--remove` undoes an install the same way and
+    never touches a file the receipt does not name.
+  - A file already holding exactly what ships is claimed: setup records it as its own, so a
+    later `--remove` deletes it. Its bytes are setup's, so nothing of the owner's is lost,
+    and a rerun after a lost receipt would otherwise preserve every file for good.
+  - A removal renames the file to a name of its own, reads it again and deletes it only
+    if it still holds what setup wrote; otherwise it goes back. Empty directories are
+    pruned up to the plugin's own directory (`skills/canon`, `canon` under
+    `~/.agents/skills`, `config/plugins/canon`), never a directory above it.
+  - A provider is skipped when its home, its root or a directory between is a link, not a
+    directory, or writable by others; for Codex that covers `CODEX_HOME`, `HOME`,
+    `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the same before it
+    deletes, and leaves the receipt of a root it skips; when it skips or fails every
+    provider it fails, as an install does. The directories setup creates are never
+    writable by group or other users, whatever the umask (`0755` at most), so a
+    group-writable umask such as `002` never leaves a group- or other-writable
+    directory. A store write that fails is that provider's failure,
+    not the run's. A removal that cannot put a changed file back leaves it under its
+    `.canon-<pid>-<n>.del` name, which the error names. A provider whose own plugin manager
+    holds canon, read from the plugin keys of Claude Code's `installed_plugins.json` or a
+    `[plugins."canon@…"]` table in Codex's `config.toml`, is skipped too, so one source
+    installs the skill.
+- **Limits.**
+  - That Antigravity loads a plugin directory written without `agy plugin install` is
+    unverified, as formation records for its own.
+  - Receipt rows are keyed by the provider's directory as an absolute path, so moving
+    `HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` orphans the old rows: they are kept, and
+    `--remove` still reaches them.
+  - A plugin installed after setup leaves two copies of the skill; setup skips the provider
+    from then on but does not remove its earlier files until `--remove`.
 
 ## Task References
 

@@ -10,9 +10,6 @@ use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;
 
-/// The file a canon's root holds its declaration in.
-const CONFIG: &str = "canon.toml";
-
 /// What reading the standards directory gave.
 enum Read {
     /// No `path`: the declaration does not parse, and the lint says why.
@@ -32,7 +29,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
     let (commit, config, read) = match rev {
         None => {
             let worktree = Worktree::new(dir.clone());
-            let config = match worktree.read(CONFIG) {
+            let config = match worktree.read(config::FILE) {
                 Ok(bytes) => match text(bytes) {
                     Ok(config) => config,
                     Err(report) => {
@@ -68,7 +65,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             let search_path = ctx.state().search_path().cloned();
             let repository = Repository::new(dir.clone(), search_path);
             let commit = repository.commit(&rev)?;
-            let config = match repository.read(&commit, CONFIG) {
+            let config = match repository.read(&commit, config::FILE) {
                 Ok(bytes) => match text(bytes) {
                     Ok(config) => config,
                     Err(report) => {
@@ -157,7 +154,7 @@ fn probed(worktree: &Worktree, path: &str, mut tree: Tree) -> Result<Tree, Error
 
 /// The problems of the canon's `foresight.toml`, when it has one. A
 /// directory or a link at that name is not a regular file.
-fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
+pub(crate) fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
     let Some(canon) = config::parse(config).ok().and_then(|parsed| parsed.canon) else {
         return Vec::new();
     };
@@ -207,7 +204,10 @@ fn text(bytes: Vec<u8>) -> Result<String, Report> {
             standard: "canon".to_owned(),
             code: "config_invalid",
             severity: Severity::Error,
-            message: format!("{CONFIG}: is not valid UTF-8 (invalid byte at offset {offset})"),
+            message: format!(
+                "{}: is not valid UTF-8 (invalid byte at offset {offset})",
+                config::FILE
+            ),
         });
         report
     })

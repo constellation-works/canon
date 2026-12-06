@@ -1,0 +1,28 @@
+Report the readings that say whether the canon is governing
+
+Usage: canon health [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The canon repository's root [default: .]
+
+Options:
+      --rev <REV>     Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
+      --clones <DIR>  The directory holding the adopters' clones, each at <DIR>/<name> [default: none; the per-adopter coverage is unavailable]
+  -h, --help          Print help
+  -V, --version       Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon health
+  canon health ../my-canon --rev HEAD --clones ..
+  canon health --json | jq '.readings[] | select(.available | not)'
+
+It reads the canon at one commit from git objects, the inbox from the local
+store, and each [[canon.adopter]] from its clone <clones>/<name> at
+origin/<branch>: nothing is fetched, filed or written. A reading whose
+source is missing is reported as unavailable, with the reason, never as
+zero. Exits 0 whatever it reports.

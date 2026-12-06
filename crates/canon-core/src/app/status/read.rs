@@ -6,8 +6,7 @@
 
 use super::rule::{self, Recorded};
 use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
-use crate::app::fetch::CONFIG;
-use crate::app::lint::missing;
+use crate::app::lint::{answers, missing};
 use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::config::{self, Adopt, Canon, Refusal};
@@ -91,7 +90,7 @@ pub(crate) fn declaration(
     repository: &Repository,
     commit: &str,
 ) -> Result<Option<(String, Canon)>, Error> {
-    let bytes = match repository.read(commit, CONFIG) {
+    let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
         Err(GitError::NotFound { .. }) => return Ok(None),
         Err(err) => return Err(err.into()),
@@ -111,7 +110,11 @@ pub(crate) fn lint_at(
     path: &str,
 ) -> Result<Report, Error> {
     match repository.tree(commit, path) {
-        Ok(tree) => Ok(lint::canon(text, &tree)),
+        Ok(tree) => {
+            let mut report = lint::canon(text, &tree);
+            report.problems.extend(answers(text, &tree));
+            Ok(report)
+        }
         // A name inside the directory that is not plain is that file's
         // error, not a missing directory.
         Err(GitError::OutsideRoot { path: bad }) if bad != path => {
@@ -272,7 +275,7 @@ fn adopter(
 /// The `[adopt]` table of `canon.toml` at `commit`; `None` when there is no
 /// file, or no table the format reads.
 fn adopt_at(repository: &Repository, commit: &str) -> Result<Option<Adopt>, GitError> {
-    let bytes = match repository.read(commit, CONFIG) {
+    let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
         Err(GitError::NotFound { .. } | GitError::NotRegular { .. }) => return Ok(None),
         Err(err) => return Err(err),

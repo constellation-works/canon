@@ -33,11 +33,16 @@ use std::path::{Path, PathBuf};
 use support::mcp::Session;
 use support::{CommandDeadline as _, Fixture};
 
+/// The commands that are not tools, each recorded in 4_decisions, "The MCP
+/// surface": `setup` writes what the client's own harness loads, so a tool
+/// would let an agent choose its own configuration (STD-05).
+const NOT_TOOLS: [&str; 1] = ["setup"];
+
 /// When every fixture commit is made.
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 20] = [
+const ANSWERS: [(&str, Setup, Args); 21] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -99,6 +104,11 @@ const ANSWERS: [(&str, Setup, Args); 20] = [
                 words(&["upkeep", "close", ready.dir()]),
             )
         },
+    ),
+    (
+        "health",
+        |fx| Ready::at(canon(fx)),
+        |ready| (json!({"dir": ready.dir()}), words(&["health", ready.dir()])),
     ),
     ("adopt", adopter, |ready| {
         (
@@ -194,7 +204,7 @@ const ANSWERS: [(&str, Setup, Args); 20] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 20] = [
+const REFUSALS: [(&str, Setup, Args, &str); 21] = [
     (
         "init",
         nothing,
@@ -256,6 +266,12 @@ const REFUSALS: [(&str, Setup, Args, &str); 20] = [
             )
         },
         "canon_not_found",
+    ),
+    (
+        "health",
+        nothing,
+        |ready| (json!({"dir": ready.dir()}), words(&["health", ready.dir()])),
+        "git_failed",
     ),
     (
         "adopt",
@@ -873,8 +889,6 @@ fn each_tool_answers_as_its_command_with_the_same_effects() {
         payloads["inbox_import"]["filed"].as_array().unwrap().len(),
         1
     );
-    // The health tool arrives with its command: its case joins ANSWERS and
-    // REFUSALS, or this fails.
     let covered: BTreeSet<String> = ANSWERS
         .iter()
         .map(|(tool, ..)| (*tool).to_owned())
@@ -900,4 +914,30 @@ fn each_tool_refuses_with_its_commands_code() {
         .map(|(tool, ..)| (*tool).to_owned())
         .collect();
     assert_eq!(listed(), covered, "a refusal case per listed tool");
+}
+
+#[test]
+fn every_command_but_the_recorded_exemptions_is_a_tool() {
+    // Every leaf command is a tool, and `setup` is the one that is not: it
+    // runs and is absent from tools/list.
+    let commands: BTreeSet<String> = canon::every_command()
+        .into_iter()
+        .filter(|(path, cmd)| {
+            path != "canon"
+                && path != "canon mcp"
+                && (cmd.get_subcommands().next().is_none()
+                    || cmd.is_args_conflicts_with_subcommands_set())
+        })
+        .map(|(path, _)| path.trim_start_matches("canon ").replace(' ', "_"))
+        .collect();
+    let tools = listed();
+    for exempt in NOT_TOOLS {
+        assert!(commands.contains(exempt), "{exempt} is a command");
+        assert!(!tools.contains(exempt), "{exempt} is no tool");
+    }
+    let expected: BTreeSet<String> = commands
+        .into_iter()
+        .filter(|name| !NOT_TOOLS.contains(&name.as_str()))
+        .collect();
+    assert_eq!(tools, expected);
 }

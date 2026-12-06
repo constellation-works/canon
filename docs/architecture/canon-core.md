@@ -63,10 +63,17 @@ For the template's own example, start with
   `resolve` says which adopted standards bind a change, read from the
   declaration and the vendored copy, its pure `rule.rs` matching globs
   and summarising rules;
+  `setup` installs the skill the binary embeds from `plugin/` into each
+  agent harness's user-scope directories, keeping its receipt in the
+  store's `setup` table, and removes what it installed;
   `upkeep` computes an upkeep pass's candidates from the canon at one
   commit, read as `status` reads it, with the inbox's items through the
   inbox app's list read, and writes `kept` and the line that
-  closes a pass under `amend`'s lock and through its guarded write.
+  closes a pass under `amend`'s lock and through its guarded write;
+  `health` reports the readings of design §10 at one commit, read as
+  `status` reads it, with the history of each `rules.toml`, each
+  adopter's `[adopt.gates]` and the inbox's items; a reading whose source
+  is missing is unavailable with its reason.
 - [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
   file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
   (`date`, a leaf the others share), the one-line-per-block rule,
@@ -146,7 +153,7 @@ app/                 Defines one app per subject; imports composition, format, g
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
   inbox/
-    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() (crate-private) for status
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve
     host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write
@@ -168,12 +175,22 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
+  setup/
+    mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
+    flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
+    provider.rs      pure but for one read: each provider's directories from the captured environment, and whether its own plugin holds canon
+    payload.rs       the plugin/ files embedded with include_bytes!, SKILL.md last
+    rule.rs          pure: a file's step from what is there, what ships and what the receipt recorded; the SHA-256 digest
   upkeep/
     mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
     read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, the inbox's items, then each kind whose sources are present
     keep.rs          one flow: kept on one live rule in the working tree's rules.toml
     close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
     rule.rs          pure: each kind's selection, signals since a pass, kept skips, overlap by wording and citation, a rule id, a closed pass's line
+  health/
+    mod.rs           Command, Outcome, Error, Reading, exec, as for init; HealthApp (nothing audited)
+    read.rs          one flow: the canon at one commit, then its rules.toml history, each adopter's gates, the inbox, UPKEEP.md and foresight.toml, each reading or its reason
+    rule.rs          pure: rule counts, coverage, origins, gates, corrections by week, gaps and misses by rule and their waits, changes by month, the last pass's line
   foresight/
     mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
@@ -194,15 +211,15 @@ format/              Defines the canon format 1 and its lint; imports no sibling
     tests/           unit tests for foresight and its questions
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
-  history.rs         citations in a tree and in commit messages, and when a commit, a file or a line was made
+  history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path
 script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
   call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
   mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
   read.rs            read, tree, exists, exists_unlinked, is_dir, exists_at and is_executable
-  dir.rs             make and remove the root; create, rename, remove and prune a directory
-  write.rs           write, replace_unchanged, create and remove_file: staged temporaries, the rollback of a failed create, permissions
+  dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
+  write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
   probe.rs           test-only failure injection for the write path, with its no-op production twins
   tests/mod.rs       the test modules, one per source file

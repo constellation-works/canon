@@ -18,7 +18,7 @@ pub mod mirror;
 
 pub use history::{Cited, Message};
 
-use crate::format::{File, FileKind, Tree};
+use crate::format::{File, FileKind, Tree, is_plain_segment};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
 use cw_git::{Call, Entry, EntryKind, Git, ObjectId, Rev};
@@ -90,11 +90,14 @@ impl Repository {
     }
 
     /// The immediate directories beneath `path` (`""` for the root) at
-    /// `commit`, without traversing or reading their contents.
+    /// `commit`, without traversing or reading their contents. Directories
+    /// whose names are not UTF-8 plain path segments are omitted so callers
+    /// can select a relevant directory without validating unrelated siblings.
     ///
     /// # Errors
     ///
-    /// [`Error`] as for [`Repository::tree`], except the size caps.
+    /// [`Error`] when `path` is not plain segments, the commit is unknown,
+    /// `git` fails, or its listing cannot be read.
     pub fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
         const CALL: &str = "ls-tree";
         let git = self.git(CALL)?;
@@ -129,10 +132,12 @@ impl Repository {
             if !meta.starts_with(b"040000 tree ") {
                 continue;
             }
-            let name = std::str::from_utf8(name).map_err(|_| Error::NameInvalid {
-                name: String::from_utf8_lossy(name).into_owned(),
-            })?;
-            paths.push(plain(name)?);
+            let Ok(name) = std::str::from_utf8(name) else {
+                continue;
+            };
+            if let Ok(name) = plain(name) {
+                paths.push(name);
+            }
         }
         Ok(paths)
     }
@@ -206,6 +211,20 @@ impl Repository {
             tree.files.insert(entry.name, file);
         }
         Ok(tree)
+    }
+
+    /// [`Repository::tree`], or an empty [`Tree`] when `path` is absent at
+    /// `commit`: [`Error::NotFound`] and [`Error::NotDirectory`] both mean
+    /// the commit holds no directory there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] as [`Repository::tree`], except that absence is not one.
+    pub fn tree_or_empty(&self, commit: &str, path: &str) -> Result<Tree, Error> {
+        match self.tree(commit, path) {
+            Err(Error::NotFound { .. } | Error::NotDirectory { .. }) => Ok(Tree::default()),
+            other => other,
+        }
     }
 
     /// The bytes of the file `path` at `commit`.
@@ -732,7 +751,7 @@ fn plain(path: &str) -> Result<String, Error> {
         return Err(outside());
     }
     for part in path.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") {
+        if !is_plain_segment(part) {
             return Err(outside());
         }
     }

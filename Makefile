@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check feature-board doc-index ci-fast ci-lint ci install clean
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync feature-board doc-index ci-fast ci-lint ci install clean
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -39,12 +39,14 @@ endef
 help:
 	@echo "canon make targets"
 	@echo ""
-	@echo "  make ci-fast          Pre-handoff gate, no compile: fmt, structure, docs and standards"
+	@echo "  make ci-fast          Pre-handoff gate, no compile: fmt, structure, docs, standards, plugin"
 	@echo "  make ci-lint          clippy -D warnings + cargo-deny (skipped locally if not installed)"
 	@echo "  make test             All tests (nextest when installed, else cargo test) + doctests"
 	@echo "  make goldens          Compare --help and output goldens with the built binary"
 	@echo "  make goldens UPDATE=1 Regenerate goldens after an intended surface change"
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
+	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
+	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make doc-index        Regenerate docs/INDEX.md from each document's summary"
 	@echo "  make ci               Everything above; what CI runs. Its last line names any gate"
@@ -189,13 +191,22 @@ docs-check:
 	python3 scripts/check-doc-links.py
 	python3 scripts/generate-doc-index.py --check
 
+# The skill's one source is skills/canon/; the plugin carries a byte-identical
+# mirror (STD-11 R2), every manifest carries the workspace version, and each
+# provider's MCP entry runs `canon mcp`.
+plugin-check:
+	python3 -I scripts/sync-plugin.py --check
+
+plugin-sync:
+	python3 -I scripts/sync-plugin.py
+
 feature-board:
 	python3 scripts/generate-feature-board.py
 
 doc-index:
 	python3 scripts/generate-doc-index.py
 
-ci-fast: fmt-check structure standards-check docs-check
+ci-fast: fmt-check structure standards-check docs-check plugin-check
 
 ci-lint: clippy deny
 

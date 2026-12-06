@@ -1274,6 +1274,14 @@ fn create_with_the_largest_id_used_refuses_automatic_ids() {
     });
     assert_eq!(canon.amend(largest)["standard"], "STD-4294967295");
     canon.commit("add the largest id");
+    let too_large = json!({
+        "op": "create", "slug": "too-large", "title": "Too large", "summary": "S.",
+        "changelog": "initial.", "standard": "STD-4294967296",
+        "rules": [{"text": "A MUST hold.", "why": "W.", "check": "review-only", "kind": "review",
+        "origin": "direction"}],
+    });
+    let error = canon.refused("invalid_input", too_large);
+    assert!(error["error"].as_str().unwrap().contains("STD-4294967295"));
     let change = json!({
         "op": "create", "slug": "next", "title": "Next", "summary": "S.",
         "changelog": "initial.",
@@ -2190,6 +2198,23 @@ fn create_from_refuses_a_source_it_cannot_copy_and_writes_nothing() {
     let mut drafted = seeded(&source, "HEAD");
     drafted["rules"] = json!([]);
     canon.refused("invalid_input", drafted);
+}
+
+#[test]
+fn create_from_ignores_unsupported_sibling_directory_names() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let unrelated = source.join("standards/unrelated\\name");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("note.txt"), b"unrelated").unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "unsupported sibling directory"]);
+
+    let out = canon.amend(seeded(&source, "HEAD"));
+    assert_eq!(out["op"], "create");
+    assert_eq!(out["rules"], json!(["R1", "R2"]));
 }
 
 #[test]

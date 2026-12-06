@@ -231,9 +231,10 @@ The fields:
 - For `create`: `slug`, `title`, `summary`, and optionally `intro`,
   `applies_to`, `tags`, `related` and `binds`; `rules` is a list of objects
   with `cluster`, `text`, `why`, `topic`, `check`, `kind`, `script`,
-  `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is the
-  canonical id to take (a retired id is refused as `standard_retired`, a taken
-  one as `standard_exists`); when omitted the id is the next one never used,
+  `partial`, `origin`, `refs` and `exemplar`. `standard`, when given, is a
+  canonical positive id through `STD-4294967295` (a larger id is refused as
+  `invalid_input`; a retired id is refused as `standard_retired`, a taken one
+  as `standard_exists`); when omitted the id is the next one never used,
   and once the largest id is used or retired the create is refused as
   `standard_ids_exhausted` (an unused lower id can still be named).
   `create` takes no `expect_version` (or `0`); a new standard starts at
@@ -471,6 +472,89 @@ with no `canon.toml` (`canon_not_found`), and another amend or upkeep write
 of the same canon running (`concurrent_edit`). As MCP tools, the pass is
 `upkeep`, which reads only, and the writes are `upkeep_keep` and
 `upkeep_close`, each taking the subcommand's arguments as JSON fields.
+
+## Health
+
+```sh
+canon health
+canon health ../my-canon --rev HEAD --clones ..
+canon health --json | jq '.readings[] | select(.available | not)'
+```
+
+`health [DIR] [--rev <REV>] [--clones <DIR>]` reports the readings that
+say whether the canon is governing (design §10). It reads the canon from
+git objects at `--rev` (default `HEAD`), as `status` does, the inbox from
+the local store, and each `[[canon.adopter]]` from its clone
+`<clones>/<name>` at `origin/<branch>`. It writes nothing, creates no
+store, is not audited and exits 0. Only a canon it cannot read fails it,
+with `status`'s codes.
+
+The readings, in order:
+
+- `rules`: live and retired rules per standard, against its
+  `[canon.budget]` line; `over` when the live rules pass it. A standard
+  with no line has `budget: null`.
+- `coverage`: each standard's live rules by check: `portable`, `local`,
+  `local` with `partial = true`, and `review`. Its part `per_adopter`
+  gives, per adopter, its adopted standards' live rules: `portable`,
+  `review`, and `local` rules `gated` by a key in its `[adopt.gates]`,
+  gated but `partial`, or `ungated`. A gate that names no live rule is
+  listed in `stale`. An adopter that cannot be read is listed with
+  `status`'s reason.
+- `origins`: the live rules by origin.
+- `corrections`: corrections per repository (the `repo` filed with), in
+  every state: the total, and per ISO week (UTC) over the last 12 weeks.
+- `inbox_by_rule`: gaps and misses per rule and kind, by state; and for
+  `applied` items, the days from filing to the date of the version that
+  answered, from the standard's `CHANGELOG.md` entry `- vN (YYYY-MM-DD)`.
+  An item whose version has no dated entry is counted as `undated`, and
+  one whose version is dated before it was filed as `early`; neither is in
+  the median or the maximum. For each kind, `answered`, `undated` and
+  `early` add up to its `applied` items. The median is the lower middle of an even
+  count.
+- `rule_changes`: rules added, changed, merged and retired per month.
+  Every month that holds an event is listed. The months from the earliest
+  event, or 119 months before the current one if that is later, through
+  the current month are listed even when empty, so a date far from today
+  keeps its count without a run of empty months. A change is each
+  distinct version of a rule's `changed` across the history of its
+  `rules.toml`, so a rule changed twice counts twice. The history walks
+  both sides of every merge. It does not follow renames: a standard's
+  history starts at its directory's current name. A merged rule is not
+  also counted as retired. A rule added on an unknown date is counted in
+  `unknown_added`, and a date that is not a calendar `YYYY-MM-DD` in
+  `undated`, in no month.
+- `upkeep`: `status`'s count of changes since the last pass, and its part
+  `last`, the last line of `UPKEEP.md` parsed.
+- `foresight`: the shipped questions, those `foresight.toml` answers, and
+  the ids of the rest.
+
+A reading whose source is missing is unavailable, with a reason, and
+carries no values: never a zero.
+
+| Reading | Reason | Source missing |
+|---|---|---|
+| `coverage.per_adopter` | `no_clones` | no `--clones` |
+| `corrections`, `inbox_by_rule` | `inbox_unused` | no inbox: no `[inbox]` command and no store in the data directory |
+| `corrections`, `inbox_by_rule` | the store's or the command's code | an inbox that cannot be read |
+| `rule_changes` | `shallow_clone` | a history that stops at a graft |
+| `rule_changes` | git's code | a history git cannot read |
+| `upkeep.last` | `no_pass` | no `UPKEEP.md` at the commit |
+| `upkeep.last` | `upkeep_line_invalid` | a last line that is not a pass |
+| `foresight` | `no_foresight` | no `foresight.toml` at the commit |
+| `foresight` | `foresight_invalid` | a `foresight.toml` that does not parse |
+
+An inbox that exists but holds no item for this canon is read: its
+readings are a measured zero. With an `[inbox]` command configured, the
+items are the command's.
+
+With `--json`, the result is `{"dir", "commit", "inbox_bad", "readings"}`.
+Each reading is `{"reading", "available", "reason", ...values}`, and each
+part (`coverage.per_adopter`, `upkeep.last`) is `{"available", "reason",
+...values}`;
+`inbox_bad` counts the inbox rows that could not be read, and is `null`
+when the inbox was not. As an MCP tool, `health` reads only and takes
+`{dir, rev, clones}`.
 
 ## Migrate
 
@@ -968,6 +1052,98 @@ A command that cannot start, exits other than 0, is stopped at its
 deadline or answers what canon cannot read is `inbox_backend_failed` or
 `inbox_backend_timeout`, naming the command.
 
+## Agent plugin
+
+The `canon` skill and the MCP server entry ship as one plugin for Claude
+Code, Codex and Antigravity, in `plugin/`. The skill's source is
+`skills/canon/`; `make plugin-sync` mirrors it into the plugin, and
+`make plugin-check` (in `make ci-fast`) fails when the mirror, a manifest's
+version or a provider's MCP entry drifts. Every manifest carries the
+workspace version, and the binary embeds the same files.
+
+The MCP entry runs `canon mcp` from `PATH`, and nothing installs the binary
+for you: install the CLI first (`cargo install --path crates/canon
+--locked`). The server uses the default data directory, `CANON_ROOT` or
+`~/.canon`. Pick one way to install per provider.
+
+**From the binary.** `canon setup` writes the skill the binary embeds, at
+user scope, for each provider whose directory exists, or for each
+`--provider claude|codex|antigravity` named (repeatable):
+
+| Provider | Directory that must exist | What setup writes |
+|---|---|---|
+| Claude Code | `CLAUDE_CONFIG_DIR`, else `~/.claude` | `skills/canon/` there |
+| Codex | `CODEX_HOME`, else `~/.codex` | `~/.agents/skills/canon/` |
+| Antigravity | `~/.gemini` | `config/plugins/canon/`: `plugin.json`, `mcp.json` and `skills/canon/` |
+
+It never edits another program's configuration, so it does not add the MCP
+entry for Claude Code or Codex: its result lists the commands that do and a
+restart of each harness.
+
+```text
+claude mcp add --scope user canon -- canon mcp
+codex mcp add canon -- canon mcp
+```
+
+Setup marks no hook as trusted; the plugin has none.
+
+A provider is skipped, with the reason, when its directory is missing (a
+named one); when that directory, the directory setup writes under or one
+between them is a link or writable by group or other users (`chmod go-w` on
+it lets setup install; for Codex that includes `HOME`, `~/.agents` and
+`~/.agents/skills`); or when it holds canon through its own plugin manager
+(uninstall the plugin there first). A provider directory that is a symbolic
+link is refused too, since setup never writes through a link: point
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the
+link with it. Directories setup creates are never writable by group or other
+users, whatever the umask (`0755` at most). With no provider directory at all,
+setup refuses with
+`no_provider`; when every provider is skipped, with `setup_conflict`. Either
+way it writes nothing.
+
+Setup records each file it wrote, with its SHA-256, in the data directory's
+store, and takes the `setup.lock` there, so two setups run one at a time
+(`concurrent_edit`). Each provider is recorded once its files are written,
+so a provider that fails is reported `skipped` with its error code while the
+others install; setup fails only when every provider did. A file that
+already holds what ships is recorded as setup's own. A rerun handles each
+file by what is there:
+
+| Found | Status |
+|---|---|
+| Nothing | `created` |
+| What ships | `unchanged` |
+| What setup wrote last | `updated` |
+| Anything else, a link or a directory | `preserved`, with the reason |
+
+A file setup wrote that the binary no longer ships is `removed`, unless it
+changed since. `canon setup --remove` removes every file setup recorded
+that still holds what it wrote, prunes the directories it empties within
+the plugin's own directory, preserves the rest and leaves any file it did
+not record. It skips a provider whose directory became a link or writable
+by others, keeping its record, and fails with `setup_conflict` when it
+skips every provider, as an install does; its result lists `claude mcp remove --scope user canon`
+and `codex mcp remove canon`. Both are audited. With `--json`, the result is
+`{"action", "providers", "next"}`, each provider `{"provider", "root",
+"state", "reason", "files"}` (`state` is `installed`, `removed` or
+`skipped`) and each file `{"path", "status", "reason"}`. Setup is not an MCP
+tool.
+
+**From a checkout.** Install from the checkout's local marketplace,
+`canon-local`:
+
+```sh
+claude plugin marketplace add /absolute/path/to/canon
+claude plugin install canon@canon-local
+codex plugin marketplace add /absolute/path/to/canon --json
+codex plugin add canon@canon-local --json
+agy plugin install /absolute/path/to/canon/plugin
+```
+
+The plugin carries the MCP entry. Restart the harness afterwards. To try the
+plugin in one Claude Code session without installing it, run
+`claude --plugin-dir ./plugin` from the checkout.
+
 ## MCP server
 
 `canon mcp` serves every command as a Model Context Protocol tool on
@@ -1003,6 +1179,7 @@ The tools, in the order `tools/list` gives them:
 | `upkeep` | `canon upkeep` | reads |
 | `upkeep_keep` | `canon upkeep keep` | writes |
 | `upkeep_close` | `canon upkeep close` | writes |
+| `health` | `canon health` | reads |
 | `adopt` | `canon adopt` | writes |
 | `amend` | `canon amend` | writes |
 | `fetch` | `canon fetch` | writes |
@@ -1043,6 +1220,8 @@ kit's, then the CLI's own); `make goldens UPDATE=1` rewrites it:
 | `HOME` | The home directory; the default data directory is under it. | — | — |
 | `USER` | The user the environment claims, recorded as the self-reported actor; a claim, not an identity. | — | — |
 | `USERNAME` | The claimed user when the one above is unset, empty or not UTF-8, on every platform. | — | — |
+| `CLAUDE_CONFIG_DIR` | Claude Code's configuration directory, where `setup` installs the skill. | `$HOME/.claude` | — |
+| `CODEX_HOME` | Codex's home; `setup` installs for Codex when it exists. | `$HOME/.codex` | — |
 <!-- end generated -->
 
 Unset, the output format is `auto` (`--format auto|table|json`, `--json`),

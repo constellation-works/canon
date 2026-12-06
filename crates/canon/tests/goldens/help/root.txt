@@ -10,6 +10,7 @@ Canon:
   amend      Write one change to a standard in the working tree; commits nothing
   foresight  List the foresight questions and the canon's answer to each
   upkeep     Compute an upkeep pass's candidates, keep a rule, or close the pass
+  health     Report the readings that say whether the canon is governing
 
 Adopter:
   adopt      Add standards to, or remove them from, this repository's declared set
@@ -23,6 +24,7 @@ Inbox:
   inbox      List, show, draft and resolve inbox items
 
 Agents:
+  setup      Install the canon skill for an agent harness, or remove it
   mcp        Serve every command as an MCP tool on stdin and stdout
 
 Help:

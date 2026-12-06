@@ -11,11 +11,9 @@ use crate::app::status::read::UPKEEP;
 use crate::app::status::rule::changes;
 use crate::composition::Ctx;
 use crate::format::Tree;
-use crate::format::index::{self, Index};
-use crate::format::standard_id;
+use crate::format::index;
 use crate::format::vendor::report;
-use crate::git::{Error as GitError, Repository};
-use std::collections::BTreeMap;
+use crate::git::Repository;
 use std::path::PathBuf;
 
 /// Close the pass of the canon in `dir`.
@@ -32,11 +30,7 @@ pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
         ));
     }
     let head = repository.commit("HEAD")?;
-    let committed = match repository.tree(&head, &canon.path) {
-        Ok(tree) => tree.text(UPKEEP),
-        Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => None,
-        Err(other) => return Err(other.into()),
-    };
+    let committed = repository.tree_or_empty(&head, &canon.path)?.text(UPKEEP);
     let before = canon.tree.text(UPKEEP);
     let Some(base) = rule::reclosed(committed.as_deref(), before.as_deref()) else {
         return Err(refused(
@@ -51,15 +45,11 @@ pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
     let since = repository.last_change(&head, &format!("{}/{UPKEEP}", canon.path))?;
     let then = match &since {
         None => Tree::default(),
-        Some(pass) => match repository.tree(pass, &canon.path) {
-            Ok(tree) => tree,
-            Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => Tree::default(),
-            Err(other) => return Err(other.into()),
-        },
+        Some(pass) => repository.tree_or_empty(pass, &canon.path)?,
     };
     let counts = Counts {
         changes: changes(&report::pins(&canon.tree), &report::pins(&then)),
-        ..rule::counted(&indexes(&then), &indexes(&canon.tree))
+        ..rule::counted(&index::indexes(&then), &index::indexes(&canon.tree))
     };
     let date = ctx.now().date().to_string();
     let line = rule::line(&date, &counts);
@@ -79,19 +69,4 @@ pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
         line,
         counts,
     })
-}
-
-/// Each standard's parsed `rules.toml` in `tree`, by `STD-nn`; a file that
-/// does not parse counts as none, as `lint` reports it.
-fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
-    tree.files
-        .keys()
-        .filter_map(|path| {
-            let (directory, file) = path.split_once('/')?;
-            (file == "rules.toml").then_some(())?;
-            let id = standard_id(directory)?;
-            let parsed = index::parse(&tree.text(path)?).ok()?;
-            Some((id, parsed))
-        })
-        .collect()
 }

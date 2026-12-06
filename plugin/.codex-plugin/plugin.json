@@ -1,0 +1,47 @@
+{
+  "name": "canon",
+  "version": "0.1.0",
+  "description": "Versioned engineering rules for the repositories agents work in. Adds the canon skill and canon's MCP tools: resolve and cite the rules that bind a change, file gaps, and amend, adopt and maintain a canon.",
+  "author": {
+    "name": "constellation-works",
+    "url": "https://github.com/constellation-works"
+  },
+  "homepage": "https://github.com/constellation-works/canon",
+  "repository": "https://github.com/constellation-works/canon",
+  "license": "MIT",
+  "keywords": [
+    "canon",
+    "standards",
+    "engineering-rules",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": {
+    "canon": {
+      "command": "canon",
+      "args": [
+        "mcp"
+      ]
+    }
+  },
+  "interface": {
+    "displayName": "canon",
+    "shortDescription": "Versioned engineering rules for agents.",
+    "longDescription": "canon resolves the adopted rules that bind a change, files gaps, misses and corrections to the canon's inbox, and amends, adopts, syncs and maintains a canon of versioned rules.",
+    "developerName": "constellation-works",
+    "category": "Developer Tools",
+    "capabilities": [
+      "MCP",
+      "Skills"
+    ],
+    "websiteURL": "https://github.com/constellation-works/canon",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "defaultPrompt": [
+      "Which canon rules bind this change?",
+      "File a canon gap for this case.",
+      "Go through the canon's inbox with me."
+    ],
+    "brandColor": "#1F3A5F"
+  }
+}

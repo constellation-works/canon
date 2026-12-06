@@ -22,6 +22,8 @@ mod foresight;
 
 mod gap;
 
+mod health;
+
 mod inbox;
 
 mod init;
@@ -31,6 +33,8 @@ mod lint;
 mod migrate;
 
 mod resolve;
+
+mod setup;
 
 mod status;
 
@@ -48,6 +52,7 @@ pub(crate) use check::CheckArgs;
 pub(crate) use fetch::FetchArgs;
 pub(crate) use foresight::ForesightArgs;
 pub(crate) use gap::GapArgs;
+pub(crate) use health::HealthArgs;
 pub(crate) use inbox::{
     InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs,
     InboxShowArgs,
@@ -56,6 +61,7 @@ pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
 pub(crate) use resolve::ResolveArgs;
+pub(crate) use setup::SetupArgs;
 pub(crate) use status::StatusArgs;
 pub(crate) use sync::SyncArgs;
 pub(crate) use upkeep::{Action as UpkeepAction, CloseArgs, KeepArgs, PassArgs, UpkeepArgs};
@@ -78,6 +84,9 @@ pub(crate) enum Command {
     /// Compute an upkeep pass's candidates, keep a rule, or close the pass
     #[command(after_help = upkeep::UPKEEP_EXAMPLES)]
     Upkeep(UpkeepArgs),
+    /// Report the readings that say whether the canon is governing
+    #[command(after_help = health::HEALTH_EXAMPLES)]
+    Health(HealthArgs),
     /// Add standards to, or remove them from, this repository's declared set
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
@@ -105,6 +114,9 @@ pub(crate) enum Command {
     /// List, show, draft and resolve inbox items
     #[command(after_help = inbox::INBOX_EXAMPLES)]
     Inbox(InboxArgs),
+    /// Install the canon skill for an agent harness, or remove it
+    #[command(after_help = setup::SETUP_EXAMPLES)]
+    Setup(SetupArgs),
 }
 
 impl Command {
@@ -116,6 +128,7 @@ impl Command {
             Self::Migrate(_) => "migrate",
             Self::Status(_) => "status",
             Self::Upkeep(_) => "upkeep",
+            Self::Health(_) => "health",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
             Self::Fetch(_) => "fetch",
@@ -125,6 +138,7 @@ impl Command {
             Self::Resolve(_) => "resolve",
             Self::Gap(_) => "gap",
             Self::Inbox(_) => "inbox",
+            Self::Setup(_) => "setup",
         }
     }
 }
@@ -144,6 +158,7 @@ pub(crate) fn run<R>(
         Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Status(args) => status::run(args, runtime, origin, finish),
         Command::Upkeep(args) => upkeep::run(args, runtime, origin, finish),
+        Command::Health(args) => health::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),
@@ -153,5 +168,6 @@ pub(crate) fn run<R>(
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
         Command::Gap(args) => gap::run(args, runtime, origin, finish),
         Command::Inbox(args) => inbox::run(args, runtime, origin, finish),
+        Command::Setup(args) => setup::run(args, runtime, origin, finish),
     }
 }

@@ -1,0 +1,36 @@
+# Amending a rule
+
+Run every command from the root of the canon's git checkout, the directory holding its `canon.toml` with `[canon]`.
+
+## Writing a change
+
+1. Read the standard's `STD-nn.md` and `rules.toml` at `HEAD`, and take its `version` as `expect_version`.
+2. Write the change as one JSON object with one `op`. `canon amend --help` lists each op's fields; pick the op by what the change does:
+
+   | The change | `op` |
+   |---|---|
+   | A new standard, or a copy of another canon's (`from`) | `create` |
+   | A new rule | `add` |
+   | A rule's normative text | `change` |
+   | Drops a rule; its number is never reused | `retire` |
+   | One rule takes over others | `merge` |
+   | Wording, reasons, gates, exemplars or `binds`, with no change to what a rule requires | `editorial` |
+
+3. For `add`, set `origin` to where the rule came from and `kind` to how it is checked: `portable` only with a check script the canon ships, `local` when each adopter's CI enforces it, else `review`. A rule written to answer a foresight question has origin `foresight`.
+4. Write `text` as one imperative rule, and `why` as the reason in one or two sentences, in the canon's own words. Never quote the owner or name a person: the approver is "the owner".
+5. Run `canon amend --input change.json` (`-` reads standard input; the MCP tool takes the object as `change`).
+6. Run `canon lint`, show the owner `git diff`, and commit only when they approve. Two normative changes before a commit share one version bump (`pending: true` in the result).
+
+## From a drafted inbox item
+
+1. `canon inbox show <ID>` and check that its draft is still what the owner approved.
+2. `canon amend --item <ID>` writes the draft; the item stays `drafted`.
+3. After the owner commits, run `canon inbox resolve <ID> --applied STD-nn@<new version>`.
+
+## Refusals
+
+- `version_conflict`: the standard moved since you read it. Read it again and rebase the change.
+- `canon_invalid`: the result would not lint; the error lists each problem. Fix the change, not the canon by hand.
+- `origin_required`, `check_required`, `rule_incomplete`, `cluster_required`: the change lacks a field; add it.
+- `item_quote_in_draft`: the draft holds a correction's quote; restate it.
+- An `over_budget` warning still writes the change. Tell the owner the standard passed its budget and ask whether to raise the line or merge rules.

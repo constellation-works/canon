@@ -1,0 +1,18 @@
+{
+  "name": "canon",
+  "version": "0.1.0",
+  "description": "Versioned engineering rules for the repositories agents work in. Adds the canon skill and canon's MCP tools: resolve and cite the rules that bind a change, file gaps, and amend, adopt and maintain a canon.",
+  "author": {
+    "name": "constellation-works",
+    "url": "https://github.com/constellation-works"
+  },
+  "homepage": "https://github.com/constellation-works/canon",
+  "repository": "https://github.com/constellation-works/canon",
+  "license": "MIT",
+  "keywords": [
+    "canon",
+    "standards",
+    "engineering-rules",
+    "mcp"
+  ]
+}

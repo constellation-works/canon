@@ -16,9 +16,6 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
-/// The file a repository declares what it adopts in.
-pub(crate) const CONFIG: &str = "canon.toml";
-
 /// What the `fetch` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -217,7 +214,7 @@ pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Ou
 /// format reads, or the table breaks a rule `canon lint` checks; a
 /// [`WorktreeError`] when the file cannot be read.
 pub(crate) fn declared(worktree: &Worktree) -> Result<Result<Declared, Refusal>, WorktreeError> {
-    let bytes = match worktree.read(CONFIG) {
+    let bytes = match worktree.read(config::FILE) {
         Ok(bytes) => bytes,
         Err(WorktreeError::NotFound { .. }) => return Ok(Err(Refusal::NotDeclared)),
         Err(err) => return Err(err),

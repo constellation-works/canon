@@ -5,15 +5,13 @@ use super::backend::{self, Inbox};
 use super::rule::{self, Named, NewItem};
 use super::{Error, Outcome};
 use crate::composition::Ctx;
+use crate::format::config;
 use crate::format::vendor::LOCK;
 use crate::format::vendor::lock::Lock;
 use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Worktree};
 use canon_store::contract::{Item, ItemId};
 use std::path::Path;
-
-/// `canon.toml`, at a canon's or an adopter's root.
-const CONFIG: &str = "canon.toml";
 
 /// Check the item and resolve its canon before any side effect, then
 /// assign the next id and store it in one write. `--repo` defaults to DIR's
@@ -76,7 +74,7 @@ pub(super) fn filed(
 /// adopter with no lock yet.
 pub(super) fn canon_of(dir: &Path) -> Result<Option<String>, Error> {
     let worktree = Worktree::new(dir.to_path_buf());
-    let Some(config) = text(&worktree, CONFIG, "config_invalid")? else {
+    let Some(config) = text(&worktree, config::FILE, "config_invalid")? else {
         return Ok(None);
     };
     match rule::named(&config)? {

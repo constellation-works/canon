@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 /// The format version this tool reads.
 pub const FORMAT: u32 = 1;
 
+/// The file a repository holds its declaration in.
+pub const FILE: &str = "canon.toml";
+
+/// The standards directory when none is named.
+pub const DEFAULT_DIRECTORY: &str = "docs/standards";
+
 /// The whole of `canon.toml`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -210,9 +216,7 @@ pub fn path_rule(path: &str) -> String {
 pub fn beneath(path: &str) -> bool {
     !path.is_empty()
         && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
+        && path.split('/').all(super::is_plain_segment)
 }
 
 /// The `[canon]` declaration of a new canon named `name` with its
@@ -241,7 +245,7 @@ pub fn declaration(name: &str, path: &str) -> Result<String, String> {
 
 /// The default directory of a canon's or an adopter's standards.
 fn default_path() -> String {
-    "docs/standards".to_owned()
+    DEFAULT_DIRECTORY.to_owned()
 }
 
 /// The default instruction file.

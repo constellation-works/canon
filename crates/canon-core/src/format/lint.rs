@@ -9,7 +9,7 @@ use super::{FileKind, Tree, date, frontmatter, wrap};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The prose files every standard holds, the rules file aside.
-const PROSE: [&str; 4] = ["why.md", "checks.md", "exemplars.md", "CHANGELOG.md"];
+pub(crate) const PROSE_FILES: [&str; 4] = ["why.md", "checks.md", "exemplars.md", "CHANGELOG.md"];
 
 /// The frontmatter fields every rules file carries.
 const REQUIRED_FIELDS: [&str; 8] = [
@@ -155,7 +155,7 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
         .iter()
         .map(|entry| entry.id.as_str())
         .collect();
-    let mut by_id: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
+    let mut by_id: BTreeMap<(usize, String, String), Vec<String>> = BTreeMap::new();
     let mut misnamed = BTreeSet::new();
     for path in tree.files.keys() {
         let Some((directory, _)) = path.split_once('/') else {
@@ -169,8 +169,16 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
             }
             continue;
         };
-        if let Some((id, number)) = numbered_id(directory) {
-            let dirs = by_id.entry((number, id)).or_default();
+        if let Some((id, digits)) = numbered_id(directory) {
+            let significant = digits.trim_start_matches('0');
+            let significant = if significant.is_empty() {
+                "0"
+            } else {
+                significant
+            };
+            let dirs = by_id
+                .entry((significant.len(), significant.to_owned(), id))
+                .or_default();
             if !dirs.iter().any(|known| known == directory) {
                 dirs.push(directory.to_owned());
             }
@@ -184,7 +192,7 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
             format!("{directory} is not named STD-nn-<slug>, so it is not read as a standard"),
         );
     }
-    for ((_, id), directories) in &by_id {
+    for ((_, _, id), directories) in &by_id {
         let mut findings = report.findings(id);
         if directories.len() > 1 {
             findings.error(
@@ -204,9 +212,9 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
         }
     }
     for (path, file) in &tree.files {
-        let is_index = path.split_once('/').is_some_and(|(directory, rel)| {
-            numbered_id(directory).is_some() && rel == "rules.toml"
-        });
+        let is_index = path
+            .split_once('/')
+            .is_some_and(|(directory, rel)| numbered_id(directory).is_some() && rel == index::FILE);
         let is_prose = path.ends_with(".md");
         if file.kind == FileKind::Other || !(is_prose || is_index) {
             continue;
@@ -239,11 +247,11 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
     }
 }
 
-/// `(STD-nn, nn)` for a directory named `STD-nn-<slug>`, when `nn` fits in `u32`.
-fn numbered_id(directory: &str) -> Option<(String, u32)> {
+/// `(STD-nn, digits)` for a directory named `STD-nn-<slug>`.
+fn numbered_id(directory: &str) -> Option<(String, String)> {
     let id = super::standard_id(directory)?;
-    let number = id[4..].parse().ok()?;
-    Some((id, number))
+    let digits = id[4..].to_owned();
+    Some((id, digits))
 }
 
 /// Lint one standard directory.
@@ -270,7 +278,7 @@ fn lint_standard(
     lint_prose_coverage(&mut findings, id, &seen, &why, &checks);
     lint_changelog(&mut findings, id, version, &text("CHANGELOG.md"));
     if has_index {
-        match index::parse(&text("rules.toml")) {
+        match index::parse(&text(index::FILE)) {
             Ok(parsed) => lint_index(
                 &mut findings,
                 id,
@@ -311,8 +319,8 @@ fn lint_layout(
         .filter_map(|(path, file)| path.strip_prefix(&prefix).map(|rel| (rel, file.kind)))
         .collect();
     let required: Vec<&str> = std::iter::once(rules_file)
-        .chain(PROSE)
-        .chain(["rules.toml"])
+        .chain(PROSE_FILES)
+        .chain([index::FILE])
         .collect();
     let mut scripts = BTreeSet::new();
     for missing in required.iter().filter(|name| !entries.contains_key(**name)) {
@@ -336,7 +344,7 @@ fn lint_layout(
             );
         }
     }
-    (entries.contains_key("rules.toml"), scripts)
+    (entries.contains_key(index::FILE), scripts)
 }
 
 /// Check the standard rules file's frontmatter.
