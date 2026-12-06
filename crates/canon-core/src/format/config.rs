@@ -216,9 +216,7 @@ pub fn path_rule(path: &str) -> String {
 pub fn beneath(path: &str) -> bool {
     !path.is_empty()
         && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
+        && path.split('/').all(super::is_plain_segment)
 }
 
 /// The `[canon]` declaration of a new canon named `name` with its

@@ -46,6 +46,7 @@ pub(crate) use probe::{
     install_after_compare, install_after_dir_rename, install_after_link, install_before_compare,
 };
 
+use crate::format::is_plain_segment;
 use error::classify;
 use std::path::{Component, Path, PathBuf};
 
@@ -191,7 +192,7 @@ impl Worktree {
         }
         let mut parts = Vec::new();
         for part in path.split('/') {
-            if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") {
+            if !is_plain_segment(part) {
                 return Err(outside());
             }
             let mut components = Path::new(part).components();

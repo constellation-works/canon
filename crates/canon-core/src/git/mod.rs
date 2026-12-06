@@ -18,7 +18,7 @@ pub mod mirror;
 
 pub use history::{Cited, Message};
 
-use crate::format::{File, FileKind, Tree};
+use crate::format::{File, FileKind, Tree, is_plain_segment};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
 use cw_git::{Call, Entry, EntryKind, Git, ObjectId, Rev};
@@ -737,7 +737,7 @@ fn plain(path: &str) -> Result<String, Error> {
         return Err(outside());
     }
     for part in path.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") {
+        if !is_plain_segment(part) {
             return Err(outside());
         }
     }
