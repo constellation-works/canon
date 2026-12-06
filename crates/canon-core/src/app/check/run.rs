@@ -10,7 +10,7 @@ use crate::composition::Ctx;
 use crate::format::config::Adopt;
 use crate::format::frontmatter;
 use crate::format::vendor::distance::{self, Distance, Found};
-use crate::format::vendor::lock::{Lock, Pin};
+use crate::format::vendor::lock::{Lock, Pin, Unreadable};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
 use crate::git::{Error as GitError, Repository};
 use crate::script::Script;
@@ -79,7 +79,8 @@ pub(super) fn check(
     }
     let pins = pins(&worktree, &adopt.path);
     let (pins, pin_error) = match pins {
-        Ok(pins) => (pins, None),
+        Ok(Ok(pins)) => (pins, None),
+        Ok(Err(found)) => return Err(refused(Refusal::LockFormat(found))),
         Err(err @ WorktreeError::TooLarge { .. }) => (
             Vec::new(),
             Some(format!("canon.lock could not be read: {err}")),
@@ -105,8 +106,9 @@ pub(super) fn check(
     let _hold = worktree.hold_root_shared()?;
     match (pin_error.is_some(), self::pins(&worktree, &adopt.path)) {
         (true, Err(WorktreeError::TooLarge { .. })) => {}
-        (false, Ok(current)) if pins == current => {}
-        (_, Ok(_)) | (false, Err(WorktreeError::TooLarge { .. })) => {
+        (_, Ok(Err(found))) => return Err(refused(Refusal::LockFormat(found))),
+        (false, Ok(Ok(current))) if pins == current => {}
+        (_, Ok(Ok(_))) | (false, Err(WorktreeError::TooLarge { .. })) => {
             return Err(refused(Refusal::Changed));
         }
         (_, Err(err)) => return Err(err.into()),
@@ -159,21 +161,26 @@ fn measured(
 }
 
 /// The pins in `<path>/canon.lock`; none when it is missing or not a lock,
-/// which `check.sh` reports as a failed integrity check. A path the
+/// which `check.sh` reports as a failed integrity check. A lock of a format
+/// this tool does not read is not that: the inner `Err` carries the format
+/// found, so the caller refuses it rather than reading it as missing. A path the
 /// worktree refuses (a link, a special file) is an error, and so is any
 /// other read failure; the caller treats only [`WorktreeError::TooLarge`]
 /// as an unavailable distance.
-fn pins(worktree: &Worktree, path: &str) -> Result<Vec<Pin>, WorktreeError> {
+fn pins(worktree: &Worktree, path: &str) -> Result<Result<Vec<Pin>, i64>, WorktreeError> {
     let bytes = match worktree.read(&format!("{path}/{LOCK}")) {
         Ok(bytes) => bytes,
-        Err(WorktreeError::NotFound { .. }) => return Ok(Vec::new()),
+        Err(WorktreeError::NotFound { .. }) => return Ok(Ok(Vec::new())),
         Err(err) => return Err(err),
     };
-    Ok(String::from_utf8(bytes)
-        .ok()
-        .and_then(|text| Lock::parse(&text).ok())
-        .map(|lock| lock.standard)
-        .unwrap_or_default())
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(Ok(Vec::new()));
+    };
+    Ok(match Lock::parse(&text) {
+        Ok(lock) => Ok(lock.standard),
+        Err(Unreadable::FormatUnsupported(found)) => Err(found),
+        Err(Unreadable::Invalid(_)) => Ok(Vec::new()),
+    })
 }
 
 /// Each of `pins` against the canon at `head`: its version there, and its

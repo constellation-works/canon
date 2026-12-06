@@ -69,6 +69,10 @@ pub(crate) struct StatusAdopter {
     pub(crate) reason: Option<&'static str>,
     /// The error code of an `unreadable` adopter; `null` otherwise.
     pub(crate) error: Option<&'static str>,
+    /// For an adopter of a format this tool does not read, the sentence
+    /// naming the file, the format found and the format read; `null`
+    /// otherwise.
+    pub(crate) detail: Option<String>,
     /// Whether the copy has a `canon.lock`; `null` when unread.
     pub(crate) lock: Option<bool>,
     /// Each pin, in id order; empty when unread.

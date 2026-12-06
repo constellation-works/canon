@@ -17,6 +17,7 @@ use crate::app::fetch::Refusal as Declaration;
 use crate::app::sync::Refusal as CanonRefusal;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::vendor::distance::Distance;
+use crate::format::vendor::lock::Unreadable;
 use crate::script::Ended;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
@@ -110,6 +111,9 @@ pub enum Refusal {
         /// The vendored directory.
         path: String,
     },
+    /// The vendored `canon.lock` names a format this tool does not read;
+    /// nothing was run or measured.
+    LockFormat(i64),
     /// The pins changed while the canon was being measured.
     Changed,
     /// A canon commit was asked for and the canon has no mirror.
@@ -128,6 +132,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.code(),
             Self::NotSynced { .. } => "check_cannot_run",
+            Self::LockFormat(_) => "format_unsupported",
             Self::Changed => "concurrent_edit",
             Self::NotFetched { .. } => "canon_not_fetched",
             Self::Canon(refusal) => refusal.code(),
@@ -142,6 +147,7 @@ impl Refusal {
             Self::NotSynced { path } => {
                 format!("{path}/check.sh does not exist; run canon sync first")
             }
+            Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::Changed => {
                 "the vendored pins changed during check; run canon check again".to_owned()
             }
@@ -158,6 +164,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
             Self::NotSynced { .. } => Kind::Usage,
+            Self::LockFormat(_) => Kind::Refused,
             Self::Changed => Kind::Busy,
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(refusal) => refusal.kind(),

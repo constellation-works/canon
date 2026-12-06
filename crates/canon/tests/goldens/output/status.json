@@ -4,6 +4,7 @@
       "block": true,
       "clone": "<clones>/kept",
       "commit": "<commit>",
+      "detail": null,
       "error": null,
       "integrity": {
         "paths": [],
@@ -29,6 +30,7 @@
       "block": true,
       "clone": "<clones>/second",
       "commit": "<commit>",
+      "detail": null,
       "error": null,
       "integrity": {
         "paths": [],
@@ -54,6 +56,7 @@
       "block": null,
       "clone": "<clones>/absent",
       "commit": null,
+      "detail": null,
       "error": null,
       "integrity": null,
       "lock": null,
@@ -67,6 +70,7 @@
       "block": null,
       "clone": "<clones>/plain",
       "commit": null,
+      "detail": null,
       "error": null,
       "integrity": null,
       "lock": null,

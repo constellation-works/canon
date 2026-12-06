@@ -45,18 +45,24 @@ impl Lock {
         }
     }
 
-    /// Parse a lock.
+    /// Parse a lock. The `format` is compared before any other field is
+    /// read, so a lock of another format is refused by name, never as a
+    /// lock that is merely malformed.
     ///
     /// # Errors
     ///
-    /// A one-line reason when the text is not a lock.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|err| {
-            err.to_string()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+    /// [`Unreadable::FormatUnsupported`] when `format` is an integer other
+    /// than [`FORMAT`]; otherwise [`Unreadable::Invalid`], a one-line
+    /// reason, when the text is not a lock.
+    pub fn parse(text: &str) -> Result<Self, Unreadable> {
+        let invalid = |err: toml::de::Error| Unreadable::Invalid(one_line(&err.to_string()));
+        let table: toml::Table = toml::from_str(text).map_err(invalid)?;
+        if let Some(found) = table.get("format").and_then(toml::Value::as_integer)
+            && found != i64::from(FORMAT)
+        {
+            return Err(Unreadable::FormatUnsupported(found));
+        }
+        toml::from_str(text).map_err(invalid)
     }
 
     /// The lock's text.
@@ -80,6 +86,28 @@ impl Lock {
             ));
         }
         out
+    }
+}
+
+/// Why a `canon.lock` could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    /// Its `format` names a version this tool does not read.
+    FormatUnsupported(i64),
+    /// It is not TOML, or not a lock; a one-line reason.
+    Invalid(String),
+}
+
+impl Unreadable {
+    /// A one-line message.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::FormatUnsupported(found) => format!(
+                "canon.lock: format {found} is not supported; this tool needs format {FORMAT}"
+            ),
+            Self::Invalid(reason) => format!("canon.lock: {reason}"),
+        }
     }
 }
 
@@ -119,4 +147,9 @@ fn quoted(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// A multi-line parser message as one line.
+fn one_line(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }

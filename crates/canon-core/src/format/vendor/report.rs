@@ -3,7 +3,7 @@
 //! the new one, the check scripts added or changed, and the deviations
 //! whose rule changed since the version they were decided against.
 
-use super::lock::Lock;
+use super::lock::{Lock, Unreadable};
 use super::{LOCK, Standard};
 use crate::format::adopt::parse_citation;
 use crate::format::config::Deviation;
@@ -43,19 +43,31 @@ pub struct Changed {
 }
 
 /// The pins `old`, the vendored directory before a sync, holds: from its
-/// `canon.lock`, or, without one, from each standard's rules file in
-/// either layout.
-#[must_use]
-pub fn pins(old: &Tree) -> BTreeMap<String, u32> {
-    if let Some(lock) = old.text(LOCK).and_then(|text| Lock::parse(&text).ok()) {
-        return lock
+/// `canon.lock`, or, without one (or with one that is not a lock), from
+/// each standard's rules file in either layout.
+///
+/// # Errors
+///
+/// The format found when the lock is of one this tool does not read: the
+/// pins are never taken from other data then.
+pub fn pins(old: &Tree) -> Result<BTreeMap<String, u32>, i64> {
+    match old.text(LOCK).map(|text| Lock::parse(&text)) {
+        Some(Ok(lock)) => Ok(lock
             .standard
             .into_iter()
             .map(|pin| (pin.id, pin.version))
-            .collect();
+            .collect()),
+        Some(Err(Unreadable::FormatUnsupported(found))) => Err(found),
+        Some(Err(Unreadable::Invalid(_))) | None => Ok(versions(old)),
     }
+}
+
+/// The version each standard in `tree` declares in its rules file, in
+/// either layout; a `canon.lock` is not consulted.
+#[must_use]
+pub fn versions(tree: &Tree) -> BTreeMap<String, u32> {
     let mut found = BTreeMap::new();
-    for path in old.files.keys() {
+    for path in tree.files.keys() {
         let (id, file) = match path.split_once('/') {
             Some((directory, rest)) => match standard_id(directory) {
                 Some(id) if rest == format!("{id}.md") => (id, path),
@@ -66,7 +78,7 @@ pub fn pins(old: &Tree) -> BTreeMap<String, u32> {
                 None => continue,
             },
         };
-        let version = old
+        let version = tree
             .text(file)
             .and_then(|text| frontmatter::fields(&text).get("version").cloned())
             .and_then(|raw| frontmatter::positive(&raw));

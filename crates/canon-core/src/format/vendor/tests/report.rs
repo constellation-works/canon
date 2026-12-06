@@ -26,10 +26,31 @@ fn pins_come_from_the_lock_or_either_layout() {
         .with("STD-03-y.md", b"---\nversion: 5\n---\n")
         .with("STD-01-x/why.md", b"---\nversion: 9\n---\n");
 
-    assert_eq!(pins(&lock), BTreeMap::from([("STD-01".to_owned(), 4)]));
+    assert_eq!(pins(&lock), Ok(BTreeMap::from([("STD-01".to_owned(), 4)])));
     assert_eq!(
         pins(&layouts),
-        BTreeMap::from([("STD-01".to_owned(), 2), ("STD-03".to_owned(), 5)])
+        Ok(BTreeMap::from([
+            ("STD-01".to_owned(), 2),
+            ("STD-03".to_owned(), 5)
+        ]))
+    );
+}
+
+#[test]
+fn a_lock_of_a_later_format_gives_no_pins_and_names_its_format() {
+    let rules = b"---\nversion: 2\n---\n";
+    let later = Tree::default()
+        .with("canon.lock", b"format = 2\ntool = \"t\"\n")
+        .with("STD-01-x/STD-01.md", rules);
+    let broken = Tree::default()
+        .with("canon.lock", b"not a lock\n")
+        .with("STD-01-x/STD-01.md", rules);
+
+    assert_eq!(pins(&later), Err(2));
+    assert_eq!(
+        pins(&broken),
+        Ok(BTreeMap::from([("STD-01".to_owned(), 2)])),
+        "a lock that is not of a later format still reads from the rules files"
     );
 }
 

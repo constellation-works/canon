@@ -48,7 +48,7 @@ pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
         Some(pass) => repository.tree_or_empty(pass, &canon.path)?,
     };
     let counts = Counts {
-        changes: changes(&report::pins(&canon.tree), &report::pins(&then)),
+        changes: changes(&report::versions(&canon.tree), &report::versions(&then)),
         ..rule::counted(&index::indexes(&then), &index::indexes(&canon.tree))
     };
     let date = ctx.now().date().to_string();

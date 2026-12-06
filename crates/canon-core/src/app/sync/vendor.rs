@@ -186,7 +186,7 @@ pub(super) fn vendor(
             file: instruction.clone(),
         })
     })?;
-    let before = report::pins(&old);
+    let before = report::pins(&old).map_err(|found| refused(Refusal::LockFormat(found)))?;
     let changelog = report::changelog(&before, &vendored.standards, &vendored.files);
     let scripts = report::scripts(&old, &vendored.files);
     let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);

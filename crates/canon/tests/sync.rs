@@ -28,7 +28,7 @@ use cw_testkit::Goldens;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::{ChildGuard, Fixture};
+use support::{ChildGuard, Fixture, tree};
 
 /// The vendored directory's files a sync of STD-01 and STD-02 writes.
 const VENDORED: [&str; 22] = [
@@ -1596,4 +1596,83 @@ fn busy_sync_reports_holder_and_retry_hint() {
     support::assert_lock_holder(&stderr, &dir, std::process::id());
     assert_eq!(files(&dir), before);
     held.unlock().unwrap();
+}
+
+/// `canon sync --json` in `dir` against `canon`, its exit code and its error line.
+fn sync_error(fx: &Fixture, dir: &Path, canon: &Path) -> (Option<i32>, serde_json::Value) {
+    let canon = canon.display().to_string();
+    let out = run_in(fx, dir, &["sync", "--canon", &canon, "--json"]);
+    let error = serde_json::from_slice(&out.stderr).unwrap_or_default();
+    (out.status.code(), error)
+}
+
+/// The message of an error line, which must name the format found and the
+/// format this tool reads.
+fn names_formats(error: &serde_json::Value, found: u32) {
+    let message = error["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(&format!("format {found} is not supported"))
+            && message.contains("needs format 1"),
+        "{error}"
+    );
+}
+
+#[test]
+fn sync_refuses_an_adopter_file_of_a_later_format_and_writes_nothing() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    let later = config.replacen("[adopt]\n", "[adopt]\nformat = 2\nsurprise = true\n", 1);
+    let combined = format!(
+        "[canon]\nformat = 1\nname = \"x\"\n\n{}",
+        config.replacen("[adopt]\n", "[adopt]\nformat = 2\n", 1)
+    );
+
+    for (text, found) in [(&later, 2), (&combined, 2)] {
+        std::fs::write(dir.join("canon.toml"), text).unwrap();
+        let before = tree(&dir);
+        let (code, error) = sync_error(&fx, &dir, &canon);
+
+        assert_eq!(code, Some(1), "{error}");
+        assert_eq!(error["code"], "format_unsupported", "{error}");
+        names_formats(&error, found);
+        assert_eq!(tree(&dir), before, "the refusal wrote");
+    }
+    for (text, code) in [
+        (config.replacen("[adopt]\n", "[adopt]\nformat = 1\n", 1), 0),
+        (config, 0),
+    ] {
+        std::fs::write(dir.join("canon.toml"), text).unwrap();
+
+        assert_eq!(sync_error(&fx, &dir, &canon).0, Some(code));
+    }
+}
+
+#[test]
+fn sync_refuses_a_lock_of_a_later_format_and_a_missing_lock_still_syncs() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    let lock = dir.join("docs/standards/canon.lock");
+    let written = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, written.replacen("format = 1", "format = 2", 1)).unwrap();
+    let before = tree(&dir);
+
+    let (code, error) = sync_error(&fx, &dir, &canon);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "format_unsupported", "{error}");
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains("canon.lock"), "{message}");
+    names_formats(&error, 2);
+    assert_eq!(tree(&dir), before, "the refusal wrote");
+
+    std::fs::remove_file(&lock).unwrap();
+    let (code, error) = sync_error(&fx, &dir, &canon);
+
+    assert_eq!(code, Some(0), "a missing lock still syncs: {error}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), written);
 }

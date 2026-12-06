@@ -6,8 +6,9 @@ use super::rule::{self, Named, NewItem};
 use super::{Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::config;
+use crate::format::config::FORMAT;
 use crate::format::vendor::LOCK;
-use crate::format::vendor::lock::Lock;
+use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Worktree};
 use canon_store::contract::{Item, ItemId};
@@ -84,9 +85,17 @@ pub(super) fn canon_of(dir: &Path) -> Result<Option<String>, Error> {
             let Some(lock) = text(&worktree, &format!("{path}/{LOCK}"), "lock_invalid")? else {
                 return Ok(None);
             };
-            let lock = Lock::parse(&lock).map_err(|err| Error::Declaration {
-                code: "lock_invalid",
-                message: format!("{path}/{LOCK}: {err}"),
+            let lock = Lock::parse(&lock).map_err(|err| match err {
+                Unreadable::FormatUnsupported(found) => Error::Declaration {
+                    code: "format_unsupported",
+                    message: format!(
+                        "{path}/{LOCK}: format {found} is not supported; this tool needs format {FORMAT}"
+                    ),
+                },
+                Unreadable::Invalid(reason) => Error::Declaration {
+                    code: "lock_invalid",
+                    message: format!("{path}/{LOCK}: {reason}"),
+                },
             })?;
             Ok(Some(lock.canon.name))
         }

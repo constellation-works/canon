@@ -349,3 +349,31 @@ pub fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+/// Every file and directory under `dir`, relative to it, with a file's
+/// bytes and a directory's empty marker, leaving out `.git`: the tree a
+/// command that must write nothing is compared on, before and after.
+pub fn tree(dir: &Path) -> std::collections::BTreeMap<String, Option<Vec<u8>>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).expect("read a folder of the tree") {
+            let path = entry.expect("read an entry of the tree").path();
+            let rel = path
+                .strip_prefix(dir)
+                .expect("an entry lies beneath its folder")
+                .display()
+                .to_string();
+            if rel == ".git" {
+                continue;
+            }
+            if path.is_dir() {
+                found.insert(rel, None);
+                pending.push(path);
+            } else {
+                found.insert(rel, Some(std::fs::read(&path).expect("read a file")));
+            }
+        }
+    }
+    found
+}

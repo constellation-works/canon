@@ -18,6 +18,7 @@ use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
 use crate::format::vendor::Refusal as VendorRefusal;
+use crate::format::vendor::lock::Unreadable;
 use crate::format::vendor::report::{Changed, Entry, Script};
 use crate::worktree::Worktree;
 use cw_app::{App, AuditMeta, Finished, Origin};
@@ -107,6 +108,9 @@ pub enum Refusal {
     /// The canon's `canon.toml` at the commit names a format this tool
     /// does not read.
     Format(config::Refusal),
+    /// The adopter's `canon.lock` names a format this tool does not read;
+    /// its pins are not taken from other data.
+    LockFormat(i64),
     /// A declared standard cannot be vendored.
     Vendor(VendorRefusal),
     /// The instruction file's managed block is malformed.
@@ -136,9 +140,11 @@ impl Refusal {
             Self::NotFetched { .. } => "canon_not_fetched",
             Self::Canon(_) => "canon_invalid",
             Self::Format(refusal) => match refusal {
-                config::Refusal::FormatUnsupported(_) => refusal.code(),
+                config::Refusal::FormatUnsupported(_)
+                | config::Refusal::AdoptFormatUnsupported(_) => refusal.code(),
                 config::Refusal::Invalid(_) => "canon_invalid",
             },
+            Self::LockFormat(_) => "format_unsupported",
             Self::Vendor(refusal) => refusal.code(),
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
@@ -156,6 +162,7 @@ impl Refusal {
             }
             Self::Canon(reason) => format!("the canon: {reason}"),
             Self::Format(refusal) => format!("the canon's {}", refusal.message()),
+            Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::Vendor(refusal) => refusal.message(),
             Self::Block { file } => format!(
                 "{file} has a malformed managed block (need one opening and one closing \
@@ -184,6 +191,7 @@ impl Refusal {
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(_)
             | Self::Format(_)
+            | Self::LockFormat(_)
             | Self::Vendor(_)
             | Self::Block { .. }
             | Self::Link { .. } => Kind::Refused,
