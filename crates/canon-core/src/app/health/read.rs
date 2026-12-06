@@ -36,11 +36,7 @@ pub(super) fn read(
     };
     let report = lint_at(&repository, &commit, &text, &canon.path)?;
     let due = upkeep(&repository, &commit, &canon, &report)?;
-    let tree = match repository.tree(&commit, &canon.path) {
-        Ok(tree) => tree,
-        Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => Tree::default(),
-        Err(other) => return Err(other.into()),
-    };
+    let tree = repository.tree_or_empty(&commit, &canon.path)?;
     let facts = indexes(&tree);
     let now = ctx.now();
     let adopters = match clones {

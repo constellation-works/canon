@@ -14,7 +14,7 @@ use crate::format::Tree;
 use crate::format::index::{self, Index};
 use crate::format::standard_id;
 use crate::format::vendor::report;
-use crate::git::{Error as GitError, Repository};
+use crate::git::Repository;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -32,11 +32,7 @@ pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
         ));
     }
     let head = repository.commit("HEAD")?;
-    let committed = match repository.tree(&head, &canon.path) {
-        Ok(tree) => tree.text(UPKEEP),
-        Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => None,
-        Err(other) => return Err(other.into()),
-    };
+    let committed = repository.tree_or_empty(&head, &canon.path)?.text(UPKEEP);
     let before = canon.tree.text(UPKEEP);
     let Some(base) = rule::reclosed(committed.as_deref(), before.as_deref()) else {
         return Err(refused(
@@ -51,11 +47,7 @@ pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
     let since = repository.last_change(&head, &format!("{}/{UPKEEP}", canon.path))?;
     let then = match &since {
         None => Tree::default(),
-        Some(pass) => match repository.tree(pass, &canon.path) {
-            Ok(tree) => tree,
-            Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => Tree::default(),
-            Err(other) => return Err(other.into()),
-        },
+        Some(pass) => repository.tree_or_empty(pass, &canon.path)?,
     };
     let counts = Counts {
         changes: changes(&report::pins(&canon.tree), &report::pins(&then)),
