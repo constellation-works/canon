@@ -134,7 +134,7 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
     (
         "amend",
         "canon_invalid",
-        "fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>' with the corrected input",
+        "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
     ),
 ];
 

@@ -845,6 +845,10 @@ fn refusals_write_nothing() {
         .as_str()
         .expect("canon_invalid carries a hint");
     assert!(hint.contains("canon amend --input <FILE>"), "{hint}");
+    assert!(
+        hint.contains("fix the reported lint problem in the change"),
+        "{hint}"
+    );
     assert!(!hint.contains("--to"), "{hint}");
     canon.refused(
         "unknown_rule",
@@ -1017,6 +1021,33 @@ fn create_refuses_aggregate_read_cap_at_the_standards_root() {
             .dir
             .join("docs/standards/STD-13-new-rule-set")
             .exists()
+    );
+}
+
+#[test]
+fn create_with_missing_template_file_reports_a_repair() {
+    let canon = Canon::new();
+    std::fs::remove_file(canon.dir.join("docs/standards/_template/why.md")).unwrap();
+    let error = canon.refused(
+        "canon_invalid",
+        json!({
+            "op": "create", "expect_version": 0, "slug": "plain-rules", "title": "Plain rules",
+            "summary": "A minimal standard.", "changelog": "initial publication, R1.",
+            "rules": [{"text": "Keep it simple MUST hold.", "why": "Clarity.",
+                "check": "review-only", "kind": "review", "origin": "direction"}],
+        }),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("_template/why.md"),
+        "{error}"
+    );
+    let hint = error["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("repair") && hint.contains("template"),
+        "{hint}"
     );
 }
 
