@@ -48,6 +48,8 @@ pub(crate) struct Head {
     pub(crate) name: String,
     /// The directory its standards are in.
     pub(crate) path: String,
+    /// The standard IDs retired at this commit.
+    pub(crate) retired: Vec<config::Retired>,
     /// The files under that directory.
     pub(crate) tree: Tree,
 }
@@ -276,10 +278,24 @@ fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Fail
         commit,
         name,
         path,
+        retired,
         tree,
     } = head(repository, rev)?;
-    let selected =
-        vendor::select(&tree, ids).map_err(|refusal| Failure::Refused(Refusal::Vendor(refusal)))?;
+    let selected = vendor::select(&tree, ids).map_err(|refusal| {
+        let refusal = match refusal {
+            vendor::Refusal::Unknown { ref id, .. } => retired
+                .iter()
+                .find(|entry| entry.id == *id)
+                .map_or(refusal.clone(), |entry| vendor::Refusal::Retired {
+                    id: entry.id.clone(),
+                    into: entry.into.clone(),
+                }),
+            other @ (vendor::Refusal::Retired { .. }
+            | vendor::Refusal::Ambiguous { .. }
+            | vendor::Refusal::Invalid(_)) => other,
+        };
+        Failure::Refused(Refusal::Vendor(refusal))
+    })?;
     let mut trees = BTreeMap::new();
     for chosen in &selected {
         let directory = format!("{path}/{}", chosen.directory);
@@ -357,6 +373,7 @@ pub(crate) fn head(repository: &Repository, rev: &str) -> Result<Head, Failure> 
         commit,
         name: canon.name,
         path: canon.path,
+        retired: canon.retired,
         tree,
     })
 }

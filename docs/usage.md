@@ -721,7 +721,8 @@ has already run and succeeds or fails on its own, then prints a warning on
 stderr after its output.
 
 `sync` refuses, writing nothing: a declaration `canon lint` rejects (its
-code), a standard the canon does not have (`standard_unknown`) or has twice
+code), a retired standard (`standard_retired`, naming its successor or saying
+it has none), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
 this tool does not read, or an adopter's `canon.toml` (`[adopt] format`) or

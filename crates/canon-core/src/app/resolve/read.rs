@@ -227,7 +227,9 @@ fn read(tree: &Tree, id: &str) -> Result<(Vendored, Vec<Problem>), Problem> {
                 directories.join(", ")
             ),
         ),
-        VendorRefusal::Unknown { .. } | VendorRefusal::Invalid(_) => not_vendored(),
+        VendorRefusal::Unknown { .. }
+        | VendorRefusal::Retired { .. }
+        | VendorRefusal::Invalid(_) => not_vendored(),
     })?;
     let directory = &selected.first().ok_or_else(not_vendored)?.directory;
     let text = tree

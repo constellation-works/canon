@@ -522,6 +522,39 @@ fn fetch_fills_the_mirror_and_sync_reports_what_changed_between_pins() {
 }
 
 #[test]
+fn sync_refuses_retired_and_unknown_standards_without_writing() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let config = canon.join("canon.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\nretired = [{{ id = \"STD-07\", into = \"STD-09\" }}, {{ id = \"STD-08\" }}]\n"
+        ),
+    )
+    .unwrap();
+    commit(&fx, &canon, "retire standards");
+
+    for (id, code, message) in [
+        ("STD-07", "standard_retired", "STD-09"),
+        ("STD-08", "standard_retired", "no successor"),
+        ("STD-10", "standard_unknown", "STD-10"),
+    ] {
+        let dir = adopter(&fx, id, &canon, &["STD-01", id]);
+        let before = tree(&dir);
+        let (status, error) = sync_error(&fx, &dir, &canon);
+        assert_eq!(status, Some(1), "{error}");
+        assert_eq!(error["code"], code, "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains(message),
+            "{error}"
+        );
+        assert_eq!(tree(&dir), before, "{id} refusal changed the adopter");
+    }
+}
+
+#[test]
 fn sync_refuses_writing_nothing() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);

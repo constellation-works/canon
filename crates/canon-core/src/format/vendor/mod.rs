@@ -102,6 +102,13 @@ pub struct Vendored {
 /// Why the canon commit cannot be vendored as declared.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
+    /// A declared id was retired by the canon.
+    Retired {
+        /// The retired id.
+        id: String,
+        /// Its successor, when one is recorded.
+        into: Option<String>,
+    },
     /// A declared id has no directory in the canon.
     Unknown {
         /// The id.
@@ -125,6 +132,7 @@ impl Refusal {
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Retired { .. } => "standard_retired",
             Self::Unknown { .. } => "standard_unknown",
             Self::Ambiguous { .. } => "standard_ambiguous",
             Self::Invalid(_) => "canon_invalid",
@@ -135,6 +143,10 @@ impl Refusal {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
+            Self::Retired { id, into } => match into {
+                Some(successor) => format!("{id} is retired; its successor is {successor}"),
+                None => format!("{id} is retired and has no successor"),
+            },
             Self::Unknown { id, available } => {
                 let shown = if available.is_empty() {
                     "none".to_owned()
