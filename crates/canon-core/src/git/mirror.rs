@@ -178,6 +178,9 @@ impl Mirror {
         }
         let mirror = Worktree::new(self.path());
         if let Err(err) = mirror.remove_file(UNSETTLED) {
+            // The unlink may have succeeded before its directory sync failed.
+            // Restore the guard before withdrawal in case withdrawal fails.
+            let _ignored = mirror.create(UNSETTLED, b"", Mode::Plain);
             return Err(withdrawn(
                 &canons,
                 &self.key,

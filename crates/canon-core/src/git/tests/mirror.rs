@@ -250,6 +250,31 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     assert!(mirror.exists());
 }
 
+#[test]
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test inspects the failed fetch's private directory"
+)]
+fn a_first_fetch_whose_readiness_sync_fails_is_withdrawn() {
+    let (_temp, mirror, canons) = upstream_mirror();
+    let _clear = ClearSync;
+    // Marker creation and publication are synced first; fail readiness.
+    crate::worktree::fail_sync_at(Some(3));
+    let err = mirror.fetch().unwrap_err();
+    crate::worktree::fail_sync_at(None);
+
+    assert!(
+        err.to_string().contains("injected directory sync failure"),
+        "{err}"
+    );
+    assert!(!mirror.exists());
+    assert!(!mirror.path().exists());
+    assert_eq!(std::fs::read_dir(canons).unwrap().count(), 0);
+    assert_eq!(mirror.fetch().unwrap(), Fetched::Cloned);
+    assert!(mirror.exists());
+}
+
 /// A hidden staging directory, which the injected removal failure selects.
 fn is_staging(path: &std::path::Path) -> bool {
     path.file_name()
