@@ -657,7 +657,8 @@ own, then prints a warning on stderr after its output. Run `canon lint` next:
 in an adopter it validates the declaration (format.md §2.2) and does not read the vendored copy.
 `adopt` checks an id's form only. `canon sync` resolves each id at the commit it vendors (the
 mirror's `origin/HEAD`, `HEAD` of `--canon <dir>`, or `--to`) and refuses one that names no
-standard there (`standard_unknown`), writing nothing. `canon check` verifies the vendored copy's
+standard there (`standard_unknown`) or one the canon retired (`standard_retired`),
+writing nothing. `canon check` verifies the vendored copy's
 integrity by running its `check.sh`.
 
 The MCP `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and
