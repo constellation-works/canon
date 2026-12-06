@@ -657,7 +657,8 @@ own, then prints a warning on stderr after its output. Run `canon lint` next:
 in an adopter it validates the declaration (format.md §2.2) and does not read the vendored copy.
 `adopt` checks an id's form only. `canon sync` resolves each id at the commit it vendors (the
 mirror's `origin/HEAD`, `HEAD` of `--canon <dir>`, or `--to`) and refuses one that names no
-standard there (`standard_unknown`), writing nothing. `canon check` verifies the vendored copy's
+standard there (`standard_unknown`) or one the canon retired (`standard_retired`),
+writing nothing. `canon check` verifies the vendored copy's
 integrity by running its `check.sh`.
 
 The MCP `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and
@@ -721,7 +722,8 @@ has already run and succeeds or fails on its own, then prints a warning on
 stderr after its output.
 
 `sync` refuses, writing nothing: a declaration `canon lint` rejects (its
-code), a standard the canon does not have (`standard_unknown`) or has twice
+code), a retired standard (`standard_retired`, naming its successor or saying
+it has none), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
 this tool does not read, or an adopter's `canon.toml` (`[adopt] format`) or
