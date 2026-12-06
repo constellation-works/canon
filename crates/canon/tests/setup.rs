@@ -180,6 +180,8 @@ fn a_file_setup_did_not_write_is_preserved() {
     let claude = home(&fx, ".claude");
     let theirs = claude.join("skills/canon/SKILL.md");
     std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    set_mode(theirs.parent().unwrap().parent().unwrap(), 0o755);
+    set_mode(theirs.parent().unwrap(), 0o755);
     std::fs::write(&theirs, "someone else's\n").unwrap();
     let (code, payload) = setup(&fx, &[]);
     assert_eq!(code, Some(0), "{payload}");
@@ -262,6 +264,8 @@ fn a_symlinked_file_or_directory_is_preserved() {
     std::fs::write(elsewhere.join("mine.md"), "mine\n").unwrap();
     let skill = claude.join("skills/canon");
     std::fs::create_dir_all(&skill).unwrap();
+    set_mode(skill.parent().unwrap(), 0o755);
+    set_mode(&skill, 0o755);
     std::os::unix::fs::symlink(elsewhere.join("mine.md"), skill.join("SKILL.md")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, skill.join("references")).unwrap();
     let (code, payload) = setup(&fx, &[]);
