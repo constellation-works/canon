@@ -1,5 +1,7 @@
 //! `rules.toml` (docs/format.md §4): the facts a machine needs about each
-//! rule of a standard, one table per rule number.
+//! rule of a standard, one table per rule number; in format 2 also the keys
+//! that place a rule in a part and forward a retired one, and a table per
+//! principle ([`Facts`]).
 
 use super::{Tree, rule, standard_id};
 use serde::Deserialize;
@@ -8,8 +10,72 @@ use std::collections::BTreeMap;
 /// The file a standard holds its index in.
 pub const FILE: &str = "rules.toml";
 
+/// The keys format 2 adds to a rule's table, read into [`Reach`].
+const REACH_KEYS: [&str; 6] = [
+    "subgroup",
+    "realizes",
+    "moved_to",
+    "moved_from",
+    "split_from",
+    "relocated",
+];
+
 /// A standard's index: each rule's facts by its number.
 pub type Index = BTreeMap<u32, Entry>;
+
+/// A format 2 `rules.toml`: each rule's format 1 facts, the keys format 2
+/// adds to it, and each principle's table.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// Each rule's format 1 facts.
+    pub rules: Index,
+    /// Each rule's format 2 keys; a rule with none has a default entry.
+    pub reach: BTreeMap<u32, Reach>,
+    /// Each `[Pn]` table.
+    pub principles: BTreeMap<u32, PrincipleEntry>,
+}
+
+/// The keys format 2 adds to a rule's table.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Reach {
+    /// The subgroup the rule is in; absent for a common rule.
+    pub subgroup: Option<String>,
+    /// The common rules of the standard this subgroup rule enforces, `Rn`.
+    #[serde(default)]
+    pub realizes: Vec<String>,
+    /// On a retired rule: the rules of other standards (`STD-mm §Rk`) or
+    /// the canon principle (`CP-n`) that took it over.
+    #[serde(default)]
+    pub moved_to: Vec<String>,
+    /// On a live rule: the retired rules it took over, `STD-mm §Rk`.
+    #[serde(default)]
+    pub moved_from: Vec<String>,
+    /// On a live rule: the rule of this standard it was split out of, `Rn`.
+    #[serde(default)]
+    pub split_from: Vec<String>,
+    /// On a retired rule: where its text went outside the canon.
+    pub relocated: Option<String>,
+}
+
+/// One `[Pn]` table: a standard's principle.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PrincipleEntry {
+    /// Live or retired.
+    pub state: State,
+    /// When it entered.
+    pub added: Stamp,
+    /// The last change of meaning.
+    pub changed: Option<Dated>,
+    /// When it was retired.
+    pub retired: Option<Dated>,
+    /// The subgroup it is in; absent for a common principle.
+    pub subgroup: Option<String>,
+    /// The canon principles it applies to the standard's concern, `CP-n`.
+    #[serde(default)]
+    pub refines: Vec<String>,
+}
 
 /// The facts of one rule.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -180,6 +246,50 @@ pub fn parse(text: &str) -> Result<Index, String> {
         index.insert(number, entry);
     }
     Ok(index)
+}
+
+/// Parse a format 2 `rules.toml`: tables `[Rn]` with format 1's keys and
+/// [`Reach`]'s, and tables `[Pn]`.
+///
+/// # Errors
+///
+/// A one-line reason when the file is not TOML, a table is not named `Rn`
+/// or `Pn`, or a table breaks its shape.
+pub fn parse_facts(text: &str) -> Result<Facts, String> {
+    let one_line = |message: String| message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let raw: toml::Table = toml::from_str(text).map_err(|err| one_line(err.to_string()))?;
+    let mut facts = Facts::default();
+    for (key, value) in raw {
+        let toml::Value::Table(mut table) = value else {
+            return Err(format!("[{key}] is not a table"));
+        };
+        if let Some(number) = rule::parse_rule_number(&key) {
+            let mut reach = toml::Table::new();
+            for name in REACH_KEYS {
+                if let Some(value) = table.remove(name) {
+                    reach.insert(name.to_owned(), value);
+                }
+            }
+            let entry: Entry = toml::Value::Table(table)
+                .try_into()
+                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+            let reach: Reach = toml::Value::Table(reach)
+                .try_into()
+                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+            facts.rules.insert(number, entry);
+            facts.reach.insert(number, reach);
+        } else if let Some(number) = rule::parse_principle_number(&key) {
+            let entry: PrincipleEntry = toml::Value::Table(table)
+                .try_into()
+                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+            facts.principles.insert(number, entry);
+        } else {
+            return Err(format!(
+                "table [{key}] is not a rule or principle number such as [R1] or [P1]"
+            ));
+        }
+    }
+    Ok(facts)
 }
 
 /// The text of `rules.toml` for `index`: one table per rule, the rules in

@@ -1,0 +1,16 @@
+[profile.rust]
+title = "Rust source"
+kind = "language"
+detect = ["**/*.rs"]
+means = "The repository holds Rust source it builds or ships"
+aliases = ["rs"]
+
+[profile.cli]
+title = "Command-line tool"
+kind = "surface"
+
+[topic.git]
+title = "Git history"
+
+[topic.code]
+title = "Source code"

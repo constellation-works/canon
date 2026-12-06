@@ -1,6 +1,7 @@
 //! Citations of rules in free text (docs/format.md §3.2): `STD-nn Rn` and
-//! `STD-nn §Rn` in their spellings, and a standard id alone. Pure; read by
-//! every app that reads what a change or a repository cites.
+//! `STD-nn §Rn` in their spellings, a standard id alone, and (format 2) a
+//! canon principle `CP-n` or `CP-n@v`. Pure; read by every app that reads
+//! what a change or a repository cites.
 
 /// The most rules one range may name; a wider one is read as malformed.
 pub(crate) const MAX_RANGE: u64 = 1000;
@@ -38,6 +39,17 @@ pub struct Malformed {
     pub text: String,
 }
 
+/// One canon principle a text names, `CP-n` or `CP-n@v`. Whether it is a
+/// citation at all is the principles' to say (`principle::Principles::resolve`):
+/// `CP-1252` names a code page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanonCited {
+    /// The number, digits, leading zeros dropped.
+    pub number: String,
+    /// The principles' version, digits, when the citation gave one.
+    pub version: Option<String>,
+}
+
 /// Everything a text cites.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reading {
@@ -45,6 +57,8 @@ pub struct Reading {
     pub cited: Vec<Cited>,
     /// Each malformed range, in the order written.
     pub malformed: Vec<Malformed>,
+    /// Each `CP-n` and `CP-n@v`, once, in the order first named.
+    pub principles: Vec<CanonCited>,
 }
 
 /// One thing a citation names.
@@ -106,7 +120,14 @@ pub fn read(text: &str) -> Reading {
     let mut index = 0;
     while index < chars.len() {
         let Some(found) = citation_at(&chars, index) else {
-            index += 1;
+            if let Some((cited, end)) = canon_at(&chars, index) {
+                if !reading.principles.contains(&cited) {
+                    reading.principles.push(cited);
+                }
+                index = end;
+            } else {
+                index += 1;
+            }
             continue;
         };
         for item in found.items {
@@ -214,6 +235,26 @@ fn citation_at(chars: &[char], start: usize) -> Option<Found> {
         items,
         end: at,
     })
+}
+
+/// The canon principle `CP-n` or `CP-n@v` starting at `start`, matched
+/// ignoring case, not inside a word, and where it ends.
+fn canon_at(chars: &[char], start: usize) -> Option<(CanonCited, usize)> {
+    if start > 0 && is_word(chars[start - 1]) {
+        return None;
+    }
+    let at = keyword(chars, start, "cp-")?;
+    let (number, mut end) = digits(chars, at)?;
+    let mut version = None;
+    if chars.get(end) == Some(&'@') {
+        let (given, after) = digits(chars, end + 1)?;
+        version = Some(given);
+        end = after;
+    }
+    if chars.get(end).is_some_and(|ch| is_word(*ch)) {
+        return None;
+    }
+    Some((CanonCited { number, version }, end))
 }
 
 /// The rule, principle or range at `at`, and where it ends.

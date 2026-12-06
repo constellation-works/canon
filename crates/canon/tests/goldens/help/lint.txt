@@ -21,5 +21,6 @@ Examples:
   canon lint --rev HEAD
   canon lint --json | jq '.problems[] | select(.severity == "error")'
 
-Each problem is one row: the standard, error or warning, a stable code and
-one line. A warning does not fail the lint. Exits 1 when any error is found.
+Each problem is one row: the standard, error, warning or note, a stable code
+and one line. A warning or a note does not fail the lint. Exits 1 when any
+error is found.

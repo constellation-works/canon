@@ -17,6 +17,10 @@ pub mod code {
     pub const DEVIATION_INVALID: &str = "deviation_invalid";
     /// A warning: a bind, gate or deviation names a standard not declared.
     pub const NOT_ADOPTED: &str = "not_adopted";
+    /// Format 2: a decline lacks a required field or holds a bad one.
+    pub const DECLINED_INVALID: &str = "declined_invalid";
+    /// Format 2: a profile key that is not a key.
+    pub const PROFILE_UNKNOWN: &str = "profile_unknown";
     /// `canon adopt` found no `[adopt]` table and no canon URL.
     pub const ADOPT_NOT_DECLARED: &str = "adopt_not_declared";
     /// `canon adopt --remove` named an id not declared.
@@ -27,8 +31,8 @@ pub mod code {
     pub const ADOPT_REMOVE_CANON_URL_CONFLICT: &str = "adopt_remove_canon_url_conflict";
 }
 
-use super::config::{self, Adopt};
-use super::frontmatter;
+use super::config::{self, Adopt, Declined, Deviation};
+use super::{date, frontmatter, vocabulary};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -199,11 +203,21 @@ pub fn lint(adopt: &Adopt) -> Vec<Finding> {
         }
     }
     let mut named = Vec::new();
-    for (id, globs) in &adopt.binds {
+    let second = adopt.format() >= 2;
+    for (key, globs) in &adopt.binds {
+        let id = match key.split_once('/') {
+            Some((id, subgroup)) if second && vocabulary::is_key(subgroup) => id,
+            _ => key.as_str(),
+        };
         if !is_standard_id(id) {
+            let shape = if second {
+                "STD-nn or STD-nn/<key>"
+            } else {
+                "STD-nn"
+            };
             findings.push(Finding::error(
                 code::STANDARD_INVALID,
-                format!("canon.toml: [adopt.binds] key {id:?} is not a standard id STD-nn"),
+                format!("canon.toml: [adopt.binds] key {key:?} is not a standard id {shape}"),
             ));
             continue;
         }
@@ -213,7 +227,7 @@ pub fn lint(adopt: &Adopt) -> Vec<Finding> {
                 format!("canon.toml: [adopt.binds] {id} holds an empty glob"),
             ));
         }
-        named.push(("[adopt.binds]", id.clone()));
+        named.push(("[adopt.binds]", id.to_owned()));
     }
     for (citation, gate) in &adopt.gates {
         match parse_citation(citation) {
@@ -244,7 +258,15 @@ pub fn lint(adopt: &Adopt) -> Vec<Finding> {
                 version: Some(_),
                 ..
             }) => {
-                if !decision_path(&deviation.decision) {
+                if second && deviation.decision.is_empty() {
+                    findings.push(Finding::error(
+                        code::DEVIATION_INVALID,
+                        format!(
+                            "canon.toml: [[adopt.deviation]] {}: has no decision; a deviation names the decision that allows it",
+                            deviation.rule
+                        ),
+                    ));
+                } else if !decision_path(&deviation.decision) {
                     findings.push(Finding::error(
                         code::DEVIATION_INVALID,
                         format!(
@@ -264,6 +286,18 @@ pub fn lint(adopt: &Adopt) -> Vec<Finding> {
             )),
         }
     }
+    if second {
+        findings.extend(adopt.deviation.iter().flat_map(deviation_keys));
+        findings.extend(profile(adopt));
+        findings.extend(declines(adopt, &declared));
+        named.extend(
+            adopt
+                .declined
+                .iter()
+                .filter(|declined| declined.subgroup.is_some())
+                .map(|declined| ("[[adopt.declined]]", declined.standard.clone())),
+        );
+    }
     for (table, id) in named {
         if is_standard_id(&id) && !declared.contains(id.as_str()) {
             findings.push(Finding::warning(
@@ -273,6 +307,138 @@ pub fn lint(adopt: &Adopt) -> Vec<Finding> {
         }
     }
     findings
+}
+
+/// The format 2 keys of one deviation: `kind`, `scope`, `until` and `from`.
+fn deviation_keys(deviation: &Deviation) -> Vec<Finding> {
+    let mut reasons = Vec::new();
+    let kind = deviation.kind.as_deref().unwrap_or("waiver");
+    if !matches!(kind, "waiver" | "debt") {
+        reasons.push(format!("kind {kind:?} is not waiver or debt"));
+    }
+    match deviation.until.as_deref() {
+        None if kind == "debt" => reasons.push("a debt needs until, a task or a date".to_owned()),
+        Some(until) if !date::is_date(until) && !is_task(until) => {
+            reasons.push(format!(
+                "until {until:?} is not a task id or a YYYY-MM-DD date"
+            ));
+        }
+        None | Some(_) => {}
+    }
+    if let Some(scope) = deviation.scope.as_deref().filter(|scope| !one_line(scope)) {
+        reasons.push(format!("scope {scope:?} is not one non-empty line"));
+    }
+    if deviation
+        .from
+        .as_deref()
+        .is_some_and(|from| from.trim().is_empty())
+    {
+        reasons.push("from is empty".to_owned());
+    }
+    reasons
+        .into_iter()
+        .map(|reason| {
+            Finding::error(
+                code::DEVIATION_INVALID,
+                format!(
+                    "canon.toml: [[adopt.deviation]] {}: {reason}",
+                    deviation.rule
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The problems of `[adopt] profile` that need no vocabulary: a key that is
+/// not a key, or one listed twice.
+fn profile(adopt: &Adopt) -> Vec<Finding> {
+    let mut seen = BTreeSet::new();
+    let mut findings = Vec::new();
+    for key in adopt.profile.iter().flatten() {
+        if !vocabulary::is_key(key) {
+            findings.push(Finding::error(
+                code::PROFILE_UNKNOWN,
+                format!(
+                    "canon.toml: [adopt] profile: {key:?} is not a key of lowercase letters, \
+                    digits and hyphens"
+                ),
+            ));
+        } else if !seen.insert(key.as_str()) {
+            findings.push(Finding::error(
+                code::PROFILE_UNKNOWN,
+                format!("canon.toml: [adopt] profile lists {key} more than once"),
+            ));
+        }
+    }
+    findings
+}
+
+/// The problems of each `[[adopt.declined]]`: a missing or malformed field,
+/// a whole standard both adopted and declined, or one decline twice.
+fn declines(adopt: &Adopt, declared: &BTreeSet<&str>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let mut seen = BTreeSet::new();
+    for declined in &adopt.declined {
+        let Declined {
+            standard,
+            subgroup,
+            version,
+            reason,
+            decision,
+        } = declined;
+        let mut reasons = Vec::new();
+        if !is_standard_id(standard) {
+            reasons.push(format!("standard {standard:?} is not a standard id STD-nn"));
+        }
+        if let Some(key) = subgroup.as_ref().filter(|key| !vocabulary::is_key(key)) {
+            reasons.push(format!("subgroup {key:?} is not a key"));
+        }
+        if version.is_none_or(|version| version == 0) {
+            reasons.push("has no version, the positive version it was decided against".to_owned());
+        }
+        if !one_line(reason) {
+            reasons.push("has no reason of one line".to_owned());
+        }
+        if decision.is_empty() {
+            reasons.push("has no decision".to_owned());
+        } else if !decision_path(decision) {
+            reasons.push(format!(
+                "decision {decision:?} must be a path beneath the repository root, with an optional #anchor"
+            ));
+        }
+        if subgroup.is_none() && declared.contains(standard.as_str()) {
+            reasons.push("the standard is both adopted and declined".to_owned());
+        }
+        if !seen.insert((standard.as_str(), subgroup.as_deref())) {
+            reasons.push("is declined more than once".to_owned());
+        }
+        let what = subgroup
+            .as_ref()
+            .map_or_else(|| standard.clone(), |key| format!("{standard}/{key}"));
+        findings.extend(reasons.into_iter().map(|reason| {
+            Finding::error(
+                code::DECLINED_INVALID,
+                format!("canon.toml: [[adopt.declined]] {what}: {reason}"),
+            )
+        }));
+    }
+    findings
+}
+
+/// Whether `text` is one non-empty line.
+fn one_line(text: &str) -> bool {
+    !text.trim().is_empty() && !text.contains(['\n', '\r'])
+}
+
+/// Whether `text` is a task id: uppercase letters, `-` and digits, as
+/// `TEAM-12`.
+fn is_task(text: &str) -> bool {
+    text.split_once('-').is_some_and(|(prefix, number)| {
+        !prefix.is_empty()
+            && prefix.bytes().all(|byte| byte.is_ascii_uppercase())
+            && !number.is_empty()
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 /// Whether `id` is a standard id: `STD-` and two or more digits.

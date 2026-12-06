@@ -1,0 +1,25 @@
+[R1]
+state = "live"
+cluster = "Form"
+added = { version = 1, date = "2026-02-15" }
+origin = "foresight"
+refs = ["Q-example-1"]
+check = "portable"
+script = "checks/todo-item.sh"
+
+[R2]
+state = "live"
+cluster = "Form"
+added = { version = 1, date = "2026-02-15" }
+origin = "seeded"
+refs = ["other-canon@4f2a9c1"]
+check = "review"
+
+[R3]
+state = "live"
+cluster = "Form"
+added = { version = 2, date = "2026-03-20" }
+origin = "unrecorded"
+check = "review"
+subgroup = "rust"
+realizes = ["R1"]

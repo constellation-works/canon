@@ -2,13 +2,56 @@
 
 use super::{Error, Outcome};
 use crate::composition::Ctx;
-use crate::format::config;
+use crate::format::config::{self, Adopt};
 use crate::format::foresight::{self, FILE as FORESIGHT};
-use crate::format::lint::{self, Problem, Report, Severity};
+use crate::format::lint::{self, Problem, Report, Severity, adopter};
+use crate::format::vocabulary;
 use crate::format::{File, FileKind, Tree};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;
+
+/// The repository files a format 2 adopter's record is checked against:
+/// read from the working tree or from one commit.
+enum Source<'source> {
+    /// The working tree.
+    Worktree(&'source Worktree),
+    /// A commit.
+    Commit(&'source Repository, &'source str),
+}
+
+impl Source<'_> {
+    /// The bytes of the regular file at `path`, or `None` when nothing
+    /// readable as one is there: missing, a directory, a link or outside
+    /// the root.
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        match self {
+            Self::Worktree(worktree) => match worktree.read(path) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(
+                    WorktreeError::NotFound { .. }
+                    | WorktreeError::NotRegular { .. }
+                    | WorktreeError::Link { .. }
+                    | WorktreeError::OutsideRoot { .. }
+                    | WorktreeError::NotDirectory { .. }
+                    | WorktreeError::NameInvalid { .. },
+                ) => Ok(None),
+                Err(other) => Err(other.into()),
+            },
+            Self::Commit(repository, commit) => match repository.read(commit, path) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(
+                    GitError::NotFound { .. }
+                    | GitError::NotRegular { .. }
+                    | GitError::OutsideRoot { .. }
+                    | GitError::NotDirectory { .. }
+                    | GitError::NameInvalid { .. },
+                ) => Ok(None),
+                Err(other) => Err(other.into()),
+            },
+        }
+    }
+}
 
 /// What reading the standards directory gave.
 enum Read {
@@ -26,7 +69,7 @@ enum Read {
 /// no directory beneath the root is a problem in the report, not a failure.
 /// The `foresight.toml` in that directory is linted with the standards.
 pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<Outcome, Error> {
-    let (commit, config, read) = match rev {
+    let (commit, report) = match rev {
         None => {
             let worktree = Worktree::new(dir.clone());
             let config = match worktree.read(config::FILE) {
@@ -59,7 +102,9 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                     Err(other) => return Err(other.into()),
                 },
             };
-            (None, config, read)
+            let report = linted(&config, read);
+            let report = with_adopter(report, &config, &Source::Worktree(&worktree))?;
+            (None, report)
         }
         Some(rev) => {
             let search_path = ctx.state().search_path().cloned();
@@ -101,20 +146,9 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                     Err(other) => return Err(other.into()),
                 },
             };
-            (Some(commit), config, read)
-        }
-    };
-    let report = match read {
-        Read::Nothing => lint::canon(&config, &Tree::default()),
-        Read::Tree(tree) => {
-            let mut report = lint::canon(&config, &tree);
-            report.problems.extend(answers(&config, &tree));
-            report
-        }
-        Read::Missing(path) => {
-            let mut report = lint::canon(&config, &Tree::default());
-            report.problems.push(missing(&path));
-            report
+            let report = linted(&config, read);
+            let report = with_adopter(report, &config, &Source::Commit(&repository, &commit))?;
+            (Some(commit), report)
         }
     };
     Ok(Outcome::Linted {
@@ -122,6 +156,81 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
         commit,
         report,
     })
+}
+
+/// The lint of the declaration and of the standards `read` found.
+fn linted(config: &str, read: Read) -> Report {
+    match read {
+        Read::Nothing => lint::canon(config, &Tree::default()),
+        Read::Tree(tree) => {
+            let mut report = lint::canon(config, &tree);
+            report.problems.extend(answers(config, &tree));
+            report
+        }
+        Read::Missing(path) => {
+            let mut report = lint::canon(config, &Tree::default());
+            report.problems.push(missing(&path));
+            report
+        }
+    }
+}
+
+/// `report` with a format 2 adopter's record checked against what the
+/// repository holds beside it: the vendored `vocabulary.toml` for its
+/// profile keys, each decision for its path and anchor, and the vendored
+/// `check.sh` for the profile it was generated for. A file the vendored copy
+/// lacks is not checked; a format 1 record is not read here.
+fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result<Report, Error> {
+    let Some(adopt) = config::read(config)
+        .ok()
+        .and_then(|parsed| parsed.adopt)
+        .filter(|adopt| adopt.format() >= 2)
+    else {
+        return Ok(report);
+    };
+    let vendored = |name: &str| format!("{}/{name}", adopt.path.trim_end_matches('/'));
+    if let Some(bytes) = source.read(&vendored(vocabulary::FILE))? {
+        let (found, _) = vocabulary::parse(&String::from_utf8_lossy(&bytes));
+        report
+            .problems
+            .extend(adopter::profile_keys(&adopt, &found));
+    }
+    let mut decisions = std::collections::BTreeMap::new();
+    for path in decision_paths(&adopt) {
+        let text = source
+            .read(&path)?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        decisions.insert(path, text);
+    }
+    report.problems.extend(adopter::decisions(&adopt, |path| {
+        decisions.get(path).cloned().flatten()
+    }));
+    if let Some(bytes) = source.read(&vendored("check.sh"))? {
+        report.problems.extend(adopter::checks_stale(
+            &adopt,
+            &String::from_utf8_lossy(&bytes),
+        ));
+    }
+    Ok(report)
+}
+
+/// The path of every decision the record names that is a path beneath the
+/// root, its anchor dropped.
+fn decision_paths(adopt: &Adopt) -> Vec<String> {
+    adopt
+        .deviation
+        .iter()
+        .map(|deviation| deviation.decision.as_str())
+        .chain(
+            adopt
+                .declined
+                .iter()
+                .map(|declined| declined.decision.as_str()),
+        )
+        .map(|decision| decision.split_once('#').map_or(decision, |(path, _)| path))
+        .filter(|path| config::beneath(path))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The problem for a well-formed `path` that names no directory beneath
@@ -155,7 +264,7 @@ fn probed(worktree: &Worktree, path: &str, mut tree: Tree) -> Result<Tree, Error
 /// The problems of the canon's `foresight.toml`, when it has one. A
 /// directory or a link at that name is not a regular file.
 pub(crate) fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
-    let Some(canon) = config::parse(config).ok().and_then(|parsed| parsed.canon) else {
+    let Some(canon) = config::read(config).ok().and_then(|parsed| parsed.canon) else {
         return Vec::new();
     };
     let nested = format!("{FORESIGHT}/");
@@ -190,7 +299,7 @@ pub(crate) fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
 
 /// The directory `[canon] path` names, when the declaration parses.
 fn standards(config: &str) -> Option<String> {
-    config::parse(config).ok()?.canon.map(|canon| canon.path)
+    config::read(config).ok()?.canon.map(|canon| canon.path)
 }
 
 /// The bytes as text, or the report of a declaration that is not UTF-8

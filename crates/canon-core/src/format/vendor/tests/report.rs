@@ -106,6 +106,7 @@ fn a_deviation_is_listed_when_its_rule_changed_after_its_version() {
     let deviation = |rule: &str| Deviation {
         rule: rule.to_owned(),
         decision: "d.md".to_owned(),
+        ..Deviation::default()
     };
 
     let changed = deviations(
