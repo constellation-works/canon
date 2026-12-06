@@ -81,8 +81,10 @@ or deviation names a standard `standards` does not list (`not_adopted`).
 
 ## 3. A standard
 
-A standard is a directory `<path>/STD-nn-<slug>/`. `nn` is two or more digits and the id is
-`STD-nn`; `<slug>` is lowercase letters, digits and hyphens. Two directories never share an id,
+A standard is a directory `<path>/STD-nn-<slug>/`. `nn` is two or more decimal digits; the format
+places no upper bound on the number. `canon amend` can auto-assign through `4294967295`, then
+reports `standard_ids_exhausted`; an explicitly named id may be larger. The id is `STD-nn`;
+`<slug>` is lowercase letters, digits and hyphens. Two directories never share an id,
 and an id listed in `retired` has no directory. An entry at the top of `<path>` named
 `STD-nn-<slug>` that is not a directory is not a standard: it is a `layout_extra` problem, and a
 link is never followed. The directory holds exactly these entries:

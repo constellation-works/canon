@@ -663,16 +663,26 @@ fn a_merged_into_with_a_leading_zero_is_merge_invalid() {
 }
 
 #[test]
-fn an_overflowing_standard_number_is_reported_as_layout_extra() {
-    let (config, mut tree) = example();
-    tree = tree.with("STD-99999999999-x/STD-99999999999.md", b"# x\n");
-    let problems = lint::canon(&config, &tree).problems;
-    assert!(
-        problems.iter().any(|problem| {
-            problem.code == "layout_extra" && problem.message.contains("STD-99999999999-x")
-        }),
-        "{problems:?}"
-    );
+fn standard_numbers_at_and_above_u32_max_are_not_layout_errors() {
+    for id in ["STD-4294967295", "STD-4294967296"] {
+        let (config, mut tree) = example();
+        let directory = format!("{id}-large-number");
+        tree = tree.with(&format!("{directory}/{id}.md"), b"# x\n");
+        let report = lint::canon(&config, &tree);
+
+        assert!(
+            report.standards.iter().any(|standard| standard.id == id),
+            "{id} was not recognized as a standard: {:?}",
+            report.standards
+        );
+        assert!(
+            report.problems.iter().all(|problem| {
+                problem.code != "layout_extra" || !problem.message.contains(&directory)
+            }),
+            "{id} was misreported as a layout error: {:?}",
+            report.problems
+        );
+    }
 }
 
 /// The messages of a report's `rule_gap` problems, in the order found.
