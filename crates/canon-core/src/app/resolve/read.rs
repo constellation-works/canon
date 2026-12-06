@@ -134,7 +134,9 @@ pub(super) fn resolve(
         reasons.entry(wanted.to_owned()).or_default();
     }
     let mut citations = Vec::new();
-    for (id, digits) in cite::citations(text) {
+    let reading = cite::read(text);
+    problems.extend(reading.malformed.iter().map(malformed_range));
+    for (id, digits) in cite::rules(&reading) {
         match cite(&vendored, &ids, &id, &digits) {
             Ok(citation) => citations.push(citation),
             Err(Some(problem)) => problems.push(problem),
@@ -372,6 +374,29 @@ fn cite(
             None
         },
     })
+}
+
+/// The problem a malformed range raises: it names no rule, says why and
+/// how to fix it.
+fn malformed_range(malformed: &cite::Malformed) -> Problem {
+    let version = malformed
+        .version
+        .as_ref()
+        .map_or_else(String::new, |given| format!("@{given}"));
+    Problem {
+        code: "citation_range_invalid",
+        standard: Some(malformed.standard.clone()),
+        rule: None,
+        pin: None,
+        message: format!(
+            "{standard}{version} {range} names no rule: its end is below its start, it spans \
+             more than {max} rules, or a number is too large to count; fix the range or cite \
+             each rule",
+            standard = malformed.standard,
+            range = malformed.text,
+            max = cite::MAX_RANGE,
+        ),
+    }
 }
 
 /// The live rule a retired rule `number` ended in, following `merged_into`
