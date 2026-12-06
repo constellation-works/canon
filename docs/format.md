@@ -63,7 +63,7 @@ error (`config_invalid`), so a misspelt key never passes silently.
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
-| `format` | integer | no, default `1` | The format version the declaration follows; any other value is refused with `format_unsupported` before the other keys are read |
+| `format` | integer | no, default `1` | The format version the declaration follows; any other integer is refused with `format_unsupported` before the other keys are read, and a value that is not an integer is `config_invalid` |
 | `canon` | string | yes | The canon's repository URL |
 | `standards` | array of strings | yes | The adopted standard ids, `STD-nn` |
 | `path` | string | no, default `"docs/standards"` | Where the vendored copy lives |
@@ -372,7 +372,7 @@ lint.
 
 | Code | Kind | Reported when |
 |---|---|---|
-| `format_unsupported` | error | `[canon] format` is missing or names a version the tool does not read, or `[adopt] format` names one; a vendored `canon.lock` of such a version is refused by `sync`, `check` and `status` with the same code |
+| `format_unsupported` | error | `[canon] format` is missing or names a version the tool does not read, or `[adopt] format` names one; a vendored `canon.lock` of such a version is refused by `sync` and `check`, and `status` reports its adopter as unread with the same code |
 | `config_invalid` | error | `canon.toml` is not valid UTF-8 or not TOML, holds neither `[canon]` nor `[adopt]`, or a key is missing, unknown, of the wrong type, or holds a value the format does not accept (such as an unsafe `[canon] path` or `[adopt] instruction_file`) |
 | `utf8_invalid` | error | A `.md` file or a standard's `rules.toml` is not valid UTF-8 |
 | `layout_missing` | error | A standard lacks a required entry, or a well-formed `path` names no directory beneath the canon root |
