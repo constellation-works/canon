@@ -7,12 +7,6 @@ use crate::format::config;
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 use std::path::PathBuf;
 
-/// The file a canon's root holds its declaration in.
-const CONFIG: &str = "canon.toml";
-
-/// The standards directory when none is named: the format's default.
-const DEFAULT_PATH: &str = "docs/standards";
-
 /// The template a new standard starts from, by file name.
 const TEMPLATE: [(&str, &str); 5] = [
     ("STD-nn.md", include_str!("template/STD-nn.md")),
@@ -67,14 +61,14 @@ pub(super) fn create(
     name: &str,
     path: Option<String>,
 ) -> Result<Outcome, Error> {
-    let path = path.unwrap_or_else(|| DEFAULT_PATH.to_owned());
+    let path = path.unwrap_or_else(|| config::DEFAULT_DIRECTORY.to_owned());
     let declaration = config::declaration(name, &path).map_err(Error::Invalid)?;
     let template = format!("{path}/_template");
     let mut files: Vec<String> = TEMPLATE
         .iter()
         .map(|(file, _)| format!("{template}/{file}"))
         .collect();
-    files.push(CONFIG.to_owned());
+    files.push(config::FILE.to_owned());
     let worktree = Worktree::new(root.clone());
     let made_root = worktree.make_root()?;
     let mut undo = Undo {
@@ -125,5 +119,5 @@ fn write(
     worktree.rename_dir(&staged, template)?;
     undo.staged = None;
     undo.template = Some(template.to_owned());
-    worktree.write(CONFIG, declaration.as_bytes(), Mode::Plain)
+    worktree.write(config::FILE, declaration.as_bytes(), Mode::Plain)
 }

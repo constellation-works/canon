@@ -5,7 +5,7 @@
 //! changes nothing.
 
 use super::{Error, Outcome, Pinned, Refusal};
-use crate::app::fetch::{CONFIG, declared};
+use crate::app::fetch::declared;
 use crate::composition::{Ctx, State};
 use crate::format::vendor::{
     self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, report,
@@ -91,7 +91,7 @@ pub(super) fn vendor(
     let worktree = Worktree::new(root.to_path_buf());
     // An absent declaration is refused on this observation, without a
     // second read that could see a newly created file outside the lock.
-    let exists = worktree.exists(CONFIG)?;
+    let exists = worktree.exists(config::FILE)?;
     #[cfg(test)]
     if let Some(probe) = AFTER_OBSERVATION.with(std::cell::Cell::take) {
         probe();
@@ -209,9 +209,9 @@ pub(super) fn vendor(
 
     // Written only while canon.toml still holds what was read, so a
     // concurrent edit of the declaration is refused, never vendored past.
-    if worktree.read(CONFIG)? != declared.bytes {
+    if worktree.read(config::FILE)? != declared.bytes {
         return Err(WorktreeError::Changed {
-            path: CONFIG.to_owned(),
+            path: config::FILE.to_owned(),
         }
         .into());
     }
@@ -326,20 +326,23 @@ pub(crate) fn locate(state: &State, url: &str, canon: Option<&Path>) -> Result<L
 pub(crate) fn head(repository: &Repository, rev: &str) -> Result<Head, Failure> {
     let commit = repository.commit(rev)?;
     let canon_invalid = |reason: String| Failure::Refused(Refusal::Canon(reason));
-    let bytes = match repository.read(&commit, CONFIG) {
+    let bytes = match repository.read(&commit, config::FILE) {
         Ok(bytes) => bytes,
         Err(GitError::NotFound { .. }) => {
-            return Err(canon_invalid(format!("commit {commit} has no {CONFIG}")));
+            return Err(canon_invalid(format!(
+                "commit {commit} has no {}",
+                config::FILE
+            )));
         }
         Err(err) => return Err(err.into()),
     };
     let text = String::from_utf8(bytes)
-        .map_err(|_| canon_invalid(format!("{CONFIG} at {commit} is not valid UTF-8")))?;
+        .map_err(|_| canon_invalid(format!("{} at {commit} is not valid UTF-8", config::FILE)))?;
     let parsed =
         config::parse(&text).map_err(|refusal| Failure::Refused(Refusal::Format(refusal)))?;
-    let canon = parsed
-        .canon
-        .ok_or_else(|| canon_invalid(format!("{CONFIG} at {commit} has no [canon] table")))?;
+    let canon = parsed.canon.ok_or_else(|| {
+        canon_invalid(format!("{} at {commit} has no [canon] table", config::FILE))
+    })?;
     let tree = match repository.tree(&commit, &canon.path) {
         Ok(tree) => tree,
         Err(GitError::NotFound { .. } | GitError::NotDirectory { .. }) => {

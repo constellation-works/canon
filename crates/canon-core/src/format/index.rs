@@ -5,6 +5,9 @@ use super::rule;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// The file a standard holds its index in.
+pub const FILE: &str = "rules.toml";
+
 /// A standard's index: each rule's facts by its number.
 pub type Index = BTreeMap<u32, Entry>;
 

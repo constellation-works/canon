@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 /// The format version this tool reads.
 pub const FORMAT: u32 = 1;
 
+/// The file a repository holds its declaration in.
+pub const FILE: &str = "canon.toml";
+
+/// The standards directory when none is named.
+pub const DEFAULT_DIRECTORY: &str = "docs/standards";
+
 /// The whole of `canon.toml`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -241,7 +247,7 @@ pub fn declaration(name: &str, path: &str) -> Result<String, String> {
 
 /// The default directory of a canon's or an adopter's standards.
 fn default_path() -> String {
-    "docs/standards".to_owned()
+    DEFAULT_DIRECTORY.to_owned()
 }
 
 /// The default instruction file.

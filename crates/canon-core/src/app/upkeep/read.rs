@@ -28,9 +28,6 @@ use std::path::{Path, PathBuf};
 /// its root, so its vendored copy cannot be told apart.
 const ADOPT_PATH_INVALID: &str = "adopt_path_invalid";
 
-/// The adopter's declaration file, whose history dates a deviation.
-const CONFIG: &str = "canon.toml";
-
 /// One live rule of the canon, with its index facts.
 struct Live {
     /// The rule as the kinds read it.
@@ -290,7 +287,7 @@ fn read_adopter(
     for cited in repository.cited_lines(commit)? {
         // The declaration's deviations come in below, dated by when each
         // was added; a citation there is no use of the rule.
-        if cited.path.starts_with(&vendored) || cited.path == CONFIG {
+        if cited.path.starts_with(&vendored) || cited.path == config::FILE {
             continue;
         }
         let rules = rules(&cited.line);
@@ -330,7 +327,7 @@ fn read_adopter(
         evidence.messages.push(rules);
     }
     for deviation in &adopt.deviation {
-        let time = repository.added_at(commit, CONFIG, &unversioned(&deviation.rule))?;
+        let time = repository.added_at(commit, config::FILE, &unversioned(&deviation.rule))?;
         for rule in rules(&deviation.rule) {
             evidence
                 .deviations

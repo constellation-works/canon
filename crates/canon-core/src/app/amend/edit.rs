@@ -19,12 +19,6 @@ use crate::format::{Tree, frontmatter, rule};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The prose files of a standard, beside `STD-nn.md`.
-const PROSE: [&str; 4] = ["why.md", "checks.md", "exemplars.md", "CHANGELOG.md"];
-
-/// The facts index of a standard.
-const INDEX: &str = "rules.toml";
-
 /// A standard's files, by name, as lines.
 type Files = BTreeMap<String, Vec<String>>;
 
@@ -125,7 +119,7 @@ pub(super) fn edit(
         None if op == Op::Add => Some(target(change, op, &rules, &read.committed)?),
         None => None,
     };
-    let mut index = index::parse(read.before.get(INDEX).map_or("", String::as_str))
+    let mut index = index::parse(read.before.get(index::FILE).map_or("", String::as_str))
         .map_err(|reason| invalid(&read.id, &format!("rules.toml: {reason}")))?;
     let original = index.clone();
     let cites = change.refs();
@@ -208,7 +202,7 @@ pub(super) fn edit(
         .map(|rule| rule.number)
         .collect();
     if index != original {
-        after.insert(INDEX.to_owned(), index::render(&index, &order));
+        after.insert(index::FILE.to_owned(), index::render(&index, &order));
     }
     let verbatim = change.text.as_deref().filter(|_| op != Op::Editorial);
     let live = check_lint(&canon, &read, &after, verbatim)?;
@@ -300,8 +294,8 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
     let main = format!("{id}.md");
     let mut before = BTreeMap::new();
     for name in std::iter::once(main.as_str())
-        .chain(PROSE)
-        .chain(std::iter::once(INDEX))
+        .chain(lint::PROSE_FILES)
+        .chain(std::iter::once(index::FILE))
     {
         let content = canon
             .tree

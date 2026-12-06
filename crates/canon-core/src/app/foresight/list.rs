@@ -8,9 +8,6 @@ use crate::format::foresight::{self as answers, FILE};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::path::PathBuf;
 
-/// The file a canon's root holds its declaration in.
-const CONFIG: &str = "canon.toml";
-
 /// List every shipped question with the answer the canon in `dir` gives it,
 /// from the `foresight.toml` in the directory `[canon] path` names. A canon
 /// with no `foresight.toml` answers nothing; a malformed one, or one that is
@@ -19,11 +16,12 @@ const CONFIG: &str = "canon.toml";
 /// in `lint`.
 pub(super) fn list(dir: PathBuf) -> Result<Outcome, Error> {
     let worktree = Worktree::new(dir.clone());
-    let config = match worktree.read(CONFIG) {
+    let config = match worktree.read(config::FILE) {
         Ok(bytes) => String::from_utf8(bytes).map_err(|err| Error::Config {
             code: "config_invalid",
             message: format!(
-                "{CONFIG}: is not valid UTF-8 (invalid byte at offset {})",
+                "{}: is not valid UTF-8 (invalid byte at offset {})",
+                config::FILE,
                 err.utf8_error().valid_up_to()
             ),
         })?,
