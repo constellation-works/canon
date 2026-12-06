@@ -15,6 +15,15 @@ impl Drop for ClearSync {
     }
 }
 
+/// Clears the injected removal failure, including when the test panics.
+struct ClearRemoval;
+
+impl Drop for ClearRemoval {
+    fn drop(&mut self) {
+        crate::worktree::fail_dir_removal_when(None);
+    }
+}
+
 #[test]
 fn a_url_becomes_one_directory_name() {
     for (url, name) in [
@@ -96,12 +105,12 @@ fn only_https_ssh_and_git_urls_are_fetched() {
     }
 }
 
-#[test]
+/// A mirror of a one-commit upstream, in a temporary root that outlives it.
 #[expect(
     clippy::disallowed_methods,
     reason = "a test sets up a repository and a Git configuration; production code may not"
 )]
-fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
+fn upstream_mirror() -> (TempRoot, Mirror, PathBuf) {
     let temp = TempRoot::new("CANON").unwrap();
     let upstream = temp.path().join("upstream");
     let home = temp.path().join("home");
@@ -142,6 +151,16 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     ];
     let canons = temp.path().join("canons");
     let mirror = Mirror::new(url, canons.clone(), vars).unwrap();
+    (temp, mirror, canons)
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test inspects the directory a failed withdrawal leaves; production code may not"
+)]
+fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
+    let (_temp, mirror, canons) = upstream_mirror();
 
     // The clone and the rename both succeed; only the sync of the parent
     // after the rename fails, after the marker's directory sync.
@@ -163,5 +182,58 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
 
     // A retry clones again, and the reported outcome now matches the state.
     assert_eq!(mirror.fetch().unwrap(), Fetched::Cloned);
+    assert!(mirror.exists());
+}
+
+/// A hidden staging directory, which the injected removal failure selects.
+fn is_staging(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with('.') && name.ends_with(".clone"))
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test inspects the directory a failed withdrawal leaves; production code may not"
+)]
+fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remains() {
+    let (_temp, mirror, canons) = upstream_mirror();
+
+    // The publication's parent sync fails, and then so does removing the
+    // mirror that withdrawal moved out of sight.
+    let _clear = ClearSync;
+    let _unremovable = ClearRemoval;
+    crate::worktree::fail_sync_at(Some(2));
+    crate::worktree::fail_dir_removal_when(Some(is_staging));
+    let err = mirror.fetch().unwrap_err();
+    crate::worktree::fail_sync_at(None);
+    crate::worktree::fail_dir_removal_when(None);
+
+    let text = err.to_string();
+    assert!(text.contains("published the mirror"), "{text}");
+    assert!(text.contains("injected directory sync failure"), "{text}");
+    assert!(!text.contains("it was removed"), "claimed removal: {text}");
+    assert!(text.contains("could not be removed"), "{text}");
+    assert!(
+        text.contains("injected directory removal failure"),
+        "{text}"
+    );
+    let left: Vec<_> = std::fs::read_dir(&canons)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(left.len(), 1, "left behind: {left:?}");
+    assert!(
+        text.contains(&left[0].display().to_string()),
+        "the error does not name {}: {text}",
+        left[0].display()
+    );
+
+    // What remains is unsettled: no reader uses it, and a retry neither
+    // adopts it nor passes it off as a fresh clone.
+    assert!(!mirror.exists(), "an unsettled mirror reads as fetched");
+    assert!(!mirror.path().exists(), "{text}");
+    assert!(mirror.fetch().is_ok(), "a retry clones beside the leftover");
     assert!(mirror.exists());
 }

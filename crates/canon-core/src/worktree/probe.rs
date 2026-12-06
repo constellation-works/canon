@@ -22,6 +22,7 @@ thread_local! {
     static BEFORE_COMPARE: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
     pub(super) static AFTER_COMPARE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     static SYNC_FAILS_AT: Cell<Option<u32>> = const { Cell::new(None) };
+    static DIR_REMOVAL_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
 }
 
 /// The failure a test injected for this directory sync, if this is the one
@@ -115,6 +116,29 @@ pub(super) fn undo_cleanup_failure(path: &Path) -> Option<std::io::Error> {
     #[cfg(not(test))]
     let _ = path;
     None
+}
+
+/// A test's synthetic refusal, if one was installed for this directory removal.
+pub(super) fn dir_removal_failure(path: &Path) -> Option<std::io::Error> {
+    #[cfg(test)]
+    {
+        if DIR_REMOVAL_FAILURE.with(|slot| slot.get().is_some_and(|fails| fails(path))) {
+            return Some(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected directory removal failure",
+            ));
+        }
+    }
+    #[cfg(not(test))]
+    let _ = path;
+    None
+}
+
+/// Refuse [`Worktree::remove_dir`] on the paths `fails` selects, on this
+/// thread. `None` clears the test hook.
+#[cfg(test)]
+pub(crate) fn fail_dir_removal_when(fails: Option<UndoCleanupProbe>) {
+    DIR_REMOVAL_FAILURE.with(|slot| slot.set(fails));
 }
 
 /// Install `probe` for the next failed-create rollback on this thread.
