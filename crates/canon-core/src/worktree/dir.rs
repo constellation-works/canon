@@ -126,6 +126,7 @@ impl Worktree {
             });
         }
         std::fs::rename(&source_dir, &target).map_err(|source| classify(to, source))?;
+        super::probe::after_dir_rename(&source_dir, &target);
         let parent = target.parent().ok_or_else(|| Error::OutsideRoot {
             path: to.to_owned(),
         })?;

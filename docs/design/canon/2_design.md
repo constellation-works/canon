@@ -374,7 +374,9 @@ As built, settled by formation-0-capt:
   interrupted first fetch; a clone whose discovery fails, or whose rename landed but whose parent
   directory sync then failed,
   is renamed out of sight and removed, the latter reported as published then removed rather than
-  as a clone that never finished, and no other attempt's staging is removed),
+  as a clone that never finished. Once withdrawn, only that attempt's staging is cleaned; a
+  concurrent mirror at the public key is left alone. If withdrawal cannot be confirmed, the
+  error names where the mirror may remain for inspection),
   the key
   being the URL made one directory name (scheme and user dropped, other characters folded to
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs

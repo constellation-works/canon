@@ -306,28 +306,23 @@ fn staging_name() -> String {
 /// # Errors
 ///
 /// A description of each directory the withdrawal could not remove, with its
-/// path and failure: the mirror may remain at any of them, so the caller says
-/// that instead of claiming removal. Each is marked unsettled again, best
-/// effort, so a reader that finds it still refuses it.
+/// path and failure: the mirror may remain there, so the caller says that
+/// instead of claiming removal. Only the private staging path can be cleaned
+/// or marked after the rename, since the public key may now belong to a peer.
 fn take_back(canons: &Worktree, key: &str, staging: &str) -> Result<(), String> {
-    if canons.rename_dir(key, staging).is_err() {
-        // The rename may have landed with only its directory sync failing,
-        // and then the key is already gone and this removes nothing.
-        let _ignored = canons.remove_dir(key);
-    }
-    let mut remaining = Vec::new();
-    for name in [key, staging] {
-        if let Err(err) = canons.remove_dir(name) {
-            let path = canons.root().join(name);
-            let _ignored = Worktree::new(path.clone()).create(UNSETTLED, b"", Mode::Plain);
-            remaining.push(format!("{} ({err})", path.display()));
+    if let Err(err) = canons.rename_dir(key, staging) {
+        // A sync failure can follow a successful rename. The private name
+        // proves that it landed; the public name may already be a peer's.
+        if !matches!(canons.exists(staging), Ok(true)) {
+            return Err(format!("{} ({err})", canons.root().join(key).display()));
         }
     }
-    if remaining.is_empty() {
-        Ok(())
-    } else {
-        Err(remaining.join(", "))
+    if let Err(err) = canons.remove_dir(staging) {
+        let path = canons.root().join(staging);
+        let _ignored = Worktree::new(path.clone()).create(UNSETTLED, b"", Mode::Plain);
+        return Err(format!("{} ({err})", path.display()));
     }
+    Ok(())
 }
 
 /// `cause` as the error of an attempt that took its mirror back: unchanged
@@ -340,7 +335,7 @@ fn withdrawn(canons: &Worktree, key: &str, staging: &str, cause: Error) -> Error
             call: "clone",
             status: None,
             detail: format!(
-                "{cause}; the mirror could not be removed and may remain at {left}; it is marked unsettled and is not used, so remove it before fetching again"
+                "{cause}; the mirror could not be removed and may remain at {left}; inspect it before fetching again"
             ),
         },
     }
@@ -361,7 +356,7 @@ fn published_unsettled(
             "published the mirror, then could not make it durable ({cause}); it was removed, so run the fetch again"
         ),
         Err(left) => format!(
-            "published the mirror, then could not make it durable ({cause}); it could not be removed and may remain at {left}; it is marked unsettled and is not used, so remove it before fetching again"
+            "published the mirror, then could not make it durable ({cause}); it could not be removed and may remain at {left}; inspect it before fetching again"
         ),
     };
     Error::Failed {
