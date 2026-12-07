@@ -26,13 +26,20 @@ everywhere. Each adopter inherits a root rule, overrides it, or leaves it out, a
 rules of its own. The owner compares it to federal and state law.
 
 Rules also travel upward. An adopter can ask for a rule that has worked for it to become a
-root rule, and a root rule reaches every adopter that inherits it. Good practice spreads
-this way, and bad or outdated practice fades.
+root rule. The other adopters decide by vote, because each knows the conditions of its own
+repository and the owner does not. A root rule reaches every adopter that inherits it. Good
+practice spreads this way, and bad or outdated practice fades.
 
 The aim is a system with just the right guardrails, pathways and processes for the whole
 of it to evolve.
 
-Two limits are settled, both by the owner on 2026-12-06:
+Three things are settled, all by the owner on 2026-12-06:
+
+- **A rule becomes a root rule by vote, and the owner can veto.** Each adopter reads the
+  request, analyses it against its own repository and votes yes or no. A majority makes it
+  a root rule. Short of a majority, the adopters that want the rule take it as their own.
+  The owner takes no part until the result, and can then veto it. This departs from the
+  approved design's third principle, that only the owner changes a rule.
 
 - **A root rule can be final.** The owner marks it, and a final rule cannot be overridden.
   The first to be marked are the rules that protect a record or a security boundary.
@@ -51,13 +58,14 @@ other names.
 | Leave a rule out | Do not adopt the standard | It is a whole standard or none |
 | Override a rule | A deviation: a decision in the adopter's docs, indexed in its `canon.toml` ([6.2](2_design.md#62-deviations)) | A deviation says the rule is not followed. It does not hold the rule followed in its place |
 | A rule of the adopter's own | None. Such rules sit in instruction files, where the canon cannot see them | A place in the format, an id, and a record of whether the rule works |
-| Ask for a rule to become a root rule | An inbox `gap` carrying proposed text ([7](2_design.md#7-learning-the-inbox)) | A request that carries a rule already in force and its record |
+| Ask for a rule to become a root rule | An inbox `gap` carrying proposed text ([7](2_design.md#7-learning-the-inbox)) | A request that carries a rule already in force and its record, the adopters' votes on it, and the owner's veto |
 | A root rule reaches the rest | `canon sync` | Nothing |
 | A rule fades | The upkeep pass: unused, unproven and contested rules ([8](2_design.md#8-upkeep-keeping-the-canon-small)) | Nothing for root rules. Nothing at all for an adopter's own |
 
 ### Who it is for
 
-- The owner of the root canon, who should not have to write every rule from the top.
+- The owner of the root canon, who should not have to write every rule from the top, or
+  know every repository's conditions to judge one.
 - Whoever runs an adopting repository. In the constellation that is the repository's
   resident agent. They decide what the repository inherits and adds, and propose what it
   overrides.
@@ -82,15 +90,17 @@ other names.
 2. An adopter overrides a root rule with a rule of its own, on the owner's approval, and
    the root lists every override of every rule with its reason. An override of a final
    rule is refused by the tool.
-3. A rule that began in one adopter becomes a root rule on a request that carries its
-   record there. It reaches the other adopters at their next sync, and the first adopter's
-   copy then points at the root rule.
-4. A root rule that most adopters override, or that none uses, is changed or retired in an
+3. A rule that began in one adopter becomes a root rule on a majority vote of the
+   adopters, each vote resting on that adopter's own analysis. The owner sees the result
+   and the reasons, and does nothing unless it is to veto. The rule reaches the other
+   adopters at their next sync, and the first adopter's copy then points at the root rule.
+4. A request that fails the vote is still taken up by the adopters that voted for it.
+5. A root rule that most adopters override, or that none uses, is changed or retired in an
    upkeep pass. The rule count falls in some passes; at the measurement in the overview's
    [motivation](1_overview.md#1-motivation) no rule had ever been retired.
-5. For any rule in any adopter, "is this enforced here, and by what" has an answer from
+6. For any rule in any adopter, "is this enforced here, and by what" has an answer from
    the tool.
-6. A second owner starts a root canon from empty with git alone and grows it the same way.
+7. A second owner starts a root canon from empty with git alone and grows it the same way.
 
 ### The smallest version that proves it
 
@@ -98,8 +108,8 @@ Two things, inside the constellation, once its canon runs on `canon` alone (step
 the [build order](1_overview.md#6-build-order)):
 
 - One rule goes the whole way round. It is recorded as one adopter's own rule, stays in
-  force there long enough to have a record, is requested for the root, and reaches the
-  other adopters.
+  force there long enough to have a record, is requested for the root, is voted on, and
+  reaches the other adopters.
 - One root rule leaves or changes on the evidence of its overrides.
 
 If neither can be done from the record, without the owner reconstructing what happened,
@@ -111,6 +121,8 @@ the direction is not yet supported by the mechanism.
   rules, or the wrong level is writing them.
 - No adopter's rule is ever requested for the root. Then rules still come only from the
   top, and the lower level is bookkeeping.
+- Votes divide by the model an adopter runs on and not by the repository. Then a vote
+  measures the model and not the rule.
 - The same rule exists under different words in several adopters and nothing notices.
   Then spreading needs more than a request.
 
@@ -123,19 +135,28 @@ the direction is not yet supported by the mechanism.
 2. **Does an adopter's own rule need approval?** An override does. A rule that overrides
    nothing is decided by whoever runs the adopter. Does the owner approve it, or only see
    it?
-3. **What makes a rule successful enough to ask for?** Time in force, misses since it was
+3. **Who votes, and a majority of what?** One vote for each adopter, or for each adopter
+   the rule would bind. A repository with no Rust has nothing to say about a Rust rule.
+   What a vote carries beside yes or no also needs settling: the analysis it rests on, and
+   the model that made it.
+4. **Does a passed vote wait for the owner?** A veto can be a window after which the rule
+   takes effect, or a step the result waits at. A window lets a rule reach every adopter
+   while the owner is away.
+5. **Can a vote make a rule final, or remove one?** Marking a rule final is the owner's.
+   Retiring a root rule by vote is not decided.
+6. **What makes a rule successful enough to ask for?** Time in force, misses since it was
    written, a gate that passes, a second adopter taking it up unasked. The request needs a
    record to point at, so the record has to exist first.
-4. **How is an adopter's own rule cited?** `STD-nn §Rn` names one canon's rule, and the
+7. **How is an adopter's own rule cited?** `STD-nn §Rn` names one canon's rule, and the
    overview lists a second canon per adopter as [not in the design](1_overview.md#7-not-in-it).
    This direction needs a second level, so that line would change, and a rule that moves to
    the root needs its old id to point at the new one.
-5. **Can one rule be left out?** Today an adopter takes a whole standard or none. Leaving
+8. **Can one rule be left out?** Today an adopter takes a whole standard or none. Leaving
    out one rule is a deviation with no replacement.
-6. **Does an override outlive a change to the rule it overrides?** `canon sync` already
+9. **Does an override outlive a change to the rule it overrides?** `canon sync` already
    lists a deviation whose rule changed. Should the override lapse until it is decided
    again?
-7. **How is a rule's use measured when nobody cites it?** The design's
+10. **How is a rule's use measured when nobody cites it?** The design's
    [limitations](2_design.md#16-limitations) say signals undercount. Fading depends on
    this at both levels.
 
