@@ -30,6 +30,7 @@ Each tool's input and output are in `.orbit-plugin/schemas/`. A refusal keeps ca
 (`adopt_not_declared`, `format_unsupported`, `concurrent_edit` and the rest of
 [the user guide](../docs/usage.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
+`declaration_not_granted`,
 `workspace_not_an_adopter`, `task_terminal`, `already_recorded`, `bind_incomplete`,
 `misses_incomplete` and `orbit_callback_failed`.
 
@@ -69,6 +70,9 @@ rewritten in place through its single-file grant. It refuses `layout_not_granted
 `canon.toml` names a vendoring path other than `docs/standards` or an instruction file other than
 `AGENTS.md`. A refusal from canon, such as a lock or adopter file of a later format
 (`format_unsupported`), comes back before anything is copied, so the workspace is unchanged.
+If sync needs to update the adopter's `canon.toml`, for example when a format 2 standard
+retires, the adapter returns `declaration_not_granted` before copying anything. The workspace
+owner can run native `canon sync` to apply the declaration and managed files together.
 
 ## The inbox
 
