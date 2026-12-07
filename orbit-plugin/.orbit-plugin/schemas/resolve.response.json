@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.resolve response",
+  "type": "object",
+  "required": [
+    "standards",
+    "citations",
+    "errors",
+    "bound"
+  ],
+  "properties": {
+    "standards": {
+      "type": "array"
+    },
+    "citations": {
+      "type": "array"
+    },
+    "errors": {
+      "type": "array"
+    },
+    "bound": {
+      "type": "object"
+    }
+  }
+}

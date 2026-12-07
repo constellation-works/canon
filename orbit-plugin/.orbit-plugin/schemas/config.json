@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "[plugins.canon]",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "canon_root": {
+      "type": "string",
+      "description": "Absolute path of the canon's git checkout on this host; /var/tmp means unset."
+    },
+    "canon_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/@{}~^-]{0,199}$",
+      "description": "The ref the canon is read at."
+    },
+    "clones": {
+      "type": "string",
+      "description": "Absolute path of the directory holding the adopters' clones, each at <clones>/<name>; /var/tmp means unset."
+    },
+    "decision_crew": {
+      "type": "string",
+      "description": "The human crew a correction's decision task is filed on."
+    },
+    "scribe_root": {
+      "type": "string",
+      "description": "The scribe store canon.intake imports from; /var/tmp means unset."
+    },
+    "scribe_program": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The scribe program canon runs to import."
+    },
+    "inbox_scope": {
+      "type": "string",
+      "enum": [
+        "shared",
+        "workspace"
+      ],
+      "description": "Where the inbox lists its frictions."
+    }
+  }
+}

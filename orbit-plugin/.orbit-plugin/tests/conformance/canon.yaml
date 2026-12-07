@@ -1,0 +1,149 @@
+# Goldens for `orbit plugin test`: an empty workspace and plugin state, the manifest's config
+# defaults (no canon_root, clones and scribe_root unset), no network, and the canon program on
+# PATH (Orbit links it in as a granted program). A canon-backed call needs a canon checkout at a
+# path only the caller knows, so these are the tools' refusals and their scope checks: input the
+# schema refuses, paths outside the workspace, and canon's own `adopt_not_declared` for an
+# empty workspace. The tests under orbit-plugin/tests/ run every tool against fixture
+# repositories with the real canon and a fake orbit.
+schemaVersion: 1
+kind: PluginTest
+tests:
+- name: status_without_a_canon_root_is_not_configured
+  tool: status
+  input: {}
+  expect:
+    error:
+      code: not_configured
+      retryable: false
+- name: status_with_an_unknown_input_key_is_invalid
+  tool: status
+  input:
+    repo: codebases/orbit
+  expect:
+    error:
+      code: invalid_input
+- name: drift_without_a_canon_root_is_not_configured
+  tool: drift
+  input: {}
+  expect:
+    error:
+      code: not_configured
+- name: intake_without_a_canon_root_is_not_configured
+  tool: intake
+  input: {}
+  expect:
+    error:
+      code: not_configured
+- name: sync_without_a_canon_root_is_not_configured
+  tool: sync
+  input: {}
+  expect:
+    error:
+      code: not_configured
+- name: sync_with_an_abbreviated_commit_is_invalid
+  tool: sync
+  input:
+    canon_commit: abc1234
+  expect:
+    error:
+      code: invalid_input
+- name: resolve_an_absolute_path_outside_the_workspace_is_refused
+  tool: resolve
+  input:
+    paths: [/etc/passwd]
+  expect:
+    error:
+      code: path_outside_workspace
+- name: resolve_a_parent_segment_is_refused
+  tool: resolve
+  input:
+    paths: ["dir:../other"]
+  expect:
+    error:
+      code: path_outside_workspace
+- name: resolve_a_selector_outside_the_workspace_is_refused
+  tool: resolve
+  input:
+    paths: ["file:/etc/hosts"]
+  expect:
+    error:
+      code: path_outside_workspace
+- name: resolve_a_tag_with_a_comma_is_invalid
+  tool: resolve
+  input:
+    tags: ["cli,docs"]
+  expect:
+    error:
+      code: invalid_input
+- name: resolve_in_a_workspace_that_has_not_adopted_is_refused_by_canon
+  tool: resolve
+  input:
+    tags: [cli]
+  expect:
+    error:
+      code: adopt_not_declared
+- name: amend_with_both_a_change_and_an_item_is_invalid
+  tool: amend
+  input:
+    change: {op: bump, standard: STD-01}
+    item: g-1
+  expect:
+    error:
+      code: invalid_input
+- name: amend_with_neither_a_change_nor_an_item_is_invalid
+  tool: amend
+  input: {}
+  expect:
+    error:
+      code: invalid_input
+- name: bind_with_a_malformed_task_id_is_invalid
+  tool: bind
+  input:
+    task_id: "../APP-1"
+  expect:
+    error:
+      code: invalid_input
+- name: bind_a_review_without_a_task_is_invalid
+  tool: bind
+  input:
+    review: [{standard: STD-01, rule: R1}]
+  expect:
+    error:
+      code: invalid_input
+- name: bind_in_a_workspace_that_has_not_adopted_is_refused_before_any_callback
+  tool: bind
+  input: {}
+  expect:
+    error:
+      code: adopt_not_declared
+- name: misses_in_a_workspace_that_has_not_adopted_is_refused_before_any_callback
+  tool: misses
+  input: {}
+  expect:
+    error:
+      code: adopt_not_declared
+- name: gap_without_text_is_invalid
+  tool: gap
+  input:
+    rule: new
+  expect:
+    error:
+      code: invalid_input
+- name: gap_a_miss_without_a_rule_number_is_invalid
+  tool: gap
+  input:
+    rule: new
+    text: The note did not cite it.
+    miss: {task_id: T-1}
+  expect:
+    error:
+      code: invalid_input
+- name: gap_a_miss_in_a_workspace_that_has_not_adopted_is_refused_before_any_callback
+  tool: gap
+  input:
+    rule: "STD-01@6 §R1"
+    text: The note did not cite it.
+    miss: {task_id: T-1}
+  expect:
+    error:
+      code: adopt_not_declared

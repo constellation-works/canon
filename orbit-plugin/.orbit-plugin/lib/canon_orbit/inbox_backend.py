@@ -1,0 +1,210 @@
+"""canon's inbox backend command, protocol 1: each inbox item kept as an Orbit friction.
+
+canon runs `bin/canon-orbit inbox-backend` with one JSON request on stdin and reads one JSON answer
+on stdout (docs/usage.md, "A command backend"). canon owns every rule, the quote guard included;
+this command only stores. An item is one friction: a readable title and body, and the item itself
+in a fenced JSON block after a marker line. Its id is the friction's canonical id (`FR-NNNN`),
+a token canon accepts. `draft` and `resolve` replace the block only while the stored item is
+still in `expect_state` with `updated` equal to `expect_updated`; otherwise `item_changed`.
+
+Frictions are listed through `orbit.search` in the workspace, or across the workspaces this host
+shares (`CANON_ORBIT_INBOX_SCOPE`), so items filed on one host are read on another. The
+compare-and-write is guarded by a lock on this host only: two hosts writing one item in the same
+moment can both pass the compare, a limit the friction store sets.
+"""
+
+import fcntl
+import json
+import os
+import re
+import sys
+import tempfile
+
+from .errors import ToolError
+from .orbit_cli import Orbit
+
+PROTOCOL = 1
+MARKER = "canoninbox v1"
+QUERY = "canoninbox"
+TITLE_LIMIT = 120
+TAG = "standards"
+FALLBACK_TAG = "docs"
+SEARCH_LIMIT = 1000
+STATUS = {"open": "open", "drafted": "triaged", "applied": "resolved", "rejected": "resolved",
+          "covered": "resolved"}
+_BLOCK = re.compile(r"^" + re.escape(MARKER) + r"\n```json\n(.*?)\n```\s*$", re.S | re.M)
+
+
+def main():
+    """Read one request, answer it, exit 0; a failed callback exits 1 so canon names it."""
+    try:
+        request = json.load(sys.stdin)
+        if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
+            raise ToolError("protocol_unsupported", "this backend speaks inbox protocol 1")
+        answer = Backend(Orbit(os.getcwd())).handle(request)
+    except ToolError as error:
+        if error.code.startswith("orbit_") or error.code.startswith("program_"):
+            print("canon-orbit inbox-backend: %s: %s" % (error.code, error.message),
+                  file=sys.stderr)
+            return 1
+        answer = {"error": {"code": error.code, "message": error.message}}
+    except ValueError as error:
+        print("canon-orbit inbox-backend: the request is not JSON: %s" % error, file=sys.stderr)
+        return 1
+    json.dump(answer, sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+class Backend:
+    """The five operations over `orbit.friction` and `orbit.search`."""
+
+    def __init__(self, orbit, scope=None):
+        self.orbit = orbit
+        self.scope = scope or os.environ.get("CANON_ORBIT_INBOX_SCOPE") or "shared"
+
+    def handle(self, request):
+        op = request.get("op")
+        if op == "add":
+            return {"item": self.add(_item(request))}
+        if op == "list":
+            items, bad = self.list()
+            return {"items": items, "bad": bad}
+        if op == "show":
+            return {"item": self.show(_id(request.get("id")))}
+        if op in ("draft", "resolve"):
+            with _lock():
+                return {"item": self.replace(request, op)}
+        raise ToolError("op_unknown", "inbox protocol 1 has no op %r" % op)
+
+    def add(self, item):
+        stored = {key: value for key, value in item.items() if key != "id"}
+        payload = {"action": "add", "title": title(stored), "body": body(stored), "tags": [TAG]}
+        try:
+            created = self.orbit.call("orbit.friction", payload)
+        except ToolError as error:
+            if "tag" not in json.dumps(error.detail or {}).lower():
+                raise
+            created = self.orbit.call("orbit.friction", dict(payload, tags=[FALLBACK_TAG]))
+        record = created.get("record") if isinstance(created.get("record"), dict) else created
+        friction_id = record.get("canonical_id") or record.get("id")
+        if not friction_id:
+            raise ToolError("orbit_callback_failed", "orbit.friction add answered without an id")
+        return dict(stored, id=friction_id)
+
+    def list(self):
+        """Every item this backend stored and the frictions whose block does not read."""
+        query = {"kind": "friction", "query": QUERY, "all": True, "limit": SEARCH_LIMIT}
+        if self.scope == "shared":
+            query["scope"] = "shared"
+        found = self.orbit.call("orbit.search", query)
+        items, bad, seen = [], [], set()
+        for result in found.get("results") or ():
+            record = result.get("record") if isinstance(result, dict) else None
+            if not isinstance(record, dict) or MARKER not in (record.get("body") or ""):
+                continue
+            friction_id = record.get("canonical_id") or record.get("id")
+            if not friction_id or friction_id in seen:
+                continue
+            seen.add(friction_id)
+            item = parse(record.get("body"))
+            if item is None:
+                bad.append({"id": friction_id, "reason": "the friction's item block does not read"})
+            else:
+                items.append(dict(item, id=friction_id))
+        return items, bad
+
+    def show(self, item_id):
+        items, bad = self.list()
+        for item in items:
+            if item["id"] == item_id:
+                return item
+        if any(entry["id"] == item_id for entry in bad):
+            raise ToolError("item_bad", "item %s does not read" % item_id)
+        raise ToolError("item_not_found", "no inbox item %s" % item_id)
+
+    def replace(self, request, op):
+        item = _item(request)
+        item_id = _id(item.get("id"))
+        current = self.show(item_id)
+        if current.get("state") in ("applied", "rejected", "covered"):
+            raise ToolError("item_closed", "item %s is %s" % (item_id, current.get("state")))
+        if (current.get("state") != request.get("expect_state")
+                or current.get("updated") != request.get("expect_updated")):
+            raise ToolError("item_changed", "item %s changed since canon read it" % item_id)
+        stored = {key: value for key, value in item.items() if key != "id"}
+        self.orbit.call("orbit.friction", {
+            "action": "update", "id": item_id, "title": title(stored), "body": body(stored),
+            "status": STATUS.get(stored.get("state"), "open"),
+        })
+        return dict(stored, id=item_id)
+
+
+def _item(request):
+    item = request.get("item")
+    if not isinstance(item, dict):
+        raise ToolError("invalid_request", "the request carries no item object")
+    return item
+
+
+def _id(value):
+    if not isinstance(value, str) or not re.match(r"^[A-Za-z0-9._:-]{1,64}$", value):
+        raise ToolError("item_not_found", "no inbox item %r" % (value,))
+    return value
+
+
+def title(item):
+    """`[canon] gap STD-01@1 §R2: <text>`, cut to Orbit's limit."""
+    text = " ".join(str(item.get("text") or "").split())
+    head = "[canon] %s %s: " % (item.get("kind"), item.get("rule"))
+    full = head + text
+    return full if len(full) <= TITLE_LIMIT else full[:TITLE_LIMIT - 1] + "…"
+
+
+def body(item):
+    """A readable account, then the item as canon gave it after the marker line."""
+    lines = [
+        "A canon inbox item (%s, %s) for the canon %s, filed %s by canon."
+        % (item.get("kind"), item.get("rule"), item.get("canon"), item.get("filed")),
+        "State: %s%s." % (item.get("state"),
+                          ": %s" % item["outcome"] if item.get("outcome") else ""),
+        "Where: %s %s." % (item.get("repo") or "an unnamed repository", item.get("at") or ""),
+        "",
+        str(item.get("text") or ""),
+        "",
+        "Kept by the canon Orbit adapter; change it through canon inbox, not by hand.",
+        "",
+        MARKER,
+        "```json",
+        json.dumps(item, sort_keys=True, ensure_ascii=False),
+        "```",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def parse(text):
+    """The item in a friction body, or None."""
+    match = _BLOCK.search(text or "")
+    if not match:
+        return None
+    try:
+        item = json.loads(match.group(1))
+    except ValueError:
+        return None
+    return item if isinstance(item, dict) else None
+
+
+class _lock:
+    """This host's lock around a compare-and-write."""
+
+    def __enter__(self):
+        state = os.environ.get("ORBIT_PLUGIN_STATE")
+        base = state if state and os.path.isdir(state) else tempfile.gettempdir()
+        directory = os.path.join(base, "locks")
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        self.handle = open(os.path.join(directory, "inbox.lock"), "a+")
+        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_):
+        self.handle.close()

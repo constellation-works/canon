@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.sync response",
+  "type": "object",
+  "required": [
+    "sync",
+    "warnings",
+    "changed",
+    "removed",
+    "check"
+  ],
+  "properties": {
+    "sync": {
+      "type": "object",
+      "required": [
+        "commit",
+        "path",
+        "instruction_file",
+        "standards"
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "ok",
+        "exit",
+        "code",
+        "lines",
+        "standards"
+      ]
+    }
+  }
+}

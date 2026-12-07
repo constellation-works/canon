@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.misses request",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,15}-[0-9]{1,12}$",
+      "description": "An Orbit task id in this workspace."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "description": "A sweep files at most this many misses (default 20)."
+    }
+  },
+  "additionalProperties": false
+}

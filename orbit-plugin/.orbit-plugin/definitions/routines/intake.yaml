@@ -1,0 +1,14 @@
+# Template, not a plugin-seeded definition: copy it to .orbit/routines/canon-intake-<workspace>.yaml
+# in an adopting workspace, renaming `name` to canon-intake-<workspace>, and enable it there
+# (README.md, Routines). Routine names are unique on a host, so the plugin cannot seed it.
+schemaVersion: 1
+name: canon-intake
+description: File a decision and amend task pair for each open canon correction.
+enabled: false
+trigger:
+  cron: "17 * * * *"
+  missed_run: skip
+target: job:canon_intake
+policy:
+  timeout_minutes: 3
+  overlap: forbid

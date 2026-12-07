@@ -1318,6 +1318,18 @@ The plugin carries the MCP entry. Restart the harness afterwards. To try the
 plugin in one Claude Code session without installing it, run
 `claude --plugin-dir ./plugin` from the checkout.
 
+## Orbit plugin
+
+`orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools,
+`canon.status`, `.resolve`, `.amend`, `.sync`, `.drift`, `.bind`, `.misses`,
+`.gap` and `.intake`, run the commands above with `--json` inside an Orbit
+workspace. Around them the adapter files and notes Orbit tasks, and it keeps
+canon's inbox as Orbit frictions through a [command backend](#a-command-backend).
+Its [README](../orbit-plugin/README.md) covers the config, the grants, the
+routines and how to export one commit's adapter and binary together.
+`make orbit-plugin-check` (in `make ci-fast`) and `make orbit-plugin-test` (in
+`make ci`) run its tests.
+
 ## MCP server
 
 `canon mcp` serves every command as a Model Context Protocol tool on

@@ -1,0 +1,14 @@
+# Template, not a plugin-seeded definition: copy it to .orbit/routines/canon-drift-<workspace>.yaml
+# in an adopting workspace, renaming `name` to canon-drift-<workspace>, and enable it there
+# (README.md, Routines). Routine names are unique on a host, so the plugin cannot seed it.
+schemaVersion: 1
+name: canon-drift
+description: Keep this workspace's one canon sync task matched to the canon.
+enabled: false
+trigger:
+  cron: "7 * * * *"
+  missed_run: skip
+target: job:canon_drift
+policy:
+  timeout_minutes: 3
+  overlap: forbid

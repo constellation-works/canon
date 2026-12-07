@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.intake request",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "description": "No input: the canon is canon_root, the scribe store scribe_root."
+}
