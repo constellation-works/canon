@@ -841,7 +841,8 @@ changes nothing. Nothing from the canon runs.
 With a format 2 canon, sync copies the vocabulary and active principles even for an
 empty adoption list. It generates each standard's index and includes every subgroup in the
 copy. The managed block names the effective profile and links to the principles. For
-a retired standard, sync removes the id from the declaration and reports the destination
+a retired standard (including a reissued number when the adopter's pin is at or below its
+`until` version), sync removes the id from the declaration and reports the destination
 of each rule in `retirements`.
 
 A sync is a diff to review like a dependency bump. It prints, as warnings,
