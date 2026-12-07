@@ -55,8 +55,8 @@ struct Canon {
 }
 
 impl Canon {
-    /// The vendored standards and the template under `docs/standards/`,
-    /// migrated and committed.
+    /// The vendored standards (copied in their pre-migration legacy layout)
+    /// and the template under `docs/standards/`, migrated and committed.
     fn new() -> Self {
         let fx = Fixture::new();
         let dir = fx.elsewhere("umbrella");
@@ -66,7 +66,7 @@ impl Canon {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if name.starts_with("STD-") && path.is_dir() {
-                copy_dir(&path, &standards.join(&name));
+                copy_legacy_standard(&path, &standards.join(&name));
             }
         }
         let canon = Self { fx, dir };
@@ -269,6 +269,20 @@ impl Canon {
             .unwrap();
         let index = std::fs::read(self.dir.join(".git/index")).unwrap();
         (text(&head.stdout), index)
+    }
+}
+
+/// Copy only the pre-migration legacy files of a vendored standard
+/// directory, excluding format-1-only `rules.toml` and subdirectories such as
+/// `checks/` so `canon migrate` receives the pre-migration layout.
+fn copy_legacy_standard(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if entry.file_type().unwrap().is_file() && name != "rules.toml" {
+            std::fs::copy(entry.path(), to.join(name)).unwrap();
+        }
     }
 }
 
