@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -305,6 +306,29 @@ class Process(unittest.TestCase):
         _, out, _ = self.child("import sys; sys.stdout.write(sys.stdin.read())",
                                stdin=payload, output_cap=2 * 1024 * 1024, timeout=30)
         self.assertEqual(len(out), len(payload))
+
+    def test_a_grandchild_holding_stdin_does_not_hold_the_call(self):
+        source = ("import subprocess, sys\n"
+                  "grandchild = subprocess.Popen(['sleep', '30'], stdout=subprocess.DEVNULL,"
+                  " stderr=subprocess.DEVNULL)\n"
+                  "with open(sys.argv[1], 'w') as handle: handle.write(str(grandchild.pid))\n")
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = os.path.join(directory, "grandchild.pid")
+            started = time.monotonic()
+            try:
+                code, _, _ = process.run([sys.executable, "-I", "-c", source, pid_file],
+                                         stdin="x" * (1024 * 1024), timeout=30)
+                elapsed = time.monotonic() - started
+            finally:
+                if os.path.exists(pid_file):
+                    with open(pid_file) as handle:
+                        grandchild = int(handle.read())
+                    try:
+                        os.kill(grandchild, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        self.assertEqual(code, 0)
+        self.assertLess(elapsed, 20)
 
     def test_a_stalled_child_is_a_retryable_timeout(self):
         with self.assertRaises(ToolError) as caught:

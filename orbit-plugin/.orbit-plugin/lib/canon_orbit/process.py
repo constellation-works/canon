@@ -44,10 +44,12 @@ def run(argv, stdin=None, cwd=None, env=None, timeout=60, pass_fds=(), output_ca
     over = threading.Event()
     captures = {"stdout": _Capture(child.stdout, cap, over),
                 "stderr": _Capture(child.stderr, cap, over)}
-    threads = [threading.Thread(target=capture.drain, daemon=True)
-               for capture in captures.values()]
+    drains = {name: threading.Thread(target=capture.drain, daemon=True)
+              for name, capture in captures.items()}
+    feeder = None
     if data is not None:
-        threads.append(threading.Thread(target=_feed, args=(child.stdin, data), daemon=True))
+        feeder = threading.Thread(target=_feed, args=(child.stdin, data), daemon=True)
+    threads = list(drains.values()) + ([feeder] if feeder is not None else [])
     try:
         for thread in threads:
             thread.start()
@@ -73,8 +75,14 @@ def run(argv, stdin=None, cwd=None, env=None, timeout=60, pass_fds=(), output_ca
     finally:
         for thread in threads:
             thread.join(KILL_GRACE_SECONDS)
-        for stream in (child.stdin, child.stdout, child.stderr):
-            if stream is not None:
+        # A pipe is closed only once its thread has ended. A grandchild that outlived the group
+        # can keep a pipe open with its thread still blocked on it: closing stdin then waits on
+        # the blocked writer, and closing stdout or stderr would leave the reader on a number
+        # the process may reuse.
+        pipes = ((child.stdin, feeder), (child.stdout, drains["stdout"]),
+                 (child.stderr, drains["stderr"]))
+        for stream, thread in pipes:
+            if stream is not None and not thread.is_alive():
                 try:
                     stream.close()
                 except OSError:
@@ -116,6 +124,9 @@ class _Capture:
 def _feed(pipe, data):
     try:
         pipe.write(data)
+    except OSError:
+        pass
+    try:
         pipe.close()
     except OSError:
         pass
@@ -133,6 +144,8 @@ def _await(child, threads, over, deadline):
         if remaining <= 0:
             return False
         if not any(thread.is_alive() for thread in threads[:2]):
+            if over.is_set():
+                return False
             try:
                 child.wait(timeout=remaining)
                 return True
