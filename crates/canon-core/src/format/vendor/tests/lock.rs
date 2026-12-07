@@ -39,14 +39,14 @@ fn a_lock_reads_back_what_it_wrote() {
 
 #[test]
 fn a_lock_of_another_format_is_refused_by_name_before_its_fields_are_read() {
-    let later = "format = 2\nsurprise = [1]\n";
+    let later = "format = 3\nsurprise = [1]\n";
     let earlier = "format = 0\ntool = \"t\"\n";
 
-    assert_eq!(Lock::parse(later), Err(Unreadable::FormatUnsupported(2)));
+    assert_eq!(Lock::parse(later), Err(Unreadable::FormatUnsupported(3)));
     assert_eq!(Lock::parse(earlier), Err(Unreadable::FormatUnsupported(0)));
     assert_eq!(
-        Unreadable::FormatUnsupported(2).message(),
-        "canon.lock: format 2 is not supported; this tool needs format 1"
+        Unreadable::FormatUnsupported(3).message(),
+        "canon.lock: format 3 is not supported; this tool reads formats 1 and 2"
     );
 }
 

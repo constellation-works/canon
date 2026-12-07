@@ -59,6 +59,23 @@ impl Part {
     }
 }
 
+/// Whether this part can bind in a repository with this effective profile.
+#[must_use]
+pub fn applies(
+    part: &Part,
+    id: &str,
+    adopt: &super::config::Adopt,
+    keys: &BTreeSet<String>,
+) -> bool {
+    matches!(part.status.as_deref(), Some("active" | "deprecated"))
+        && frontmatter::items(&part.text, "applies")
+            .is_none_or(|applies| applies.iter().any(|key| keys.contains(key)))
+        && part.key.as_ref().is_none_or(|key| keys.contains(key))
+        && !adopt.declined.iter().any(|decline| {
+            decline.standard == id && (decline.subgroup.is_none() || decline.subgroup == part.key)
+        })
+}
+
 /// The subgroup directories of the standard in `directory`: every directory
 /// beneath it but `checks/`, by name.
 #[must_use]

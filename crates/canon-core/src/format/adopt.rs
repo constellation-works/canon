@@ -555,6 +555,30 @@ pub fn change(
     Ok(text)
 }
 
+/// Remove retired standards in place, preserving the rest of the adopter's declaration.
+pub(crate) fn remove_retired(
+    source: &str,
+    standards: &[String],
+    ids: &[String],
+) -> Result<String, Refusal> {
+    let edited = remove(source, &spans(source)?, standards, ids);
+    let expected: Vec<_> = standards
+        .iter()
+        .filter(|id| !ids.contains(id))
+        .cloned()
+        .collect();
+    if config::read(&edited)
+        .ok()
+        .and_then(|config| config.adopt)
+        .is_none_or(|adopt| adopt.standards != expected)
+    {
+        return Err(Refusal::Unsupported(
+            "could not remove retired standards in place".into(),
+        ));
+    }
+    Ok(edited)
+}
+
 /// The spans of `standards`, when its value is an inline array of strings.
 fn spans(source: &str) -> Result<Spans, Refusal> {
     let unsupported = || {

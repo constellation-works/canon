@@ -46,6 +46,10 @@ pub(crate) struct StatusArgs {
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) clones: Option<PathBuf>,
+    /// Task ids confirmed closed by the caller, for reviewing debts [default: none]
+    #[arg(long = "closed-task", value_name = "ID")]
+    #[serde(default)]
+    pub(crate) closed_tasks: Vec<String>,
 }
 
 /// The default directory: the one the command runs in.
@@ -65,6 +69,7 @@ pub(super) fn run<R>(
         dir: args.dir,
         rev: args.rev,
         clones: args.clones,
+        closed_tasks: args.closed_tasks.into_iter().collect(),
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -103,6 +108,14 @@ fn output(outcome: Outcome) -> Output {
                     .map(|detail| format!("adopter {}: {detail}", adopter.name))
             });
             let unsupported: Vec<String> = unsupported.collect();
+            let decisions: Vec<String> = adopters
+                .iter()
+                .flat_map(|adopter| {
+                    adopter.findings.iter().map(|finding| {
+                        format!("{}: {}: {}", adopter.name, finding.code, finding.message)
+                    })
+                })
+                .collect();
             let shadowed = inbox
                 .as_ref()
                 .ok()
@@ -137,6 +150,7 @@ fn output(outcome: Outcome) -> Output {
                 inbox: status_inbox(inbox),
             };
             let mut output = Output::new(Payload::Status(payload));
+            output.warnings.extend(decisions);
             output.warnings.extend(shadowed);
             output.warnings.extend(unsupported);
             output.notice = Some(notice);
@@ -157,6 +171,8 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
     let clone = clone.map(|clone| clone.display().to_string());
     match reading {
         Reading::Unread(reason) => StatusAdopter {
+            findings: Vec::new(),
+            principles_distance: None,
             name,
             clone,
             reference,
@@ -181,6 +197,8 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             let paths_omitted = paths.len().saturating_sub(PATHS_SHOWN);
             paths.truncate(PATHS_SHOWN);
             StatusAdopter {
+                findings: vendored.findings.iter().map(Into::into).collect(),
+                principles_distance: vendored.principles_distance,
                 name,
                 clone,
                 reference,

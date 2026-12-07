@@ -88,6 +88,13 @@ pub struct Standard {
     pub tree: String,
 }
 
+/// Additional inputs for a format 2 generation.
+pub(crate) struct Structure<'a> {
+    pub(crate) canon: &'a super::config::Canon,
+    pub(crate) binding: Adopt,
+    pub(crate) profile: std::collections::BTreeSet<String>,
+}
+
 /// What a sync writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vendored {
@@ -224,6 +231,17 @@ pub fn vendor(
     adopt: &Adopt,
     tool: &str,
 ) -> Result<Vendored, Refusal> {
+    generate(source, selected, trees, adopt, tool, None)
+}
+
+pub(crate) fn generate(
+    source: &Source<'_>,
+    selected: &[Selected],
+    trees: &BTreeMap<String, String>,
+    adopt: &Adopt,
+    tool: &str,
+    structure: Option<&Structure<'_>>,
+) -> Result<Vendored, Refusal> {
     let mut files = Tree::default();
     let mut standards = Vec::with_capacity(selected.len());
     for chosen in selected {
@@ -237,10 +255,110 @@ pub fn vendor(
             files.files.insert(path.clone(), file.clone());
         }
     }
-    let readme = readme::text(source, &standards, adopt);
-    let lock = lock::Lock::new(source, &standards, tool).text();
-    let block = block::text(source.name, &standards, adopt)?;
-    let script = check::script(&adopt.path, &adopt.instruction_file, &block);
+    let mut readme = readme::text(source, &standards, adopt);
+    let mut lock = lock::Lock::new(source, &standards, tool);
+    let mut block = block::text(source.name, &standards, adopt)?;
+    let mut scripts = std::collections::BTreeSet::new();
+    if let Some(structure) = &structure {
+        use super::{principle, vocabulary};
+        let view = super::lint::view(structure.canon, source.tree);
+        lock.format = 2;
+        for (id, successors) in view.forward {
+            let relocated = view.relocated.get(&id).cloned().unwrap_or_default();
+            lock.forward.insert(
+                id,
+                lock::Forward {
+                    successors,
+                    relocated,
+                },
+            );
+        }
+        let principles = source
+            .tree
+            .text(principle::FILE)
+            .map(|text| principle::parse(&text).0);
+        if let Some(active) = principles.filter(|item| item.status.as_deref() == Some("active")) {
+            lock.principles = Some(lock::PrinciplesPin {
+                version: active
+                    .version
+                    .ok_or_else(|| Refusal::Invalid("principles have no version".into()))?,
+                tree: trees.get(principle::DIRECTORY).cloned().unwrap_or_default(),
+            });
+        }
+        for (path, file) in &source.tree.files {
+            if path == vocabulary::FILE
+                || (lock.principles.is_some() && path.starts_with("principles/"))
+            {
+                if file.kind == FileKind::Other {
+                    return Err(Refusal::Invalid(format!("{path} is not a regular file")));
+                }
+                files.files.insert(path.clone(), file.clone());
+            }
+        }
+        let profile = structure
+            .profile
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut details = format!("Profile: [{profile}]\n");
+        if let Some(pin) = &lock.principles {
+            let up = block::up(&adopt.instruction_file);
+            details.push_str(&format!(
+                "Principles v{version}: [{file}]({up}{path}/{file})\n",
+                version = pin.version,
+                file = principle::FILE,
+                path = adopt.path
+            ));
+        }
+        block = block.replace(
+            &format!("\n{}", block::END),
+            &format!("\n{details}{}", block::END),
+        );
+        readme.push_str(&format!("\nProfile: [{profile}]\n"));
+        if let Some(pin) = &lock.principles {
+            readme.push_str(&format!(
+                "Principles v{}: [principles.md]({})\n",
+                pin.version,
+                principle::FILE
+            ));
+        }
+        for standard in &standards {
+            let names = index_and_checks(
+                source.tree,
+                standard,
+                &structure.binding,
+                &structure.profile,
+                &mut files,
+                &mut scripts,
+            )?;
+            let dir = &standard.directory;
+            let id = &standard.id;
+            readme.push_str(&format!("- {id}: {names}\n"));
+            let target = format!("{}/{dir}/{id}.md", adopt.path);
+            block = block.replace(&format!("[{target}]"), &format!("[{id}.md]"));
+        }
+        for decline in &adopt.declined {
+            let key = decline
+                .subgroup
+                .as_ref()
+                .map_or_else(String::new, |key| format!("/{key}"));
+            readme.push_str(&format!(
+                "- Declined {}{key}: {}\n",
+                decline.standard, decline.reason
+            ));
+        }
+        readme.push_str(&format!(
+            "\n{} deviations recorded in canon.toml.\n",
+            adopt.deviation.len()
+        ));
+    }
+    let script = if let Some(structure) = structure {
+        check::selected(adopt, &block, &scripts, &structure.profile)
+    } else {
+        check::script(&adopt.path, &adopt.instruction_file, &block)
+    };
+    let lock = lock.text();
     files
         .files
         .insert(README.to_owned(), regular(readme.into_bytes()));
@@ -263,6 +381,65 @@ pub fn vendor(
         files,
         block,
     })
+}
+
+/// Generate the standard's full index and collect the portable checks of binding parts.
+fn index_and_checks(
+    tree: &Tree,
+    standard: &Standard,
+    adopt: &Adopt,
+    profile: &std::collections::BTreeSet<String>,
+    files: &mut Tree,
+    scripts: &mut std::collections::BTreeSet<String>,
+) -> Result<String, Refusal> {
+    use super::{index, listing, part};
+    let dir = &standard.directory;
+    let id = &standard.id;
+    let parts = part::parts(tree, dir, &format!("{id}.md"));
+    let facts = tree
+        .text(&format!("{dir}/rules.toml"))
+        .ok_or_else(|| Refusal::Invalid(format!("{dir}/rules.toml is missing")))?;
+    let facts = index::parse_facts(&facts).map_err(Refusal::Invalid)?;
+    let listing = listing::render(id, &parts, &facts);
+    files
+        .files
+        .insert(format!("{dir}/INDEX.md"), regular(listing.into_bytes()));
+    let common_binds = parts
+        .first()
+        .is_some_and(|part| part::applies(part, id, adopt, profile));
+    let applicable: Vec<_> = parts
+        .iter()
+        .filter(|part| common_binds && part::applies(part, id, adopt, profile))
+        .collect();
+    let names = applicable
+        .iter()
+        .map(|part| part.name())
+        .collect::<Vec<_>>()
+        .join(", ");
+    for part in applicable {
+        for rule in &part.rules {
+            if let Some(entry) = facts.rules.get(&rule.number)
+                && entry.state == index::State::Live
+                && entry.check == index::Check::Portable
+                && let Some(script) = &entry.script
+            {
+                let path = format!("{dir}/{script}");
+                if !script
+                    .strip_prefix("checks/")
+                    .is_some_and(|name| !name.contains('/') && name.ends_with(".sh"))
+                    || !super::config::beneath(script)
+                    || !files.files.contains_key(&path)
+                {
+                    return Err(Refusal::Invalid(format!(
+                        "{id} §R{} names an invalid script {script:?}",
+                        rule.number
+                    )));
+                }
+                scripts.insert(path);
+            }
+        }
+    }
+    Ok(names)
 }
 
 /// Copy one standard's directory into `files` and read its version and

@@ -948,7 +948,7 @@ fn names_formats(error: &serde_json::Value, found: u32) {
     let message = error["error"].as_str().unwrap_or_default();
     assert!(
         message.contains(&format!("format {found} is not supported"))
-            && message.contains("needs format 1"),
+            && message.contains("reads formats 1 and 2"),
         "{error}"
     );
 }
@@ -959,10 +959,10 @@ fn check_refuses_an_adopter_file_of_a_later_format_without_running_or_writing() 
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
     let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
-    let later = config.replacen("[adopt]\n", "[adopt]\nformat = 2\nsurprise = true\n", 1);
+    let later = config.replacen("[adopt]\n", "[adopt]\nformat = 3\nsurprise = true\n", 1);
     let combined = format!(
         "[canon]\nformat = 1\nname = \"x\"\n\n{}",
-        config.replacen("[adopt]\n", "[adopt]\nformat = 2\n", 1)
+        config.replacen("[adopt]\n", "[adopt]\nformat = 3\n", 1)
     );
     let at = canon.display().to_string();
 
@@ -974,7 +974,7 @@ fn check_refuses_an_adopter_file_of_a_later_format_without_running_or_writing() 
         assert_eq!(code, Some(1), "{error}");
         assert_eq!(error["code"], "format_unsupported", "{error}");
         assert!(payload.is_null(), "{payload}");
-        names_formats(&error, 2);
+        names_formats(&error, 3);
         assert_eq!(tree(&dir), before, "the refusal wrote");
     }
     for text in [
@@ -995,7 +995,7 @@ fn check_refuses_a_lock_of_a_later_format_and_a_missing_lock_is_another_result()
     let at = canon.display().to_string();
     let lock = dir.join("docs/standards/canon.lock");
     let written = std::fs::read_to_string(&lock).unwrap();
-    std::fs::write(&lock, written.replacen("format = 1", "format = 2", 1)).unwrap();
+    std::fs::write(&lock, written.replacen("format = 1", "format = 3", 1)).unwrap();
     let before = tree(&dir);
 
     let (code, payload, error) = check(&fx, &dir, &["--canon", &at]);
@@ -1003,7 +1003,7 @@ fn check_refuses_a_lock_of_a_later_format_and_a_missing_lock_is_another_result()
     assert_eq!(code, Some(1), "{error}");
     assert_eq!(error["code"], "format_unsupported", "{error}");
     assert!(payload.is_null(), "no script ran: {payload}");
-    names_formats(&error, 2);
+    names_formats(&error, 3);
     assert!(error["error"].as_str().unwrap().contains("canon.lock"));
     assert_eq!(tree(&dir), before, "the refusal wrote");
 

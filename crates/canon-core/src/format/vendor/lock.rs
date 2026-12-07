@@ -6,7 +6,27 @@
 
 use super::{Source, Standard};
 use crate::format::config::FORMAT;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Live endpoints and places outside the canon reached from a retired citation.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Forward {
+    /// Live rules or principles after following all hops.
+    pub successors: Vec<String>,
+    /// Locations outside the canon reached on any branch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relocated: Vec<String>,
+}
+
+/// The independent pin of the canon principles.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct PrinciplesPin {
+    /// Their version.
+    pub version: u32,
+    /// Their git tree id.
+    pub tree: String,
+}
 
 /// The pins a lock records.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -17,6 +37,11 @@ pub struct Lock {
     pub tool: String,
     /// The canon.
     pub canon: Canon,
+    /// Retired citations at the pinned commit, including unadopted standards.
+    #[serde(default)]
+    pub forward: BTreeMap<String, Forward>,
+    /// Active canon principles at the pin.
+    pub principles: Option<PrinciplesPin>,
     /// Each vendored standard, by id number.
     #[serde(default)]
     pub standard: Vec<Pin>,
@@ -34,6 +59,8 @@ impl Lock {
                 name: source.name.to_owned(),
                 commit: source.commit.to_owned(),
             },
+            forward: BTreeMap::new(),
+            principles: None,
             standard: standards
                 .iter()
                 .map(|standard| Pin {
@@ -51,14 +78,14 @@ impl Lock {
     ///
     /// # Errors
     ///
-    /// [`Unreadable::FormatUnsupported`] when `format` is an integer other
-    /// than [`FORMAT`]; otherwise [`Unreadable::Invalid`], a one-line
+    /// [`Unreadable::FormatUnsupported`] when `format` is outside the
+    /// supported range; otherwise [`Unreadable::Invalid`], a one-line
     /// reason, when the text is not a lock.
     pub fn parse(text: &str) -> Result<Self, Unreadable> {
         let invalid = |err: toml::de::Error| Unreadable::Invalid(one_line(&err.to_string()));
         let table: toml::Table = toml::from_str(text).map_err(invalid)?;
         if let Some(found) = table.get("format").and_then(toml::Value::as_integer)
-            && found != i64::from(FORMAT)
+            && !(1..=i64::from(crate::format::config::LATEST)).contains(&found)
         {
             return Err(Unreadable::FormatUnsupported(found));
         }
@@ -77,6 +104,31 @@ impl Lock {
             quoted(&self.canon.name),
             quoted(&self.canon.commit),
         );
+        if let Some(pin) = &self.principles {
+            out.push_str(&format!(
+                "\n[principles]\nversion = {}\ntree = {}\n",
+                pin.version,
+                quoted(&pin.tree)
+            ));
+        }
+        if self.format == 2 {
+            out.push_str("\n[forward]\n");
+            for (id, entry) in &self.forward {
+                let list = |items: &[String]| {
+                    items
+                        .iter()
+                        .map(|item| quoted(item))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                out.push_str(&format!(
+                    "{} = {{ successors = [{}], relocated = [{}] }}\n",
+                    quoted(id),
+                    list(&entry.successors),
+                    list(&entry.relocated)
+                ));
+            }
+        }
         for pin in &self.standard {
             out.push_str(&format!(
                 "\n[[standard]]\nid = {}\nversion = {}\ntree = {}\n",
@@ -104,7 +156,7 @@ impl Unreadable {
     pub fn message(&self) -> String {
         match self {
             Self::FormatUnsupported(found) => format!(
-                "canon.lock: format {found} is not supported; this tool needs format {FORMAT}"
+                "canon.lock: format {found} is not supported; this tool reads formats 1 and 2"
             ),
             Self::Invalid(reason) => format!("canon.lock: {reason}"),
         }

@@ -505,18 +505,18 @@ fn an_adopter_of_a_later_format_is_unread_by_name_and_nothing_is_written() {
     let (dir, clones) = canon(&fx);
     let lock = "docs/standards/canon.lock";
     republish(&fx, &clones, "kept", "canon.toml", |text| {
-        text.replacen("[adopt]\n", "[adopt]\nformat = 2\nsurprise = true\n", 1)
+        text.replacen("[adopt]\n", "[adopt]\nformat = 3\nsurprise = true\n", 1)
     });
     republish(&fx, &clones, "second", lock, |text| {
-        text.replacen("format = 1", "format = 2", 1)
+        text.replacen("format = 1", "format = 3", 1)
     });
     let (canon_before, clones_before) = (tree(&dir), tree(&clones));
 
     let read = status(&fx, &dir, &clones);
 
     for (name, file, found) in [
-        ("kept", "canon.toml", "[adopt] format 2"),
-        ("second", "canon.lock", "format 2"),
+        ("kept", "canon.toml", "[adopt] format 3"),
+        ("second", "canon.lock", "format 3"),
     ] {
         let adopter = named(&read, name);
         assert_eq!(adopter["state"], "unread", "{adopter}");
@@ -524,7 +524,9 @@ fn an_adopter_of_a_later_format_is_unread_by_name_and_nothing_is_written() {
         assert_eq!(adopter["error"], "format_unsupported", "{adopter}");
         let detail = adopter["detail"].as_str().unwrap();
         assert!(
-            detail.contains(file) && detail.contains(found) && detail.contains("needs format 1"),
+            detail.contains(file)
+                && detail.contains(found)
+                && detail.contains("reads formats 1 and 2"),
             "{detail}"
         );
         assert_eq!(
@@ -558,19 +560,19 @@ fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
     let (dir, clones) = canon(&fx);
     let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
     let later = |text: &str| {
-        format!("{text}\n[adopt]\nformat = 2\nsurprise = true\ncanon = \"u\"\nstandards = []\n")
+        format!("{text}\n[adopt]\nformat = 3\nsurprise = true\ncanon = \"u\"\nstandards = []\n")
     };
     let adopt_only = fx.elsewhere("adopt-only");
     std::fs::create_dir_all(&adopt_only).unwrap();
     std::fs::write(
         adopt_only.join("canon.toml"),
-        "[adopt]\nformat = 2\ncanon = \"u\"\nstandards = []\n",
+        "[adopt]\nformat = 3\ncanon = \"u\"\nstandards = []\n",
     )
     .unwrap();
     fx.git(&adopt_only, &["init", "-q"]);
     commit(&fx, &adopt_only, "adopt only");
     std::fs::write(dir.join("canon.toml"), later(&config)).unwrap();
-    commit(&fx, &dir, "combined, adopt at format 2");
+    commit(&fx, &dir, "combined, adopt at format 3");
 
     for target in [&dir, &adopt_only] {
         let before = tree(target);
@@ -583,8 +585,8 @@ fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
         assert_eq!(error["code"], "format_unsupported", "{error}");
         let message = error["error"].as_str().unwrap();
         assert!(
-            message.contains("[adopt] format 2 is not supported")
-                && message.contains("needs format 1"),
+            message.contains("[adopt] format 3 is not supported")
+                && message.contains("reads formats 1 and 2"),
             "{message}"
         );
         assert_eq!(tree(target), before);

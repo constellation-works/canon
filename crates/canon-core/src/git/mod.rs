@@ -343,6 +343,74 @@ impl Repository {
         }
     }
 
+    /// A standard's git tree id, omitting the generated INDEX.md in format 2.
+    pub(crate) fn standard_tree_id(
+        &self,
+        commit: &str,
+        path: &str,
+        format: u32,
+    ) -> Result<String, Error> {
+        let tree = self.tree_id(commit, path)?;
+        if format == 1 {
+            return Ok(tree);
+        }
+        let git = self.git("cat-file")?;
+        let rev = Rev::new(&tree).map_err(|err| translate(err, path))?;
+        let reply = git
+            .run(
+                &Call::new("cat-file")
+                    .flag("tree")
+                    .rev(&rev)
+                    .stdout_cap(usize::try_from(LISTING_CAP).unwrap_or(usize::MAX)),
+            )
+            .map_err(|err| listing(err, path))?;
+        let mut rest = reply.stdout.as_slice();
+        let mut retained = Vec::new();
+        while !rest.is_empty() {
+            let invalid = || Error::Unreadable { call: "cat-file" };
+            let nul = rest
+                .iter()
+                .position(|byte| *byte == 0)
+                .ok_or_else(invalid)?;
+            let end = nul + 1 + tree.len() / 2;
+            let entry = rest.get(..end).ok_or_else(invalid)?;
+            if entry[..nul].splitn(2, |byte| *byte == b' ').nth(1) != Some(b"INDEX.md") {
+                retained.extend_from_slice(entry);
+            }
+            rest = &rest[end..];
+        }
+        let hash = git
+            .run(
+                &Call::new("hash-object")
+                    .flag("-t")
+                    .flag("tree")
+                    .flag("--stdin")
+                    .stdin(retained),
+            )
+            .map_err(|err| translate(err, path))?;
+        hex_id(&hash.stdout).ok_or(Error::Unreadable {
+            call: "hash-object",
+        })
+    }
+
+    /// File names at a commit for profile detection, without reading blobs.
+    pub(crate) fn file_names(&self, commit: &str) -> Result<Vec<String>, Error> {
+        let git = self.git("ls-tree")?;
+        let commit = object(&git, commit)?;
+        let entries = git
+            .entries_limited(&commit, "", LISTING_CAP)
+            .map_err(|err| listing(err, ""))?;
+        let mut names = Vec::new();
+        for entry in entries {
+            if let Some(file) = named(entry)?
+                && file.kind != FileKind::Other
+            {
+                names.push(file.name);
+            }
+        }
+        Ok(names)
+    }
+
     /// The git tree id of the directory `path` at `commit`, which pins a
     /// standard's every byte in `canon.lock`.
     ///

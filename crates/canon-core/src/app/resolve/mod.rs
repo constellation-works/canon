@@ -32,6 +32,8 @@ pub enum Command {
         text: String,
         /// Only this standard, with its full index.
         standard: Option<String>,
+        /// Find standards tagged with this topic.
+        topic: Option<String>,
     },
 }
 
@@ -60,10 +62,26 @@ pub struct Resolved {
     pub standards: Vec<Bound>,
     /// Each rule the text cites, in the order first cited.
     pub citations: Vec<Citation>,
+    /// Retired citations and their destinations at this pin.
+    pub forwarded: Vec<Forwarded>,
+    /// Cited live canon principles in the vendored copy.
+    pub principles: Vec<crate::format::principle::Principle>,
     /// What could not be resolved; the rest is still answered.
     pub problems: Vec<Problem>,
     /// The rules the indexes list, against the limit.
     pub size: Size,
+}
+
+/// A retired citation resolved from the pinned lock.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Forwarded {
+    /// The retired id.
+    pub id: String,
+    /// The version cited, when the historical text is wanted.
+    pub version: Option<String>,
+    /// What replaced the id.
+    #[serde(flatten)]
+    pub destination: crate::format::vendor::lock::Forward,
 }
 
 /// One standard that binds the change.
@@ -75,6 +93,8 @@ pub struct Bound {
     pub version: u32,
     /// Why it binds.
     pub reasons: Vec<Reason>,
+    /// Bound parts of a format 2 standard.
+    pub parts: Vec<String>,
     /// Its rule index.
     pub index: Index,
 }
@@ -137,15 +157,30 @@ pub enum Index {
 /// One cluster of a full index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cluster {
+    /// The subgroup holding this cluster, when it is outside the common part.
+    pub subgroup: Option<String>,
     /// The `###` heading, or `Rules` before any.
     pub name: String,
     /// Its live rules, in file order.
     pub rules: Vec<Line>,
 }
 
+/// A repository's recorded departure from a binding rule.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Deviation {
+    /// Waiver or debt.
+    pub kind: String,
+    /// The scope named in the record.
+    pub scope: Option<String>,
+    /// The decision that authorizes it.
+    pub decision: String,
+}
+
 /// One rule of a full index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// The local deviation, when one applies.
+    pub deviation: Option<Deviation>,
     /// The rule number.
     pub number: u32,
     /// Its first sentence.
@@ -157,6 +192,8 @@ pub struct Line {
 /// One cluster of a reduced index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heading {
+    /// The subgroup holding this cluster, when it is outside the common part.
+    pub subgroup: Option<String>,
     /// The `###` heading, or `Rules` before any.
     pub name: String,
     /// How many live rules it has.
@@ -215,6 +252,8 @@ pub struct Size {
 pub enum Refusal {
     /// The declaration cannot be read.
     Declaration(Declaration),
+    /// The vendored lock names an unsupported format.
+    LockFormat(i64),
     /// Nothing is vendored at the declared path.
     NotSynced {
         /// The declared path.
@@ -228,6 +267,7 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Declaration(refusal) => refusal.code(),
+            Self::LockFormat(_) => "format_unsupported",
             Self::NotSynced { .. } => "not_synced",
         }
     }
@@ -237,6 +277,9 @@ impl Refusal {
     pub fn message(&self) -> String {
         match self {
             Self::Declaration(refusal) => refusal.message(),
+            Self::LockFormat(found) => {
+                crate::format::vendor::lock::Unreadable::FormatUnsupported(*found).message()
+            }
             Self::NotSynced { path } => {
                 format!("nothing is vendored at {path:?}; run canon sync first")
             }
@@ -248,7 +291,7 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
-            Self::NotSynced { .. } => Kind::Refused,
+            Self::NotSynced { .. } | Self::LockFormat(_) => Kind::Refused,
         }
     }
 }
@@ -325,7 +368,15 @@ impl App for ResolveApp {
                 tags,
                 text,
                 standard,
-            } => read::resolve(&root, &paths, &tags, &text, standard.as_deref()),
+                topic,
+            } => read::resolve(
+                &root,
+                &paths,
+                &tags,
+                &text,
+                standard.as_deref(),
+                topic.as_deref(),
+            ),
         }
     }
 

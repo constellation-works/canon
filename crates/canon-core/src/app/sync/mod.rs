@@ -80,6 +80,8 @@ pub enum Outcome {
         instruction_file: String,
         /// Each vendored standard.
         standards: Vec<Pinned>,
+        /// Removed retired ids and the destinations of their rules.
+        retirements: Vec<String>,
         /// Each file and directory removed, relative to the root.
         removed: Vec<String>,
         /// How many files were written.
@@ -161,7 +163,10 @@ impl Refusal {
                 format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
             }
             Self::Canon(reason) => format!("the canon: {reason}"),
-            Self::Format(refusal) => format!("the canon's {}", refusal.message()),
+            Self::Format(refusal) => format!(
+                "the canon's {}",
+                refusal.message_for(crate::format::config::LATEST)
+            ),
             Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::Vendor(refusal) => refusal.message(),
             Self::Block { file } => format!(

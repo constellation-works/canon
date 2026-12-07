@@ -114,6 +114,8 @@ pub enum Refusal {
     /// The vendored `canon.lock` names a format this tool does not read;
     /// nothing was run or measured.
     LockFormat(i64),
+    /// The generated list belongs to another profile or decline list.
+    ChecksStale,
     /// The pins changed while the canon was being measured.
     Changed,
     /// A canon commit was asked for and the canon has no mirror.
@@ -132,6 +134,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.code(),
             Self::NotSynced { .. } => "check_cannot_run",
+            Self::ChecksStale => "checks_stale",
             Self::LockFormat(_) => "format_unsupported",
             Self::Changed => "concurrent_edit",
             Self::NotFetched { .. } => "canon_not_fetched",
@@ -146,6 +149,9 @@ impl Refusal {
             Self::Declaration(refusal) => refusal.message(),
             Self::NotSynced { path } => {
                 format!("{path}/check.sh does not exist; run canon sync first")
+            }
+            Self::ChecksStale => {
+                "check.sh was generated for another profile or decline list; run canon sync".into()
             }
             Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::Changed => {
@@ -164,7 +170,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
             Self::NotSynced { .. } => Kind::Usage,
-            Self::LockFormat(_) => Kind::Refused,
+            Self::LockFormat(_) | Self::ChecksStale => Kind::Refused,
             Self::Changed => Kind::Busy,
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(refusal) => refusal.kind(),

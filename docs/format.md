@@ -347,8 +347,8 @@ stays, and `check.sh` reports it as unlisted.
 checks integrity first: every vendored file matches its digest in the working tree's
 `SHA256SUMS` manifest, no file is unlisted (`.DS_Store` aside, which a sync never vendors), and
 the instruction file holds the exact managed block generated for that copy, whose SHA-256 is
-embedded in `check.sh`. Only when all of those checks pass does it run each adopted standard's
-`checks/*.sh` from the repository root. This is a consistency check against a local manifest,
+embedded in `check.sh`. After those checks pass, format 1 runs every adopted `checks/*.sh` from the repository root.
+Format 2 runs the scripts selected under section 9.10. This is a consistency check against a local manifest,
 not provenance verification: if an inner script and its manifest entry are changed together,
 that script can pass the check and run. `canon check` runs the working-tree `check.sh` without
 authenticating it, so the caller must trust the checkout and its manifest, as well as the
@@ -440,16 +440,9 @@ A canon declares it with `[canon] format = 2`, and an adopter with `[adopt] form
 
 ### 9.1 Who reads format 2
 
-This release's `lint` reads formats 1 and 2. Every other command that reads `canon.toml`
-(`sync`, `status`, `adopt`, `amend`, `inbox`, `fetch`, `foresight`, `health` and `upkeep`)
-reads format 1 only: it refuses a format 2 table with `format_unsupported`
-(`canon.toml: format 2 is not supported; this tool needs format 1`) and writes nothing.
-
-A format 1 reader, whether an earlier release of `canon` or one of the commands above,
-reads `format` first, refuses format 2 by name and stops. It never takes a format 2 canon
-for a broken format 1 one: a subgroup directory is not reported as an extra entry, and a new
-key is not reported as unknown, because the reader goes no further. A format later than 2 is
-refused the same way by `lint` (`this tool reads formats 1 and 2`).
+The `lint`, `resolve`, `sync`, `fetch`, `check` and `status` commands read formats 1 and 2.
+A format beyond the reader's supported versions gives `format_unsupported` before its fields
+are interpreted. Format 1 editors, including `amend` and `adopt`, still require format 1.
 
 A format 1 canon reads and lints in this release exactly as before. A key this section adds
 is still unknown in a format 1 table (`config_invalid`), and the new files are read only
@@ -611,9 +604,9 @@ In format 2 a deviation MUST name its `decision`, and a key of `[adopt.binds]` M
 subgroup, `STD-nn/<key>`. The profile in effect is the declared keys, an alias read as its
 key, together with every key whose `detect` globs match a file of the repository.
 
-`check.sh` (section 7) records what it was generated for in two lines, each list sorted:
+`check.sh` (section 7) records the declaration in two lines, each list sorted:
 `# canon profile: <keys>` (`*` for a record with no `profile`) and
-`# canon declined: <STD-nn or STD-nn/key …>`.
+`# canon declined: <STD-nn or STD-nn/key …>`. A third line records the effective profile.
 
 In an adopter, `lint` reads beside a format 2 record, from the working tree or the commit
 `--rev` names: `<path>/vocabulary.toml` for the keys the record names, each decision file
@@ -669,6 +662,31 @@ their own names.
 | `standard_retired` | error | `status`, `sync` | The record adopts a retired standard; the message names where each of its rules went |
 | `citation_forwarded` | note | `status` | A citation in the repository names a retired id; the message gives the live rule or principle |
 
-The codes `status` and `sync` report need the canon or the repository's whole file list, which
-`lint` does not read. Those commands read format 1 only in this release, so the codes are
-defined here and reported once they read format 2.
+### 9.10 Vendoring and distance
+
+Sync generates `INDEX.md` and vendors every subgroup, including draft and declined parts.
+A format 2 standard's `tree` is the Git tree id computed with its top-level `INDEX.md`
+omitted. The index is still covered by `SHA256SUMS`. A change to the generator alone
+preserves the pin. `vocabulary.toml` and active `principles/` accompany the standards.
+The principles have their own `[principles]` table with `version` and `tree`.
+
+The lock's `[forward]` table maps retired citations across the whole canon to their
+terminal destinations, including destinations in standards the repository does not adopt.
+For example:
+
+```toml
+[forward]
+"STD-03 §R1" = { successors = ["STD-01 §R1"], relocated = [] }
+"STD-03 §R2" = { successors = ["CP-1"], relocated = ["docs/runbook.md"] }
+```
+
+`check.sh` verifies every vendored file before it runs the generated list of checks.
+The list contains each distinct script of a live portable rule in a binding part.
+`canon check` reports `checks_stale` when the declaration's profile, its effective keys,
+or its declined parts have changed since the last sync.
+
+At a later canon version, `inapplicable` means both trees have the same binding parts,
+their binds, applies and lifecycle status, and the same binding rules and principles by
+id, part, state and last changed version. Moving a rule into or out of those parts gives
+`behind`. A missing pinned commit, an unreadable tree or a pre-conversion pin also gives
+`behind`. An adopter at an inapplicable distance needs no sync task.

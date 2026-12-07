@@ -191,6 +191,15 @@ fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result
     let vendored = |name: &str| format!("{}/{name}", adopt.path.trim_end_matches('/'));
     if let Some(bytes) = source.read(&vendored(vocabulary::FILE))? {
         let (found, _) = vocabulary::parse(&String::from_utf8_lossy(&bytes));
+        if adopt.profile.is_some() {
+            let names = match source {
+                Source::Worktree(worktree) => worktree.file_names()?,
+                Source::Commit(repository, commit) => repository.file_names(commit)?,
+            };
+            report
+                .problems
+                .extend(adopter::undeclared(&adopt, &found, &names));
+        }
         report
             .problems
             .extend(adopter::profile_keys(&adopt, &found));

@@ -347,7 +347,7 @@ impl From<crate::app::status::Error> for Error {
         use crate::app::status::Error as Status;
         match err {
             Status::NoCanon { dir, commit } => Self::NoCanon { dir, commit },
-            Status::Refused(refusal) => Self::Config(refusal),
+            Status::Refused(refusal, _) => Self::Config(refusal),
             Status::Git(read) => Self::Git(read),
         }
     }

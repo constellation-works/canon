@@ -40,13 +40,13 @@ fn pins_come_from_the_lock_or_either_layout() {
 fn a_lock_of_a_later_format_gives_no_pins_and_names_its_format() {
     let rules = b"---\nversion: 2\n---\n";
     let later = Tree::default()
-        .with("canon.lock", b"format = 2\ntool = \"t\"\n")
+        .with("canon.lock", b"format = 3\ntool = \"t\"\n")
         .with("STD-01-x/STD-01.md", rules);
     let broken = Tree::default()
         .with("canon.lock", b"not a lock\n")
         .with("STD-01-x/STD-01.md", rules);
 
-    assert_eq!(pins(&later), Err(2));
+    assert_eq!(pins(&later), Err(3));
     assert_eq!(
         pins(&broken),
         Ok(BTreeMap::from([("STD-01".to_owned(), 2)])),

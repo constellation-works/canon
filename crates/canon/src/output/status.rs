@@ -53,6 +53,12 @@ pub(crate) struct StatusStandard {
 /// One adopter.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct StatusAdopter {
+    /// Decisions that need review, including their stable codes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) findings: Vec<super::lint::ProblemPayload>,
+    /// Distance of the active canon principles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) principles_distance: Option<&'static str>,
     /// Its name, as declared.
     pub(crate) name: String,
     /// Its clone, `<clones>/<name>`; `null` without `--clones`.

@@ -111,6 +111,14 @@
             "null"
           ]
         },
+        "closed_tasks": {
+          "default": [],
+          "description": "Task ids confirmed closed by the caller, for reviewing debts [default: none]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "dir": {
           "default": ".",
           "description": "The canon repository's root",
@@ -486,6 +494,13 @@
         "text": {
           "default": null,
           "description": "The change's words, read for citations such as STD-01 §R12\n[default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topic": {
+          "description": "List rules in adopted parts tagged with this keyword [default: none]",
           "type": [
             "string",
             "null"

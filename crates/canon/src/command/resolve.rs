@@ -23,7 +23,7 @@ Examples:
 
 A standard binds when a tag of its binds is one of --tags (ignoring case),
 a glob of its binds or of [adopt.binds] matches a path, or --text cites it.
-It reads only canon.toml and the vendored copy. Over 60 rules, each index
+It reads the local declaration, vendored copy and file names. Over 60 rules, each index
 is its cluster headings; --standard lists one standard's rules whole. It
 prints text in the table and auto modes, and JSON with --json.";
 
@@ -54,6 +54,9 @@ pub(crate) struct ResolveArgs {
     #[arg(long, value_name = "STD-nn")]
     #[serde(default)]
     pub(crate) standard: Option<String>,
+    /// List rules in adopted parts tagged with this keyword [default: none]
+    #[arg(long, value_name = "KEY")]
+    pub(crate) topic: Option<String>,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -84,6 +87,7 @@ pub(super) fn run<R>(
         tags: args.tags,
         text: args.text.unwrap_or_default(),
         standard: args.standard,
+        topic: args.topic,
     };
     let (outcome, audit) = resolve::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -97,6 +101,8 @@ fn output(outcome: Outcome) -> Output {
     let Resolved {
         standards,
         citations,
+        forwarded,
+        principles,
         problems,
         size,
     } = resolved;
@@ -104,13 +110,13 @@ fn output(outcome: Outcome) -> Output {
         .iter()
         .map(|problem| format!("{}: {}", problem.code, problem.message))
         .collect();
-    let notice = standards
-        .is_empty()
+    let notice = (standards.is_empty() && forwarded.is_empty() && principles.is_empty())
         .then(|| "no adopted standard binds these paths, tags or words".to_owned());
     let payload = ResolvePayload {
         standards: standards
             .into_iter()
             .map(|standard| ResolveStandard {
+                parts: standard.parts,
                 id: standard.id,
                 version: standard.version,
                 reasons: standard.reasons.into_iter().map(reason).collect(),
@@ -118,6 +124,8 @@ fn output(outcome: Outcome) -> Output {
             })
             .collect(),
         citations: citations.into_iter().map(citation).collect(),
+        forwarded,
+        principles,
         errors: problems.into_iter().map(problem).collect(),
         bound: ResolveBound {
             limit: size.limit,
@@ -153,11 +161,13 @@ fn index(index: Index) -> ResolveIndex {
             clusters: clusters
                 .into_iter()
                 .map(|cluster| ResolveCluster {
+                    subgroup: cluster.subgroup,
                     name: cluster.name,
                     rules: cluster
                         .rules
                         .into_iter()
                         .map(|line| ResolveRule {
+                            deviation: line.deviation,
                             id: format!("R{}", line.number),
                             text: line.summary,
                             check: line.check.map(|check| check.name()),
@@ -170,6 +180,7 @@ fn index(index: Index) -> ResolveIndex {
             clusters: headings
                 .into_iter()
                 .map(|heading| ResolveHeading {
+                    subgroup: heading.subgroup,
                     name: heading.name,
                     count: heading.count,
                     ranges: heading.ranges,

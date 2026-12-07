@@ -68,71 +68,36 @@ impl Worktree {
     /// [`Error`] when the directory leaves the root, crosses a link, is
     /// missing, or a file under it cannot be read.
     pub fn tree(&self, path: &str) -> Result<Tree, Error> {
-        let base = if path.is_empty() {
-            self.root.clone()
-        } else {
-            self.contained(path)?
-        };
         let mut tree = Tree::default();
-        let mut total: u64 = 0;
-        let mut pending = vec![String::new()];
-        while let Some(rel) = pending.pop() {
-            let dir = if rel.is_empty() {
-                base.clone()
+        let mut total = 0u64;
+        self.walk(path, |child, kind| {
+            let bytes = if kind == FileKind::Other {
+                Vec::new()
             } else {
-                base.join(&rel)
+                self.read(&join(path, &child))?
             };
-            let shown = join(path, &rel);
-            let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
-            for entry in entries {
-                let entry = entry.map_err(|source| Error::Io {
-                    path: shown.clone(),
-                    source,
-                })?;
-                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                    return Err(Error::NameInvalid {
-                        path: shown.clone(),
-                    });
-                };
-                if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
-                    continue;
-                }
-                let child = join(&rel, &name);
-                let kind = entry.file_type().map_err(|source| Error::Io {
-                    path: join(path, &child),
-                    source,
-                })?;
-                let plain = !name.contains('\\') && !name.chars().any(char::is_control);
-                if kind.is_dir() && plain {
-                    pending.push(child);
-                } else if kind.is_file() && plain {
-                    let bytes = self.read(&join(path, &child))?;
-                    total += u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                    if total > TREE_CAP {
-                        let path = if path.is_empty() { "." } else { path };
-                        return Err(Error::TooLarge {
-                            path: path.to_owned(),
-                        });
-                    }
-                    let executable = is_executable(&entry.path());
-                    let kind = if executable {
-                        FileKind::Executable
-                    } else {
-                        FileKind::Regular
-                    };
-                    tree.files.insert(child, File { kind, bytes });
-                } else {
-                    tree.files.insert(
-                        child,
-                        File {
-                            kind: FileKind::Other,
-                            bytes: Vec::new(),
-                        },
-                    );
-                }
+            total = total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            if total > TREE_CAP {
+                return Err(Error::TooLarge {
+                    path: if path.is_empty() { "." } else { path }.to_owned(),
+                });
             }
-        }
+            tree.files.insert(child, File { kind, bytes });
+            Ok(())
+        })?;
         Ok(tree)
+    }
+
+    /// Inventory repository files for profile detection without reading their contents.
+    pub(crate) fn file_names(&self) -> Result<Vec<String>, Error> {
+        let mut names = Vec::new();
+        self.walk("", |name, kind| {
+            if kind != FileKind::Other {
+                names.push(name);
+            }
+            Ok(())
+        })?;
+        Ok(names)
     }
 
     /// Whether anything (a file, a directory, a link) is at `path`.
@@ -189,6 +154,63 @@ impl Worktree {
             }
             Err(source) => Err(classify(path, source)),
         }
+    }
+
+    fn walk(
+        &self,
+        path: &str,
+        mut visit: impl FnMut(String, FileKind) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let base = if path.is_empty() {
+            self.root.clone()
+        } else {
+            self.contained(path)?
+        };
+
+        let mut pending = vec![String::new()];
+        while let Some(rel) = pending.pop() {
+            let dir = if rel.is_empty() {
+                base.clone()
+            } else {
+                base.join(&rel)
+            };
+            let shown = join(path, &rel);
+            let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
+            for entry in entries {
+                let entry = entry.map_err(|source| Error::Io {
+                    path: shown.clone(),
+                    source,
+                })?;
+                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    return Err(Error::NameInvalid {
+                        path: shown.clone(),
+                    });
+                };
+                if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
+                    continue;
+                }
+                let child = join(&rel, &name);
+                let kind = entry.file_type().map_err(|source| Error::Io {
+                    path: join(path, &child),
+                    source,
+                })?;
+                let plain = !name.contains('\\') && !name.chars().any(char::is_control);
+                if kind.is_dir() && plain {
+                    pending.push(child);
+                } else if kind.is_file() && plain {
+                    let executable = is_executable(&entry.path());
+                    let kind = if executable {
+                        FileKind::Executable
+                    } else {
+                        FileKind::Regular
+                    };
+                    visit(child, kind)?;
+                } else {
+                    visit(child, FileKind::Other)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Check an already contained path for an entry.
