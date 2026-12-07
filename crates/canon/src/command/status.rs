@@ -52,6 +52,7 @@ pub(crate) struct StatusArgs {
     #[serde(default)]
     pub(crate) closed_tasks: Vec<String>,
     /// Write standard pages and an adopter matrix to this directory
+    /// [default: none, no files are written]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) report: Option<PathBuf>,

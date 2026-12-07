@@ -126,7 +126,7 @@
         },
         "report": {
           "default": null,
-          "description": "Write standard pages and an adopter matrix to this directory",
+          "description": "Write standard pages and an adopter matrix to this directory\n[default: none, no files are written]",
           "type": [
             "string",
             "null"
