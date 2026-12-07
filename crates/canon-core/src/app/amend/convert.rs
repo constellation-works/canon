@@ -231,6 +231,7 @@ pub(super) fn convert(
                 title: &profile.title,
                 status,
                 tags: std::slice::from_ref(key),
+                bind_tags: &[],
                 globs: &profile.detect,
                 standard: &title,
                 table: &table,

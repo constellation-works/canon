@@ -72,6 +72,10 @@ pub(super) fn create(
             title: change.title.as_deref().unwrap_or(&profile.title),
             status: change.status.as_deref().unwrap_or("active"),
             tags: change.tags.as_deref().unwrap_or(&own),
+            bind_tags: change
+                .binds
+                .as_ref()
+                .map_or(&[], |binds| binds.tags.as_slice()),
             globs: change
                 .binds
                 .as_ref()
