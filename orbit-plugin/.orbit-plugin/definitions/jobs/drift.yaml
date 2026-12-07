@@ -1,0 +1,19 @@
+# The canon-drift routine's job: one deterministic step, no agent. canon.drift files or refreshes
+# the calling workspace's one sync task when a pin is behind the canon.
+schemaVersion: 2
+kind: Job
+metadata:
+  name: canon_drift
+spec:
+  state: enabled
+  kind: workflow
+  max_active_runs: 1
+  steps:
+    - id: drift
+      timeout_seconds: 150
+      spec:
+        type: deterministic
+        action: plugin.tool_call
+        config:
+          tool: canon.drift
+          input: {}

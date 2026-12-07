@@ -1,0 +1,20 @@
+# The canon-intake routine's job: one deterministic step, no agent. canon.intake imports the
+# scribe store's corrections (when scribe_root is set) and files a decision and amend task pair
+# for each open correction in the canon inbox.
+schemaVersion: 2
+kind: Job
+metadata:
+  name: canon_intake
+spec:
+  state: enabled
+  kind: workflow
+  max_active_runs: 1
+  steps:
+    - id: intake
+      timeout_seconds: 150
+      spec:
+        type: deterministic
+        action: plugin.tool_call
+        config:
+          tool: canon.intake
+          input: {}

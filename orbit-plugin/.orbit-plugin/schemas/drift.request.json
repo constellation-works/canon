@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.drift request",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "description": "No input: the calling workspace is the adopter."
+}

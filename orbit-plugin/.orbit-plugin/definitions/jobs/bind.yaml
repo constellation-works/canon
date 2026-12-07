@@ -1,0 +1,30 @@
+# The canon-bind routine's job: two deterministic steps, no agent. `bind` sweeps at most 20 open
+# tasks whose standards note is missing or stale; `misses` then files each reviewer finding marked
+# `STD-nn §Rn (not cited)` on the tasks in review as a binding miss.
+schemaVersion: 2
+kind: Job
+metadata:
+  name: canon_bind
+spec:
+  state: enabled
+  kind: workflow
+  max_active_runs: 1
+  steps:
+    - id: bind
+      timeout_seconds: 150
+      spec:
+        type: deterministic
+        action: plugin.tool_call
+        config:
+          tool: canon.bind
+          input:
+            limit: 20
+    - id: misses
+      timeout_seconds: 150
+      spec:
+        type: deterministic
+        action: plugin.tool_call
+        config:
+          tool: canon.misses
+          input:
+            limit: 20

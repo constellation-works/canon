@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.status response",
+  "type": "object",
+  "required": [
+    "canon",
+    "warnings",
+    "bind_reports"
+  ],
+  "properties": {
+    "canon": {
+      "type": "object",
+      "required": [
+        "commit",
+        "lint",
+        "standards",
+        "adopters"
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "bind_reports": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  }
+}

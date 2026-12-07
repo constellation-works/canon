@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.intake response",
+  "type": "object",
+  "required": [
+    "canon",
+    "imported",
+    "filed",
+    "already",
+    "waiting"
+  ],
+  "properties": {
+    "canon": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "imported": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "filed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "item",
+          "decision_task",
+          "amend_task"
+        ]
+      }
+    },
+    "already": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "waiting": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

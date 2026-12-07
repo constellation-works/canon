@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.gap request",
+  "type": "object",
+  "properties": {
+    "rule": {
+      "type": "string",
+      "pattern": "^[^\\n\\r]{1,64}$",
+      "description": "STD-nn@version §Rn, STD-nn@version new, or new."
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "description": "What happened: the case no rule covers, or how the rule failed."
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^[^\\n\\r]{1,200}$",
+      "description": "Where in the workspace: a task, a PR or file:line."
+    },
+    "miss": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,15}-[0-9]{1,12}$",
+          "description": "An Orbit task id in this workspace."
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false,
+      "description": "A miss: the rule was violated on this task and its note did not cite it."
+    },
+    "correction": {
+      "type": "object",
+      "properties": {
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[^\\n\\r]{1,200}$"
+        }
+      },
+      "required": [
+        "quote",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "A correction: the owner's words and where they were said."
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "rule",
+    "text"
+  ]
+}

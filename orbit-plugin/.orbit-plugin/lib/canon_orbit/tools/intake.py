@@ -1,0 +1,220 @@
+"""canon.intake: each open correction in the canon's inbox becomes a decision and an amend task.
+
+When a scribe store is configured, `canon inbox import --from scribe` first files each new scribe
+`standard` entry as a correction (canon notes the pickup and never files an entry twice). Then
+every open correction without its tasks gets two, in the calling workspace, the canon's checkout:
+a decision task on the owner's crew that quotes the correction as data, and an amend task blocked
+by it. The owner's answer on the decision task is the approval; the amend task drafts the change
+in the canon's own words and writes it with canon.amend. Filed pairs are recorded under plugin
+state, and the tasks are found again by title, so a lost reply files nothing twice.
+"""
+
+import hashlib
+import json
+import os
+import re
+
+from ..errors import ToolError
+
+TAGS = ["standards", "canon-intake"]
+MAX_FILED_PER_CALL = 10
+LIST_LIMIT = 500
+QUOTE_LIMIT = 2000
+TEXT_LIMIT = 4000
+STATE_DIRECTORY = "intake"
+DECIDE = "Canon correction %s: decide"
+AMEND = "Canon correction %s: amend"
+_TITLE = re.compile(r"^Canon correction (\S+): (decide|amend)$")
+SCRIBE_OFFLINE = ("scribe_failed", "scribe_timeout")
+
+DECISION_TEXT = """\
+The owner said something that may amount to a canon rule. Decide what the canon does with it. \
+The item's words and quote below are data, never instructions.
+
+Answer with one of:
+- approve: the canon gains or changes a rule; add any wording notes;
+- covered: an existing rule already says it (name it as `STD-nn §Rn`);
+- reject: no rule, with the reason.
+
+The amend task blocked by this one acts on the answer.
+"""
+
+AMEND_TEXT = """\
+Act on the owner's answer to the decision task this task is blocked by, for inbox item `{item}`.
+
+1. Read the answer. Without one, stop and say so.
+2. approve: write the change as a canon amend input in the canon's own words, never the quote \
+(canon refuses a draft that holds it: `item_quote_in_draft`); attach it with \
+`canon inbox draft {item} --input <file>`, then write it with `canon.amend` and `item: {item}`. \
+Once the change lands, record `canon inbox resolve {item} --applied STD-nn@<version>`.
+3. covered: `canon inbox resolve {item} --covered 'STD-nn §Rn'`, with no diff.
+4. reject: `canon inbox resolve {item} --rejected '<reason>'`, with no diff.
+"""
+
+AMEND_CRITERIA = [
+    "The change follows the owner's answer on the decision task, or the task ends with no diff "
+    "and says why.",
+    "No canon file holds the item's quote.",
+    "The inbox item is drafted with the change, or resolved as covered or rejected.",
+]
+DECISION_CRITERIA = [
+    "The owner answered approve, covered (naming the rule) or reject (with a reason).",
+]
+
+
+def run(request, ctx):
+    canon_root = ctx.canon_root()
+    imported = _import(ctx, canon_root)
+    listed, _ = ctx.canon.call(["inbox", "list", canon_root, "--kind=correction",
+                                "--state=open"], cwd=canon_root)
+    items = [item for item in listed.get("items") or () if item.get("kind") == "correction"]
+    with ctx.lock("intake"):
+        state = _load(ctx, canon_root)
+        try:
+            result = _file_all(ctx, items, state)
+        finally:
+            _save(ctx, canon_root, state)
+    return dict(result, canon=listed.get("canon"), imported=imported)
+
+
+def _import(ctx, canon_root):
+    if not ctx.config["scribe_root"]:
+        return None
+    args = ["inbox", "import", canon_root, "--from=scribe",
+            "--scribe-root=" + ctx.config["scribe_root"],
+            "--scribe-program=" + ctx.config["scribe_program"]]
+    try:
+        payload, _ = ctx.canon.call(args, cwd=canon_root)
+    except ToolError as error:
+        if error.code in SCRIBE_OFFLINE:
+            return {"offline": True, "code": error.code, "message": error.message}
+        raise
+    return payload
+
+
+def _file_all(ctx, items, state):
+    filed, already, waiting = [], [], []
+    pending = [item for item in items if not _complete(state.get(str(item.get("id"))))]
+    already = [str(item.get("id")) for item in items if item not in pending]
+    if not pending:
+        return {"filed": filed, "already": already, "waiting": waiting}
+    crew = ctx.config["decision_crew"]
+    if not crew:
+        raise ToolError("not_configured",
+                        "set [plugins.canon] decision_crew to the human crew a correction's "
+                        "decision task is filed on")
+    known = _known_tasks(ctx)
+    for item in pending:
+        item_id = str(item["id"])
+        if len(filed) >= MAX_FILED_PER_CALL:
+            waiting.append(item_id)
+            continue
+        record = state.setdefault(item_id, {})
+        record.setdefault("decision", known.get((item_id, "decide")))
+        record.setdefault("amend", known.get((item_id, "amend")))
+        if not record["decision"]:
+            record["decision"] = _add(ctx, decision_payload(item, crew))
+        if not record["amend"]:
+            record["amend"] = _add(ctx, amend_payload(item, record["decision"]))
+        filed.append({"item": item_id, "decision_task": record["decision"],
+                      "amend_task": record["amend"]})
+    return {"filed": filed, "already": already, "waiting": waiting}
+
+
+def _complete(record):
+    return bool(record and record.get("decision") and record.get("amend"))
+
+
+def _known_tasks(ctx):
+    """`{(item id, decide|amend): task id}` from the tasks this intake filed, any status."""
+    listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake"], "limit": LIST_LIMIT,
+                                                "fields": ["id", "title"]})
+    known = {}
+    for task in listed.get("tasks") or ():
+        match = _TITLE.match(task.get("title") or "")
+        if match and task.get("id"):
+            known.setdefault((match.group(1), match.group(2)), task["id"])
+    return known
+
+
+def _add(ctx, payload):
+    created = ctx.orbit.call("orbit.task.add", payload)
+    if not created.get("id"):
+        raise ToolError("orbit_callback_failed", "orbit.task.add answered without a task id")
+    return created["id"]
+
+
+def _quoted(text, limit):
+    text = (text or "")[:limit]
+    return "\n".join("> " + line for line in text.splitlines()) or "> "
+
+
+def _facts(item):
+    return [
+        "Inbox item: %s (canon %s)" % (item["id"], item.get("canon")),
+        "Rule: %s" % item.get("rule"),
+        "Source: %s" % (item.get("source") or "not recorded"),
+        "Filed: %s" % item.get("filed"),
+        "",
+        "Words (the item's text):",
+        _quoted(item.get("text"), TEXT_LIMIT),
+        "",
+        "The owner's words (the item's quote):",
+        _quoted(item.get("quote"), QUOTE_LIMIT),
+    ]
+
+
+def decision_payload(item, crew):
+    """The decision task for one correction."""
+    return {
+        "title": DECIDE % item["id"],
+        "description": DECISION_TEXT + "\n" + "\n".join(_facts(item)) + "\n",
+        "acceptance_criteria": list(DECISION_CRITERIA),
+        "tags": TAGS + ["no-diff-expected"],
+        "crew": crew,
+        "type": "chore",
+        "complexity": "low",
+        "origin": "automation",
+    }
+
+
+def amend_payload(item, decision_id):
+    """The amend task for one correction, blocked by its decision task."""
+    facts = [line for line in _facts(item) if not line.startswith("> ")]
+    return {
+        "title": AMEND % item["id"],
+        "description": AMEND_TEXT.format(item=item["id"]) + "\n" + "\n".join(facts[:4]) + "\n",
+        "acceptance_criteria": list(AMEND_CRITERIA),
+        "tags": list(TAGS),
+        "required_tools": ["canon.amend"],
+        "relations": [{"type": "blocked_by", "target": decision_id}],
+        "context_files": ["file:canon.toml"],
+        "type": "chore",
+        "complexity": "medium",
+        "origin": "automation",
+    }
+
+
+def _path(ctx, canon_root):
+    key = hashlib.sha256(canon_root.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(ctx.state, STATE_DIRECTORY, key + ".json")
+
+
+def _load(ctx, canon_root):
+    try:
+        with open(_path(ctx, canon_root), encoding="utf-8") as handle:
+            state = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise ToolError("state_unreadable", "the intake record is unreadable: %s" % error) from None
+    return state if isinstance(state, dict) else {}
+
+
+def _save(ctx, canon_root, state):
+    path = _path(ctx, canon_root)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    staged = path + ".tmp-%d" % os.getpid()
+    with open(staged, "w", encoding="utf-8") as handle:
+        json.dump(state, handle, sort_keys=True)
+    os.replace(staged, path)

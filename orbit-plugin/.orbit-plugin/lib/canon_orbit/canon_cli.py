@@ -1,0 +1,176 @@
+"""Calls to the `canon` command line, the one source of every reading about standards.
+
+Each call is `canon --root <data dir> --json <command> ...` with no shell. canon prints its payload
+on stdout and, on failure, one JSON line `{"error", "code", "hint"}` on stderr after any warnings;
+a refusal here keeps canon's own code, so a caller sees the code `canon` documents.
+
+The data directory is the adapter's own, under plugin state. Its `config.toml` names this plugin's
+inbox backend command, so every item canon files, lists or resolves is kept as an Orbit friction.
+"""
+
+import json
+import os
+import shutil
+
+from . import process
+from .errors import ToolError
+
+PROGRAM = "canon"
+DEFAULT_TIMEOUT = 120
+# A refusal another attempt can clear: a writer that overtook this one, or a backend that stalled.
+RETRYABLE = {"concurrent_edit", "item_changed", "inbox_backend_timeout", "program_timeout"}
+WARNING_LIMIT = 20
+WARNING_WIDTH = 300
+# The variables canon passes to the inbox command beside PATH and HOME: what `orbit tool run`
+# needs to call back as this plugin's session, and the scope the backend lists frictions in.
+INBOX_ENV = [
+    "ORBIT_BIN",
+    "ORBIT_HOST_API",
+    "ORBIT_PLUGIN",
+    "ORBIT_PLUGIN_BROKER",
+    "ORBIT_PLUGIN_CALLBACK",
+    "ORBIT_PLUGIN_CALLBACK_FD",
+    "ORBIT_PLUGIN_ROOT",
+    "ORBIT_PLUGIN_STATE",
+    "ORBIT_PLUGIN_VERSION",
+    "ORBIT_TOOL_CWD",
+    "ORBIT_TOOL_NAME",
+    "ORBIT_WORKSPACE_ROOT",
+    "CANON_ORBIT_INBOX_SCOPE",
+]
+INBOX_TIMEOUT_SECONDS = 60
+PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+
+class Canon:
+    """One data directory and the program on PATH."""
+
+    def __init__(self, data_root, inbox_scope="shared", timeout=DEFAULT_TIMEOUT):
+        self.data_root = data_root
+        self.inbox_scope = inbox_scope
+        self.timeout = timeout
+        self.program = shutil.which(PROGRAM)
+
+    def call(self, args, stdin=None, cwd=None, keep_payload=False):
+        """Run one command and return `(payload, warnings)`.
+
+        With `keep_payload`, a failing command that still printed its payload (`check`) returns
+        `(payload, warnings, error)` instead of raising, `error` being None on success.
+        """
+        if not self.program:
+            raise ToolError(
+                "canon_unavailable",
+                "canon is not on the backend's PATH; install it (cargo install --path "
+                "crates/canon --locked) and run `orbit plugin enable canon` again so the "
+                "sandbox grants it",
+            )
+        prepare_data_root(self.data_root)
+        env = dict(os.environ)
+        env.pop("CANON_ROOT", None)
+        env.pop("CANON_FORMAT", None)
+        env["CANON_ORBIT_INBOX_SCOPE"] = self.inbox_scope
+        argv = [self.program, "--root", self.data_root, "--json"] + list(args)
+        code, out, err = process.run(argv, stdin=stdin, cwd=cwd, env=env, timeout=self.timeout,
+                                     pass_fds=callback_fds())
+        payload = _payload(out)
+        error, warnings = _stderr(err)
+        if code == 0:
+            if payload is None:
+                raise ToolError("canon_failed", "canon %s printed no JSON payload" % args[0])
+            return (payload, warnings, None) if keep_payload else (payload, warnings)
+        failure = _failure(args[0], code, error, err)
+        if keep_payload and payload is not None:
+            return payload, warnings, failure
+        raise failure
+
+
+def prepare_data_root(root):
+    """Make the data directory and write the `config.toml` that names the Orbit inbox backend.
+
+    canon refuses a config that is a link, another user's or open to group or others, so both
+    are owner-only; a file whose bytes already match is left alone.
+    """
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    os.chmod(root, 0o700)
+    path = os.path.join(root, "config.toml")
+    text = inbox_config()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            if handle.read() == text and not os.path.islink(path):
+                return
+    except OSError:
+        pass
+    staged = path + ".tmp-%d" % os.getpid()
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(staged, path)
+
+
+def inbox_config():
+    """The data directory's config.toml: this plugin's backend command as canon's inbox."""
+    command = [os.path.join(PLUGIN_ROOT, "bin", "canon-orbit"), "inbox-backend"]
+    return (
+        "# Written by the canon Orbit adapter before each call; an edit is replaced.\n"
+        "[inbox]\n"
+        "command = %s\n"
+        "timeout = %d\n"
+        "env = %s\n"
+    ) % (json.dumps(command), INBOX_TIMEOUT_SECONDS, json.dumps(INBOX_ENV))
+
+
+def callback_fds():
+    """The descriptor Orbit hands the backend for its callback session, when it has one."""
+    raw = os.environ.get("ORBIT_PLUGIN_CALLBACK_FD", "3")
+    try:
+        fd = int(raw)
+        os.fstat(fd)
+    except (ValueError, OSError):
+        return ()
+    return (fd,)
+
+
+def _payload(out):
+    text = out.strip()
+    if not text:
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _stderr(err):
+    """The error object canon printed last, and the warning lines before it."""
+    error, warnings = None, []
+    for line in err.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("{"):
+            try:
+                value = json.loads(stripped)
+            except ValueError:
+                value = None
+            if isinstance(value, dict) and "code" in value:
+                error = value
+                continue
+        if len(warnings) < WARNING_LIMIT:
+            warnings.append(stripped[:WARNING_WIDTH])
+    return error, warnings
+
+
+def _failure(command, code, error, err):
+    if error is None:
+        tail = (err.strip().splitlines() or ["exit %d" % code])[-1][:WARNING_WIDTH]
+        return ToolError("canon_failed", "canon %s exited %d: %s" % (command, code, tail))
+    detail = {"exit": code}
+    if error.get("hint"):
+        detail["hint"] = str(error["hint"])[:WARNING_WIDTH * 2]
+    return ToolError(
+        str(error.get("code") or "canon_failed"),
+        str(error.get("error") or "canon %s failed" % command),
+        retryable=error.get("code") in RETRYABLE,
+        detail=detail,
+    )
