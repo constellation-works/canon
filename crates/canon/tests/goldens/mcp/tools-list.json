@@ -96,7 +96,7 @@
   },
   {
     "annotations": {
-      "readOnlyHint": true
+      "readOnlyHint": false
     },
     "description": "Read each adopter's pins, integrity and block, and the upkeep due",
     "inputSchema": {
@@ -123,6 +123,14 @@
           "default": ".",
           "description": "The canon repository's root",
           "type": "string"
+        },
+        "report": {
+          "default": null,
+          "description": "Write standard pages and an adopter matrix to this directory",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "rev": {
           "default": null,

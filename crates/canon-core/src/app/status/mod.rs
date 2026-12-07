@@ -1,5 +1,5 @@
 //! The `status` app: one reading of a canon and its adopters at one canon
-//! commit (design §10). Read-only, so never audited (STD-01 R31).
+//! commit (design §10). A plain reading is read-only; reports are audited.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `read.rs`, which reads the canon and each
@@ -7,6 +7,8 @@
 //! and the upkeep count from what it read.
 
 pub(crate) mod read;
+
+mod report;
 
 pub(crate) mod rule;
 
@@ -35,6 +37,8 @@ pub enum Command {
         clones: Option<PathBuf>,
         /// Closed task ids supplied by the caller for debt reviews.
         closed_tasks: std::collections::BTreeSet<String>,
+        /// Optional destination for generated reports.
+        report: Option<PathBuf>,
     },
 }
 
@@ -44,7 +48,7 @@ impl Command {
     /// (STD-02 R27).
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
-            Self::Read { .. } => None,
+            Self::Read { report, .. } => report.as_ref().map(|_| AuditMeta::new("status")),
         }
     }
 }
@@ -150,6 +154,8 @@ pub struct Pin {
 /// What an adopter's clone holds at its ref.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vendored {
+    /// The declaration read at the same commit as the pins.
+    pub adopt: Box<config::Adopt>,
     /// Declines and deviations that need review.
     pub findings: Vec<crate::format::lint::Problem>,
     /// Distance of the active principles, when the canon holds them.
@@ -259,6 +265,12 @@ pub enum Error {
     /// A repository could not be read.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
+    /// The report destination is inside a standard.
+    #[error("{}: report destination is inside a standard directory", .0.display())]
+    ReportInsideStandard(PathBuf),
+    /// The report destination could not be written.
+    #[error(transparent)]
+    Worktree(#[from] crate::worktree::Error),
 }
 
 impl Error {
@@ -269,6 +281,8 @@ impl Error {
             Self::NoCanon { .. } => "canon_not_found",
             Self::Refused(refusal, _) => refusal.code(),
             Self::Git(err) => err.code(),
+            Self::ReportInsideStandard(_) => "report_inside_standard",
+            Self::Worktree(err) => err.code(),
         }
     }
 
@@ -279,6 +293,8 @@ impl Error {
             Self::NoCanon { .. } => Kind::NotFound,
             Self::Refused(..) => Kind::Refused,
             Self::Git(err) => err.kind(),
+            Self::ReportInsideStandard(_) => Kind::Refused,
+            Self::Worktree(err) => err.kind(),
         }
     }
 }
@@ -289,8 +305,11 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
-            Error::NoCanon { .. } | Error::Refused(..) => Self::new(err.kind(), err.code(), err),
+            Error::NoCanon { .. } | Error::Refused(..) | Error::ReportInsideStandard(_) => {
+                Self::new(err.kind(), err.code(), err)
+            }
             Error::Git(read) => read.into(),
+            Error::Worktree(err) => err.into(),
         }
     }
 }
@@ -317,7 +336,15 @@ impl App for StatusApp {
                 rev,
                 clones,
                 closed_tasks,
-            } => read::read(ctx, dir, rev.as_deref(), clones.as_deref(), closed_tasks),
+                report,
+            } => read::read(
+                ctx,
+                dir,
+                rev.as_deref(),
+                clones.as_deref(),
+                closed_tasks,
+                report.as_deref(),
+            ),
         }
     }
 
@@ -327,7 +354,7 @@ impl App for StatusApp {
 }
 
 /// Run one `status` command through the kit's chokepoint, for the client
-/// `origin`. No `status` command is audited.
+/// `origin`. Report writes are audited.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<StatusApp>(runtime, origin, command)
 }

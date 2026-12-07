@@ -349,6 +349,10 @@ impl From<crate::app::status::Error> for Error {
             Status::NoCanon { dir, commit } => Self::NoCanon { dir, commit },
             Status::Refused(refusal, _) => Self::Config(refusal),
             Status::Git(read) => Self::Git(read),
+            other @ (Status::ReportInsideStandard(_) | Status::Worktree(_)) => Self::Refused {
+                code: other.code(),
+                message: other.to_string(),
+            },
         }
     }
 }

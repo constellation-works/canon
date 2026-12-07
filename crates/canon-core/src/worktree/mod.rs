@@ -69,6 +69,42 @@ impl Worktree {
         Self { root }
     }
 
+    /// Resolve a destination, including missing components, against the current directory.
+    /// Existing links are followed before processing later parent components.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when an existing component cannot be resolved.
+    pub fn resolve_destination(path: &Path) -> Result<PathBuf, Error> {
+        let mut resolved = std::fs::canonicalize(".").map_err(|source| Error::Io {
+            path: ".".to_owned(),
+            source,
+        })?;
+        for component in path.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => resolved.push(component.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::Normal(name) => {
+                    resolved.push(name);
+                    match std::fs::canonicalize(&resolved) {
+                        Ok(found) => resolved = found,
+                        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(source) => {
+                            return Err(Error::Io {
+                                path: resolved.display().to_string(),
+                                source,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(resolved)
+    }
+
     /// The root.
     #[must_use]
     pub fn root(&self) -> &Path {
