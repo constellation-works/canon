@@ -18,7 +18,7 @@ related_features: [canon]
 
 # canon — Overview
 
-**Archived:** canon removed the template's example domain (`note` and the store's `status`); canon's own design is [canon](../../canon/1_overview.md). The decisions on the kept store, audit and output layering still describe the code.
+**Archived:** canon removed the template's example domain (`note` and the store's `status`); canon's own design is [canon](../../0-canon/1_overview.md). The decisions on the kept store, audit and output layering still describe the code.
 
 canon keeps short notes — a title, optional body, tags and a priority — in
 the SQLite database `store.db` under a data directory, through `note add`,

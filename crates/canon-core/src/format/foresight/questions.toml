@@ -1,4 +1,4 @@
-# The foresight questions canon ships (docs/design/canon/2_design.md §9).
+# The foresight questions canon ships (docs/design/0-canon/2_design.md §9).
 # Each asks what the canon's owner has decided and never says what the answer
 # should be. An id is never reused or renumbered; a new question takes the
 # next number in its topic. The wording is public: it names no person and

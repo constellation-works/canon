@@ -20,7 +20,7 @@ The current implementation: layering, the life of one invocation, the store,
 and the gates. The output and store contracts are specified in
 [specs/output-contract.md](specs/output-contract.md) and
 [specs/store.md](specs/store.md); the product design is in
-[../canon/2_design.md](../../canon/2_design.md).
+[../0-canon/2_design.md](../../0-canon/2_design.md).
 
 ## 1. Layering
 

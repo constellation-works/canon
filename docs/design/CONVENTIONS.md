@@ -25,7 +25,7 @@ Use the full track for a subsystem that needs several design documents.
 docs/design/<feature>/
 ├── 1_overview.md     what and why
 ├── 2_design.md       how it works today; ends with Concerns & Honest Limitations, then Task References
-├── 3_vision.md       open questions and directions, labelled as speculation
+├── 3_vision.md       the outcome the work heads toward, then open questions
 ├── 4_decisions.md    titled decisions with Context · Decision · Consequences (Cost:)
 ├── specs/            one prescriptive mechanism contract per file
 └── references/       glossary and other lookup docs
@@ -42,6 +42,26 @@ mv docs/design/<feature>/specs/_mechanism.md docs/design/<feature>/specs/<mechan
 
 Folder names are lowercase, hyphenated and singular. No `README.md`,
 roadmap, changelog or tutorial inside a feature folder.
+
+### The project design
+
+[`docs/design/0-canon/`](0-canon/1_overview.md) is the design for canon as a whole. The `0-`
+prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the scaffold
+above with these differences:
+
+- `3_vision.md` is required. It leads with the outcome canon is building towards (what
+  it is, who it is for, what it is not, what done looks like, the smallest version that
+  proves it), then open questions and references.
+- Its `1_overview.md` maps every feature folder once. A change that adds, archives or
+  renames a feature folder updates that map in the same pull request.
+- Where a feature design owns a mechanism, the project design links to it and does not
+  restate it.
+
+A feature design adds `3_vision.md` when its shape is not settled, in the same form. No
+vision carries a Prior Work or What May Be Distinctive section.
+
+Feature designs are to carry ids `DS-01` onward in the order they began. Those ids are
+not assigned yet.
 
 ## 2. Frontmatter and sections
 

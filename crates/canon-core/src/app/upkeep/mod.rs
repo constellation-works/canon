@@ -1,5 +1,5 @@
 //! The `upkeep` app: the candidates of an upkeep pass, a kept rule, and
-//! the line that closes a pass (docs/design/canon/2_design.md §8.2). A pass
+//! the line that closes a pass (docs/design/0-canon/2_design.md §8.2). A pass
 //! reads and decides nothing; `keep` and `close` write the canon's working
 //! tree and are audited.
 //!

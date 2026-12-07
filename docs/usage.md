@@ -703,7 +703,7 @@ canon migrate my-rules legacy-canon
 into a format 1 canon, once: it writes `canon.toml` with `[canon]` in DIR
 (default `.`), and one `rules.toml` in each `STD-nn-<slug>/` under `--path`
 (default `docs/standards`). It reads each rule's facts from the prose
-([design](design/canon/2_design.md) §14, step 1):
+([design](design/0-canon/2_design.md) §14, step 1):
 
 - `state` and `cluster` from the rule bullet;
 - `check` from the rule's `checks.md` row: a cell that is `review-only`, or
