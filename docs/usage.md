@@ -2,7 +2,7 @@
 type: guide
 summary: "How to run canon: its commands, output modes, data directory, environment variables and exit status."
 created_date: 2026-11-22
-updated_date: 2026-12-06
+updated_date: 2026-12-07
 ---
 
 # Using canon
@@ -208,11 +208,14 @@ resolved one as `item_closed`, one for a canon other than DIR's as
 JSON object in FILE, or on standard input for `-`; the MCP tool takes it
 inline as `change`. `amend` writes every file the change touches in the
 working tree in one call and commits nothing: review the diff, then commit
-it. Its `op` is one of:
+it. Either format takes `add`, `change`, `retire`, `merge` and `editorial`;
+`create` writes format 1 only and is refused in format 2
+(`format_unsupported`), and [In a format 2 canon](#in-a-format-2-canon)
+lists the operations format 2 adds:
 
 | `op` | Does | Needs |
 |---|---|---|
-| `create` | A new standard from the canon's `_template/`, at version 1; with `from`, a copy of another canon's standard | `slug`, `title`, `summary`, `changelog`, `rules`; with `from`, `changelog` |
+| `create` | Format 1 only: a new standard from `_template/` at version 1, or with `from` a copy of another canon's format 1 standard | `slug`, `title`, `summary`, `changelog`, `rules`; with `from`, `changelog` |
 | `add` | A new rule, numbered after every number the standard has used | `standard`, `expect_version`, `cluster` (when the standard has clusters), `text`, `why`, `check`, `kind`, `origin`, `changelog` |
 | `change` | A rule's normative text, and any other part given | `standard`, `expect_version`, `rule`, `text`, `changelog` |
 | `retire` | Retires a rule; its number is never reused | `standard`, `expect_version`, `rule`, `text` (the retired bullet's text), `changelog` |
@@ -403,8 +406,9 @@ used before.
   the rule's words, reason or gate cell change on the way. The rule leaves
   as `*Retired in vN.* Moved to STD-mm §Rk.` with `moved_to`, and arrives
   under the next number of `to` with `moved_from`, its origin, refs and
-  check kind. A portable rule's script goes with it; a script of that name
-  already in `to` is refused as `script_conflict`. `others` holds `to`.
+  check kind. A portable rule's script goes with it; if `to` already holds a
+  script of that name, identical contents succeed while different contents
+  are refused as `script_conflict`. `others` holds `to`.
 - `split` takes the one new rule in `rules`, with the fields of a `create`
   rule; it needs `why`, `check`, `kind` and `origin`. The original is marked
   `changed`; the new rule records `split_from`.
@@ -439,8 +443,10 @@ used before.
 - `renumber` takes `map`, old id to new (`{"STD-11": "STD-08"}`), `until`,
   a map from a reissued number to the last version it carried, for a number
   whose last text is not under `retired/`, and `clones`, the directory that
-  holds the adopters' clones (relative to DIR unless absolute; default: the
-  `canon` executable's search for them, as `status` reads them). It writes
+  holds the adopters' clones (relative to DIR unless absolute; default:
+  none — omitting `clones` checks no adopters, and giving it reads each
+  declared adopter from `<clones>/<name>` at `origin/<branch>` or
+  `origin/HEAD`, as `status --clones` reads them). It writes
   `[canon.renumbering]` with the date and the map, renames each directory
   and rules file, rewrites the citations of the moved standards in the
   canon's own text (pinning an unversioned citation of a reissued number to
@@ -451,9 +457,11 @@ used before.
   as `renumber_done` in a canon that has `[canon.renumbering]`,
   `renumber_taken` when a new number belongs to a live standard,
   `until_required` when a reissued number's last version is not known, and
-  `renumber_blocked`, naming each adopter, file and line, while a readable
-  adopter cites a number about to be given out without a version. An
-  adopter that cannot be read is named in `follow_up`.
+  `renumber_blocked`, naming the first blocking adopter, standard id and file
+  (no line number, plus how many more hits were found), while a readable
+  adopter cites a number about to be given out without a version. Every
+  adopter that cannot be read — including all declared adopters when
+  `clones` is omitted — is named in `follow_up`.
 
 ## Foresight
 
