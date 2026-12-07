@@ -175,6 +175,7 @@ class SyncWriteBack(unittest.TestCase):
 
     def test_only_changed_files_are_replaced_and_stale_ones_removed(self):
         with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
             stage, root = os.path.join(tmp, "stage"), os.path.join(tmp, "root")
             for top in (stage, root):
                 os.makedirs(os.path.join(top, "docs", "standards", "STD-01"))
