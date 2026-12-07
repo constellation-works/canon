@@ -312,6 +312,88 @@ pub fn render(index: &Index, order: &[u32]) -> String {
     tables.join("\n")
 }
 
+/// The text of a format 2 `rules.toml` for `facts`: one table per rule as
+/// [`render`] writes it, followed by the keys format 2 adds, then one table
+/// per principle by number. With no format 2 key and no principle it is
+/// [`render`]'s text.
+#[must_use]
+pub fn render_facts(facts: &Facts, order: &[u32]) -> String {
+    let mut numbers: Vec<u32> = order
+        .iter()
+        .copied()
+        .filter(|number| facts.rules.contains_key(number))
+        .collect();
+    numbers.extend(facts.rules.keys().filter(|number| !order.contains(number)));
+    let mut tables = Vec::with_capacity(numbers.len() + facts.principles.len());
+    for number in numbers {
+        if let Some(entry) = facts.rules.get(&number) {
+            let mut out = table(number, entry);
+            if let Some(reach) = facts.reach.get(&number) {
+                out.push_str(&reach_lines(reach));
+            }
+            tables.push(out);
+        }
+    }
+    for (number, entry) in &facts.principles {
+        tables.push(principle_table(*number, entry));
+    }
+    tables.join("\n")
+}
+
+/// The lines of a rule's format 2 keys, in the order of docs/format.md §9.5.
+fn reach_lines(reach: &Reach) -> String {
+    let list = |values: &[String]| {
+        let quoted: Vec<String> = values.iter().map(|value| quoted(value)).collect();
+        format!("[{}]", quoted.join(", "))
+    };
+    let mut out = String::new();
+    if let Some(subgroup) = &reach.subgroup {
+        out.push_str(&format!("subgroup = {}\n", quoted(subgroup)));
+    }
+    for (key, values) in [
+        ("realizes", &reach.realizes),
+        ("moved_to", &reach.moved_to),
+        ("moved_from", &reach.moved_from),
+        ("split_from", &reach.split_from),
+    ] {
+        if !values.is_empty() {
+            out.push_str(&format!("{key} = {}\n", list(values)));
+        }
+    }
+    if let Some(relocated) = &reach.relocated {
+        out.push_str(&format!("relocated = {}\n", quoted(relocated)));
+    }
+    out
+}
+
+/// One principle's table.
+fn principle_table(number: u32, entry: &PrincipleEntry) -> String {
+    let state = match entry.state {
+        State::Live => "live",
+        State::Retired => "retired",
+    };
+    let mut out = format!("[P{number}]\nstate = {}\n", quoted(state));
+    let added = match &entry.added {
+        Stamp::Known(added) => dated(added),
+        Stamp::Unknown(_) => quoted("unknown"),
+    };
+    out.push_str(&format!("added = {added}\n"));
+    if let Some(changed) = &entry.changed {
+        out.push_str(&format!("changed = {}\n", dated(changed)));
+    }
+    if let Some(retired) = &entry.retired {
+        out.push_str(&format!("retired = {}\n", dated(retired)));
+    }
+    if let Some(subgroup) = &entry.subgroup {
+        out.push_str(&format!("subgroup = {}\n", quoted(subgroup)));
+    }
+    if !entry.refines.is_empty() {
+        let refines: Vec<String> = entry.refines.iter().map(|value| quoted(value)).collect();
+        out.push_str(&format!("refines = [{}]\n", refines.join(", ")));
+    }
+    out
+}
+
 /// One rule's table.
 fn table(number: u32, entry: &Entry) -> String {
     let mut out = format!("[R{number}]\n");

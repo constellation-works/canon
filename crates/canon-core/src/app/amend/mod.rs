@@ -3,21 +3,43 @@
 //! writes; it never commits.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
-//! app's. The change and the checks of its shape are `change.rs`; reading
-//! the canon, its version at `HEAD` and the lock are `canon.rs`; the flows
-//! are `edit.rs` (add, change, retire, editorial) and `create.rs`; the
-//! prose writers are the pure `text/`, and `rules.toml` is written through
-//! `format::index`.
+//! app's. The change and the checks of its shape are `change.rs` and
+//! `shape.rs`; reading the canon, its version at `HEAD`, the lock and the
+//! guarded writes are `canon.rs`; the flows are `edit.rs` (add, change,
+//! retire, merge, editorial) and `create.rs`, and for a format 2 canon,
+//! each over the in-memory `draft.rs`: `convert.rs`, `relocation.rs` (place,
+//! transfer, split), `subgroup.rs` (subgroup, status), `own.rs` (a
+//! standard's own principles), `principle.rs` (the canon principles),
+//! `retire.rs` (retire-standard) and `renumber.rs`. The prose writers are
+//! the pure `text/`, and `rules.toml` is written through `format::index`.
 
 pub(crate) mod canon;
 
 mod change;
 
+mod convert;
+
 mod create;
+
+mod draft;
 
 mod edit;
 
+mod relocation;
+
+mod own;
+
+mod principle;
+
+mod renumber;
+
+mod retire;
+
 mod seed;
+
+mod shape;
+
+mod subgroup;
 
 mod text;
 
@@ -95,6 +117,22 @@ pub struct Amended {
     pub warnings: Vec<Warning>,
     /// What is owed once the change is reviewed.
     pub follow_up: Vec<String>,
+    /// The other standards the change wrote, for an op that touches more
+    /// than one.
+    pub others: Vec<Other>,
+}
+
+/// A further standard a change wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Other {
+    /// The standard, `STD-nn`.
+    pub standard: String,
+    /// Its directory, relative to the root.
+    pub directory: String,
+    /// Its version at `HEAD`.
+    pub from_version: u32,
+    /// The version the working tree now holds.
+    pub to_version: u32,
 }
 
 /// A warning the change was written with.
@@ -203,9 +241,8 @@ impl Error {
         match self {
             Self::Refused { code, .. } => match *code {
                 "invalid_input" => Kind::Usage,
-                "unknown_standard" | "unknown_rule" | "unknown_cluster" | "source_not_found" => {
-                    Kind::NotFound
-                }
+                "unknown_standard" | "unknown_rule" | "unknown_cluster" | "source_not_found"
+                | "unknown_subgroup" | "unknown_principle" => Kind::NotFound,
                 "concurrent_edit" => Kind::Busy,
                 "format_unsupported" => Kind::Incompatible,
                 _ => Kind::Refused,
@@ -282,11 +319,26 @@ pub(crate) fn apply(
 ) -> Result<Amended, Error> {
     let change = change::read(input)?;
     let op = change.op()?;
-    change.check_shape(op)?;
+    shape::of(&change, op)?;
+    let owns_principle = change.principle.is_some();
     match (op, &change.from) {
         (Op::Create, Some(from)) => seed::seed(ctx, dir, &change, from, expected),
         (Op::Create, None) => create::create(ctx, dir, &change, expected),
-        _ => edit::edit(ctx, dir, op, &change, expected),
+        (Op::Add | Op::Change | Op::Retire, _) if owns_principle => {
+            own::principle(ctx, dir, op, &change, expected)
+        }
+        (Op::Add | Op::Change | Op::Retire | Op::Merge | Op::Editorial, _) => {
+            edit::edit(ctx, dir, op, &change, expected)
+        }
+        (Op::Convert, _) => convert::convert(ctx, dir, &change, expected),
+        (Op::Place, _) => relocation::place(ctx, dir, &change, expected),
+        (Op::Transfer, _) => relocation::transfer(ctx, dir, &change, expected),
+        (Op::Split, _) => relocation::split(ctx, dir, &change, expected),
+        (Op::Subgroup, _) => subgroup::create(ctx, dir, &change, expected),
+        (Op::Status, _) => subgroup::status(ctx, dir, &change, expected),
+        (Op::Principle, _) => principle::amend(ctx, dir, &change, expected),
+        (Op::Renumber, _) => renumber::renumber(ctx, dir, &change, expected),
+        (Op::RetireStandard, _) => retire::retire(ctx, dir, &change, expected),
     }
 }
 
@@ -303,7 +355,7 @@ pub(crate) fn checked(input: &Input) -> Result<serde_json::Value, Error> {
     let bytes = change::bytes(input)?;
     let change = change::parse(&bytes)?;
     let op = change.op()?;
-    change.check_shape(op)?;
+    shape::of(&change, op)?;
     change::value(&bytes)
 }
 

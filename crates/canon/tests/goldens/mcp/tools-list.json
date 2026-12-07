@@ -470,6 +470,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "as_of": {
+          "default": null,
+          "description": "Read each citation as it was written on this date, YYYY-MM-DD, so a\nstandard renumbered since is found under the number it had\n[default: today]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dir": {
           "default": ".",
           "description": "The repository's root, where canon.toml is [default: .]",

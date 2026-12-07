@@ -273,6 +273,16 @@ pub(crate) fn generate(
                 },
             );
         }
+        lock.renumbering = structure.canon.renumbering.as_ref().map(|renumbering| {
+            let until = structure.canon.retired.iter();
+            lock::Renumbered {
+                date: renumbering.date.clone(),
+                map: renumbering.map.clone(),
+                until: until
+                    .filter_map(|entry| Some((entry.id.clone(), entry.until?)))
+                    .collect(),
+            }
+        });
         let principles = source
             .tree
             .text(principle::FILE)

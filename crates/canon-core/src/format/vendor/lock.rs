@@ -19,6 +19,20 @@ pub struct Forward {
     pub relocated: Vec<String>,
 }
 
+/// The canon's one renumbering of standards at the pin (docs/format.md
+/// §9.10), so a citation can be read without the canon.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Renumbered {
+    /// When it took effect, `YYYY-MM-DD`.
+    pub date: String,
+    /// Each old standard id with its new one.
+    pub map: BTreeMap<String, String>,
+    /// Each number given out again, with the last version the retired
+    /// standard held under it.
+    #[serde(default)]
+    pub until: BTreeMap<String, u32>,
+}
+
 /// The independent pin of the canon principles.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct PrinciplesPin {
@@ -42,6 +56,8 @@ pub struct Lock {
     pub forward: BTreeMap<String, Forward>,
     /// Active canon principles at the pin.
     pub principles: Option<PrinciplesPin>,
+    /// The canon's renumbering at the pin, when it has made one.
+    pub renumbering: Option<Renumbered>,
     /// Each vendored standard, by id number.
     #[serde(default)]
     pub standard: Vec<Pin>,
@@ -61,6 +77,7 @@ impl Lock {
             },
             forward: BTreeMap::new(),
             principles: None,
+            renumbering: None,
             standard: standards
                 .iter()
                 .map(|standard| Pin {
@@ -128,6 +145,25 @@ impl Lock {
                     list(&entry.relocated)
                 ));
             }
+        }
+        if let Some(renumbering) = self.renumbering.as_ref().filter(|_| self.format == 2) {
+            let pairs = |items: Vec<String>| format!("{{ {} }}", items.join(", "));
+            let map = renumbering
+                .map
+                .iter()
+                .map(|(old, new)| format!("{} = {}", quoted(old), quoted(new)))
+                .collect();
+            let until = renumbering
+                .until
+                .iter()
+                .map(|(id, version)| format!("{} = {version}", quoted(id)))
+                .collect();
+            out.push_str(&format!(
+                "\n[renumbering]\ndate = {}\nmap = {}\nuntil = {}\n",
+                quoted(&renumbering.date),
+                pairs(map),
+                pairs(until)
+            ));
         }
         for pin in &self.standard {
             out.push_str(&format!(

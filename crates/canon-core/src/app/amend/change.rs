@@ -5,6 +5,10 @@
 use super::Error;
 use crate::format::index::{Check, Origin};
 use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// The part name `place` takes for the common part.
+pub(super) const COMMON: &str = "common";
 
 /// What a change does to a standard.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -22,6 +26,27 @@ pub enum Op {
     Merge,
     /// Wording, `binds` or an example; the version stays.
     Editorial,
+    /// Format 2: a format 1 standard split into parts along its own
+    /// *Applies to*.
+    Convert,
+    /// Format 2: a rule moved between the common part and a subgroup, or
+    /// between clusters.
+    Place,
+    /// Format 2: a rule retired here and added to another standard.
+    Transfer,
+    /// Format 2: a rule split in two inside its standard.
+    Split,
+    /// Format 2: a subgroup created, deprecated or retired.
+    Subgroup,
+    /// Format 2: a standard or a subgroup moved forward in its status.
+    Status,
+    /// Format 2: a canon principle added, reworded, moved or retired.
+    Principle,
+    /// Format 2: the one renumbering of standards.
+    Renumber,
+    /// Format 2: a standard retired, with where each of its rules went.
+    #[serde(rename = "retire-standard")]
+    RetireStandard,
 }
 
 impl Op {
@@ -29,6 +54,29 @@ impl Op {
     #[must_use]
     pub fn normative(self) -> bool {
         matches!(self, Self::Add | Self::Change | Self::Retire | Self::Merge)
+    }
+
+    /// Whether the op is one format 2 adds: it needs a format 2 canon and
+    /// has a flow of its own.
+    #[must_use]
+    pub fn structural(self) -> bool {
+        match self {
+            Self::Create
+            | Self::Add
+            | Self::Change
+            | Self::Retire
+            | Self::Merge
+            | Self::Editorial => false,
+            Self::Convert
+            | Self::Place
+            | Self::Transfer
+            | Self::Split
+            | Self::Subgroup
+            | Self::Status
+            | Self::Principle
+            | Self::Renumber
+            | Self::RetireStandard => true,
+        }
     }
 
     /// The op's name, as the input spells it.
@@ -41,6 +89,15 @@ impl Op {
             Self::Retire => "retire",
             Self::Merge => "merge",
             Self::Editorial => "editorial",
+            Self::Convert => "convert",
+            Self::Place => "place",
+            Self::Transfer => "transfer",
+            Self::Split => "split",
+            Self::Subgroup => "subgroup",
+            Self::Status => "status",
+            Self::Principle => "principle",
+            Self::Renumber => "renumber",
+            Self::RetireStandard => "retire-standard",
         }
     }
 }
@@ -108,6 +165,52 @@ pub struct Change {
     /// `create`: the standard to copy from another canon, instead of
     /// `rules`.
     pub from: Option<Seed>,
+    /// Format 2: the subgroup's profile key; `common` names the common
+    /// part where a part is chosen (`place`).
+    pub subgroup: Option<String>,
+    /// Format 2, a subgroup rule: the common rules it enforces, each `Rn`.
+    pub realizes: Option<Vec<String>>,
+    /// Format 2: where the rule goes: for `transfer` the standard that
+    /// takes it, `STD-nn`; for `retire` the canon principle it gives way
+    /// to, `CP-n`.
+    pub to: Option<String>,
+    /// Format 2: the status to take (`status`, `convert`, and a new
+    /// `subgroup`).
+    pub status: Option<String>,
+    /// Format 2, `status`: the standard that replaces a deprecated one.
+    pub successor: Option<String>,
+    /// Format 2, `convert`: the question a reviewer asks of a change.
+    pub concern: Option<String>,
+    /// Format 2: what a `subgroup` or a `principle` change does.
+    pub action: Option<String>,
+    /// Format 2: a standard's own principle, `Pn` (`next` on `add`), or a
+    /// canon principle, `CP-n`.
+    pub principle: Option<String>,
+    /// Format 2, a standard's own principle: the canon principles it
+    /// applies, each `CP-n`.
+    pub refines: Option<Vec<String>>,
+    /// Format 2, `principle`: the canon principle the new or moved one
+    /// goes before; the last place when absent.
+    pub before: Option<String>,
+    /// Format 2, `principle` retiring one: the principles that took it
+    /// over, each `CP-n`.
+    pub replaced_by: Option<Vec<String>>,
+    /// Format 2, `retire-standard`: every rule and principle number the
+    /// standard ever defined, with the ids that took it over.
+    pub successors: Option<BTreeMap<String, Vec<String>>>,
+    /// Format 2, `retire-standard`: for a number, where its text went
+    /// outside the canon.
+    pub relocated: Option<BTreeMap<String, String>>,
+    /// Format 2, `retire-standard`: the one standard that took its rules.
+    pub into: Option<String>,
+    /// Format 2, `renumber`: each old standard id with its new one.
+    pub map: Option<BTreeMap<String, String>>,
+    /// Format 2, `renumber`: the last version a retired standard held, for
+    /// a number given out again whose last text is not under `retired/`.
+    pub until: Option<BTreeMap<String, u32>>,
+    /// Format 2, `renumber`: the directory holding the adopters' clones,
+    /// one per name, relative to the canon's root unless absolute.
+    pub clones: Option<String>,
 }
 
 impl Change {
@@ -131,11 +234,16 @@ impl Change {
         }
     }
 
-    /// Check what each op needs, before anything is read.
+    /// Check what a format 1 op needs, before anything is read. The ops
+    /// format 2 adds, and a standard's own principle, are checked by
+    /// `shape`, which calls this for the rest.
     pub(super) fn check_shape(&self, op: Op) -> Result<(), Error> {
         if op == Op::Create {
+            self.check_classic()?;
             return self.check_create();
         }
+        self.check_classic()?;
+        self.check_reach(op)?;
         let create_only = [
             ("slug", self.slug.is_some()),
             ("title", self.title.is_some()),
@@ -170,7 +278,8 @@ impl Change {
         if self.expect_version.is_none() {
             missing.push("expect_version");
         }
-        if op.normative() && self.text.as_deref().is_none_or(str::is_empty) {
+        let gives_way = op == Op::Retire && self.to.is_some();
+        if op.normative() && !gives_way && self.text.as_deref().is_none_or(str::is_empty) {
             missing.push("text");
         }
         if self.changelog.as_deref().is_none_or(str::is_empty) {
@@ -243,14 +352,77 @@ impl Change {
         Ok(())
     }
 
+    /// Refuse a field only a format 2 structural op takes on an op that
+    /// never reads it.
+    pub(super) fn check_classic(&self) -> Result<(), Error> {
+        let structural = [
+            ("status", self.status.is_some()),
+            ("successor", self.successor.is_some()),
+            ("concern", self.concern.is_some()),
+            ("action", self.action.is_some()),
+            ("before", self.before.is_some()),
+            ("replaced_by", self.replaced_by.is_some()),
+            ("successors", self.successors.is_some()),
+            ("relocated", self.relocated.is_some()),
+            ("into", self.into.is_some()),
+            ("map", self.map.is_some()),
+            ("until", self.until.is_some()),
+            ("clones", self.clones.is_some()),
+        ];
+        match structural.iter().find(|(_, given)| *given) {
+            Some((key, _)) => Err(invalid(&format!(
+                "{key} does not apply to this op; docs/usage.md lists each op's fields"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Whether a `rules.toml` fact is given: kind, script, partial, origin
     /// or refs.
-    fn facts_given(&self) -> bool {
+    pub(super) fn facts_given(&self) -> bool {
         self.kind.is_some()
             || self.script.is_some()
             || self.partial.is_some()
             || self.origin.is_some()
             || self.refs.is_some()
+    }
+
+    /// Check the format 2 fields a rule op takes: `subgroup` and `realizes`
+    /// on `add`, `to` (a canon principle) on `retire`.
+    fn check_reach(&self, op: Op) -> Result<(), Error> {
+        if op != Op::Add && (self.subgroup.is_some() || self.realizes.is_some()) {
+            return Err(invalid(
+                "subgroup and realizes apply to add; op place moves a rule to another part",
+            ));
+        }
+        if self.refines.is_some() {
+            return Err(invalid(
+                "refines applies to a standard's own principle; name it with principle",
+            ));
+        }
+        if let Some(key) = &self.subgroup
+            && (!crate::format::vocabulary::is_key(key) || key == COMMON)
+        {
+            return Err(invalid(&format!(
+                "subgroup {key:?} is not a profile key such as rust; omit it for the common part"
+            )));
+        }
+        for target in self.realizes.iter().flatten() {
+            if crate::format::rule::parse_rule_number(target).is_none() {
+                return Err(invalid(&format!(
+                    "realizes entry {target:?} is not a rule of the standard such as R3"
+                )));
+            }
+        }
+        match &self.to {
+            Some(_) if op != Op::Retire => Err(invalid(
+                "to applies to retire (the canon principle the rule gives way to) and to transfer",
+            )),
+            Some(to) if crate::format::principle::parse_id(to).is_none() => Err(invalid(&format!(
+                "to {to:?} is not a canon principle such as CP-3; op transfer moves a rule to another standard"
+            ))),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// What a new rule needs: an origin, a check kind, a reason and a gate.
@@ -494,7 +666,7 @@ pub struct Binds {
 
 impl Binds {
     /// Refuse a tag with whitespace or an empty or multi-line glob.
-    fn check(&self) -> Result<(), Error> {
+    pub(super) fn check(&self) -> Result<(), Error> {
         if self
             .tags
             .iter()
@@ -582,7 +754,7 @@ fn exceeds_max_standard_id(id: &str) -> bool {
 }
 
 /// The `invalid_input` refusal.
-fn invalid(message: &str) -> Error {
+pub(super) fn invalid(message: &str) -> Error {
     Error::Refused {
         code: "invalid_input",
         message: message.to_owned(),
@@ -591,7 +763,7 @@ fn invalid(message: &str) -> Error {
 
 /// What a new rule must say: where it came from, how it is checked, why,
 /// and its gate.
-fn new_rule_facts(
+pub(super) fn new_rule_facts(
     owner: &str,
     origin: Option<Origin>,
     kind: Option<Check>,
@@ -632,7 +804,7 @@ fn new_rule_facts(
 
 /// Refuse a value with whitespace at its ends or a blank line, and, unless
 /// `multiline`, any line break: one value is one block on one line.
-fn one_line(key: &str, value: Option<&str>, multiline: bool) -> Result<(), Error> {
+pub(super) fn one_line(key: &str, value: Option<&str>, multiline: bool) -> Result<(), Error> {
     let Some(value) = value else {
         return Ok(());
     };
@@ -653,7 +825,7 @@ fn one_line(key: &str, value: Option<&str>, multiline: bool) -> Result<(), Error
 }
 
 /// Whether a rule's text starts with a bullet or a lead the tool writes.
-fn has_lead(text: &str) -> bool {
+pub(super) fn has_lead(text: &str) -> bool {
     text.starts_with("- ") || text.starts_with("**R") || text.starts_with("* ")
 }
 

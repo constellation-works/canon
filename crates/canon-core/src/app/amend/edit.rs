@@ -13,9 +13,10 @@ use super::change::{Change, Op};
 use super::text::{self, Clusters, changelog, check, exemplar, standard, why};
 use super::{Amended, Error, Warning};
 use crate::composition::Ctx;
-use crate::format::index::{self, Check, Dated, Entry, Index, Stamp, State};
+use crate::format::index::{self, Check, Dated, Entry, Facts, Index, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
-use crate::format::{Tree, frontmatter, rule};
+use crate::format::part::{self, SUBGROUP_FILES, SUBGROUP_RULES};
+use crate::format::{Tree, config, frontmatter, listing, principle, rule};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -44,6 +45,39 @@ struct Standard {
     committed: Vec<standard::Rule>,
     /// Its version at `HEAD`.
     head_version: u32,
+    /// Whether the canon is format 2: the standard has parts, the keys
+    /// format 2 adds to `rules.toml`, and a generated `INDEX.md`.
+    parts: bool,
+    /// The files of the part the change edits.
+    part: PartFiles,
+}
+
+/// The files of one part of a standard, by name beneath its directory.
+struct PartFiles {
+    /// The subgroup's key; `None` for the common part.
+    key: Option<String>,
+    /// The rules file: `STD-nn.md` or `<key>/rules.md`.
+    rules: String,
+    /// The reasons.
+    why: String,
+    /// The gates.
+    checks: String,
+    /// The examples.
+    exemplars: String,
+}
+
+impl PartFiles {
+    /// The files of the part `key` of a standard whose rules file is `main`.
+    fn of(key: Option<&str>, main: &str) -> Self {
+        let named = |file: &str| key.map_or_else(|| file.to_owned(), |key| format!("{key}/{file}"));
+        Self {
+            key: key.map(str::to_owned),
+            rules: key.map_or_else(|| main.to_owned(), |key| format!("{key}/{SUBGROUP_RULES}")),
+            why: named("why.md"),
+            checks: named("checks.md"),
+            exemplars: named("exemplars.md"),
+        }
+    }
 }
 
 /// What a rule op writes, beside the change itself.
@@ -68,7 +102,17 @@ pub(super) fn edit(
 ) -> Result<Amended, Error> {
     let canon = canon::open_for(ctx, dir.clone(), expected)?;
     let today = ctx.now().date().to_string();
-    let read = standard(&canon, change.standard.as_deref().unwrap_or_default())?;
+    let mut read = standard(&canon, change.standard.as_deref().unwrap_or_default())?;
+    if !read.parts
+        && (change.subgroup.is_some() || change.realizes.is_some() || change.to.is_some())
+    {
+        return Err(refused(
+            "format_unsupported",
+            "subgroup, realizes and to need a format 2 canon and canon.toml says format 1; \
+             docs/format.md §9 gives the move to format 2"
+                .to_owned(),
+        ));
+    }
     let expect = change.expect_version.unwrap_or_default();
     if expect != read.head_version {
         return Err(refused(
@@ -107,26 +151,41 @@ pub(super) fn edit(
         .iter()
         .map(|(name, content)| (name.clone(), text::lines(content)))
         .collect();
-    let main_lines = files.get(&read.main).cloned().unwrap_or_default();
-    let rules = standard::rules(&main_lines);
+    let everywhere = all_rules(&read, &files);
     let absorbed = if op == Op::Merge {
-        merged(change, &read.id, &rules)?
+        merged(change, &read.id, &everywhere)?
     } else {
         Vec::new()
     };
     let number = match &change.rule {
-        Some(_) => Some(target(change, op, &rules, &read.committed)?),
-        None if op == Op::Add => Some(target(change, op, &rules, &read.committed)?),
+        Some(_) => Some(target(change, op, &everywhere, &read.committed)?),
+        None if op == Op::Add => Some(target(change, op, &everywhere, &read.committed)?),
         None => None,
     };
-    let mut index = index::parse(read.before.get(index::FILE).map_or("", String::as_str))
-        .map_err(|reason| invalid(&read.id, &format!("rules.toml: {reason}")))?;
-    let original = index.clone();
+    read.part = part_of(&read, &files, op, change, number, &absorbed)?;
+    let main_lines = files.get(&read.part.rules).cloned().unwrap_or_default();
+    let rules = standard::rules(&main_lines);
+    let held = read.before.get(index::FILE).map_or("", String::as_str);
+    let mut facts = if read.parts {
+        index::parse_facts(held)
+    } else {
+        index::parse(held).map(|rules| Facts {
+            rules,
+            ..Facts::default()
+        })
+    }
+    .map_err(|reason| invalid(&read.id, &format!("rules.toml: {reason}")))?;
+    let original = facts.clone();
+    let gives_way = gives_way(&canon, op, change)?;
+    let index = &mut facts.rules;
     let cites = change.refs();
     if let Some(number) = number {
         let mut clusters = standard::clusters(&rules);
         let cluster = if op == Op::Add {
-            let cluster = add_cluster(change, &main_lines)?;
+            let cluster = add_cluster(change, &main_lines, read.part.key.is_some())?;
+            if let (Some(name), true) = (&cluster, read.part.key.is_some()) {
+                standard::ensure_cluster(files.entry(read.part.rules.clone()).or_default(), name);
+            }
             clusters.entry(cluster.clone()).or_default().insert(number);
             cluster
         } else {
@@ -154,12 +213,12 @@ pub(super) fn edit(
             },
             change,
         )?;
-        facts(&mut index, op, number, cluster, to_version, &today, change)
+        record(index, op, number, cluster, to_version, &today, change)
             .map_err(|reason| invalid(&read.id, &reason))?;
         for absorbed in &absorbed {
             absorb(
                 &mut files,
-                &mut index,
+                index,
                 &read,
                 &rules,
                 &clusters,
@@ -170,6 +229,14 @@ pub(super) fn edit(
                 },
             )
             .map_err(|reason| invalid(&read.id, &reason))?;
+        }
+        if read.parts && op == Op::Add {
+            let reach = facts.reach.entry(number).or_default();
+            reach.subgroup.clone_from(&read.part.key);
+            reach.realizes = change.realizes.clone().unwrap_or_default();
+        }
+        if let Some(principle) = &gives_way {
+            facts.reach.entry(number).or_default().moved_to = vec![principle.clone()];
         }
     }
     if let Some(binds) = &change.binds {
@@ -196,13 +263,25 @@ pub(super) fn edit(
         .iter()
         .map(|(name, lines)| (name.clone(), text::join(lines)))
         .collect();
-    let main_after = after.get(&read.main).cloned().unwrap_or_default();
-    let order: Vec<u32> = standard::rules(&text::lines(&main_after))
+    let order: Vec<u32> = part_names(&read)
         .iter()
+        .filter_map(|part| after.get(&part.rules))
+        .flat_map(|content| standard::rules(&text::lines(content)))
         .map(|rule| rule.number)
         .collect();
-    if index != original {
-        after.insert(index::FILE.to_owned(), index::render(&index, &order));
+    if facts != original {
+        after.insert(index::FILE.to_owned(), index::render_facts(&facts, &order));
+    }
+    if read.parts {
+        let mut tree = canon.tree.clone();
+        for (name, content) in &after {
+            tree = tree.with(&format!("{}/{name}", read.directory), content.as_bytes());
+        }
+        let parts = part::parts(&tree, &read.directory, &read.main);
+        after.insert(
+            listing::FILE.to_owned(),
+            listing::render(&read.id, &parts, &facts),
+        );
     }
     let verbatim = change.text.as_deref().filter(|_| op != Op::Editorial);
     let live = check_lint(&canon, &read, &after, verbatim)?;
@@ -257,7 +336,102 @@ pub(super) fn edit(
         files: changed.iter().map(|(file, _, _)| canon.at(file)).collect(),
         warnings: budget(&canon, &read.id, live),
         follow_up,
+        others: Vec::new(),
     })
+}
+
+/// The parts of the standard as read: the common part, then each subgroup
+/// directory of the working tree.
+fn part_names(read: &Standard) -> Vec<PartFiles> {
+    let mut keys: Vec<&str> = read
+        .before
+        .keys()
+        .filter_map(|name| name.strip_suffix(&format!("/{SUBGROUP_RULES}")))
+        .collect();
+    keys.sort_unstable();
+    std::iter::once(PartFiles::of(None, &read.main))
+        .chain(
+            keys.into_iter()
+                .map(|key| PartFiles::of(Some(key), &read.main)),
+        )
+        .collect()
+}
+
+/// Every rule of the standard, across its parts; only a rule's number and
+/// whether it is retired mean anything outside its own file.
+fn all_rules(read: &Standard, files: &Files) -> Vec<standard::Rule> {
+    part_names(read)
+        .iter()
+        .filter_map(|part| files.get(&part.rules))
+        .flat_map(|lines| standard::rules(lines))
+        .collect()
+}
+
+/// The part a change edits: for `add` the subgroup it names, or the common
+/// part; otherwise the part that holds the rule. A merge stays within one
+/// part.
+fn part_of(
+    read: &Standard,
+    files: &Files,
+    op: Op,
+    change: &Change,
+    number: Option<u32>,
+    absorbed: &[u32],
+) -> Result<PartFiles, Error> {
+    let parts = part_names(read);
+    let holds = |part: &PartFiles, number: u32| {
+        files.get(&part.rules).is_some_and(|lines| {
+            standard::rules(lines)
+                .iter()
+                .any(|rule| rule.number == number)
+        })
+    };
+    if op == Op::Add {
+        let wanted = change.subgroup.as_deref();
+        return parts
+            .into_iter()
+            .find(|part| part.key.as_deref() == wanted)
+            .ok_or_else(|| {
+                refused(
+                    "unknown_subgroup",
+                    format!(
+                        "{} has no subgroup {}; op subgroup creates one",
+                        read.id,
+                        wanted.unwrap_or_default()
+                    ),
+                )
+            });
+    }
+    let Some(number) = number else {
+        return Ok(PartFiles::of(None, &read.main));
+    };
+    let Some(found) = parts.into_iter().find(|part| holds(part, number)) else {
+        return Ok(PartFiles::of(None, &read.main));
+    };
+    if let Some(elsewhere) = absorbed.iter().find(|absorbed| !holds(&found, **absorbed)) {
+        return Err(merge_invalid(format!(
+            "{}: R{elsewhere} is in another part than R{number}; a merge stays within one part (op place moves a rule first)",
+            read.id
+        )));
+    }
+    Ok(found)
+}
+
+/// The canon principle a `retire` gives way to, when it names one: it must
+/// be live.
+fn gives_way(canon: &Canon, op: Op, change: &Change) -> Result<Option<String>, Error> {
+    let Some(to) = change.to.as_deref().filter(|_| op == Op::Retire) else {
+        return Ok(None);
+    };
+    let (principles, _) = principle::parse(&canon.tree.text(principle::FILE).unwrap_or_default());
+    let live = principle::parse_id(to).is_some_and(|number| principles.is_live(number));
+    if !live {
+        return Err(refused(
+            "unknown_principle",
+            format!("{to} is not a live canon principle in {}", principle::FILE),
+        ));
+    }
+    Ok(Some(to.to_owned()))
 }
 
 /// The standard `id` names, read from the working tree and `HEAD`.
@@ -311,6 +485,18 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
             })?;
         before.insert(name.to_owned(), content);
     }
+    let parts = canon.declaration.format >= config::LATEST;
+    if parts {
+        let mut extra = vec![listing::FILE.to_owned()];
+        for key in part::subgroups(&canon.tree, &directory) {
+            extra.extend(SUBGROUP_FILES.iter().map(|file| format!("{key}/{file}")));
+        }
+        for name in extra {
+            if let Some(content) = canon.tree.text(&format!("{directory}/{name}")) {
+                before.insert(name, content);
+            }
+        }
+    }
     let (committed, head_version) = if in_head {
         let text = canon
             .head
@@ -318,10 +504,21 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
             .unwrap_or_default();
         let found = version(&text)
             .ok_or_else(|| invalid(id, &format!("{main} at HEAD has no valid version")))?;
-        (standard::rules(&text::lines(&text)), found)
+        let mut rules = standard::rules(&text::lines(&text));
+        if parts {
+            for key in part::subgroups(&canon.head, &directory) {
+                let text = canon
+                    .head
+                    .text(&format!("{directory}/{key}/{SUBGROUP_RULES}"))
+                    .unwrap_or_default();
+                rules.extend(standard::rules(&text::lines(&text)));
+            }
+        }
+        (rules, found)
     } else {
         (Vec::new(), 0)
     };
+    let part = PartFiles::of(None, &main);
     Ok(Standard {
         id: id.to_owned(),
         directory,
@@ -329,11 +526,13 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
         before,
         committed,
         head_version,
+        parts,
+        part,
     })
 }
 
 /// The frontmatter version of `STD-nn.md`, when it is a positive integer.
-fn version(text: &str) -> Option<u32> {
+pub(super) fn version(text: &str) -> Option<u32> {
     let raw = frontmatter::fields(text).get("version")?.clone();
     let valid =
         !raw.starts_with('0') && !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit());
@@ -406,9 +605,10 @@ fn target(
     Ok(number)
 }
 
-/// The cluster an added rule goes under: one of the `###` headings, or
-/// none when the standard has no clusters.
-fn add_cluster(change: &Change, lines: &[String]) -> Result<Option<String>, Error> {
+/// The cluster an added rule goes under: one of the `###` headings of its
+/// part, or none when the part has no clusters. A subgroup's part, which
+/// the tool creates empty, takes a cluster it does not have yet.
+fn add_cluster(change: &Change, lines: &[String], subgroup: bool) -> Result<Option<String>, Error> {
     let headings = standard::headings(lines).ok_or_else(|| {
         refused(
             "canon_invalid",
@@ -418,6 +618,7 @@ fn add_cluster(change: &Change, lines: &[String]) -> Result<Option<String>, Erro
     let listed = headings.join("; ");
     match (&change.cluster, headings.is_empty()) {
         (None, true) => Ok(None),
+        (Some(wanted), _) if subgroup => Ok(Some(wanted.clone())),
         (Some(_), true) => Err(Error::Refused {
             code: "unknown_cluster",
             message: "this standard's rules have no ### clusters; omit cluster".to_owned(),
@@ -444,8 +645,14 @@ fn write_rule(
     edit: &RuleEdit<'_>,
     change: &Change,
 ) -> Result<(), Error> {
-    let main = files.entry(read.main.clone()).or_default();
-    match (edit.op, change.text.as_deref()) {
+    let main = files.entry(read.part.rules.clone()).or_default();
+    let gave_way = change
+        .to
+        .as_deref()
+        .filter(|_| edit.op == Op::Retire)
+        .map(|principle| format!("Gave way to {principle}."));
+    let words = change.text.as_deref().or(gave_way.as_deref());
+    match (edit.op, words) {
         (Op::Add, Some(words)) => standard::add(main, rules, edit.number, words, edit.cluster)
             .map_err(|reason| invalid(&read.id, &reason))?,
         (Op::Retire, Some(words)) => {
@@ -465,7 +672,19 @@ fn write_rule(
         let kind = match edit.op {
             Op::Add => why::Edit::Add,
             Op::Editorial => why::Edit::Reword,
-            Op::Change | Op::Merge | Op::Retire | Op::Create => why::Edit::Append,
+            Op::Change
+            | Op::Merge
+            | Op::Retire
+            | Op::Create
+            | Op::Convert
+            | Op::Place
+            | Op::Transfer
+            | Op::Split
+            | Op::Subgroup
+            | Op::Status
+            | Op::Principle
+            | Op::Renumber
+            | Op::RetireStandard => why::Edit::Append,
         };
         // A rewording replaces the rule's whole reason, so the reason also
         // cites the refs the rule keeps: the lint reads them from it.
@@ -475,7 +694,7 @@ fn write_rule(
             &[]
         };
         why::write(
-            files.entry("why.md".to_owned()).or_default(),
+            files.entry(read.part.why.clone()).or_default(),
             kind,
             edit.number,
             &text::cite(reason, &reason_refs(kept, edit.cites)),
@@ -487,19 +706,22 @@ fn write_rule(
     // records without a reason are cited in the entry already there.
     if edit.op != Op::Add && !edit.cites.is_empty() {
         why::cite_refs(
-            files.entry("why.md".to_owned()).or_default(),
+            files.entry(read.part.why.clone()).or_default(),
             edit.number,
             edit.cites,
         );
     }
-    let gate = match (&change.check, edit.op) {
-        (Some(gate), _) => Some(check::cell(gate)),
-        (None, Op::Retire) => Some(format!("retired in v{}", edit.to_version)),
-        (None, Op::Add | Op::Change | Op::Merge | Op::Editorial | Op::Create) => None,
+    let gate = match (&change.check, edit.op, &change.to) {
+        (Some(gate), _, _) => Some(check::cell(gate)),
+        (None, Op::Retire, Some(principle)) => {
+            Some(format!("gave way to {principle} in v{}", edit.to_version))
+        }
+        (None, Op::Retire, None) => Some(format!("retired in v{}", edit.to_version)),
+        (None, _, _) => None,
     };
     if let Some(gate) = gate {
         check::write(
-            files.entry("checks.md".to_owned()).or_default(),
+            files.entry(read.part.checks.clone()).or_default(),
             edit.op == Op::Add,
             edit.number,
             &gate,
@@ -510,7 +732,7 @@ fn write_rule(
     }
     if let Some(pointer) = &change.exemplar {
         exemplar::write(
-            files.entry("exemplars.md".to_owned()).or_default(),
+            files.entry(read.part.exemplars.clone()).or_default(),
             edit.number,
             pointer,
         );
@@ -595,7 +817,7 @@ fn absorb(
     let version = retired.version;
     // Positions are read again from the file as it stands: an earlier
     // replacement may have changed how many lines a bullet above spans.
-    let main = files.entry(read.main.clone()).or_default();
+    let main = files.entry(read.part.rules.clone()).or_default();
     let current = standard::rules(main);
     if let Some(rule) = current.iter().find(|rule| rule.number == absorbed) {
         let body = format!("*Retired in v{version}.* Merged into R{survivor}.");
@@ -606,7 +828,7 @@ fn absorb(
         .find(|rule| rule.number == absorbed)
         .and_then(|rule| rule.cluster.as_deref());
     check::write(
-        files.entry("checks.md".to_owned()).or_default(),
+        files.entry(read.part.checks.clone()).or_default(),
         false,
         absorbed,
         &format!("merged into R{survivor} in v{version}"),
@@ -628,7 +850,7 @@ fn merge_invalid(message: String) -> Error {
 }
 
 /// Record the change in rule `number`'s `rules.toml` entry.
-fn facts(
+fn record(
     index: &mut Index,
     op: Op,
     number: u32,
@@ -676,7 +898,18 @@ fn facts(
             entry.state = State::Retired;
             entry.retired = Some(stamp);
         }
-        Op::Add | Op::Editorial | Op::Create => {}
+        Op::Add
+        | Op::Editorial
+        | Op::Create
+        | Op::Convert
+        | Op::Place
+        | Op::Transfer
+        | Op::Split
+        | Op::Subgroup
+        | Op::Status
+        | Op::Principle
+        | Op::Renumber
+        | Op::RetireStandard => {}
     }
     if let Some(origin) = change.origin {
         entry.origin = origin;
@@ -718,16 +951,28 @@ fn check_lint(
         tree = tree.with(&format!("{}/{name}", read.directory), content.as_bytes());
     }
     let report = lint::canon(&canon.config, &tree);
+    // In format 2 a change can break what another standard or the canon
+    // itself says of this one, so an error the canon did not have counts.
+    let held = if read.parts {
+        lint::canon(&canon.config, &canon.tree).problems
+    } else {
+        Vec::new()
+    };
     let mut problems: Vec<Problem> = report
         .problems
         .into_iter()
-        .filter(|problem| problem.standard == read.id && problem.severity == Severity::Error)
+        .filter(|problem| problem.severity == Severity::Error)
+        .filter(|problem| problem.standard == read.id || (read.parts && !held.contains(problem)))
         .collect();
     // A live foresight answer that cites a rule this change retires or
     // merges away would leave the canon unlintable.
     problems.extend(canon.broken_answers(&tree, &read.id));
-    let main = after.get(&read.main).map_or("", String::as_str);
-    let defined = standard::rules(&text::lines(main));
+    let main = after.get(&read.part.rules).map_or("", String::as_str);
+    let defined: Vec<standard::Rule> = part_names(read)
+        .iter()
+        .filter_map(|part| after.get(&part.rules))
+        .flat_map(|content| standard::rules(&text::lines(content)))
+        .collect();
     let mut flag = |code: &'static str, message: String| {
         problems.push(Problem {
             standard: read.id.clone(),
@@ -789,13 +1034,13 @@ pub(super) fn budget(canon: &Canon, id: &str, live: usize) -> Vec<Warning> {
 }
 
 /// A refusal with `code`.
-fn refused(code: &'static str, message: String) -> Error {
+pub(super) fn refused(code: &'static str, message: String) -> Error {
     Error::Refused { code, message }
 }
 
 /// The `canon_invalid` refusal of a standard that cannot be read as the
 /// format says.
-fn invalid(id: &str, reason: &str) -> Error {
+pub(super) fn invalid(id: &str, reason: &str) -> Error {
     Error::Refused {
         code: "canon_invalid",
         message: format!("{id}: {reason}"),

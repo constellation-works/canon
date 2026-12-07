@@ -5,7 +5,10 @@
 
 pub(super) use crate::format::rule::summary;
 
+use super::Problem;
+use crate::format::cite::{Cited, Reading};
 use crate::format::glob;
+use crate::format::vendor::lock::Renumbered;
 
 /// The rules one response lists across every standard's index before each
 /// index collapses to its cluster headings.
@@ -126,4 +129,60 @@ fn range(first: u32, last: u32) -> String {
     } else {
         format!("R{first}–R{last}")
     }
+}
+
+/// Read each citation in `reading` as the canon's renumbering says it was
+/// written (docs/format.md §9.6), on `as_of` or, with none, today:
+///
+/// - a number given out again names the retired standard that held it, as
+///   `STD-nn@<until>`, when the citation's version is at or below `until`,
+///   or it names no version and `as_of` is before the renumbering;
+/// - a number a standard moved away from names that standard under its
+///   new number when the citation carries a version or `as_of` is before
+///   the renumbering; read today without a version it names nothing, and
+///   is a `standard_renumbered` problem.
+pub(super) fn as_written(
+    reading: &mut Reading,
+    renumbering: &Renumbered,
+    as_of: Option<&str>,
+) -> Vec<Problem> {
+    let before = as_of.is_some_and(|date| date < renumbering.date.as_str());
+    let mut problems = Vec::new();
+    let mut read: Vec<Cited> = Vec::with_capacity(reading.cited.len());
+    for mut cited in std::mem::take(&mut reading.cited) {
+        if let Some(moved) = renumbering.map.get(&cited.standard) {
+            if before || cited.version.is_some() {
+                cited.standard.clone_from(moved);
+                cited.version = None;
+            } else {
+                problems.push(Problem {
+                    code: "standard_renumbered",
+                    standard: Some(cited.standard.clone()),
+                    rule: Some(cited.number.clone()),
+                    pin: None,
+                    message: format!(
+                        "{old} was renumbered to {moved} on {date}; cite {moved}, or pass --as-of with the date the citation was written",
+                        old = cited.standard,
+                        date = renumbering.date
+                    ),
+                });
+                continue;
+            }
+        } else if let Some(until) = renumbering.until.get(&cited.standard) {
+            let held = match &cited.version {
+                Some(version) => version
+                    .parse::<u32>()
+                    .is_ok_and(|version| version <= *until),
+                None => before,
+            };
+            if held {
+                cited.standard = format!("{}@{until}", cited.standard);
+            }
+        }
+        if !read.contains(&cited) {
+            read.push(cited);
+        }
+    }
+    reading.cited = read;
+    problems
 }

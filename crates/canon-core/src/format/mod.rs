@@ -9,7 +9,9 @@
 //! one-line-per-block rule ([`wrap`]), the lint that holds them together
 //! ([`lint`]) and what a sync vendors into an adopter ([`vendor`]). Format 2
 //! adds a standard's parts ([`part`]), its generated `INDEX.md` ([`listing`]),
-//! the vocabulary ([`vocabulary`]) and the canon principles ([`principle`]);
+//! the vocabulary ([`vocabulary`]), the canon principles ([`principle`]) and
+//! the retirements and the renumbering `amend` writes into `canon.toml`
+//! ([`retire`]);
 //! path globs ([`glob`]) serve both formats. Nothing here
 //! reads a file: a caller hands in a [`Tree`], so a working tree and a git
 //! commit are linted the same way.
@@ -37,6 +39,8 @@ pub mod listing;
 pub mod part;
 
 pub mod principle;
+
+pub mod retire;
 
 pub mod rule;
 

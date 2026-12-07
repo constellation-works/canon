@@ -140,6 +140,9 @@ impl<'canon> Context<'canon> {
                 format!("following {} returns to {}", cycle.join(" → "), cycle[0]),
             );
         }
+        for problem in renumbering_problems(self.canon) {
+            findings.error("renumbering_invalid", problem);
+        }
     }
 
     /// Whether `target` names a rule (`STD-mm §Rk`) or a canon principle
@@ -151,23 +154,30 @@ impl<'canon> Context<'canon> {
                 .as_ref()
                 .is_some_and(|principles| principles.defines(number));
         }
-        let Some(Citation {
-            id,
-            version: None,
-            rule,
-        }) = adopt::parse_citation(target)
-        else {
+        let Some(Citation { id, version, rule }) = adopt::parse_citation(target) else {
             return false;
         };
-        if let Some(facts) = self.facts.get(&id) {
+        let key = format!("R{rule}");
+        let gone = |entry: &&crate::format::config::Retired| {
+            entry.id == id
+                && match (version, entry.until) {
+                    // A version names the standard that held the number then.
+                    (Some(cited), Some(until)) => cited <= until,
+                    (None, None) => true,
+                    (Some(_), None) | (None, Some(_)) => false,
+                }
+        };
+        if version.is_none()
+            && let Some(facts) = self.facts.get(&id)
+        {
             return facts.rules.contains_key(&rule);
         }
         self.canon
             .retired
             .iter()
-            .filter(|entry| entry.id == id)
+            .filter(gone)
             .filter_map(|entry| entry.rules.as_ref())
-            .any(|rules| rules.contains_key(&format!("R{rule}")))
+            .any(|rules| rules.contains_key(&key))
     }
 
     /// Check the standard's entries and its subgroups' entries; whether it
@@ -790,6 +800,7 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
     let retired = canon
         .retired
         .iter()
+        .filter(|entry| entry.until.is_none())
         .map(|entry| {
             let gone = Gone {
                 into: entry.into.clone(),
@@ -827,7 +838,7 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
     let mut locations = BTreeMap::new();
     for entry in &canon.retired {
         for (number, line) in &entry.relocated {
-            locations.insert(format!("{} §{number}", entry.id), line);
+            locations.insert(format!("{} §{number}", gone_name(entry)), line);
         }
     }
     for (id, facts) in &facts_by_id {
@@ -924,6 +935,53 @@ fn latest(facts: &Facts, key: Option<&str>) -> u32 {
     rules.chain(principles).max().unwrap_or(0)
 }
 
+/// What is wrong with `[canon.renumbering]` and the `until` of each
+/// retired entry: a date or an id the format does not read, two standards
+/// given one number, and an `until` on a number no standard was given.
+fn renumbering_problems(canon: &Canon) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut given: BTreeSet<&str> = BTreeSet::new();
+    if let Some(renumbering) = &canon.renumbering {
+        if !date::is_date(&renumbering.date) {
+            problems.push(format!(
+                "canon.toml: [canon.renumbering] date {:?} is not YYYY-MM-DD",
+                renumbering.date
+            ));
+        }
+        for (old, new) in &renumbering.map {
+            if !adopt::is_standard_id(old) || !adopt::is_standard_id(new) || old == new {
+                problems.push(format!(
+                    "canon.toml: [canon.renumbering] map {old:?} = {new:?} does not move one standard id to another"
+                ));
+            }
+            if !given.insert(new.as_str()) {
+                problems.push(format!(
+                    "canon.toml: [canon.renumbering] map gives {new} to two standards"
+                ));
+            }
+        }
+    }
+    for entry in canon.retired.iter().filter(|entry| entry.until.is_some()) {
+        if !given.contains(entry.id.as_str()) {
+            problems.push(format!(
+                "canon.toml: retired {} has until, but [canon.renumbering] gives its number to no standard",
+                entry.id
+            ));
+        }
+    }
+    problems
+}
+
+/// The name a retired standard's ids go by: `STD-nn`, or `STD-nn@<until>`
+/// once the renumbering gave its number to another standard, so the two
+/// are told apart.
+fn gone_name(entry: &crate::format::config::Retired) -> String {
+    match entry.until {
+        Some(until) => format!("{}@{until}", entry.id),
+        None => entry.id.clone(),
+    }
+}
+
 /// Every forwarding edge of the canon, by the id it leaves: `merged_into`
 /// (flagged `true`), `moved_to`, a retired standard's `rules` map and a
 /// retired canon principle's `Replaced by`.
@@ -958,7 +1016,7 @@ fn edges(
     }
     for entry in &canon.retired {
         for (key, targets) in entry.rules.iter().flatten() {
-            let from = format!("{} §{key}", entry.id);
+            let from = format!("{} §{key}", gone_name(entry));
             graph.entry(from.clone()).or_default();
             for target in targets {
                 graph
@@ -1291,10 +1349,7 @@ fn reach_lint(
         );
     }
     for source in &reach.moved_from {
-        if !matches!(
-            adopt::parse_citation(source),
-            Some(Citation { version: None, .. })
-        ) {
+        if adopt::parse_citation(source).is_none() {
             findings.error(
                 "index_invalid",
                 format!("{id}: rules.toml [R{number}]: moved_from {source:?} is not STD-nn §Rn"),

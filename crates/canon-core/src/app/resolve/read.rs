@@ -47,12 +47,20 @@ impl Vendored {
     }
 }
 
+/// The change's words and the date they are read at.
+pub(super) struct Words<'words> {
+    /// The words, read for citations.
+    pub(super) text: &'words str,
+    /// The date each citation is read as written on; `None` is today.
+    pub(super) as_of: Option<&'words str>,
+}
+
 /// Resolve the change against the adopter at `root`.
 pub(super) fn resolve(
     root: &Path,
     paths: &[String],
     tags: &[String],
-    text: &str,
+    words: &Words<'_>,
     wanted: Option<&str>,
     topic: Option<&str>,
 ) -> Result<Outcome, Error> {
@@ -60,6 +68,12 @@ pub(super) fn resolve(
         root: root.to_path_buf(),
         refusal,
     };
+    if let Some(given) = words
+        .as_of
+        .filter(|given| !crate::format::date::is_date(given))
+    {
+        return Err(refused(Refusal::AsOf(given.to_owned())));
+    }
     let worktree = Worktree::new(root.to_path_buf());
     let adopt = declared(&worktree)?
         .map_err(|refusal| refused(Refusal::Declaration(refusal)))?
@@ -169,7 +183,10 @@ pub(super) fn resolve(
     };
     let wanted = wanted.as_deref();
     let mut reasons: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
-    let reading = cite::read(text);
+    let mut reading = cite::read(words.text);
+    if let Some(renumbering) = lock.as_ref().and_then(|lock| lock.renumbering.as_ref()) {
+        problems.extend(rule::as_written(&mut reading, renumbering, words.as_of));
+    }
     let principles = if second && !reading.principles.is_empty() {
         tree.text(crate::format::principle::FILE)
             .map(|text| crate::format::principle::parse(&text).0)

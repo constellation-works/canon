@@ -318,7 +318,8 @@ broken before the change is not held against it, nor is any other lint
 finding outside the amended standard); `canon_not_found`,
 `config_invalid` or `vendored_copy` for DIR's `canon.toml`;
 `workspace_not_a_checkout`; `format_unsupported` for a `canon.toml` of a
-format this canon does not know; and `concurrent_edit` when another `amend` holds the canon or a
+format this canon does not know, for an op the canon's format does not have
+([In a format 2 canon](#in-a-format-2-canon)); and `concurrent_edit` when another `amend` holds the canon or a
 file it writes changed while it ran. An edit (`add`, `change`, `retire`, `merge` or `editorial`) also
 refuses with `concurrent_edit` when a foresight answer it used for citation validation changed while it
 ran: those answers are checked before standard files are written. A directory or a link at
@@ -333,12 +334,126 @@ may hold some of the change. A standard whose live rules pass its line in
 `[canon.budget]` gets an `over_budget` warning, and the change is still written.
 With `--json`, the result is `{"dir", "standard", "op", "rules",
 "directory", "from_version", "to_version", "pending", "files", "warnings",
-"follow_up"}`. Each `amend` writes two audit lines to `audit.jsonl` in the
+"follow_up", "others"}`; `others` lists each further standard the change
+wrote, as `{"standard", "directory", "from_version", "to_version"}`, and is
+empty for a change to one standard. Each `amend` writes two audit lines to `audit.jsonl` in the
 data directory: a `started` line before it runs and an `outcome` line after
 it finishes, sharing one id. If the `started` line cannot be written,
 `amend` runs nothing and fails with `audit_start_failed`. If the `outcome` line
 cannot be written, `amend` has already run and succeeds or fails on its own,
 then prints a warning on stderr after its output.
+
+### In a format 2 canon
+
+A canon whose `canon.toml` says `format = 2` ([format.md](format.md) §9)
+takes `add`, `change`, `retire`, `merge` and `editorial` as above, on the
+part that holds the rule, and regenerates the standard's `INDEX.md` with
+each change. `create`, and `upkeep`, still write format 1 and are refused
+there as `format_unsupported`; the ops below are refused the same way in a
+format 1 canon.
+
+| `op` | Does | Needs | Version |
+|---|---|---|---|
+| `convert` | Makes a format 1 standard a format 2 one, split into parts along its own *Applies to* | `standard`, `expect_version`, `concern`, `changelog` | One bump |
+| `place` | Moves a rule to another part or cluster of its standard | `standard`, `expect_version`, `rule`, `changelog`, and `subgroup` or `cluster` | A bump when the part changes |
+| `transfer` | Retires a rule and adds it to another standard | `standard`, `expect_version`, `rule`, `to`, `changelog` | Both standards bump |
+| `split` | `rule` keeps `text`; the rule in `rules` takes the rest under a new number | `standard`, `expect_version`, `rule`, `text`, `rules`, `changelog` | One bump |
+| `subgroup` | Creates, activates, deprecates or retires a subgroup | `standard`, `expect_version`, `subgroup`, `action`, `changelog` | None |
+| `status` | Moves a standard forward: `draft` to `active`, `active` to `deprecated` | `standard`, `expect_version`, `status`, `changelog` | None |
+| `principle` | Adds, rewords, moves or retires a canon principle | `action`, `expect_version`, `changelog` | The principles bump |
+| `retire-standard` | Retires a standard, recording where each of its rules went | `standard`, `expect_version`, `successors`, `changelog` | Each standard that receives a rule bumps |
+| `renumber` | Gives standards new numbers, once in a canon's life | `map`, `changelog` | Each moved standard bumps once |
+
+No op marks a rule `changed` unless its words or its part changed:
+`convert`, `transfer`, `retire-standard` and `renumber` leave every
+`changed` as it was, and no op ever gives out a number or an id that was
+used before.
+
+- `add` takes `subgroup`, a profile key of the vocabulary that is a
+  subgroup of the standard, to add the rule to that part (default: the
+  common part), and `realizes`, the rules of the standard (`Rn`) it carries
+  out. A subgroup's part takes a `cluster` it does not have yet; the common
+  part's clusters are the ones written by hand.
+- `retire` takes `to`, a live canon principle (`CP-n`), for a rule that
+  gives way to it: the bullet reads `*Retired in vN.* Gave way to CP-n.`
+  and the rule's `rules.toml` table gains `moved_to`. `text` is then not
+  needed.
+- `add`, `change` and `retire` take `principle` in place of `rule` to write
+  one of the standard's own principles: `next` or the next `Pn` on `add`, an
+  existing `Pn` otherwise, with `text` (optional on `retire`) and, on `add`
+  and `change`, `refines`, the canon principles it narrows. Each takes a
+  version and writes the `[Pn]` table.
+- `convert` sets `status` (`active`, or `draft` when the change says so) and
+  `concern` in the frontmatter. It reads `## Applies to`: a list item that
+  opens with a backticked profile key or alias of the vocabulary names the
+  rules that profile holds, as rule numbers, ranges or backticked cluster
+  headings. A profile that names every rule or none goes to `applies`; a
+  rule one profile names moves, with its `why.md` entry and its `checks.md`
+  row, into that profile's subgroup, created from the vocabulary. With no
+  such wording only the frontmatter changes. `exemplars.md` and the words of
+  *Applies to* stay as written. A standard that has a `status` or an
+  `INDEX.md` is refused as `already_converted`; a `why.md` entry or a
+  `checks.md` row shared by rules that part ways as `shared_entry`.
+- `place` takes `subgroup` (a subgroup of the standard, or `common`),
+  `cluster` and `realizes`. A move within one part is recorded as an
+  editorial changelog bullet; a change that moves nothing is refused as
+  `no_change`.
+- `transfer` takes `to` (`STD-nn`) and, for the receiving standard,
+  `cluster`, `subgroup` and `realizes`, and `text`, `why` and `check` when
+  the rule's words, reason or gate cell change on the way. The rule leaves
+  as `*Retired in vN.* Moved to STD-mm §Rk.` with `moved_to`, and arrives
+  under the next number of `to` with `moved_from`, its origin, refs and
+  check kind. A portable rule's script goes with it; a script of that name
+  already in `to` is refused as `script_conflict`. `others` holds `to`.
+- `split` takes the one new rule in `rules`, with the fields of a `create`
+  rule; it needs `why`, `check`, `kind` and `origin`. The original is marked
+  `changed`; the new rule records `split_from`.
+- `subgroup` takes `action`: `create` (with optional `title`, `status`,
+  `tags` and `binds`; the vocabulary's profile gives the defaults),
+  `activate`, `deprecate` or `retire`. The key must be a profile of the
+  vocabulary (`unknown_subgroup`); creating one that exists is
+  `subgroup_exists`, retiring one that still holds a live rule
+  `subgroup_not_empty`, and a move back `status_backward`.
+- `status` takes `status` (`active` or `deprecated`) and, with
+  `deprecated`, `successor` (`STD-nn`). A move back is `status_backward`;
+  a standard without a `status` is `status_invalid`.
+- `principle` takes `action`: `add` (`title`, `text`, optional `before` and
+  `why`), `reword` (`principle`, and `title` or `text`), `move` (`principle`,
+  optional `before`) or `retire` (`principle`, optional `replaced_by`, live
+  principles). `expect_version` is the version of
+  `principles/principles.md` at `HEAD`, `0` for a canon with none, whose
+  first `add` creates the files. The result's `standard` is `principles`
+  and its `rules` the id written. A new principle takes the id after the
+  highest ever used (`principle_number_used` for any other); one that is not
+  there is `unknown_principle`, a retired one `principle_retired`.
+- `retire-standard` takes `successors`, a map from every `Rn` and `Pn` the
+  standard ever defined to the rules or principles that took it over (an
+  empty list for one that ended), `relocated`, a map from a number to where
+  its text went, and `into`, the standard that takes over as a whole. A map
+  that misses a number, or names one the standard never had, is refused as
+  `rules_map_incomplete`. The standard's files move to
+  `retired/<directory>/` under the standards path (`retired_exists` when
+  that is taken), `[canon] retired` gains the entry, and each live rule
+  named as a successor gains `moved_from`, its standard a version; `others`
+  lists those standards.
+- `renumber` takes `map`, old id to new (`{"STD-11": "STD-08"}`), `until`,
+  a map from a reissued number to the last version it carried, for a number
+  whose last text is not under `retired/`, and `clones`, the directory that
+  holds the adopters' clones (relative to DIR unless absolute; default: the
+  `canon` executable's search for them, as `status` reads them). It writes
+  `[canon.renumbering]` with the date and the map, renames each directory
+  and rules file, rewrites the citations of the moved standards in the
+  canon's own text (pinning an unversioned citation of a reissued number to
+  its last version first), sets each moved standard's version above every
+  version its new number carried, with a changelog entry, and records
+  `until` on the retired entry of each reissued number. The result's
+  `standard` is `canon`; `others` lists the moved standards. It is refused
+  as `renumber_done` in a canon that has `[canon.renumbering]`,
+  `renumber_taken` when a new number belongs to a live standard,
+  `until_required` when a reissued number's last version is not known, and
+  `renumber_blocked`, naming each adopter, file and line, while a readable
+  adopter cites a number about to be given out without a version. An
+  adopter that cannot be read is named in `follow_up`.
 
 ## Foresight
 
@@ -926,6 +1041,17 @@ is `{"standards", "citations", "errors", "bound"}`: each standard
 citation `{"standard", "rule", "version", "source", "retired",
 "retired_in", "merged_into"}`, each error `{"code", "standard", "rule",
 "pin", "message"}` (`standard` `null` for a path or an invalid id), and `bound` `{"limit", "rules", "reduced"}`.
+
+After a canon's renumbering ([format.md](format.md) §9.6), the lock
+carries its date and map. A citation of a moved standard's old number is an
+error entry (`standard_renumbered`, naming the new number); a citation of a
+reissued number pinned at or below the last version its retired holder
+carried, such as `STD-08@4 §R1`, is read as the retired standard and comes
+back in `forwarded`. `--as-of <DATE>` (`YYYY-MM-DD`; the tool's `as_of`)
+reads every citation as written on that date: before the renumbering's
+date, an old number is the moved standard and an unversioned reissued
+number the retired one. A value that is no date is refused as
+`as_of_invalid`.
 
 `resolve` refuses a declaration `canon lint` rejects (its code) and an
 adopter with nothing vendored at `[adopt] path` (`not_synced`).

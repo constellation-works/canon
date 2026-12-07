@@ -81,6 +81,70 @@ pub(in crate::app::amend) fn write(
     Ok(())
 }
 
+/// Take out every row that names rules of `numbers` only and return each
+/// row's cells, in file order.
+///
+/// # Errors
+///
+/// A reason when a row names a rule of `numbers` beside one that stays.
+pub(in crate::app::amend) fn take(
+    lines: &mut Vec<String>,
+    numbers: &BTreeSet<u32>,
+) -> Result<Vec<Vec<String>>, String> {
+    let Some((header, end)) = table(lines) else {
+        return Ok(Vec::new());
+    };
+    let mut taken = Vec::new();
+    for at in (header + 2..end).rev() {
+        let row = lines.get(at).map(|line| cells(line)).unwrap_or_default();
+        let Some(first) = row.first() else {
+            continue;
+        };
+        let names = super::numbers(first);
+        if names.is_empty() || names.is_disjoint(numbers) {
+            continue;
+        }
+        if !names.is_subset(numbers) {
+            return Err(format!(
+                "checks.md's row {first} gives one gate for rules that would be in two places; give each rule its own row first (op editorial)"
+            ));
+        }
+        lines.remove(at);
+        taken.push(row);
+    }
+    taken.reverse();
+    Ok(taken)
+}
+
+/// Add `rows`, each its cells, at the end of the table, fitted to the
+/// table's width.
+///
+/// # Errors
+///
+/// A reason when the file has no table whose first column is `Rule`.
+pub(in crate::app::amend) fn paste(
+    lines: &mut Vec<String>,
+    rows: &[Vec<String>],
+) -> Result<(), String> {
+    let (header, end) = table(lines).ok_or("checks.md has no | Rule | Gate | table")?;
+    let width = lines.get(header).map_or(2, |line| cells(line).len()).max(2);
+    let at = end.min(lines.len());
+    let fitted = rows.iter().map(|row| {
+        let cells: Vec<&str> = (0..width)
+            .map(|column| row.get(column).map_or("—", String::as_str))
+            .collect();
+        format!("| {} |", cells.join(" | "))
+    });
+    lines.splice(at..at, fitted.collect::<Vec<_>>());
+    Ok(())
+}
+
+/// The table's header line and the rule under it, for a new part's table.
+pub(in crate::app::amend) fn head(lines: &[String]) -> Option<Vec<String>> {
+    let (header, _) = table(lines)?;
+    Some(lines.get(header..header + 2)?.to_vec())
+}
+
 /// The header line and the end of the first table whose first column is
 /// `Rule`.
 fn table(lines: &[String]) -> Option<(usize, usize)> {

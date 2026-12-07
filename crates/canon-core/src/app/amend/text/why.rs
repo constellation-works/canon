@@ -115,6 +115,81 @@ pub(in crate::app::amend) fn write(
     lines.splice(at..at, entry);
 }
 
+/// Take out every entry that names rules of `numbers` only, each with its
+/// addenda, and return them in file order, as written.
+///
+/// # Errors
+///
+/// A reason when an entry names a rule of `numbers` beside one that stays.
+pub(in crate::app::amend) fn take(
+    lines: &mut Vec<String>,
+    numbers: &BTreeSet<u32>,
+) -> Result<Vec<Vec<String>>, String> {
+    let mut taken = Vec::new();
+    for entry in entries(lines).iter().rev() {
+        if entry.numbers.is_disjoint(numbers) {
+            continue;
+        }
+        if !entry.numbers.is_subset(numbers) {
+            let lead = lines.get(entry.start).map_or("", String::as_str);
+            let lead = why_lead(lead).map_or("", |(_, span)| span);
+            return Err(format!(
+                "why.md's entry {lead} gives one reason for rules that would be in two places; give each rule its own entry first (op editorial)"
+            ));
+        }
+        let end = addenda_end(lines, entry).min(lines.len());
+        let block: Vec<String> = lines.drain(entry.start..end).collect();
+        let blank = |at: usize| lines.get(at).is_some_and(|line| line.trim().is_empty());
+        if entry.start > 0 && blank(entry.start - 1) && blank(entry.start) {
+            lines.remove(entry.start);
+        }
+        taken.push(block);
+    }
+    taken.reverse();
+    Ok(taken)
+}
+
+/// Put `entries`, each as written, at the end of the file.
+pub(in crate::app::amend) fn paste(lines: &mut Vec<String>, entries: &[Vec<String>]) {
+    for entry in entries {
+        let at = trim_back(lines, lines.len());
+        let bullet = entry.first().is_some_and(|line| line.starts_with("- "));
+        let follows_bullet = at > 0
+            && lines
+                .get(at - 1)
+                .is_some_and(|line| line.starts_with("- ") || line.starts_with(' '));
+        let mut new = Vec::with_capacity(entry.len() + 1);
+        if at > 0 && !(bullet && follows_bullet) {
+            new.push(String::new());
+        }
+        new.extend(entry.iter().cloned());
+        lines.splice(at..at, new);
+    }
+    if lines.last().is_some_and(|line| !line.is_empty()) {
+        lines.push(String::new());
+    }
+}
+
+/// The reason of rule `number`'s own entry, without its lead or addenda.
+pub(in crate::app::amend) fn reason(lines: &[String], number: u32) -> Option<String> {
+    let entries = entries(lines);
+    let own = entries
+        .iter()
+        .rfind(|entry| entry.numbers.len() == 1 && entry.numbers.contains(&number))?;
+    let mut out = Vec::new();
+    for (at, line) in lines.get(own.start..own.end)?.iter().enumerate() {
+        if at == 0 {
+            let lead = why_lead(line).map_or(0, |(lead, _)| lead.len());
+            out.push(line.get(lead..).unwrap_or_default().trim().to_owned());
+        } else if own.bullet {
+            out.push(line.strip_prefix("  ").unwrap_or(line).to_owned());
+        } else {
+            out.push(line.clone());
+        }
+    }
+    Some(out.join("\n"))
+}
+
 /// Cite `refs` in rule `number`'s entry: each one its lead line, the line
 /// the lint reads, does not name yet is added to it. An entry of its own is
 /// preferred; with none, the last entry naming the rule. Nothing changes

@@ -3,6 +3,8 @@
 //! canon principle `CP-n` or `CP-n@v`. Pure; read by every app that reads
 //! what a change or a repository cites.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 /// The most rules one range may name; a wider one is read as malformed.
 pub(crate) const MAX_RANGE: u64 = 1000;
 
@@ -162,6 +164,48 @@ pub fn read(text: &str) -> Reading {
         index = found.end;
     }
     reading
+}
+
+/// `text` with each citation that names no version and whose standard is a
+/// key of `map` rewritten to cite the id it maps to. A citation with a
+/// version is kept as written: it names the standard as it was. Every id is
+/// replaced in one pass, so two standards may trade numbers.
+#[must_use]
+pub fn renumbered(text: &str, map: &BTreeMap<String, String>) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let moved = citation_at(&chars, index)
+            .filter(|found| found.version.is_none())
+            .and_then(|found| Some((map.get(&found.standard)?, found.end)));
+        let Some((target, end)) = moved else {
+            out.push(chars[index]);
+            index += 1;
+            continue;
+        };
+        let id_end = keyword(&chars, index, "std-").map_or(index, |at| digits_end(&chars, at));
+        out.push_str(target);
+        out.extend(&chars[id_end..end]);
+        index = end;
+    }
+    out
+}
+
+/// Each standard in `ids` that `text` cites without a version, once, in
+/// the order first cited.
+#[must_use]
+pub fn unversioned(text: &str, ids: &BTreeSet<String>) -> Vec<String> {
+    let mut found = Vec::new();
+    for cited in read(text).cited {
+        if cited.version.is_none()
+            && ids.contains(&cited.standard)
+            && !found.contains(&cited.standard)
+        {
+            found.push(cited.standard);
+        }
+    }
+    found
 }
 
 /// Adds the citation to `cited` unless it is there.

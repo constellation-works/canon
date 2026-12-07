@@ -52,9 +52,11 @@ For the template's own example, start with
   (`canon amend --item`);
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
-  `amend` writes one change (create, add, change, retire, merge or editorial) to
-  a standard's files in the working tree, linted first, under a lock in the
-  data directory; its pure `text/` writers edit the prose;
+  `amend` writes one change (create, add, change, retire, merge or editorial,
+  and in a format 2 canon convert, place, transfer, split, subgroup, status,
+  principle, retire-standard or the one renumber) to the canon's files in the
+  working tree, linted first, under a lock in the data directory; its pure
+  `text/` writers edit the prose;
   `sync` vendors the declared standards at one canon commit, under an advisory
   lock on the repository directory shared across data directories, and holds
   the reading of a canon commit `check` shares;
@@ -149,8 +151,17 @@ app/                 Defines one app per subject; imports composition, format, g
   amend/
     mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
     change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with
-    canon.rs         the canon being amended: its lock, config, HEAD, trees, and the all-or-nothing write
-    edit.rs          one flow: add, change, retire, merge or editorial on one standard, linted, then written
+    canon.rs         the canon being amended: its lock, config, HEAD, trees, and the all-or-nothing write of one standard or of a list of steps
+    edit.rs          one flow: add, change, retire, merge or editorial on one standard, in the part that holds the rule, linted, then written
+    shape.rs         pure: the fields each format 2 op needs and takes
+    draft.rs         Draft and Book: a format 2 canon's working tree edited in memory, versioned, linted, then written all or nothing
+    convert.rs       one flow: a format 1 standard made a format 2 one, split along its own Applies to
+    relocation.rs    three flows: place, transfer and split, a rule moved between parts, clusters or standards
+    subgroup.rs      two flows: a subgroup created or moved along its lifecycle, and a standard's status moved forward
+    own.rs           one flow: a standard's own principle added, changed or retired
+    principle.rs     one flow: a canon principle added, reworded, moved or retired
+    retire.rs        one flow: a standard retired, its rules map checked whole, its last text moved to retired/
+    renumber.rs      one flow: the canon's one renumbering, refused while a readable adopter cites a reissued number unversioned
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
@@ -176,8 +187,8 @@ app/                 Defines one app per subject; imports composition, format, g
     vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block, all under the repository's lock; locate and head, shared with check
   resolve/
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
-    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes
-    rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges
+    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of
+    rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering
   setup/
     mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
     flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
@@ -209,6 +220,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
   listing.rs         format 2: INDEX.md, generated
   vocabulary.rs      format 2: vocabulary.toml, the profile and topic keys
   principle.rs       format 2: principles/, the CP-n ids and what a CP-n citation resolves to
+  retire.rs          format 2: the spliced edit of [canon] retired and [canon.renumbering] in canon.toml
   wrap.rs            the one-line-per-block rule of a canon's Markdown
   lint/              the lint of a canon: every problem as a stable code and one line
     mod.rs           canon(): the declaration, then each standard by its format; Report, Problem, Severity

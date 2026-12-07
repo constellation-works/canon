@@ -172,6 +172,27 @@ pub struct Canon {
     pub renumbering: Option<Renumbering>,
 }
 
+impl Canon {
+    /// Whether `id` is a retired number today: retired, and not given out
+    /// again by the renumbering (an entry with `until`).
+    #[must_use]
+    pub fn is_retired(&self, id: &str) -> bool {
+        self.retired
+            .iter()
+            .any(|entry| entry.id == id && entry.until.is_none())
+    }
+
+    /// The last version the retired standard held under `id` before the
+    /// renumbering gave the number to another standard.
+    #[must_use]
+    pub fn held_until(&self, id: &str) -> Option<u32> {
+        self.retired
+            .iter()
+            .filter(|entry| entry.id == id)
+            .find_map(|entry| entry.until)
+    }
+}
+
 /// One retired standard id.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

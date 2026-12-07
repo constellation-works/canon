@@ -8,6 +8,7 @@ Options:
       --text <WORDS>       The change's words, read for citations such as STD-01 §R12 [default: none]
       --standard <STD-nn>  Only this standard, with its whole index; std-2 reads as STD-02 [default: every binding standard]
       --topic <KEY>        List rules in adopted parts tagged with this keyword [default: none]
+      --as-of <DATE>       Read each citation as it was written on this date, YYYY-MM-DD, so a standard renumbered since is found under the number it had [default: today]
       --dir <DIR>          The repository's root, where canon.toml is [default: .]
   -h, --help               Print help
   -V, --version            Print version

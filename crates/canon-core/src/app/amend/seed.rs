@@ -45,6 +45,7 @@ pub(super) fn seed(
     expected: Option<&str>,
 ) -> Result<Amended, Error> {
     let canon = canon::open_for(ctx, dir.clone(), expected)?;
+    canon.format_one("create")?;
     let today = ctx.now().date().to_string();
     let source = source(ctx, &dir, from)?;
     let id = free_id(&canon, change.standard.as_deref())?;
@@ -199,6 +200,7 @@ pub(super) fn seed(
                 "Its rules are seeded from {reference}; an incident or a direction here replaces a rule's origin with amend."
             ),
         ],
+        others: Vec::new(),
     })
 }
 

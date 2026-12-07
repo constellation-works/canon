@@ -10,4 +10,6 @@ mod format;
 
 mod principle;
 
+mod retire;
+
 mod vocabulary;
