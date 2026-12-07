@@ -393,13 +393,13 @@ fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Fail
     let (removed_ids, retained): (Vec<_>, Vec<_>) = ids
         .iter()
         .cloned()
-        .partition(|id| canon.format == 2 && canon.retired.iter().any(|retired| retired.id == *id));
+        .partition(|id| canon.format == 2 && canon.is_retired(id));
     let selected = vendor::select(&tree, &retained).map_err(|refusal| {
         let refusal = match refusal {
             vendor::Refusal::Unknown { ref id, .. } => canon
                 .retired
                 .iter()
-                .find(|entry| entry.id == *id)
+                .find(|entry| entry.id == *id && entry.until.is_none())
                 .map_or(refusal.clone(), |entry| vendor::Refusal::Retired {
                     id: entry.id.clone(),
                     into: entry.into.clone(),

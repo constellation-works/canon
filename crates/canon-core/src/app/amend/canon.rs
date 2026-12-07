@@ -19,6 +19,21 @@ use std::path::PathBuf;
 /// held when read (`None` for a new file), and its new bytes.
 pub(crate) type Write = (String, Option<Vec<u8>>, Vec<u8>);
 
+/// One file a change leaves different, relative to the canon's root: the
+/// bytes it held when read and the bytes it holds after, `None` for a file
+/// that is not there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Step {
+    /// The file, relative to the root.
+    pub(crate) path: String,
+    /// Its bytes when read; `None` for a new file.
+    pub(crate) before: Option<Vec<u8>>,
+    /// Its bytes after; `None` for a file the change removes.
+    pub(crate) after: Option<Vec<u8>>,
+    /// Whether a new file takes the executable bit.
+    pub(crate) executable: bool,
+}
+
 /// A canon opened for one change, holding its lock until dropped.
 pub(crate) struct Canon {
     /// The canon's root.
@@ -72,12 +87,65 @@ impl Canon {
             .collect()
     }
 
-    /// Whether `id` is retired in `[canon] retired`.
+    /// Refuse a format 2 canon for `what`, which writes format 1 only.
+    pub(crate) fn format_one(&self, what: &str) -> Result<(), Error> {
+        if self.declaration.format == config::FORMAT {
+            return Ok(());
+        }
+        Err(Error::Refused {
+            code: "format_unsupported",
+            message: format!(
+                "canon.toml: format {} is not supported by {what}, which writes format {}",
+                self.declaration.format,
+                config::FORMAT
+            ),
+        })
+    }
+
+    /// Whether `id` is retired in `[canon] retired` and not given out
+    /// again by the renumbering.
     pub(super) fn retired(&self, id: &str) -> bool {
-        self.declaration
-            .retired
-            .iter()
-            .any(|retired| retired.id == id)
+        self.declaration.is_retired(id)
+    }
+
+    /// Write `steps`, each a file created, replaced or removed. A file that
+    /// changed since it was read is refused as `concurrent_edit`: before
+    /// anything is written, or, for an edit in the window, by the guarded
+    /// write itself (STD-03 R5). A failed step puts back every file this
+    /// call changed, newest first; a directory a removal emptied is pruned.
+    pub(crate) fn apply(&self, steps: &[Step]) -> Result<(), Error> {
+        for step in steps {
+            let now = match self.worktree.read(&step.path) {
+                Ok(bytes) => Some(bytes),
+                Err(WorktreeError::NotFound { .. }) => None,
+                Err(other) => return Err(other.into()),
+            };
+            if now != step.before {
+                return Err(concurrent(&format!(
+                    "{} changed while the change was prepared; nothing was written, retry",
+                    step.path
+                )));
+            }
+        }
+        let mut done: Vec<&Step> = Vec::new();
+        for step in steps {
+            match self.forward(step) {
+                Ok(()) => done.push(step),
+                // Someone else's bytes are there: this step never landed.
+                Err(write @ (WorktreeError::Changed { .. } | WorktreeError::Exists { .. })) => {
+                    return Err(self.undo(write, &done));
+                }
+                // The write may have landed before the failure.
+                Err(write) => {
+                    done.push(step);
+                    return Err(self.undo(write, &done));
+                }
+            }
+        }
+        for step in steps.iter().filter(|step| step.after.is_none()) {
+            self.prune(&step.path)?;
+        }
+        Ok(())
     }
 
     /// Recheck the answers file before publishing: a regular `foresight.toml`
@@ -159,6 +227,87 @@ impl Canon {
         format!("{}/{file}", self.path)
     }
 
+    /// Carry out one step.
+    fn forward(&self, step: &Step) -> Result<(), WorktreeError> {
+        match (&step.before, &step.after) {
+            (None, Some(after)) => {
+                if let Some((parent, _)) = step.path.rsplit_once('/') {
+                    self.worktree.create_dir(parent)?;
+                }
+                let mode = if step.executable {
+                    Mode::Executable
+                } else {
+                    Mode::Plain
+                };
+                self.worktree.create(&step.path, after, mode)
+            }
+            (Some(before), Some(after)) => {
+                self.worktree.replace_unchanged(&step.path, before, after)
+            }
+            (Some(before), None) => self.worktree.remove_unchanged(&step.path, before),
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// Remove each directory above `path` that a removal left empty, up to
+    /// the canon's root.
+    fn prune(&self, path: &str) -> Result<(), WorktreeError> {
+        let mut at = path;
+        while let Some((parent, _)) = at.rsplit_once('/') {
+            if !self.worktree.prune_dir(parent)? {
+                break;
+            }
+            at = parent;
+        }
+        Ok(())
+    }
+
+    /// Put back each step in `done` whose file still holds this run's
+    /// result, newest first, after `write` failed.
+    fn undo(&self, write: WorktreeError, done: &[&Step]) -> Error {
+        let mut cleanup = Vec::new();
+        let mut remaining = Vec::new();
+        for step in done.iter().rev() {
+            let current = match self.worktree.read(&step.path) {
+                Ok(bytes) => Some(bytes),
+                Err(WorktreeError::NotFound { .. }) => None,
+                Err(error) => {
+                    remaining.push(step.path.clone());
+                    cleanup.push(error);
+                    continue;
+                }
+            };
+            if current != step.after {
+                continue;
+            }
+            let back = Step {
+                path: step.path.clone(),
+                before: step.after.clone(),
+                after: step.before.clone(),
+                executable: step.executable,
+            };
+            let undone = self.forward(&back).and_then(|()| {
+                if back.after.is_none() {
+                    self.prune(&back.path)
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(error) = undone {
+                remaining.push(step.path.clone());
+                cleanup.push(error);
+            }
+        }
+        if cleanup.is_empty() {
+            return write.into();
+        }
+        Error::Rollback {
+            write,
+            cleanup,
+            remaining,
+        }
+    }
+
     /// Put back each file in `touched` that holds this run's bytes, newest
     /// first, after `write` failed. A file holding anything else holds
     /// nothing of this run and is left alone.
@@ -202,10 +351,12 @@ impl Canon {
 /// bytes to put back (`None`: remove it), and the bytes this run wrote.
 type Touched<'files> = (String, Option<&'files [u8]>, &'files [u8]);
 
-/// Open the canon whose `canon.toml` is in `dir` for one change: take its
-/// lock, then read its declaration, its standards and its `HEAD`.
+/// Open the format 1 canon whose `canon.toml` is in `dir` for one change:
+/// take its lock, then read its declaration, its standards and its `HEAD`.
 pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
-    open_for(ctx, dir, None)
+    let canon = open_for(ctx, dir, None)?;
+    canon.format_one("upkeep")?;
+    Ok(canon)
 }
 
 /// Open a canon and check an optional inbox destination against its declaration.
@@ -241,7 +392,7 @@ pub(super) fn open_for(
         code: "config_invalid",
         message: format!("{}: is not valid UTF-8", config::FILE),
     })?;
-    let declaration = match config::parse(&config) {
+    let declaration = match config::read(&config) {
         Ok(parsed) => parsed.canon.ok_or_else(|| Error::Refused {
             code: "vendored_copy",
             message: format!(
@@ -256,7 +407,7 @@ pub(super) fn open_for(
         ) => {
             return Err(Error::Refused {
                 code: refusal.code(),
-                message: refusal.message(),
+                message: refusal.message_for(config::LATEST),
             });
         }
     };

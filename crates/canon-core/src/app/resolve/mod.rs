@@ -34,6 +34,9 @@ pub enum Command {
         standard: Option<String>,
         /// Find standards tagged with this topic.
         topic: Option<String>,
+        /// Read each citation as it was written on this date, `YYYY-MM-DD`;
+        /// `None` reads it as written today.
+        as_of: Option<String>,
     },
 }
 
@@ -254,6 +257,8 @@ pub enum Refusal {
     Declaration(Declaration),
     /// The vendored lock names an unsupported format.
     LockFormat(i64),
+    /// `--as-of` is not a date.
+    AsOf(String),
     /// Nothing is vendored at the declared path.
     NotSynced {
         /// The declared path.
@@ -268,6 +273,7 @@ impl Refusal {
         match self {
             Self::Declaration(refusal) => refusal.code(),
             Self::LockFormat(_) => "format_unsupported",
+            Self::AsOf(_) => "as_of_invalid",
             Self::NotSynced { .. } => "not_synced",
         }
     }
@@ -280,6 +286,9 @@ impl Refusal {
             Self::LockFormat(found) => {
                 crate::format::vendor::lock::Unreadable::FormatUnsupported(*found).message()
             }
+            Self::AsOf(given) => {
+                format!("--as-of {given:?} is not a date such as 2027-01-14 (YYYY-MM-DD)")
+            }
             Self::NotSynced { path } => {
                 format!("nothing is vendored at {path:?}; run canon sync first")
             }
@@ -291,6 +300,7 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
+            Self::AsOf(_) => Kind::Usage,
             Self::NotSynced { .. } | Self::LockFormat(_) => Kind::Refused,
         }
     }
@@ -369,11 +379,15 @@ impl App for ResolveApp {
                 text,
                 standard,
                 topic,
+                as_of,
             } => read::resolve(
                 &root,
                 &paths,
                 &tags,
-                &text,
+                &read::Words {
+                    text: &text,
+                    as_of: as_of.as_deref(),
+                },
                 standard.as_deref(),
                 topic.as_deref(),
             ),

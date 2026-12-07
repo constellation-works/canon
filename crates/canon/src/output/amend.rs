@@ -1,6 +1,6 @@
 //! The `amend` payload and its human view: one row per file written.
 
-use canon_core::app::amend::{Amended, Warning};
+use canon_core::app::amend::{Amended, Other, Warning};
 use cw_cli::{Cell, Column, Table};
 use serde::Serialize;
 
@@ -9,11 +9,12 @@ use serde::Serialize;
 pub(crate) struct AmendPayload {
     /// The canon's root, as given.
     pub(crate) dir: String,
-    /// The standard, `STD-nn`.
+    /// The standard, `STD-nn`; `principles` for a canon principle, `canon`
+    /// for the renumbering.
     pub(crate) standard: String,
-    /// What was done: create, add, change, retire or editorial.
+    /// What was done: the op's name.
     pub(crate) op: String,
-    /// The rules the change wrote, `Rn`.
+    /// The rules or principles the change wrote: `Rn`, `Pn` or `CP-n`.
     pub(crate) rules: Vec<String>,
     /// The standard's directory, relative to the root.
     pub(crate) directory: String,
@@ -30,6 +31,9 @@ pub(crate) struct AmendPayload {
     pub(crate) warnings: Vec<WarningPayload>,
     /// What is owed once the change is reviewed.
     pub(crate) follow_up: Vec<String>,
+    /// The other standards the change wrote, for an op that touches more
+    /// than one.
+    pub(crate) others: Vec<OtherPayload>,
 }
 
 impl From<&Amended> for AmendPayload {
@@ -46,6 +50,31 @@ impl From<&Amended> for AmendPayload {
             files: amended.files.clone(),
             warnings: amended.warnings.iter().map(WarningPayload::from).collect(),
             follow_up: amended.follow_up.clone(),
+            others: amended.others.iter().map(OtherPayload::from).collect(),
+        }
+    }
+}
+
+/// A further standard a change wrote.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct OtherPayload {
+    /// The standard, `STD-nn`.
+    pub(crate) standard: String,
+    /// Its directory, relative to the root.
+    pub(crate) directory: String,
+    /// Its version at HEAD.
+    pub(crate) from_version: u32,
+    /// The version the working tree now holds.
+    pub(crate) to_version: u32,
+}
+
+impl From<&Other> for OtherPayload {
+    fn from(other: &Other) -> Self {
+        Self {
+            standard: other.standard.clone(),
+            directory: other.directory.clone(),
+            from_version: other.from_version,
+            to_version: other.to_version,
         }
     }
 }

@@ -27,6 +27,7 @@ pub(super) fn create(
     expected: Option<&str>,
 ) -> Result<Amended, Error> {
     let canon = canon::open_for(ctx, dir.clone(), expected)?;
+    canon.format_one("create")?;
     let today = ctx.now().date().to_string();
     let id = free_id(&canon, change.standard.as_deref())?;
     let slug = change.slug.as_deref().unwrap_or_default();
@@ -106,6 +107,7 @@ pub(super) fn create(
                 "Adopters that want {id} add it to their declaration and pick it up with canon sync once the commit is on the canon's branch."
             ),
         ],
+        others: Vec::new(),
     })
 }
 

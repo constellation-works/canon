@@ -291,7 +291,11 @@ fn reason(value: &toml::Value) -> Result<String, String> {
 /// message, or `None` when it names a live rule.
 fn resolve(canon: &Canon, tree: &Tree, citation: &Citation) -> Option<(&'static str, String)> {
     let id = &citation.id;
-    if let Some(retired) = canon.retired.iter().find(|retired| retired.id == *id) {
+    if let Some(retired) = canon
+        .retired
+        .iter()
+        .find(|retired| retired.id == *id && retired.until.is_none())
+    {
         let into = retired
             .into
             .as_ref()

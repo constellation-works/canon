@@ -1,4 +1,7 @@
-use crate::app::resolve::rule::{Selector, glob_matches, ranges, selector, summary};
+use crate::app::resolve::rule::{Selector, as_written, glob_matches, ranges, selector, summary};
+use crate::format::cite;
+use crate::format::vendor::lock::Renumbered;
+use std::collections::BTreeMap;
 
 /// `path` relative to `/repo`, as a resolved root gives it.
 fn under_repo(path: &str) -> Option<String> {
@@ -152,4 +155,70 @@ fn a_long_summary_is_cut_with_an_ellipsis() {
     assert_eq!(long.chars().count(), 120);
     assert!(long.starts_with("`Result<T, E>` MUST carry a typed error, never a string: the whole"));
     assert!(long.ends_with('…'));
+}
+
+/// `STD-11` moved to `STD-08`, whose retired holder ended at version 4.
+fn renumbering() -> Renumbered {
+    Renumbered {
+        date: "2027-01-14".to_owned(),
+        map: BTreeMap::from([("STD-11".to_owned(), "STD-08".to_owned())]),
+        until: BTreeMap::from([("STD-08".to_owned(), 4)]),
+    }
+}
+
+/// The standards `text` cites once read as written on `as_of` (the retired
+/// holder of a reissued number as `STD-nn@<until>`), with the codes of the
+/// problems found.
+fn written(text: &str, as_of: Option<&str>) -> (Vec<String>, Vec<&'static str>) {
+    let mut reading = cite::read(text);
+    let problems = as_written(&mut reading, &renumbering(), as_of);
+    (
+        reading
+            .cited
+            .iter()
+            .map(|cited| cited.standard.clone())
+            .collect(),
+        problems.iter().map(|problem| problem.code).collect(),
+    )
+}
+
+#[test]
+fn a_citation_is_read_as_written_before_or_after_the_renumbering() {
+    // Today the old number is refused, naming the new one.
+    assert_eq!(
+        written("STD-11 §R3", None),
+        (Vec::new(), vec!["standard_renumbered"])
+    );
+    // Written before the renumbering, it is the moved standard.
+    assert_eq!(
+        written("STD-11 §R3", Some("2027-01-13")),
+        (vec!["STD-08".to_owned()], Vec::new())
+    );
+    // A version under the old number was only ever the moved standard's.
+    assert_eq!(
+        written("STD-11@2 §R3", None),
+        (vec!["STD-08".to_owned()], Vec::new())
+    );
+    // The reissued number at or below the retired holder's last version is
+    // the retired standard; above it, or unversioned today, the moved one.
+    assert_eq!(
+        written("STD-08@4 §R1", None),
+        (vec!["STD-08@4".to_owned()], Vec::new())
+    );
+    assert_eq!(
+        written("STD-08@5 §R1", None),
+        (vec!["STD-08".to_owned()], Vec::new())
+    );
+    assert_eq!(
+        written("STD-08 §R1", None),
+        (vec!["STD-08".to_owned()], Vec::new())
+    );
+    assert_eq!(
+        written("STD-08 §R1", Some("2027-01-13")),
+        (vec!["STD-08@4".to_owned()], Vec::new())
+    );
+    assert_eq!(
+        written("STD-08 §R1", Some("2027-01-14")),
+        (vec!["STD-08".to_owned()], Vec::new())
+    );
 }

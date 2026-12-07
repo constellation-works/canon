@@ -1,6 +1,7 @@
 //! Citations and standard ids, on fixed texts.
 
-use crate::format::cite::{Kind, citations, read, standard_id};
+use crate::format::cite::{Kind, citations, read, renumbered, standard_id, unversioned};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn a_standard_id_is_read_ignoring_case_as_two_digits_at_least() {
@@ -199,4 +200,27 @@ fn the_same_rule_at_two_versions_is_two_citations_and_one_rule() {
     let text = "STD-02@7 R6 then STD-02@8 §R6 and STD-02 R6";
     assert_eq!(read(text).cited.len(), 3);
     assert_eq!(citations(text), [("STD-02".to_owned(), "6".to_owned())]);
+}
+
+#[test]
+fn a_renumbering_rewrites_only_citations_that_name_no_version() {
+    let map = BTreeMap::from([("STD-11".to_owned(), "STD-08".to_owned())]);
+    assert_eq!(
+        renumbered(
+            "per STD-11 §R3 and STD-11@2 §R1; see STD-110 §R1, STD-12 §R1.",
+            &map
+        ),
+        "per STD-08 §R3 and STD-11@2 §R1; see STD-110 §R1, STD-12 §R1."
+    );
+    assert_eq!(renumbered("no citation here", &map), "no citation here");
+}
+
+#[test]
+fn an_unversioned_citation_of_a_number_is_named_once() {
+    let ids = BTreeSet::from(["STD-08".to_owned()]);
+    assert_eq!(
+        unversioned("STD-08 §R1, then STD-08 §R2 and STD-01 §R1", &ids),
+        ["STD-08"]
+    );
+    assert!(unversioned("STD-08@4 §R1 and STD-01 §R1", &ids).is_empty());
 }

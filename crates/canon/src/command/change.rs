@@ -43,13 +43,27 @@ pub(super) fn written(amended: &Amended, item: Option<ItemId>) -> Output {
     } else {
         format!("v{} to v{}", payload.from_version, payload.to_version)
     };
-    let mut notice = format!(
-        "{}: {} {}, {version}; {} file(s) written, nothing committed",
-        payload.standard,
-        payload.op,
-        payload.rules.join(", "),
+    let what = if payload.rules.is_empty() {
+        payload.op.clone()
+    } else {
+        format!("{} {}", payload.op, payload.rules.join(", "))
+    };
+    // The renumbering writes the canon, which has no version of its own.
+    let mut notice = if payload.standard == "canon" {
+        format!("canon: {what}")
+    } else {
+        format!("{}: {what}, {version}", payload.standard)
+    };
+    for other in &payload.others {
+        notice.push_str(&format!(
+            "; {} v{} to v{}",
+            other.standard, other.from_version, other.to_version
+        ));
+    }
+    notice.push_str(&format!(
+        "; {} file(s) written, nothing committed",
         payload.files.len()
-    );
+    ));
     if let Some(id) = item {
         notice.push_str(&format!(
             "; from inbox item {id}: once it lands, canon inbox resolve {id} --applied {}@{}",

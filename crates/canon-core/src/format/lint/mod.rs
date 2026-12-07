@@ -177,6 +177,7 @@ fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
     let retired: BTreeSet<&str> = canon
         .retired
         .iter()
+        .filter(|entry| entry.until.is_none())
         .map(|entry| entry.id.as_str())
         .collect();
     let mut by_id: BTreeMap<(usize, String, String), Vec<String>> = BTreeMap::new();

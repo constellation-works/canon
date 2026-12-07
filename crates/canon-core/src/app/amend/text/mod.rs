@@ -7,7 +7,7 @@
 //! `why.md` ([`why`]), the gate rows of `checks.md` ([`check`]), the
 //! pointers of `exemplars.md` ([`exemplar`]) and the entries of
 //! `CHANGELOG.md` ([`changelog`]). [`template`] renders a new standard from
-//! the canon's `_template/`.
+//! the canon's `_template/`, and [`subgroup`] a new subgroup's files.
 
 pub(super) mod changelog;
 
@@ -16,6 +16,8 @@ pub(super) mod check;
 pub(super) mod exemplar;
 
 pub(super) mod standard;
+
+pub(super) mod subgroup;
 
 pub(super) mod template;
 

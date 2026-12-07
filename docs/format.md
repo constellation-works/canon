@@ -442,7 +442,9 @@ A canon declares it with `[canon] format = 2`, and an adopter with `[adopt] form
 
 The `lint`, `resolve`, `sync`, `fetch`, `check` and `status` commands read formats 1 and 2.
 A format beyond the reader's supported versions gives `format_unsupported` before its fields
-are interpreted. Format 1 editors, including `amend` and `adopt`, still require format 1.
+are interpreted. `amend` edits a canon of either format, with the operations
+[usage.md](usage.md) lists under *Amend* for each; its `create`, and `upkeep` and `adopt`,
+still write format 1 only.
 
 A format 1 canon reads and lints in this release exactly as before. A key this section adds
 is still unknown in a format 1 table (`config_invalid`), and the new files are read only
@@ -456,7 +458,7 @@ Beside the entries of section 6, the root of a format 2 canon holds:
 |---|---|---|
 | `vocabulary.toml` | yes | The profile keys and topic keys |
 | `principles/` | no | The canon principles: `principles.md`, `CHANGELOG.md` and an optional `why.md`, nothing else |
-| `charter.md`, `retired/` | no | The owner's charter and the last text of each retired standard; not read |
+| `charter.md`, `retired/` | no | The owner's charter and the last text of each retired standard, one directory per standard as it stood, written by `amend`'s `retire-standard`; not read by `lint` |
 
 `vocabulary.toml` holds one table per key:
 
@@ -587,7 +589,19 @@ retired = [{ id = "STD-03", into = "STD-01", rules = { R1 = ["STD-01 §R1"], R2 
 [canon.charter]
 standard_min = 8
 subgroup_min = 5
+
+[canon.renumbering]
+date = "2027-01-14"
+map = { "STD-11" = "STD-08" }
 ```
+
+A canon renumbers its standards once, and `[canon.renumbering]` is written by that one
+`amend` (`renumber`). A number is given out again only when its retired holder's entry says
+`until`: the last version the retired standard held. From then on `STD-08@4 §R1`, at or
+below `until`, names the retired standard, and `STD-08 §R1` or a later version the moved
+one, whose version starts above `until`. A target in `rules`, `moved_to` or `moved_from`
+names the retired holder of a reissued number with that version. A standard's old number is
+never given to another standard.
 
 ### 9.7 `[adopt]`
 
@@ -642,6 +656,7 @@ their own names.
 | `realizes_invalid` | error | `lint` | `realizes` is on a common rule or names a rule that is not a live common rule of the standard |
 | `realizes_stale` | note | `lint` | A rule's realized common rule changed after the rule did |
 | `forward_invalid` | error | `lint` | A `moved_to` or `retired … rules` target is not a rule or a canon principle the canon defined, a live rule has `moved_to`, a `rules` map misses a number, or `relocated` names a number the map lacks |
+| `renumbering_invalid` | error | `lint` | `[canon.renumbering]` has a `date` that is not `YYYY-MM-DD`, a `map` entry that does not move one standard id to another or gives one number to two standards, or a `retired` entry has `until` for a number the map gives to no standard |
 | `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
 | `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation, or does not open with the generator line |
@@ -678,6 +693,16 @@ For example:
 [forward]
 "STD-03 §R1" = { successors = ["STD-01 §R1"], relocated = [] }
 "STD-03 §R2" = { successors = ["CP-1"], relocated = ["docs/runbook.md"] }
+```
+
+After the canon's renumbering the lock also holds it, with the `until` of each reissued
+number, so `resolve` reads a citation of either number without the canon:
+
+```toml
+[renumbering]
+date = "2027-01-14"
+map = { "STD-11" = "STD-08" }
+until = { "STD-08" = 4 }
 ```
 
 `check.sh` verifies every vendored file before it runs the generated list of checks.

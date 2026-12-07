@@ -1,0 +1,892 @@
+//! The operations `canon amend` adds for a format 2 canon, through the
+//! built binary, on a copy of the format 2 fixture canon committed in a
+//! repository of its own: `convert`, `place`, `transfer`, `split`,
+//! `subgroup`, `status`, `principle`, a standard's own principles,
+//! `retire-standard` and the one `renumber`, with `resolve --as-of`.
+#![cfg(unix)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test builds a canon on disk and reads what the binary wrote"
+)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "fixture setup must succeed"
+)]
+
+mod support;
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use support::{Fixture, copy_dir, text, tree};
+
+/// The format 2 fixture canon.
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../canon-core/tests/fixture/canon-two"
+);
+
+/// A format 1 standard whose *Applies to* gives one cluster to Rust.
+const WITH_PROFILE: &str = "\
+---
+id: STD-05-error-handling
+title: Error handling — how a failure is reported
+summary: \"How a failure is reported in a repository of the example canon.\"
+tags: [standard, code]
+version: 1
+created_date: 2026-04-01
+updated_date: 2026-04-01
+last_validated: 2026-04-01
+related: []
+---
+
+# Error handling
+
+This standard is a directory. This file holds the binding text.
+
+## Rules
+
+### Reporting
+
+- **R1.** A failure MUST say what was being done.
+- **R2.** A failure SHOULD say what to do next.
+
+### Rust profile
+
+- **R3.** A Rust library MUST return a typed error, never a string.
+
+## Applies to
+
+- `universal`: every rule but those a profile below names.
+- `rs`: the rules in the `Rust profile` cluster.
+
+## Deviations
+
+An adopting repository records a decision, citing `STD-05@<version> §Rn`.
+";
+
+/// The same standard with no profile wording.
+const UNIVERSAL: &str = "\
+## Applies to
+
+`universal`.
+";
+
+/// The concern a converted standard is given.
+const CONCERN: &str = "Can a caller act on the failure?";
+
+/// A format 2 canon on disk, committed, and the fixture around it.
+struct Canon {
+    fx: Fixture,
+    dir: PathBuf,
+}
+
+impl Canon {
+    /// The fixture canon, changed by `prepare` before its first commit.
+    fn new(prepare: impl FnOnce(&Path)) -> Self {
+        let fx = Fixture::new();
+        let dir = fx.elsewhere("canon");
+        copy_dir(Path::new(FIXTURE), &dir);
+        prepare(&dir);
+        fx.git(&dir, &["init", "-q"]);
+        let canon = Self { fx, dir };
+        canon.commit();
+        canon
+    }
+
+    fn commit(&self) {
+        self.fx.git(&self.dir, &["add", "-A"]);
+        self.fx.git(&self.dir, &["commit", "-qm", "canon"]);
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.fx.cmd(args).current_dir(&self.dir).output().unwrap()
+    }
+
+    fn amend_raw(&self, change: &Value) -> Output {
+        let input = self.fx.elsewhere("change.json");
+        std::fs::write(&input, change.to_string()).unwrap();
+        self.run(&["amend", "--input", input.to_str().unwrap(), "--json"])
+    }
+
+    /// `amend` with `change`; it must succeed and leave a canon that lints.
+    fn amend(&self, change: &Value) -> Value {
+        let out = self.amend_raw(change);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{change}: {}",
+            text(&out.stderr)
+        );
+        let lint = self.run(&["lint", "--json"]);
+        let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+        let errors: Vec<&Value> = report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|problem| problem["severity"] == "error")
+            .collect();
+        assert!(errors.is_empty(), "{change} left lint errors: {errors:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    /// `change` refused with `code`, writing nothing; returns the error.
+    fn refused(&self, code: &str, change: &Value) -> Value {
+        let before = tree(&self.dir);
+        let out = self.amend_raw(change);
+        assert_ne!(out.status.code(), Some(0), "{change} was not refused");
+        let error: Value = serde_json::from_slice(&out.stderr)
+            .unwrap_or_else(|_| panic!("{change}: {}", text(&out.stderr)));
+        assert_eq!(error["code"], code, "{change}: {error}");
+        assert!(tree(&self.dir) == before, "{change}: a refusal wrote");
+        error
+    }
+
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dir.join("standards").join(file))
+            .unwrap_or_else(|_| panic!("{file} is missing"))
+    }
+
+    fn has(&self, file: &str) -> bool {
+        self.dir.join("standards").join(file).exists()
+    }
+}
+
+/// The files a format 1 standard holds beside its rules file.
+fn format_one(rules: &[u32]) -> Vec<(&'static str, String)> {
+    let mut why = String::from("# Why: Error handling\n\n");
+    let mut checks = String::from("# Checks: Error handling\n\n| Rule | Gate |\n|---|---|\n");
+    let mut index = Vec::new();
+    for number in rules {
+        why.push_str(&format!(
+            "- **R{number}.** The reader of R{number} needs it.\n"
+        ));
+        checks.push_str(&format!("| R{number} | review-only |\n"));
+        let cluster = if *number == 3 {
+            "Rust profile"
+        } else {
+            "Reporting"
+        };
+        index.push(format!(
+            "[R{number}]\nstate = \"live\"\ncluster = \"{cluster}\"\nadded = {{ version = 1, date = \"2026-04-01\" }}\norigin = \"direction\"\ncheck = \"review\"\n"
+        ));
+    }
+    vec![
+        ("why.md", why),
+        ("checks.md", checks),
+        (
+            "exemplars.md",
+            "# Exemplars: Error handling\n\nNone yet.\n".to_owned(),
+        ),
+        (
+            "CHANGELOG.md",
+            "# Changelog: Error handling\n\n- v1 (2026-04-01): initial.\n".to_owned(),
+        ),
+        ("rules.toml", index.join("\n")),
+    ]
+}
+
+/// Write the format 1 standard `STD-05` with `main` into the canon at `dir`.
+fn add_format_one(dir: &Path, main: &str, rules: &[u32]) {
+    let standard = dir.join("standards/STD-05-error-handling");
+    std::fs::create_dir_all(&standard).unwrap();
+    std::fs::write(standard.join("STD-05.md"), main).unwrap();
+    for (name, content) in format_one(rules) {
+        std::fs::write(standard.join(name), content).unwrap();
+    }
+}
+
+fn edit(file: &Path, from: &str, to: &str) {
+    let before = std::fs::read_to_string(file).unwrap();
+    assert!(before.contains(from), "{file:?} lacks {from:?}");
+    std::fs::write(file, before.replacen(from, to, 1)).unwrap();
+}
+
+fn convert() -> Value {
+    json!({"op": "convert", "standard": "STD-05", "expect_version": 1,
+        "concern": CONCERN, "changelog": "converted to format 2."})
+}
+
+#[test]
+fn convert_splits_a_standard_along_its_applies_to_and_changes_no_rule() {
+    let canon = Canon::new(|dir| add_format_one(dir, WITH_PROFILE, &[1, 2, 3]));
+    let out = canon.amend(&convert());
+    assert_eq!(out["from_version"], 1);
+    assert_eq!(out["to_version"], 2);
+    assert_eq!(out["rules"], json!(["R3"]));
+    let main = canon.read("STD-05-error-handling/STD-05.md");
+    assert!(
+        main.contains(
+            "version: 2\nstatus: active\nconcern: \"Can a caller act on the failure?\"\n"
+        )
+    );
+    assert!(main.contains("- **R1.** A failure MUST say what was being done."));
+    assert!(main.contains("- **R2.** A failure SHOULD say what to do next."));
+    assert!(!main.contains("**R3.**") && !main.contains("### Rust profile"));
+    let rust = canon.read("STD-05-error-handling/rust/rules.md");
+    assert!(
+        rust.starts_with("---\nsubgroup: rust\ntitle: Rust source\nstatus: active\ntags: [rust]\n")
+    );
+    assert!(rust.contains(
+        "### Rust profile\n\n- **R3.** A Rust library MUST return a typed error, never a string.\n"
+    ));
+    assert!(
+        canon
+            .read("STD-05-error-handling/rust/why.md")
+            .contains("- **R3.** The reader")
+    );
+    assert!(
+        !canon
+            .read("STD-05-error-handling/why.md")
+            .contains("**R3.**")
+    );
+    assert!(
+        canon
+            .read("STD-05-error-handling/rust/checks.md")
+            .contains("| R3 | review-only |")
+    );
+    assert!(
+        !canon
+            .read("STD-05-error-handling/checks.md")
+            .contains("| R3 |")
+    );
+    let index = canon.read("STD-05-error-handling/rules.toml");
+    assert!(!index.contains("changed"), "{index}");
+    for number in 1..=3 {
+        assert!(
+            index.contains(&format!("[R{number}]\nstate = \"live\"")),
+            "{index}"
+        );
+    }
+    assert_eq!(index.matches("subgroup = \"rust\"").count(), 1);
+    assert!(
+        index
+            .contains("[R3]\nstate = \"live\"\ncluster = \"Rust profile\"\nadded = { version = 1,")
+    );
+    assert!(canon.has("STD-05-error-handling/INDEX.md"));
+    canon.refused("already_converted", &convert());
+}
+
+#[test]
+fn convert_without_profile_wording_changes_only_the_frontmatter() {
+    let plain = WITH_PROFILE
+        .replace(
+            "\n### Rust profile\n\n- **R3.** A Rust library MUST return a typed error, \
+             never a string.\n",
+            "",
+        )
+        .replace(
+            "## Applies to\n\n- `universal`: every rule but those a profile below names.\n- `rs`: the rules in the `Rust profile` cluster.\n",
+            UNIVERSAL,
+        );
+    let canon = Canon::new(|dir| add_format_one(dir, &plain, &[1, 2]));
+    let before = tree(&canon.dir.join("standards/STD-05-error-handling"));
+    canon.amend(&convert());
+    let after = tree(&canon.dir.join("standards/STD-05-error-handling"));
+    let changed: Vec<&String> = after
+        .iter()
+        .filter(|(name, bytes)| before.get(*name) != Some(*bytes))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(changed, ["CHANGELOG.md", "INDEX.md", "STD-05.md"]);
+    let main = canon.read("STD-05-error-handling/STD-05.md");
+    let old: Vec<&str> = plain.lines().collect();
+    let differing: Vec<&str> = main.lines().filter(|line| !old.contains(line)).collect();
+    assert_eq!(differing.len(), 4, "{differing:?}");
+    assert!(differing[0] == "version: 2" && differing[1] == "status: active");
+    assert!(differing[2].starts_with("concern: ") && differing[3].starts_with("updated_date: "));
+    let body = |text: &str| text.split_once("\n---\n").unwrap().1.to_owned();
+    assert_eq!(body(&main), body(&plain));
+}
+
+#[test]
+fn transfer_retires_the_rule_and_adds_it_to_the_other_standard() {
+    let canon = Canon::new(|_| {});
+    let transfer = |to: &str| {
+        json!({"op": "transfer", "standard": "STD-02", "expect_version": 2, "rule": "R2",
+            "to": to, "cluster": "Body", "changelog": "R2 moved to commit messages."})
+    };
+    let error = canon.refused("unknown_standard", &transfer("STD-09"));
+    assert!(error["error"].as_str().unwrap().contains("STD-09"));
+    let out = canon.amend(&transfer("STD-01"));
+    assert_eq!(out["to_version"], 3);
+    assert_eq!(out["others"][0]["standard"], "STD-01");
+    assert_eq!(out["others"][0]["from_version"], 3);
+    assert_eq!(out["others"][0]["to_version"], 4);
+    let source = canon.read("STD-02-todo-comments/STD-02.md");
+    assert!(source.contains("version: 3\n"));
+    assert!(source.contains("- **R2.** *Retired in v3.* Moved to STD-01 §R5.\n"));
+    let left = canon.read("STD-02-todo-comments/rules.toml");
+    assert!(left.contains("[R2]\nstate = \"retired\""), "{left}");
+    assert!(left.contains("moved_to = [\"STD-01 §R5\"]"), "{left}");
+    let target = canon.read("STD-01-commit-messages/STD-01.md");
+    assert!(target.contains("version: 4\n"));
+    assert!(target.contains("- **R5.** A TODO SHOULD say what is left in one sentence.\n"));
+    let taken = canon.read("STD-01-commit-messages/rules.toml");
+    assert!(taken.contains("[R5]\nstate = \"live\"\ncluster = \"Body\"\nadded = { version = 4,"));
+    assert!(taken.contains("moved_from = [\"STD-02 §R2\"]"), "{taken}");
+    assert!(
+        canon
+            .read("STD-01-commit-messages/why.md")
+            .contains("- **R5.** A reader decides")
+    );
+    assert!(
+        canon
+            .read("STD-01-commit-messages/checks.md")
+            .contains("| R5 | review-only |")
+    );
+}
+
+#[test]
+fn retire_standard_needs_every_number_the_standard_defined() {
+    let canon = Canon::new(|_| {});
+    let retire = |successors: Value| {
+        json!({"op": "retire-standard", "standard": "STD-02", "expect_version": 2,
+            "successors": successors, "relocated": {"R2": "docs/runbook.md, leaving a TODO"},
+            "changelog": "took over a rule of the retired STD-02."})
+    };
+    let error = canon.refused(
+        "rules_map_incomplete",
+        &retire(json!({"R1": ["STD-01 §R3"], "R2": []})),
+    );
+    assert!(error["error"].as_str().unwrap().contains("misses R3"));
+    let out = canon.amend(&retire(
+        json!({"R1": ["STD-01 §R3"], "R2": [], "R3": ["CP-4"]}),
+    ));
+    assert!(!canon.has("STD-02-todo-comments"));
+    assert!(canon.has("retired/STD-02-todo-comments/STD-02.md"));
+    assert!(canon.has("retired/STD-02-todo-comments/rust/rules.md"));
+    let config = std::fs::read_to_string(canon.dir.join("canon.toml")).unwrap();
+    assert!(config.contains("id = \"STD-02\""), "{config}");
+    assert!(config.contains("R1 = [\"STD-01 §R3\"]") && config.contains("R3 = [\"CP-4\"]"));
+    assert!(config.contains("relocated = { R2 = \"docs/runbook.md, leaving a TODO\" }"));
+    assert_eq!(out["others"][0]["standard"], "STD-01");
+    assert_eq!(out["others"][0]["to_version"], 4);
+    let taken = canon.read("STD-01-commit-messages/rules.toml");
+    assert!(taken.contains("moved_from = [\"STD-02 §R1\"]"), "{taken}");
+    assert!(!taken.contains("changed"), "{taken}");
+}
+
+/// The fixture with `STD-02` standing as `STD-11`, and a retired `STD-08`
+/// whose last text, at version 4, is under `retired/`.
+fn before_the_renumbering(dir: &Path) {
+    let standards = dir.join("standards");
+    let old = standards.join("STD-02-todo-comments");
+    let new = standards.join("STD-11-todo-comments");
+    std::fs::rename(&old, &new).unwrap();
+    std::fs::rename(new.join("STD-02.md"), new.join("STD-11.md")).unwrap();
+    for file in ["STD-11.md", "INDEX.md"] {
+        let text = std::fs::read_to_string(new.join(file)).unwrap();
+        std::fs::write(new.join(file), text.replace("STD-02", "STD-11")).unwrap();
+    }
+    edit(
+        &standards.join("STD-01-commit-messages/STD-01.md"),
+        "related: [STD-02-todo-comments]",
+        "related: [STD-11-todo-comments]",
+    );
+    edit(
+        &dir.join("canon.toml"),
+        "retired = [",
+        "retired = [{ id = \"STD-08\", rules = { R1 = [\"STD-01 §R1\"] } }, ",
+    );
+    let gone = standards.join("retired/STD-08-old-rules");
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::write(
+        gone.join("STD-08.md"),
+        "---\nid: STD-08-old-rules\ntitle: Old rules\nversion: 4\n---\n\n# Old rules\n",
+    )
+    .unwrap();
+}
+
+fn renumber(clones: Option<&Path>) -> Value {
+    let mut change = json!({"op": "renumber", "map": {"STD-11": "STD-08"},
+        "changelog": "renumbered from STD-11."});
+    if let Some(clones) = clones {
+        change["clones"] = json!(clones.to_str().unwrap());
+    }
+    change
+}
+
+/// An adopter of the canon at `clones/example-app`, holding `notes`.
+fn adopter(canon: &Canon, standards: &str, notes: &str) -> PathBuf {
+    let dir = canon.fx.elsewhere("clones/example-app");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\nprofile = [\"rust\"]\ncanon = \"https://example.invalid/canon\"\nstandards = {standards}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("NOTES.md"), notes).unwrap();
+    canon.fx.git(&dir, &["init", "-q"]);
+    publish(canon, &dir);
+    dir
+}
+
+/// Commit the adopter and move its `origin/main` to the commit.
+fn publish(canon: &Canon, dir: &Path) {
+    canon.fx.git(dir, &["add", "-A"]);
+    canon.fx.git(dir, &["commit", "-qm", "adopter"]);
+    canon
+        .fx
+        .git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+fn resolve(canon: &Canon, adopter: &Path, args: &[&str]) -> Value {
+    let mut all = vec!["resolve"];
+    all.extend(args);
+    all.push("--json");
+    let out = canon.fx.cmd(&all).current_dir(adopter).output().unwrap();
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{args:?}: {}", text(&out.stderr)))
+}
+
+#[test]
+fn renumber_moves_a_standard_once_and_old_citations_keep_their_meaning() {
+    let canon = Canon::new(before_the_renumbering);
+    let out = canon.amend(&renumber(None));
+    assert_eq!(out["standard"], "canon");
+    assert_eq!(out["others"][0]["standard"], "STD-08");
+    assert_eq!(out["others"][0]["from_version"], 2);
+    assert_eq!(out["others"][0]["to_version"], 5);
+    assert!(!canon.has("STD-11-todo-comments"));
+    let main = canon.read("STD-08-todo-comments/STD-08.md");
+    assert!(main.contains("id: STD-08-todo-comments\n") && main.contains("version: 5\n"));
+    assert!(main.contains("citing `STD-08@<version> §Rn`"));
+    assert!(
+        !canon
+            .read("STD-08-todo-comments/rules.toml")
+            .contains("changed")
+    );
+    assert!(
+        canon
+            .read("STD-08-todo-comments/CHANGELOG.md")
+            .contains("- v5 (")
+    );
+    assert!(
+        canon
+            .read("STD-08-todo-comments/INDEX.md")
+            .contains("# STD-08 index")
+    );
+    assert!(
+        canon
+            .read("STD-01-commit-messages/STD-01.md")
+            .contains("related: [STD-08-todo-comments]")
+    );
+    let config = std::fs::read_to_string(canon.dir.join("canon.toml")).unwrap();
+    assert!(
+        config.contains("[canon.renumbering]\ndate = \""),
+        "{config}"
+    );
+    assert!(
+        config.contains("map = { \"STD-11\" = \"STD-08\" }"),
+        "{config}"
+    );
+    assert!(config.contains("id = \"STD-08\", rules = { R1 = [\"STD-01 §R1\"] }, until = 4"));
+    canon.refused("renumber_done", &renumber(None));
+    canon.commit();
+
+    let adopter = adopter(&canon, "[\"STD-01\", \"STD-08\"]", "notes\n");
+    let synced = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap(), "--json"])
+        .current_dir(&adopter)
+        .output()
+        .unwrap();
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let old = resolve(&canon, &adopter, &["--text", "STD-08@4 §R1"]);
+    assert_eq!(old["errors"], json!([]), "{old}");
+    assert_eq!(old["forwarded"][0]["successors"], json!(["STD-01 §R1"]));
+    let new = resolve(&canon, &adopter, &["--text", "STD-08 §R1"]);
+    assert_eq!(new["standards"][0]["id"], "STD-08", "{new}");
+    assert!(new.get("forwarded").is_none(), "{new}");
+    let written = resolve(
+        &canon,
+        &adopter,
+        &["--as-of", "2026-01-01", "--text", "STD-11 §R3"],
+    );
+    assert_eq!(written["errors"], json!([]), "{written}");
+    assert_eq!(written["standards"][0]["id"], "STD-08", "{written}");
+    assert_eq!(written["citations"][0]["standard"], "STD-08", "{written}");
+    assert_eq!(written["citations"][0]["rule"], "R3", "{written}");
+    assert_eq!(written["citations"][0]["version"], 5, "{written}");
+    let today = resolve(&canon, &adopter, &["--text", "STD-11 §R3"]);
+    assert_eq!(today["errors"][0]["code"], "standard_renumbered", "{today}");
+    let bad = canon
+        .fx
+        .cmd(&[
+            "resolve",
+            "--as-of",
+            "yesterday",
+            "--text",
+            "STD-11 §R3",
+            "--json",
+        ])
+        .current_dir(&adopter)
+        .output()
+        .unwrap();
+    let bad: Value = serde_json::from_slice(&bad.stderr).unwrap();
+    assert_eq!(bad["code"], "as_of_invalid", "{bad}");
+}
+
+#[test]
+fn renumber_is_refused_while_an_adopter_cites_the_number_without_a_version() {
+    let canon = Canon::new(before_the_renumbering);
+    let clone = adopter(
+        &canon,
+        "[\"STD-01\", \"STD-11\"]",
+        "We follow STD-08 §R1 here.\n",
+    );
+    let clones = clone.parent().unwrap().to_path_buf();
+    let error = canon.refused("renumber_blocked", &renumber(Some(&clones)));
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains("example-app cites STD-08 in NOTES.md"),
+        "{message}"
+    );
+    std::fs::write(clone.join("NOTES.md"), "We followed STD-08@4 §R1 here.\n").unwrap();
+    publish(&canon, &clone);
+    let out = canon.amend(&renumber(Some(&clones)));
+    assert_eq!(out["others"][0]["to_version"], 5);
+}
+
+#[test]
+fn place_moves_a_rule_between_parts_and_takes_a_version_only_then() {
+    let canon = Canon::new(|_| {});
+    let out = canon.amend(
+        &json!({"op": "place", "standard": "STD-02", "expect_version": 2,
+        "rule": "R2", "subgroup": "rust", "changelog": "R2 binds Rust source only."}),
+    );
+    assert_eq!(
+        (out["from_version"].clone(), out["to_version"].clone()),
+        (json!(2), json!(3))
+    );
+    assert!(
+        !canon
+            .read("STD-02-todo-comments/STD-02.md")
+            .contains("**R2.**")
+    );
+    let rust = canon.read("STD-02-todo-comments/rust/rules.md");
+    assert!(
+        rust.contains("- **R2.** A TODO SHOULD say what is left in one sentence.\n"),
+        "{rust}"
+    );
+    let index = canon.read("STD-02-todo-comments/rules.toml");
+    assert_eq!(index.matches("subgroup = \"rust\"").count(), 2, "{index}");
+    assert!(index.contains("changed = { version = 3,"), "{index}");
+    canon.commit();
+
+    let back = canon.amend(
+        &json!({"op": "place", "standard": "STD-02", "expect_version": 3,
+        "rule": "R2", "subgroup": "common", "cluster": "Form",
+        "changelog": "R2 binds every source again."}),
+    );
+    assert_eq!(back["to_version"], 4);
+    assert!(
+        canon
+            .read("STD-02-todo-comments/STD-02.md")
+            .contains("- **R2.** A TODO SHOULD")
+    );
+    canon.commit();
+
+    let filed = canon.amend(
+        &json!({"op": "place", "standard": "STD-01", "expect_version": 3,
+        "rule": "R3", "cluster": "Subject", "changelog": "files R3 under Subject."}),
+    );
+    assert_eq!(
+        (filed["from_version"].clone(), filed["to_version"].clone()),
+        (json!(3), json!(3))
+    );
+    let main = canon.read("STD-01-commit-messages/STD-01.md");
+    assert!(
+        main.contains("version: 3\n") && !main.contains("### Body"),
+        "{main}"
+    );
+    assert!(
+        canon
+            .read("STD-01-commit-messages/rules.toml")
+            .contains("[R3]\nstate = \"live\"\ncluster = \"Subject\"")
+    );
+    canon.refused(
+        "no_change",
+        &json!({"op": "place", "standard": "STD-01", "expect_version": 3,
+            "rule": "R3", "cluster": "Subject", "changelog": "files R3 under Subject."}),
+    );
+    canon.refused(
+        "unknown_subgroup",
+        &json!({"op": "place", "standard": "STD-01", "expect_version": 3,
+            "rule": "R3", "subgroup": "rust", "changelog": "R3 binds Rust."}),
+    );
+}
+
+#[test]
+fn split_keeps_the_number_and_records_where_the_new_rule_came_from() {
+    let canon = Canon::new(|_| {});
+    let out = canon.amend(
+        &json!({"op": "split", "standard": "STD-02", "expect_version": 2,
+        "rule": "R1", "text": "A TODO comment MUST name a tracked item.",
+        "rules": [{"text": "A TODO's item MUST be written as `TODO(<id>)`.",
+            "why": "One spelling can be searched for.", "check": "review-only",
+            "kind": "review", "origin": "direction"}],
+        "changelog": "R1 split: the spelling is R4."}),
+    );
+    assert_eq!(out["rules"], json!(["R1", "R4"]));
+    assert_eq!(out["to_version"], 3);
+    let main = canon.read("STD-02-todo-comments/STD-02.md");
+    assert!(
+        main.contains("- **R1.** A TODO comment MUST name a tracked item.\n"),
+        "{main}"
+    );
+    assert!(
+        main.contains("- **R4.** A TODO's item MUST be written as `TODO(<id>)`.\n"),
+        "{main}"
+    );
+    let index = canon.read("STD-02-todo-comments/rules.toml");
+    assert!(index.contains("split_from = [\"R1\"]"), "{index}");
+    assert_eq!(
+        index.matches("changed = { version = 3,").count(),
+        1,
+        "{index}"
+    );
+    assert!(
+        canon
+            .read("STD-02-todo-comments/why.md")
+            .contains("- **R4.** One spelling can be searched for.")
+    );
+}
+
+#[test]
+fn a_subgroup_is_created_filled_and_retired_and_a_standard_moves_forward() {
+    let canon = Canon::new(|_| {});
+    let subgroup = |action: &str, version: u32| {
+        json!({"op": "subgroup", "standard": "STD-01", "expect_version": version,
+            "subgroup": "rust", "action": action,
+            "changelog": format!("{action}s the Rust subgroup.")})
+    };
+    let made = canon.amend(&subgroup("create", 3));
+    assert_eq!(made["to_version"], 3);
+    let part = canon.read("STD-01-commit-messages/rust/rules.md");
+    assert!(
+        part.starts_with("---\nsubgroup: rust\ntitle: Rust source\nstatus: active\ntags: [rust]\n"),
+        "{part}"
+    );
+    for file in ["why.md", "checks.md", "exemplars.md"] {
+        assert!(canon.has(&format!("STD-01-commit-messages/rust/{file}")));
+    }
+    canon.refused("subgroup_exists", &subgroup("create", 3));
+    canon.refused(
+        "unknown_subgroup",
+        &json!({"op": "subgroup", "standard": "STD-01", "expect_version": 3,
+            "subgroup": "python", "action": "create", "changelog": "creates it."}),
+    );
+
+    let added = canon.amend(
+        &json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+        "subgroup": "rust", "realizes": ["R1"], "cluster": "Subject",
+        "text": "A Rust crate's commit subject MUST name the crate.",
+        "why": "A workspace has many crates.", "check": "review-only", "kind": "review",
+        "origin": "direction", "changelog": "adds R5 for Rust."}),
+    );
+    assert_eq!(added["rules"], json!(["R5"]));
+    assert_eq!(added["to_version"], 4);
+    let part = canon.read("STD-01-commit-messages/rust/rules.md");
+    assert!(
+        part.contains(
+            "### Subject\n\n- **R5.** A Rust crate's commit subject MUST name the crate.\n"
+        ),
+        "{part}"
+    );
+    let index = canon.read("STD-01-commit-messages/rules.toml");
+    assert!(
+        index.contains("subgroup = \"rust\"\nrealizes = [\"R1\"]"),
+        "{index}"
+    );
+    assert!(
+        canon
+            .read("STD-01-commit-messages/rust/why.md")
+            .contains("- **R5.** A workspace has many crates.")
+    );
+    assert!(
+        !canon
+            .read("STD-01-commit-messages/why.md")
+            .contains("**R5.**")
+    );
+    canon.commit();
+
+    canon.refused("subgroup_not_empty", &subgroup("retire", 4));
+    canon.amend(&subgroup("deprecate", 4));
+    assert!(
+        canon
+            .read("STD-01-commit-messages/rust/rules.md")
+            .contains("status: deprecated\n")
+    );
+    canon.refused("status_backward", &subgroup("activate", 4));
+
+    let status = |status: &str| {
+        json!({"op": "status", "standard": "STD-02", "expect_version": 2, "status": status,
+            "successor": "STD-01", "changelog": "STD-01 takes over."})
+    };
+    let moved = canon.amend(&status("deprecated"));
+    assert_eq!(moved["to_version"], 2);
+    let main = canon.read("STD-02-todo-comments/STD-02.md");
+    assert!(
+        main.contains("status: deprecated\nsuccessor: STD-01\n"),
+        "{main}"
+    );
+    canon.refused(
+        "status_backward",
+        &json!({"op": "status", "standard": "STD-02", "expect_version": 2, "status": "active",
+            "changelog": "back again."}),
+    );
+}
+
+#[test]
+fn canon_principles_and_a_standards_own_take_a_version_and_never_reuse_an_id() {
+    let canon = Canon::new(|_| {});
+    let added = canon.amend(
+        &json!({"op": "principle", "action": "add", "expect_version": 2,
+        "title": "Name the reader", "text": "A rule says who reads what it governs.",
+        "why": "A rule with no reader is checked by nobody.", "changelog": "adds CP-5."}),
+    );
+    assert_eq!(added["standard"], "principles");
+    assert_eq!(added["rules"], json!(["CP-5"]));
+    assert_eq!(added["to_version"], 3);
+    let text = canon.read("principles/principles.md");
+    assert!(text.contains("version: 3\n"));
+    assert!(
+        text.contains("- **CP-5. Name the reader.** A rule says who reads what it governs.\n"),
+        "{text}"
+    );
+    assert!(canon.read("principles/why.md").contains("CP-5"));
+    canon.commit();
+    canon.amend(
+        &json!({"op": "principle", "action": "retire", "expect_version": 3,
+        "principle": "CP-5", "replaced_by": ["CP-1"], "changelog": "retires CP-5."}),
+    );
+    let text = canon.read("principles/principles.md");
+    assert!(
+        text.contains("- **CP-5. Name the reader.** *Retired in v4.* Replaced by CP-1.\n"),
+        "{text}"
+    );
+    canon.commit();
+    let again = canon.amend(
+        &json!({"op": "principle", "action": "add", "expect_version": 4,
+        "title": "Keep it findable", "text": "What is written is written where it is looked for.",
+        "changelog": "adds CP-6."}),
+    );
+    assert_eq!(again["rules"], json!(["CP-6"]));
+    canon.commit();
+    canon.refused(
+        "principle_retired",
+        &json!({"op": "principle", "action": "reword", "expect_version": 5,
+            "principle": "CP-5", "text": "Other words.", "changelog": "rewords CP-5."}),
+    );
+
+    let own = canon.amend(
+        &json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+        "principle": "next", "text": "A commit is one change a reader can revert.",
+        "refines": ["CP-1"], "changelog": "adds P2."}),
+    );
+    assert_eq!(own["rules"], json!(["P2"]));
+    assert_eq!(own["to_version"], 4);
+    let main = canon.read("STD-01-commit-messages/STD-01.md");
+    assert!(
+        main.contains("- **P2.** A commit is one change a reader can revert.\n"),
+        "{main}"
+    );
+    let index = canon.read("STD-01-commit-messages/rules.toml");
+    assert!(
+        index.contains("[P2]\nstate = \"live\"\nadded = { version = 4,"),
+        "{index}"
+    );
+    assert!(index.contains("refines = [\"CP-1\"]"));
+    canon.commit();
+    canon.amend(
+        &json!({"op": "change", "standard": "STD-01", "expect_version": 4,
+        "principle": "P2", "text": "A commit is one change a reader can revert alone.",
+        "changelog": "rewords P2."}),
+    );
+    canon.commit();
+    canon.amend(
+        &json!({"op": "retire", "standard": "STD-01", "expect_version": 5,
+        "principle": "P2", "changelog": "retires P2."}),
+    );
+    let main = canon.read("STD-01-commit-messages/STD-01.md");
+    assert!(main.contains("- **P2.** *Retired in v6.*"), "{main}");
+    canon.commit();
+    canon.refused(
+        "principle_retired",
+        &json!({"op": "change", "standard": "STD-01", "expect_version": 6,
+            "principle": "P2", "text": "Words.", "changelog": "rewords P2."}),
+    );
+
+    let gave = canon.amend(
+        &json!({"op": "retire", "standard": "STD-01", "expect_version": 6,
+        "rule": "R3", "to": "CP-1", "changelog": "R3 gave way to CP-1."}),
+    );
+    assert_eq!(gave["to_version"], 7);
+    let main = canon.read("STD-01-commit-messages/STD-01.md");
+    assert!(
+        main.contains("- **R3.** *Retired in v7.* Gave way to CP-1.\n"),
+        "{main}"
+    );
+    assert!(
+        canon
+            .read("STD-01-commit-messages/rules.toml")
+            .contains("moved_to = [\"CP-1\"]")
+    );
+    canon.commit();
+    canon.refused(
+        "unknown_principle",
+        &json!({"op": "retire", "standard": "STD-01", "expect_version": 7,
+            "rule": "R1", "to": "CP-2", "changelog": "R1 gave way to CP-2."}),
+    );
+}
+
+#[test]
+fn the_notice_names_every_standard_a_change_wrote() {
+    let canon = Canon::new(|_| {});
+    let input = canon.fx.elsewhere("change.json");
+    let change = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2, "rule": "R2",
+        "to": "STD-01", "cluster": "Body", "changelog": "R2 moved to commit messages."});
+    std::fs::write(&input, change.to_string()).unwrap();
+    let out = canon.run(&[
+        "amend",
+        "--input",
+        input.to_str().unwrap(),
+        "--format",
+        "table",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stderr),
+        "STD-02: transfer R2, v2 to v3; STD-01 v3 to v4; 11 file(s) written, nothing committed\n"
+    );
+}
+
+#[test]
+fn the_format_two_operations_need_a_format_two_canon_and_create_a_format_one() {
+    let canon = Canon::new(|dir| {
+        std::fs::write(
+            dir.join("canon.toml"),
+            "[canon]\nformat = 1\nname = \"example\"\npath = \"standards\"\n",
+        )
+        .unwrap();
+    });
+    let error = canon.refused("format_unsupported", &convert());
+    assert!(
+        error["error"].as_str().unwrap().contains("format 2"),
+        "{error}"
+    );
+    let canon = Canon::new(|_| {});
+    canon.refused(
+        "format_unsupported",
+        &json!({"op": "create", "slug": "new-rules", "title": "New rules — what they are",
+            "summary": "What the new rules are.", "applies_to": ["universal"],
+            "changelog": "initial.",
+            "rules": [{"text": "A rule MUST hold.", "why": "It must.", "check": "review-only",
+                "kind": "review", "origin": "direction"}]}),
+    );
+}

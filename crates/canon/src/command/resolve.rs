@@ -57,6 +57,12 @@ pub(crate) struct ResolveArgs {
     /// List rules in adopted parts tagged with this keyword [default: none]
     #[arg(long, value_name = "KEY")]
     pub(crate) topic: Option<String>,
+    /// Read each citation as it was written on this date, YYYY-MM-DD, so a
+    /// standard renumbered since is found under the number it had
+    /// [default: today]
+    #[arg(long, value_name = "DATE")]
+    #[serde(default)]
+    pub(crate) as_of: Option<String>,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -88,6 +94,7 @@ pub(super) fn run<R>(
         text: args.text.unwrap_or_default(),
         standard: args.standard,
         topic: args.topic,
+        as_of: args.as_of,
     };
     let (outcome, audit) = resolve::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
