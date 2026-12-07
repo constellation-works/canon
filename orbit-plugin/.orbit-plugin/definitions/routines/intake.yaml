@@ -1,6 +1,8 @@
-# Template, not a plugin-seeded definition: copy it to .orbit/routines/canon-intake-<workspace>.yaml
-# in an adopting workspace, renaming `name` to canon-intake-<workspace>, and enable it there
-# (README.md, Routines). Routine names are unique on a host, so the plugin cannot seed it.
+# Template, not a plugin-seeded definition: copy it to .orbit/routines/canon-intake.yaml in the
+# canon's own workspace (the checkout `canon_root` names) and enable it there (README.md,
+# Routines). Not in an adopting workspace: canon.intake refuses any workspace but the canon's
+# (`workspace_not_canon`), because its amend task runs canon.amend in the workspace it is filed in.
+# Routine names are unique on a host, so the plugin cannot seed it.
 schemaVersion: 1
 name: canon-intake
 description: File a decision and amend task pair for each open canon correction.

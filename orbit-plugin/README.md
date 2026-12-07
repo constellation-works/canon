@@ -24,14 +24,14 @@ the adapter and the binary it was tested with.
 | `canon.bind` | mutating | Writes the fixed-form standards note and `standards` tag on one task, or sweeps the open ones |
 | `canon.misses` | mutating | Files each `STD-nn §Rn (not cited)` finding of a review report as a miss and binds the rule with source `review` |
 | `canon.gap` | mutating | `canon gap`: a gap, a correction (`correction: {quote, source}`) or a miss (`miss: {task_id}`) |
-| `canon.intake` | mutating | Imports scribe corrections, then files a decision task and an amend task for each open correction |
+| `canon.intake` | mutating | In the canon's own workspace, imports scribe corrections, then files a decision task and an amend task for each open correction; any other workspace is refused `workspace_not_canon` |
 
 Each tool's input and output are in `.orbit-plugin/schemas/`. A refusal keeps canon's own code
 (`adopt_not_declared`, `format_unsupported`, `concurrent_edit` and the rest of
 [the user guide](../docs/usage.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`,
-`workspace_not_an_adopter`, `task_terminal`, `already_recorded`, `bind_incomplete`,
+`workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`, `bind_incomplete`,
 `misses_incomplete` and `orbit_callback_failed`.
 
 ## Config
@@ -88,7 +88,11 @@ writes, under a lock on this host.
 The plugin ships the jobs `canon_drift`, `canon_bind` (bind, then misses) and `canon_intake`.
 Routine names are unique on a host, so the routines in `.orbit-plugin/definitions/routines/` are
 templates. To use one, copy it into an adopting workspace's `.orbit/routines/` as
-`canon-<job>-<workspace>.yaml`, set `name` to match, and enable it there.
+`canon-<job>-<workspace>.yaml`, set `name` to match, and enable it there. `intake` is the
+exception: copy it as `canon-intake.yaml` into the canon's own workspace (the checkout
+`canon_root` names), not an adopter. Its amend task runs `canon.amend` in the workspace it is
+filed in, which canon amends only in a canon checkout, so `canon.intake` refuses any other
+workspace with `workspace_not_canon` before it imports or files anything.
 
 ## Limits
 

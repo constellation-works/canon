@@ -270,7 +270,7 @@ class Adapter(support.Sandbox):
     def test_intake_files_one_task_pair_per_correction(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
                                   "correction": {"quote": "a URL is fine", "source": "chat"}})
-        out = self.ok(self.app, "intake")
+        out = self.ok(self.canon_dir, "intake")
         [pair] = out["filed"]
         decision = self.task(pair["decision_task"])
         amend = self.task(pair["amend_task"])
@@ -278,8 +278,25 @@ class Adapter(support.Sandbox):
         self.assertEqual(amend["required_tools"], ["canon.amend"])
         self.assertEqual(amend["relations"], [{"type": "blocked_by",
                                                "target": pair["decision_task"]}])
-        again = self.ok(self.app, "intake")
+        again = self.ok(self.canon_dir, "intake")
         self.assertEqual((again["filed"], again["already"]), ([], [pair["item"]]))
+
+    def test_intake_in_the_canon_files_a_pair_whose_amend_succeeds_there(self):
+        self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
+                                  "correction": {"quote": "a URL is fine", "source": "chat"}})
+        filed = self.ok(self.canon_dir, "intake")["filed"]
+        self.assertEqual(len(filed), 1)
+        out = self.ok(self.canon_dir, "amend", {"change": R2_CHANGE})
+        self.assertEqual(out["standard"], "STD-01")
+
+    def test_intake_refuses_an_adopter_before_filing_or_recording(self):
+        self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
+                                  "correction": {"quote": "a URL is fine", "source": "chat"}})
+        refusal = self.refused(self.app, "intake")
+        self.assertEqual(refusal["code"], "workspace_not_canon")
+        self.assertIn(self.canon_dir, refusal["message"])
+        self.assertEqual(self.load_db()["tasks"], [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "intake")))
 
     def test_amend_writes_one_change_in_a_canon_checkout(self):
         out = self.ok(self.canon_dir, "amend", {"change": R2_CHANGE})

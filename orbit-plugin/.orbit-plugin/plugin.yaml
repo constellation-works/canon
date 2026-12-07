@@ -176,7 +176,8 @@ spec:
 
     - name: intake
       description: >-
-        Turn each open correction in the canon inbox into two tasks in the calling workspace: a
+        Turn each open correction in the canon inbox into two tasks in the calling workspace,
+        which must be the canon's own checkout (any other is refused workspace_not_canon): a
         decision task on config.decision_crew and an amend task blocked by it that requires
         canon.amend. Imports new corrections from the scribe store first when scribe_root is set.
         Files each pair once and at most ten pairs per call.
