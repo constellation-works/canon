@@ -127,16 +127,17 @@ pub(super) fn write(
         }
         page.push_str("\n## Deviations and contested rules\n\n");
         for (rule, records) in deviations {
-            let independent: BTreeSet<_> = records
+            // A copy counts with the decision it copies as one decision
+            // (format 2 §8 and §9), so it is keyed by its `from`, else by
+            // its own repository. A copy alone with no other decision is one.
+            let decisions: BTreeSet<&str> = records
                 .iter()
-                .filter(|(_, item)| {
-                    item.kind.as_deref().unwrap_or("waiver") == "waiver" && item.from.is_none()
-                })
-                .map(|(name, _)| *name)
+                .filter(|(_, item)| item.kind.as_deref().unwrap_or("waiver") == "waiver")
+                .map(|(name, item)| item.from.as_deref().unwrap_or(*name))
                 .collect();
             page.push_str(&format!(
                 "### R{rule}{}\n\n",
-                if independent.len() >= 2 {
+                if decisions.len() >= 2 {
                     " — contested"
                 } else {
                     ""

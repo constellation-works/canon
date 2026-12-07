@@ -620,9 +620,18 @@ fn reports_share_the_status_snapshot_and_refuse_standard_directories() {
         let content = std::fs::read_to_string(&file)
             .unwrap()
             .replace("[adopt]\n", "[adopt]\nformat = 2\n");
+        // R3 is a copy from `template` in `kept` only: with `second`'s own
+        // waiver that is two decisions, so R3 is contested.
+        let copy = if name == "kept" {
+            "from = \"template\"\n"
+        } else {
+            ""
+        };
         let records = format!(
             "{content}\n[[adopt.deviation]]\nrule = \"STD-01@1 §R1\"\n\
              kind = \"waiver\"\nscope = \"local only\"\ndecision = \"{decision}\"\n\n\
+             [[adopt.deviation]]\nrule = \"STD-01@1 §R3\"\nkind = \"waiver\"\n\
+             {copy}decision = \"docs/three.md\"\n\n\
              [[adopt.declined]]\nstandard = \"STD-01\"\nsubgroup = \"rust\"\n\
              version = 1\nreason = \"no rust here\"\ndecision = \"docs/decline.md\"\n"
         );
@@ -651,7 +660,8 @@ fn reports_share_the_status_snapshot_and_refuse_standard_directories() {
         "no rust here",
         "local only",
         "docs/one.md",
-        "contested",
+        "### R1 — contested",
+        "### R3 — contested",
     ] {
         assert!(page.contains(expected), "missing {expected}: {page}");
     }

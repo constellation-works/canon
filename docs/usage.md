@@ -107,7 +107,9 @@ rejects (its code), or an unknown `--rev` (`rev_unknown`).
 `--report <DIR>` writes `STD-nn.md` for each standard and `matrix.md` to
 the selected directory. The pages describe lifecycle, subgroups, adopter
 pins and distances, declines, deviations and contested rules from the same
-reading. A report directory inside a standard is refused as
+reading. A rule is contested when waivers in two or more adopters are not
+copies of one another; a deviation with `from` counts with the decision it
+copies, as one. A report directory inside a standard is refused as
 `report_inside_standard`. Report generation is audited; a plain status read
 is not. The owner chooses where to keep and commit snapshots.
 
