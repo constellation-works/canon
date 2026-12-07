@@ -61,7 +61,7 @@ fn tools() -> Vec<Tool<State>> {
         tool::<InitArgs>(&["init"], Access::Mutating, Command::Init),
         tool::<LintArgs>(&["lint"], Access::ReadOnly, Command::Lint),
         tool::<MigrateArgs>(&["migrate"], Access::Mutating, Command::Migrate),
-        tool::<StatusArgs>(&["status"], Access::ReadOnly, Command::Status),
+        tool::<StatusArgs>(&["status"], Access::Mutating, Command::Status),
         tool::<PassArgs>(&["upkeep"], Access::ReadOnly, |pass| {
             Command::Upkeep(UpkeepArgs { action: None, pass })
         }),

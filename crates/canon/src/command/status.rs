@@ -23,9 +23,10 @@ Examples:
   canon status --clones .. --json | jq '.adopters[] | select(.state == \"unread\")'
 
 It reads the canon at one commit, and each [[canon.adopter]] from its clone
-<clones>/<name> at origin/<branch>, from git objects: nothing is fetched,
-written or run. An adopter with no clone or no such ref is listed as
-unread, with the reason. Exits 0 whatever is out of step.";
+<clones>/<name> at origin/<branch>, from git objects: nothing is fetched
+or run. --report writes pages to the named directory. An adopter with no
+clone or ref is listed as unread, with the reason. Exits 0 whatever is out
+of step.";
 
 /// Arguments to `status`, and the `status` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -50,6 +51,10 @@ pub(crate) struct StatusArgs {
     #[arg(long = "closed-task", value_name = "ID")]
     #[serde(default)]
     pub(crate) closed_tasks: Vec<String>,
+    /// Write standard pages and an adopter matrix to this directory
+    #[arg(long, value_name = "DIR")]
+    #[serde(default)]
+    pub(crate) report: Option<PathBuf>,
 }
 
 /// The default directory: the one the command runs in.
@@ -70,6 +75,7 @@ pub(super) fn run<R>(
         rev: args.rev,
         clones: args.clones,
         closed_tasks: args.closed_tasks.into_iter().collect(),
+        report: args.report,
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));

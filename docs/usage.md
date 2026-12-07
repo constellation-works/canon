@@ -98,11 +98,20 @@ canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 `origin/<branch>`, or `origin/HEAD` with no branch. Where the clones are is
 the machine's, not the canon's, so it is a flag and not a key in
 `canon.toml`; without `--clones` no adopter is read. It fetches nothing,
-writes nothing and runs nothing, and exits 0 whatever it finds, an
+runs nothing and, without `--report`, writes nothing. It exits 0 whatever it finds, an
 adopter it cannot read included; `--json` and `jq` select what to act
 on. It fails only when the canon cannot be read: no `canon.toml` or
 no `[canon]` at the commit (`canon_not_found`), a declaration `lint`
 rejects (its code), or an unknown `--rev` (`rev_unknown`).
+
+`--report <DIR>` writes `STD-nn.md` for each standard and `matrix.md` to
+the selected directory. The pages describe lifecycle, subgroups, adopter
+pins and distances, declines, deviations and contested rules from the same
+reading. A rule is contested when waivers in two or more adopters are not
+copies of one another; a deviation with `from` counts with the decision it
+copies, as one. A report directory inside a standard is refused as
+`report_inside_standard`. Report generation is audited; a plain status read
+is not. The owner chooses where to keep and commit snapshots.
 
 The table has one row per adopter and pin: `ADOPTER STANDARD PINNED
 CANON DISTANCE INTEGRITY BLOCK`. The notice gives the commit, the lint's
@@ -1214,7 +1223,7 @@ The tools, in the order `tools/list` gives them:
 | `init` | `canon init` | writes |
 | `lint` | `canon lint` | reads |
 | `migrate` | `canon migrate` | writes |
-| `status` | `canon status` | reads |
+| `status` | `canon status` | writes with `--report`; otherwise reads |
 | `upkeep` | `canon upkeep` | reads |
 | `upkeep_keep` | `canon upkeep keep` | writes |
 | `upkeep_close` | `canon upkeep close` | writes |
@@ -1275,7 +1284,7 @@ The environment is read once at start. An empty variable counts as unset
 The data directory holds the audit log, `audit.jsonl`; a mutating command
 appends a `started` line before it runs and an `outcome` line after it
 finishes. `.audit.lock` is its lock file. Every file is `0600` and the
-directory `0700` on Unix. Reading commands (`lint`, `status`, `inbox list`
+directory `0700` on Unix. Reading commands (`lint`, `status` without `--report`, `inbox list`
 and `inbox show`, and their MCP tools) create and change no file there
 (STD-01 R31). The directory's built-in SQLite inbox store, `store.db`, with
 its `-wal` and `-shm`, holds the [inbox](#inbox). The operator's own

@@ -9,6 +9,7 @@ Options:
       --rev <REV>         Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
       --clones <DIR>      The directory holding the adopters' clones, each at <DIR>/<name> [default: none; every adopter is unread]
       --closed-task <ID>  Task ids confirmed closed by the caller, for reviewing debts [default: none]
+      --report <DIR>      Write standard pages and an adopter matrix to this directory
   -h, --help              Print help
   -V, --version           Print version
 
@@ -23,6 +24,7 @@ Examples:
   canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 
 It reads the canon at one commit, and each [[canon.adopter]] from its clone
-<clones>/<name> at origin/<branch>, from git objects: nothing is fetched,
-written or run. An adopter with no clone or no such ref is listed as
-unread, with the reason. Exits 0 whatever is out of step.
+<clones>/<name> at origin/<branch>, from git objects: nothing is fetched
+or run. --report writes pages to the named directory. An adopter with no
+clone or ref is listed as unread, with the reason. Exits 0 whatever is out
+of step.

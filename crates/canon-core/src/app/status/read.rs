@@ -2,7 +2,7 @@
 //! each standard's tree id and the changes since the last upkeep pass, then
 //! read each declared adopter's clone at its ref, from git objects too, so
 //! a run in that checkout neither changes the reading nor is changed by
-//! it. Nothing is written and nothing is run.
+//! it. An optional report writes the resulting snapshot; nothing is run.
 
 use super::rule::{self, Recorded};
 use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
@@ -57,6 +57,7 @@ pub(super) fn read(
     rev: Option<&str>,
     clones: Option<&Path>,
     closed_tasks: std::collections::BTreeSet<String>,
+    destination: Option<&Path>,
 ) -> Result<Outcome, Error> {
     let search_path = ctx.state().search_path().cloned();
     let repository = Repository::new(dir.clone(), search_path.clone());
@@ -110,6 +111,17 @@ pub(super) fn read(
     // so a store that cannot be read is reported by its code, and the rest
     // of the reading stands (STD-02 R31).
     let inbox = crate::app::inbox::unresolved(ctx.state(), &canon.name).map_err(|err| err.code());
+    if let Some(destination) = destination {
+        super::report::write(
+            destination,
+            &dir,
+            &canon,
+            (&tree, &report),
+            &standards,
+            &adopters,
+            &commit,
+        )?;
+    }
     Ok(Outcome::Read {
         dir,
         commit,
@@ -450,6 +462,7 @@ fn vendored(
         }
     }
     Ok(Vendored {
+        adopt: Box::new(adopt.clone()),
         findings,
         principles_distance,
         lock: lock.is_some(),

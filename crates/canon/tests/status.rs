@@ -592,3 +592,110 @@ fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
         assert_eq!(tree(target), before);
     }
 }
+
+#[test]
+fn reports_share_the_status_snapshot_and_refuse_standard_directories() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let config = dir.join("canon.toml");
+    let content = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("format = 1", "format = 2");
+    std::fs::write(config, content).unwrap();
+    let standard = dir.join("standards/STD-01-todo-comments");
+    let main = standard.join("STD-01.md");
+    let content = std::fs::read_to_string(&main)
+        .unwrap()
+        .replace("version: 1", "version: 1\nstatus: active");
+    std::fs::write(main, content).unwrap();
+    std::fs::create_dir_all(standard.join("rust")).unwrap();
+    std::fs::write(
+        standard.join("rust/rules.md"),
+        "---\nsubgroup: rust\ntitle: Rust\nstatus: active\n---\n\n## Rules\n",
+    )
+    .unwrap();
+    commit(&fx, &dir, "format 2");
+    for (name, decision) in [("kept", "docs/one.md"), ("second", "docs/two.md")] {
+        let file = clones.join(name).join("canon.toml");
+        let content = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("[adopt]\n", "[adopt]\nformat = 2\n");
+        // R3 is a copy from `template` in `kept` only: with `second`'s own
+        // waiver that is two decisions, so R3 is contested.
+        let copy = if name == "kept" {
+            "from = \"template\"\n"
+        } else {
+            ""
+        };
+        let records = format!(
+            "{content}\n[[adopt.deviation]]\nrule = \"STD-01@1 §R1\"\n\
+             kind = \"waiver\"\nscope = \"local only\"\ndecision = \"{decision}\"\n\n\
+             [[adopt.deviation]]\nrule = \"STD-01@1 §R3\"\nkind = \"waiver\"\n\
+             {copy}decision = \"docs/three.md\"\n\n\
+             [[adopt.declined]]\nstandard = \"STD-01\"\nsubgroup = \"rust\"\n\
+             version = 1\nreason = \"no rust here\"\ndecision = \"docs/decline.md\"\n"
+        );
+        std::fs::write(file, records).unwrap();
+        publish(&fx, &clones.join(name), "decisions");
+    }
+    let target = fx.elsewhere("report");
+    let args = [
+        "status",
+        dir.to_str().unwrap(),
+        "--clones",
+        clones.to_str().unwrap(),
+        "--report",
+        target.to_str().unwrap(),
+        "--json",
+    ];
+    let out = fx.run(&args);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let page = std::fs::read_to_string(target.join("STD-01.md")).unwrap();
+    let matrix = std::fs::read_to_string(target.join("matrix.md")).unwrap();
+    for expected in [
+        "Lifecycle: active",
+        "rust: active",
+        "kept",
+        "editorial",
+        "no rust here",
+        "local only",
+        "docs/one.md",
+        "### R1 — contested",
+        "### R3 — contested",
+    ] {
+        assert!(page.contains(expected), "missing {expected}: {page}");
+    }
+    assert!(matrix.contains("kept") && matrix.contains("STD-01"));
+    let again = fx.run(&args);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(
+        std::fs::read_to_string(target.join("STD-01.md")).unwrap(),
+        page
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join("matrix.md")).unwrap(),
+        matrix
+    );
+    let bad = standard.join("report");
+    let refused = fx.run(&[
+        "status",
+        dir.to_str().unwrap(),
+        "--report",
+        bad.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused.stderr).contains("report_inside_standard"));
+    assert!(!bad.exists());
+    let through_parent = standard.join("missing/../report");
+    let refused = fx.run(&[
+        "status",
+        dir.to_str().unwrap(),
+        "--report",
+        through_parent.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused.stderr).contains("report_inside_standard"));
+    assert!(!standard.join("missing").exists());
+}

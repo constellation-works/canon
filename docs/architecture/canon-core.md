@@ -44,7 +44,7 @@ For the template's own example, start with
   holds the missing-directory problem `status` shares;
   `status` reads a canon at one commit and each adopter's clone at its ref,
   for the pins' distance, the copy's integrity, the block and the upkeep,
-  and the inbox's unresolved items;
+  and the inbox's unresolved items, and with `--report` the pages written from it;
   `inbox` files, lists, shows, drafts and resolves inbox items in the
   store or the command backend the data directory's config.toml names,
   with bad rows isolated and refused by id, imports scribe's `standard`
@@ -167,8 +167,9 @@ app/                 Defines one app per subject; imports composition, format, g
     write.rs         one flow: a drafted item's change handed to amend; the item does not change
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
-    mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (nothing audited)
-    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep
+    mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (a plain read not audited, a report write audited)
+    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep; a report written from that reading
+    report.rs        the destination checked against every standard's directory, then one page per standard and the adopter matrix written from the reading
     rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
