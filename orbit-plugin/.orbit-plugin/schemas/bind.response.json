@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.bind response",
+  "type": "object",
+  "required": [
+    "mode",
+    "limit",
+    "written",
+    "unchanged",
+    "unbound",
+    "waiting",
+    "failed",
+    "list_truncated",
+    "report"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "single",
+        "sweep"
+      ]
+    },
+    "limit": {
+      "type": "integer"
+    },
+    "written": {
+      "type": "array"
+    },
+    "unchanged": {
+      "type": "array"
+    },
+    "unbound": {
+      "type": "array"
+    },
+    "waiting": {
+      "type": "array"
+    },
+    "failed": {
+      "type": "array"
+    },
+    "list_truncated": {
+      "type": "boolean"
+    },
+    "report": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  }
+}

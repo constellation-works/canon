@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.misses response",
+  "type": "object",
+  "required": [
+    "mode",
+    "reports",
+    "filed",
+    "skipped",
+    "waiting",
+    "failed",
+    "list_truncated"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "single",
+        "sweep"
+      ]
+    },
+    "reports": {
+      "type": "integer"
+    },
+    "filed": {
+      "type": "array"
+    },
+    "skipped": {
+      "type": "array"
+    },
+    "waiting": {
+      "type": "array"
+    },
+    "failed": {
+      "type": "array"
+    },
+    "list_truncated": {
+      "type": "boolean"
+    }
+  }
+}

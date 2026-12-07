@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.sync request",
+  "type": "object",
+  "properties": {
+    "canon_commit": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "The full canon commit to vendor; default the tip of canon_ref."
+    }
+  },
+  "additionalProperties": false
+}

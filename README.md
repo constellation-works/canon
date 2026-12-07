@@ -44,6 +44,7 @@ Its template baseline and kind are recorded in [`template.toml`](template.toml).
 - [User guide](docs/usage.md) for commands and troubleshooting.
 - [Configuration](docs/usage.md#configuration) for flags, environment variables and defaults.
 - [Architecture](ARCHITECTURE.md) for the crate layout and dependency rules.
+- [Orbit adapter](orbit-plugin/README.md) for canon's tools in an Orbit workspace.
 - [Feature board](docs/design/FEATURES.md) for design documents and their delivery stages.
 - [Changelog](CHANGELOG.md) for release history.
 

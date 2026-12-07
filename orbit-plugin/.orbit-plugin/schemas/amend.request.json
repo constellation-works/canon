@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.amend request",
+  "type": "object",
+  "properties": {
+    "change": {
+      "type": "object",
+      "description": "canon's amend input: op, standard, expect_version and the op's fields (docs/usage.md, Amend)."
+    },
+    "item": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+      "description": "An inbox item whose drafted change to write instead."
+    }
+  },
+  "additionalProperties": false,
+  "description": "Exactly one of change or item."
+}

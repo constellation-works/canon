@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.status request",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "description": "No input: the canon is canon_root at canon_ref, the adopters are read under clones."
+}

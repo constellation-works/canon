@@ -1,0 +1,24 @@
+#!/bin/sh
+# Orbit exec backend for the canon adapter, and canon's inbox backend command.
+#
+# Orbit runs it with no arguments and one request envelope on stdin (stdout: one response
+# envelope). canon runs it as `canon-orbit inbox-backend` with one inbox protocol request on
+# stdin. Python 3 standard library only; bytecode is never written, because the plugin root is
+# read-only once installed.
+set -u
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
+
+if ! command -v python3 >/dev/null 2>&1; then
+    if [ "$#" -eq 0 ]; then
+        cat >/dev/null
+        message='python3 is not on PATH; install Python 3 on this host'
+        printf '{"ok":false,"error":{"code":"python_missing","message":"%s","retryable":false}}\n' \
+            "$message"
+        exit 0
+    fi
+    echo "canon-orbit: python3 is not on PATH" >&2
+    exit 1
+fi
+
+exec python3 -B -I "$root/lib/main.py" "$@"

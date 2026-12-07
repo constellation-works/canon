@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync feature-board doc-index ci-fast ci-lint ci install clean
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export feature-board doc-index ci-fast ci-lint ci install clean
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -39,7 +39,7 @@ endef
 help:
 	@echo "canon make targets"
 	@echo ""
-	@echo "  make ci-fast          Pre-handoff gate, no compile: fmt, structure, docs, standards, plugin"
+	@echo "  make ci-fast          Pre-handoff gate, no compile: fmt, structure, docs, standards, plugins"
 	@echo "  make ci-lint          clippy -D warnings + cargo-deny (skipped locally if not installed)"
 	@echo "  make test             All tests (nextest when installed, else cargo test) + doctests"
 	@echo "  make goldens          Compare --help and output goldens with the built binary"
@@ -47,6 +47,10 @@ help:
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
+	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, no compile)"
+	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
+	@echo "  make orbit-plugin-conformance  orbit plugin validate and test (needs orbit; local)"
+	@echo "  make orbit-plugin-export REV=<commit> OUT=<dir>  The adapter's archive and manifest"
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make doc-index        Regenerate docs/INDEX.md from each document's summary"
 	@echo "  make ci               Everything above; what CI runs. Its last line names any gate"
@@ -60,7 +64,7 @@ help:
 
 ifeq ($(WORKSPACE_EMPTY),yes)
 
-build fmt fmt-check clippy deny msrv test goldens install clean:
+build fmt fmt-check clippy deny msrv test goldens orbit-plugin-test install clean:
 	@echo "$@: workspace has no packages yet; skipping" >&2
 
 else
@@ -152,6 +156,10 @@ endif
 # Gates that need no build
 # ---------------------------------------------------------------------------
 
+orbit-plugin-test:
+	$(CARGO) build -p $(BINARY) $(LOCKED)
+	CANON_BIN="$(CURDIR)/target/debug/$(BINARY)" $(ORBIT_PLUGIN_TESTS) -p 'test_integration.py'
+
 # Source-only structure checks: the architecture map (STD-02 R43), dependency
 # direction and no import cycle (STD-02 R1-R6, R39), unit-test module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
 # singular names (STD-12 R1) and the source style rustfmt cannot check
@@ -200,13 +208,29 @@ plugin-check:
 plugin-sync:
 	python3 -I scripts/sync-plugin.py
 
+# The Orbit adapter (orbit-plugin/, its README): the unit tests need only
+# python3; orbit-plugin-test runs every tool against fixture repositories with
+# the built canon and a fake orbit. The conformance goldens need an installed
+# orbit, which CI does not have, so orbit-plugin-conformance stays local.
+ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s orbit-plugin/tests
+orbit-plugin-check:
+	$(ORBIT_PLUGIN_TESTS) -p 'test_unit.py'
+
+orbit-plugin-conformance:
+	orbit plugin validate orbit-plugin
+	PATH="$(CURDIR)/target/debug:$$PATH" orbit plugin test orbit-plugin --grant fs,orbit_tools,agent_tools
+
+orbit-plugin-export:
+	@[ -n "$(REV)" ] && [ -n "$(OUT)" ] || { echo "usage: make orbit-plugin-export REV=<commit> OUT=<dir>" >&2; exit 2; }
+	python3 -I scripts/export-orbit-plugin.py --rev "$(REV)" --out "$(OUT)"
+
 feature-board:
 	python3 scripts/generate-feature-board.py
 
 doc-index:
 	python3 scripts/generate-doc-index.py
 
-ci-fast: fmt-check structure standards-check docs-check plugin-check
+ci-fast: fmt-check structure standards-check docs-check plugin-check orbit-plugin-check
 
 ci-lint: clippy deny
 
@@ -217,7 +241,7 @@ msrv-version:
 # order in a sub-make, so the closing line sees every skip they recorded.
 ci:
 	@mkdir -p target; : >$(SKIPPED_GATES)
-	@$(MAKE) --no-print-directory ci-fast ci-lint test goldens
+	@$(MAKE) --no-print-directory ci-fast ci-lint test goldens orbit-plugin-test
 	@if [ -s $(SKIPPED_GATES) ]; then \
 		echo "ci: passed, but skipped for a missing tool: $$(sort -u $(SKIPPED_GATES) | paste -sd ';' - | sed 's/;/; /g')" >&2; \
 	else \

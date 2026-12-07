@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.amend response",
+  "type": "object",
+  "required": [
+    "standard",
+    "op",
+    "files",
+    "follow_up"
+  ],
+  "properties": {
+    "standard": {
+      "type": "string"
+    },
+    "op": {
+      "type": "string"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "follow_up": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

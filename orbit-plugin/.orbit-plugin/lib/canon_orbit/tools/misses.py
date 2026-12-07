@@ -1,0 +1,127 @@
+"""canon.misses: file the reviewer's not-cited findings as misses.
+
+A reviewer reports a violated rule the task's standards note did not cite as
+`STD-nn §Rn (not cited)` in a finding of its `review-report.json`. A reviewer's run is read-only,
+so this deterministic step reads the report of one task, or of every task in review in this
+workspace, and files each such finding through canon.gap as a miss, which also adds the rule to
+the task's note with source `review`; that is what keeps a second pass from filing it again.
+
+A finding is untrusted text: only the standard and rule number of a match are used, and the
+finding's own words go into the item's text, bounded. Nothing in it selects a tool, a task or a
+workspace.
+"""
+
+import json
+import re
+
+from ..errors import ToolError
+from . import bind, gap
+
+REPORT = "review-report.json"
+DEFAULT_LIMIT = 20
+LIST_LIMIT = 500
+TEXT_LIMIT = 1500
+# Skipped, not failed: the miss is on the note already, or there is no rule here to put it on.
+SKIPS = ("already_recorded", "standard_not_adopted", "rule_not_defined", "task_terminal")
+_NOT_CITED = re.compile(r"(STD-\d{1,6})\s*§\s*(R[1-9]\d{0,5})\s*\(not cited\)", re.IGNORECASE)
+
+
+def run(request, ctx):
+    task_id = request.get("task_id")
+    if task_id is not None and "limit" in request:
+        raise ToolError("invalid_input",
+                        "limit applies only to a workspace sweep; omit task_id or omit limit")
+    limit = request.get("limit", DEFAULT_LIMIT)
+    pins = bind.Pins(ctx)
+    pins.adopted()  # a workspace that adopts nothing is refused before Orbit is called
+    with ctx.lock("misses"):
+        if task_id is not None:
+            ids, truncated = [task_id], False
+        else:
+            listed = ctx.orbit.call("orbit.task.list", {"status": ["review"], "limit": LIST_LIMIT,
+                                                        "fields": ["id", "status"]})
+            ids = [task["id"] for task in listed.get("tasks") or ()
+                   if task.get("id") and task.get("status") == "review"]
+            truncated = bool(listed.get("truncated"))
+        result = _sweep(ctx, pins, ids, task_id is not None, limit)
+    result.update(mode="single" if task_id is not None else "sweep", list_truncated=truncated)
+    if result["failed"]:
+        raise ToolError("misses_incomplete",
+                        "%d miss(es) could not be filed; see detail.failed" % len(result["failed"]),
+                        retryable=True, detail=result)
+    return result
+
+
+def _sweep(ctx, pins, ids, single, limit):
+    filed, skipped, waiting, failed, reports = [], [], [], [], 0
+    for task_id in ids:
+        try:
+            report = _report(ctx, task_id)
+        except ToolError as error:
+            if single:
+                raise
+            failed.append({"task_id": task_id, "code": error.code, "message": error.message})
+            continue
+        if report is None:
+            continue
+        reports += 1
+        seen = set()
+        for finding, std_id, rule in not_cited(report):
+            if (std_id, rule) in seen:
+                continue
+            seen.add((std_id, rule))
+            record = {"task_id": task_id, "standard": std_id, "rule": rule}
+            if len(filed) + len(failed) >= limit:
+                waiting.append(record)
+                continue
+            version = pins.standard(std_id)
+            request = {
+                "rule": "%s@%s §%s" % (std_id, version[0] if version else 0, rule),
+                "text": _text(task_id, report, finding),
+            }
+            try:
+                out = gap.file_miss(ctx, request, task_id, pins)
+            except ToolError as error:
+                (skipped if error.code in SKIPS else failed).append(
+                    dict(record, code=error.code, message=error.message))
+                continue
+            filed.append(dict(record, item=out["item"].get("id")))
+    return {"reports": reports, "filed": filed, "skipped": skipped, "waiting": waiting,
+            "failed": failed}
+
+
+def _report(ctx, task_id):
+    """The task's review report, or None when it has none."""
+    try:
+        got = ctx.orbit.call("orbit.task.artifact", {"action": "get", "id": task_id,
+                                                     "path": REPORT})
+    except ToolError as error:
+        if "not_found" in str((error.detail or {}).get("stderr", "")):
+            return None
+        raise
+    try:
+        report = json.loads(got.get("content") or "")
+    except (TypeError, ValueError):
+        raise ToolError("review_report_unreadable",
+                        "%s of %s is not JSON" % (REPORT, task_id)) from None
+    return report if isinstance(report, dict) else None
+
+
+def not_cited(report):
+    """`[(finding key, standard, rule)]` for each `STD-nn §Rn (not cited)` in the findings."""
+    found = []
+    for index, finding in enumerate(report.get("findings") or ()):
+        if not isinstance(finding, dict) or not isinstance(finding.get("summary"), str):
+            continue
+        for match in _NOT_CITED.finditer(finding["summary"]):
+            found.append((index, match.group(1).upper(), match.group(2).upper()))
+    return found
+
+
+def _text(task_id, report, finding_index):
+    finding = (report.get("findings") or [])[finding_index]
+    where = "violated on %s, not cited (review %s, finding %s" % (
+        task_id, report.get("attempt_id") or "?", finding.get("id") or "?")
+    paths = [path for path in finding.get("paths") or () if isinstance(path, str)]
+    head = where + (": " + ", ".join(paths[:5]) if paths else "") + "): "
+    return (head + " ".join(str(finding["summary"]).split()))[:TEXT_LIMIT]
