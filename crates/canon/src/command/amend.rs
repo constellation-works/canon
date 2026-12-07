@@ -23,14 +23,14 @@ Examples:
   cat change.json | canon amend --input -
   canon amend --item 1
 
-The input is one JSON object: op (create, add, change, retire, merge or
-editorial; in a format 2 canon also convert, place, transfer, split, subgroup,
-status, principle, retire-standard or renumber) and the fields the op takes;
-docs/usage.md lists them. It writes the canon's files in the working tree,
-lints the result first and commits nothing; a refusal writes nothing. Review
-the diff, then commit it. With --item, it writes the change drafted on that
-inbox item, for this canon; the item stays drafted until canon inbox resolve
---applied records it.";
+The input is one JSON object: op (add, change, retire, merge or editorial in
+either format; create in format 1; convert, place, transfer, split, subgroup,
+status, principle, retire-standard or renumber in format 2) and the fields
+the op takes; docs/usage.md lists them under Amend. It writes the canon's
+files in the working tree, lints the result first and commits nothing; a
+refusal writes nothing. Review the diff, then commit it. With --item, it
+writes the change drafted on that inbox item, for this canon; the item
+stays drafted until canon inbox resolve --applied records it.";
 
 /// Arguments to `amend`, and the `amend` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]

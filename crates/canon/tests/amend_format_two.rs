@@ -532,19 +532,51 @@ fn renumber_moves_a_standard_once_and_old_citations_keep_their_meaning() {
 }
 
 #[test]
+fn renumber_without_clones_checks_no_adopters_and_reports_unread() {
+    let canon = Canon::new(before_the_renumbering);
+    // Place the declared adopter beside the canon where a default clone
+    // search would look; omitting `clones` must not read it.
+    let sibling = canon.fx.elsewhere("example-app");
+    std::fs::create_dir_all(&sibling).unwrap();
+    std::fs::write(
+        sibling.join("canon.toml"),
+        "[adopt]\nformat = 2\nprofile = [\"rust\"]\n\
+         canon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\", \"STD-11\"]\n",
+    )
+    .unwrap();
+    std::fs::write(sibling.join("NOTES.md"), "We follow STD-08 §R1 here.\n").unwrap();
+    canon.fx.git(&sibling, &["init", "-q"]);
+    publish(&canon, &sibling);
+
+    let out = canon.amend(&renumber(None));
+    assert_eq!(out["others"][0]["to_version"], 5);
+    let follow_up = out["follow_up"].as_array().unwrap();
+    assert!(
+        follow_up.iter().any(|line| {
+            line.as_str().is_some_and(|text| {
+                text.contains("Not read, so not checked") && text.contains("example-app")
+            })
+        }),
+        "{follow_up:?}"
+    );
+}
+
+#[test]
 fn renumber_is_refused_while_an_adopter_cites_the_number_without_a_version() {
     let canon = Canon::new(before_the_renumbering);
     let clone = adopter(
         &canon,
         "[\"STD-01\", \"STD-11\"]",
-        "We follow STD-08 §R1 here.\n",
+        "First line.\nWe follow STD-08 §R1 here.\n",
     );
     let clones = clone.parent().unwrap().to_path_buf();
     let error = canon.refused("renumber_blocked", &renumber(Some(&clones)));
     let message = error["error"].as_str().unwrap();
-    assert!(
-        message.contains("example-app cites STD-08 in NOTES.md"),
-        "{message}"
+    assert_eq!(
+        message,
+        "example-app cites STD-08 in NOTES.md without a version; \
+         pin each citation to the version it meant, or drop it, then retry; \
+         nothing was written"
     );
     std::fs::write(clone.join("NOTES.md"), "We followed STD-08@4 §R1 here.\n").unwrap();
     publish(&canon, &clone);
@@ -1039,12 +1071,96 @@ fn the_format_two_operations_need_a_format_two_canon_and_create_a_format_one() {
         "{error}"
     );
     let canon = Canon::new(|_| {});
-    canon.refused(
+    let error = canon.refused(
         "format_unsupported",
         &json!({"op": "create", "slug": "new-rules", "title": "New rules — what they are",
             "summary": "What the new rules are.", "applies_to": ["universal"],
             "changelog": "initial.",
             "rules": [{"text": "A rule MUST hold.", "why": "It must.", "check": "review-only",
                 "kind": "review", "origin": "direction"}]}),
+    );
+    assert!(
+        error["error"].as_str().unwrap().contains("format 1"),
+        "{error}"
+    );
+}
+
+fn prepare_portable_transfer(dir: &Path, target_script: Option<&[u8]>) {
+    edit(
+        &dir.join("standards/STD-02-todo-comments/rules.toml"),
+        "subgroup = \"rust\"\nrealizes = [\"R1\"]",
+        "subgroup = \"rust\"",
+    );
+    let Some(script_bytes) = target_script else {
+        return;
+    };
+    let std01 = dir.join("standards/STD-01-commit-messages");
+    let checks = std01.join("checks");
+    std::fs::create_dir_all(&checks).unwrap();
+    std::fs::write(checks.join("todo-item.sh"), script_bytes).unwrap();
+    edit(
+        &std01.join("checks.md"),
+        "| R3 | review-only |",
+        "| R3 | `checks/todo-item.sh` |",
+    );
+    edit(
+        &std01.join("rules.toml"),
+        "[R3]\nstate = \"live\"\ncluster = \"Body\"\nadded = { version = 2, \
+         date = \"2026-02-01\" }\norigin = \"unrecorded\"\ncheck = \"review\"",
+        "[R3]\nstate = \"live\"\ncluster = \"Body\"\nadded = { version = 2, \
+         date = \"2026-02-01\" }\norigin = \"unrecorded\"\ncheck = \"portable\"\n\
+         script = \"checks/todo-item.sh\"",
+    );
+}
+
+#[test]
+fn transfer_portable_rule_copies_absent_accepts_identical_and_refuses_different_script() {
+    let transfer = json!({
+        "op": "transfer", "standard": "STD-02", "expect_version": 2, "rule": "R1",
+        "to": "STD-01", "cluster": "Body", "changelog": "R1 moved to commit messages."
+    });
+
+    // Absent in target: copies the script.
+    let copied = Canon::new(|dir| prepare_portable_transfer(dir, None));
+    let script_bytes = std::fs::read(
+        copied
+            .dir
+            .join("standards/STD-02-todo-comments/checks/todo-item.sh"),
+    )
+    .unwrap();
+    copied.amend(&transfer);
+    assert_eq!(
+        std::fs::read(
+            copied
+                .dir
+                .join("standards/STD-01-commit-messages/checks/todo-item.sh")
+        )
+        .unwrap(),
+        script_bytes
+    );
+
+    // Byte-identical in target: succeeds and keeps the script.
+    let identical = Canon::new(|dir| prepare_portable_transfer(dir, Some(&script_bytes)));
+    let out = identical.amend(&transfer);
+    assert_eq!(out["others"][0]["to_version"], 4);
+    assert_eq!(
+        std::fs::read(
+            identical
+                .dir
+                .join("standards/STD-01-commit-messages/checks/todo-item.sh")
+        )
+        .unwrap(),
+        script_bytes
+    );
+
+    // Different contents in target: refused as script_conflict, writing nothing.
+    let different = Canon::new(|dir| prepare_portable_transfer(dir, Some(b"#!/bin/sh\nexit 0\n")));
+    let error = different.refused("script_conflict", &transfer);
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("STD-01 already holds a different checks/todo-item.sh"),
+        "{error}"
     );
 }
