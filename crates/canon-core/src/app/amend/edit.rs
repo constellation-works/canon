@@ -2,7 +2,7 @@
 //! written across its prose and its `rules.toml`, linted before a byte is
 //! written.
 //!
-//! Versioning (docs/design/canon/2_design.md §3.6): the committed version is
+//! Versioning (docs/design/0-canon/2_design.md §3.6): the committed version is
 //! the one at `HEAD` (`0` for a standard not committed yet). A normative op
 //! bumps it by one; while the working tree already holds that bump
 //! uncommitted, a further normative op joins the pending version and its

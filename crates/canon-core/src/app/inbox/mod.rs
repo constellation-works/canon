@@ -1,5 +1,5 @@
 //! The `inbox` app: file, list, show, draft and resolve inbox items, and
-//! write an item's drafted change (docs/design/canon/2_design.md §7).
+//! write an item's drafted change (docs/design/0-canon/2_design.md §7).
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. Each command is one flow file: `file.rs` (`canon gap`), `read.rs`

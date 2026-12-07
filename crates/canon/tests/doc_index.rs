@@ -66,7 +66,7 @@ fn generate_doc_index_leaves_feature_folders_to_the_feature_board() {
         "docs/design/kit/4_decisions.md",
         "The kit's decisions.",
     );
-    write(root, "docs/design/canon/2_design.md", "The CLI's design.");
+    write(root, "docs/design/0-canon/2_design.md", "The CLI's design.");
 
     let out = temp
         .command("python3")
@@ -90,7 +90,7 @@ fn generate_doc_index_leaves_feature_folders_to_the_feature_board() {
     assert_eq!(feature_board, 1, "{index}");
     // Feature folders are not listed one document at a time.
     assert!(!index.contains("design/kit/"), "{index}");
-    assert!(!index.contains("design/canon/"), "{index}");
+    assert!(!index.contains("design/0-canon/"), "{index}");
     // Shared documents outside every feature folder stay listed.
     assert!(index.contains("](design/CONVENTIONS.md)"), "{index}");
     assert!(index.contains("](design/_templates/1_scope.md)"), "{index}");

@@ -1,5 +1,5 @@
 //! What `migrate` writes for each standard, as a pure function over the
-//! standards' files (docs/design/canon/2_design.md §14 step 1): each rule's
+//! standards' files (docs/design/0-canon/2_design.md §14 step 1): each rule's
 //! state and cluster from its bullet, its check kind from its `checks.md`
 //! row, its origin from its `why.md` entry, and when it was added and last
 //! changed from the `CHANGELOG.md` entries that name it.

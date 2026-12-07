@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-29
 updated_date: 2026-12-06
 status: Accepted
-feature: canon
+feature: 0-canon
 type: design
 doc_role: design
 summary: "Approved design, nothing built: the canon format (`canon.toml`, five prose files, a tool-owned `rules.toml`, portable `checks/`), `canon amend` with origin, check kind and merge, vendoring with the adopter's own declaration and a lock, the inbox of gaps, misses and corrections, the upkeep pass, foresight questions, status and health, the agent surface, the Orbit and scribe adapters, and the migration of the constellation canon and plugin."

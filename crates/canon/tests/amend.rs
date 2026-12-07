@@ -7,7 +7,7 @@
 //! suite keeps passing as the vendored standards move.
 //!
 //! The cases port the fixtures of the Python `standards.amend` tests, except
-//! where docs/design/canon/2_design.md §4 names a change: `add` and `create`
+//! where docs/design/0-canon/2_design.md §4 names a change: `add` and `create`
 //! need an origin and a check kind, `refs` replace the task, friction and
 //! scribe citations, and `source` is written into the changelog entry.
 #![cfg_attr(

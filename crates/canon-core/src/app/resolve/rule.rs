@@ -1,4 +1,4 @@
-//! The pure part of `resolve` (docs/design/canon/2_design.md §6.1): what a
+//! The pure part of `resolve` (docs/design/0-canon/2_design.md §6.1): what a
 //! path selector names, whether a bind glob matches it, a rule's one-line
 //! summary, and rule numbers as ranges. Citations are `format::cite`'s;
 //! the glob grammar and the summary are `format`'s, shared with its index.

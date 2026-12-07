@@ -8,7 +8,7 @@ updated_date: 2026-12-06
 # The canon format, versions 1 and 2
 
 This is the contract between a canon, the repositories that adopt it and the `canon` tool. The
-[design](design/canon/2_design.md#3-the-canon-format) gives the reasons; this page gives the
+[design](design/0-canon/2_design.md#3-the-canon-format) gives the reasons; this page gives the
 shapes. Sections 1 to 8 give format 1, and section 9 what format 2 adds.
 [`crates/canon-core/tests/fixture/canon/`](../crates/canon-core/tests/fixture/canon/), the canon the tests lint, follows format 1, and
 [`crates/canon-core/tests/fixture/canon-two/`](../crates/canon-core/tests/fixture/canon-two/) format 2.

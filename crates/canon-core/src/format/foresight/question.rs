@@ -1,7 +1,7 @@
 //! Holds the foresight questions the tool ships; imports no sibling modules.
 //!
 //! The questions are grouped by the eight topics of
-//! docs/design/canon/2_design.md §9, each with a stable id `Q-<topic>-<n>`.
+//! docs/design/0-canon/2_design.md §9, each with a stable id `Q-<topic>-<n>`.
 //! They live in `questions.toml`, compiled into the binary, so a release
 //! that adds one shows it unanswered in every canon. A question asks what
 //! the owner has decided; the tool offers no rule text. A question folded

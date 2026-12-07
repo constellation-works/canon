@@ -1,5 +1,5 @@
 //! The `amend` app: write one change across a standard's files in a canon's
-//! working tree (docs/design/canon/2_design.md §4). Audited, since it
+//! working tree (docs/design/0-canon/2_design.md §4). Audited, since it
 //! writes; it never commits.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every

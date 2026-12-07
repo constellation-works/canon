@@ -2,7 +2,7 @@
 //! commit, read from git objects, under the next free id at version 1.
 //! Every rule keeps its number, text and check, and becomes `seeded`, its
 //! one ref naming the source canon and commit; a rule retired there stays
-//! retired, stamped `Retired in v1` (docs/design/canon/2_design.md §4).
+//! retired, stamped `Retired in v1` (docs/design/0-canon/2_design.md §4).
 
 use super::canon;
 use super::change::{Change, Seed};

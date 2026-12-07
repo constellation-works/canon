@@ -1,5 +1,5 @@
 //! Each kind filed, drafted and resolved to each end state, and every
-//! illegal transition refused with its code (docs/design/canon/2_design.md
+//! illegal transition refused with its code (docs/design/0-canon/2_design.md
 //! §15).
 
 use crate::app::amend::Input;

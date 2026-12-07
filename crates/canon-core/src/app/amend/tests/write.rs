@@ -1,7 +1,7 @@
 //! A write that fails after its rename leaves the tree byte-identical: for
 //! each directory sync an amend makes, the test fails that one sync, once,
 //! after the rename before it landed, and checks that every file is back
-//! (docs/design/canon/2_design.md §15). The sync failure is injected on this
+//! (docs/design/0-canon/2_design.md §15). The sync failure is injected on this
 //! thread (STD-04 R23); each run builds its own repository (STD-03 R20).
 
 #![expect(

@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-29
 updated_date: 2026-12-05
 status: Accepted
-feature: canon
+feature: 0-canon
 type: design
 doc_role: decisions
 summary: "Decisions for canon: the tool ships a mechanism and questions, never a rulebook."
