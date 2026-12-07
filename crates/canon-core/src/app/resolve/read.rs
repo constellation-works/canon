@@ -8,12 +8,14 @@ use super::{
     Refusal, Resolved, Size,
 };
 use crate::app::fetch::declared;
-use crate::format::Tree;
 use crate::format::cite;
 use crate::format::frontmatter::{self, Binds};
 use crate::format::index::{self, Index as Facts, State};
+use crate::format::lint::adopter;
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
+use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, Refusal as VendorRefusal};
+use crate::format::{Tree, part, vocabulary};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,6 +30,10 @@ struct Vendored {
     facts: Option<Facts>,
     /// Its `binds`.
     binds: Binds,
+    parts: Vec<part::Part>,
+    bound_parts: Vec<String>,
+    rule_parts: BTreeMap<u32, String>,
+    topics: Vec<String>,
 }
 
 impl Vendored {
@@ -48,6 +54,7 @@ pub(super) fn resolve(
     tags: &[String],
     text: &str,
     wanted: Option<&str>,
+    topic: Option<&str>,
 ) -> Result<Outcome, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
@@ -68,11 +75,52 @@ pub(super) fn resolve(
     ids.sort_by_key(|id| number(id));
     ids.dedup();
     let mut problems = Vec::new();
+    let lock = match tree.text(vendor::LOCK).map(|text| Lock::parse(&text)) {
+        Some(Ok(lock)) => Some(lock),
+        Some(Err(Unreadable::FormatUnsupported(found))) => {
+            return Err(refused(Refusal::LockFormat(found)));
+        }
+        Some(Err(Unreadable::Invalid(_))) | None => None,
+    };
+    let second = lock.as_ref().is_some_and(|lock| lock.format == 2);
+    let vocabulary = tree
+        .text(vocabulary::FILE)
+        .map(|text| vocabulary::parse(&text).0)
+        .unwrap_or_default();
+    let adopt = if second {
+        adopt.canonical_parts(&vocabulary)
+    } else {
+        adopt
+    };
+    let names = if second && adopt.profile.is_some() {
+        worktree.file_names()?
+    } else {
+        Vec::new()
+    };
+    let profile = adopter::profile_in_effect(&adopt, &vocabulary, &names);
+    problems.extend(
+        adopter::undeclared(&adopt, &vocabulary, &names)
+            .into_iter()
+            .map(|finding| Problem {
+                code: finding.code,
+                standard: None,
+                rule: None,
+                pin: None,
+                message: finding.message,
+            }),
+    );
     let mut vendored: BTreeMap<String, Vendored> = BTreeMap::new();
     for id in &ids {
-        match read(&tree, id) {
+        match read(&tree, id, second) {
             Ok((standard, found)) => {
-                vendored.insert(id.clone(), standard);
+                if !second
+                    || standard
+                        .parts
+                        .first()
+                        .is_some_and(|part| part::applies(part, id, &adopt, &profile))
+                {
+                    vendored.insert(id.clone(), standard);
+                }
                 problems.extend(found);
             }
             Err(problem) => problems.push(problem),
@@ -121,9 +169,94 @@ pub(super) fn resolve(
     };
     let wanted = wanted.as_deref();
     let mut reasons: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
-    for (id, standard) in &vendored {
+    let reading = cite::read(text);
+    let principles = if second && !reading.principles.is_empty() {
+        tree.text(crate::format::principle::FILE)
+            .map(|text| crate::format::principle::parse(&text).0)
+    } else {
+        None
+    };
+    let cited_principles = reading
+        .principles
+        .iter()
+        .filter_map(|cited| {
+            let resolved = principles
+                .as_ref()?
+                .resolve(&cited.number, cited.version.as_deref());
+            if let crate::format::principle::Resolved::Live { number, title } = resolved {
+                Some(crate::format::principle::Principle { number, title })
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut cited = cite::rules(&reading);
+    let forwarded = forwarding(&reading, lock.as_ref(), &vendored, &mut cited);
+    for (id, standard) in &mut vendored {
         let extra = adopt.binds.get(id).map_or(&[][..], Vec::as_slice);
-        let found = bind_reasons(&standard.binds, extra, &tags, &selectors);
+        let mut found = bind_reasons(&standard.binds, extra, &tags, &selectors);
+        if second {
+            if topic.is_none_or(|key| standard.topics.iter().any(|tag| tag == key)) {
+                standard.bound_parts.push("common".into());
+            } else {
+                standard.bullets.clear();
+            }
+            for part in standard
+                .parts
+                .iter()
+                .skip(1)
+                .filter(|part| part::applies(part, id, &adopt, &profile))
+            {
+                if topic.is_some_and(|key| {
+                    !frontmatter::items(&part.text, "tags")
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|tag| tag == key)
+                }) {
+                    continue;
+                }
+                let binds = match frontmatter::binds(&part.text) {
+                    Ok(binds) => binds,
+                    Err(message) => {
+                        problems.push(Problem {
+                            code: "binds_invalid",
+                            standard: Some(id.clone()),
+                            rule: None,
+                            pin: Some(standard.version),
+                            message,
+                        });
+                        continue;
+                    }
+                };
+                let extra = adopt
+                    .binds
+                    .get(&format!("{id}/{}", part.name()))
+                    .map_or(&[][..], Vec::as_slice);
+                let subgroup = bind_reasons(&binds, extra, &tags, &selectors);
+                let explicitly_cited = part
+                    .rules
+                    .iter()
+                    .any(|bullet| cited.contains(&(id.clone(), bullet.number.to_string())));
+                if !subgroup.is_empty()
+                    || explicitly_cited
+                    || (binds.tags.is_empty() && binds.globs.is_empty() && extra.is_empty())
+                    || wanted == Some(id)
+                    || topic.is_some()
+                {
+                    standard.bound_parts.push(part.name().to_owned());
+                    for bullet in &part.rules {
+                        standard
+                            .rule_parts
+                            .insert(bullet.number, part.name().to_owned());
+                        standard.bullets.push(bullet.clone());
+                    }
+                }
+                found.extend(subgroup);
+            }
+        }
+        if topic.is_some() && !standard.bound_parts.is_empty() {
+            reasons.entry(id.clone()).or_default();
+        }
         if !found.is_empty() {
             reasons.insert(id.clone(), found);
         }
@@ -134,12 +267,18 @@ pub(super) fn resolve(
         reasons.entry(wanted.to_owned()).or_default();
     }
     let mut citations = Vec::new();
-    let reading = cite::read(text);
     problems.extend(reading.malformed.iter().map(malformed_range));
-    for (id, digits) in cite::rules(&reading) {
+    for (id, digits) in cited {
         match cite(&vendored, &ids, &id, &digits) {
             Ok(citation) => citations.push(citation),
-            Err(Some(problem)) => problems.push(problem),
+            Err(Some(mut problem)) => {
+                if second && problem.code == "standard_not_adopted" {
+                    problem.message = format!(
+                        "{id} §R{digits} is unknown at this pin; run canon sync for newer forwarding"
+                    );
+                }
+                problems.push(problem);
+            }
             Err(None) => {}
         }
     }
@@ -162,11 +301,19 @@ pub(super) fn resolve(
                 .is_none_or(|standard| standard == wanted)
         });
     }
+    if topic.is_some() {
+        reasons.retain(|id, _| {
+            vendored
+                .get(id)
+                .is_some_and(|entry| !entry.bound_parts.is_empty())
+        });
+    }
     let mut order: Vec<String> = reasons.keys().cloned().collect();
     order.sort_by_key(|id| number(id));
+    let deviations = deviations(&adopt, lock.as_ref());
     let clusters: BTreeMap<&String, Vec<Cluster>> = order
         .iter()
-        .filter_map(|id| Some((id, clusters(vendored.get(id)?))))
+        .filter_map(|id| Some((id, clusters(id, vendored.get(id)?, &deviations))))
         .collect();
     let total = clusters
         .values()
@@ -183,6 +330,7 @@ pub(super) fn resolve(
                 id: id.clone(),
                 version: standard.version,
                 reasons: reasons.remove(id).unwrap_or_default(),
+                parts: standard.bound_parts.clone(),
                 index: if reduced {
                     Index::Headings(headings(&found))
                 } else {
@@ -194,6 +342,8 @@ pub(super) fn resolve(
     Ok(Outcome::Resolved(Resolved {
         standards,
         citations,
+        forwarded,
+        principles: cited_principles,
         problems,
         size: Size {
             limit: INDEX_RULE_LIMIT,
@@ -203,10 +353,97 @@ pub(super) fn resolve(
     }))
 }
 
+/// Index deviations by the live id they excuse at this pin.
+fn deviations(
+    adopt: &crate::format::config::Adopt,
+    lock: Option<&Lock>,
+) -> BTreeMap<String, super::Deviation> {
+    let mut deviations = BTreeMap::new();
+    if let Some(lock) = lock.filter(|lock| lock.format == 2) {
+        for record in &adopt.deviation {
+            if let Some(citation) = crate::format::adopt::parse_citation(&record.rule) {
+                let id = format!("{} §R{}", citation.id, citation.rule);
+                let target = match lock.forward.get(&id) {
+                    None => id,
+                    Some(forward) => {
+                        let rules: Vec<_> = forward
+                            .successors
+                            .iter()
+                            .filter(|target| !cite::citations(target).is_empty())
+                            .collect();
+                        let [rule] = rules.as_slice() else {
+                            continue;
+                        };
+                        (*rule).clone()
+                    }
+                };
+                deviations.insert(
+                    target,
+                    super::Deviation {
+                        kind: record.kind.clone().unwrap_or_else(|| "waiver".into()),
+                        scope: record.scope.clone(),
+                        decision: record.decision.clone(),
+                    },
+                );
+            }
+        }
+    }
+    deviations
+}
+
+/// Resolve cited retired ids from the lock, binding any adopted successor rules.
+fn forwarding(
+    reading: &cite::Reading,
+    lock: Option<&Lock>,
+    vendored: &BTreeMap<String, Vendored>,
+    cited: &mut Vec<(String, String)>,
+) -> Vec<super::Forwarded> {
+    let mut forwarded = Vec::new();
+    if let Some(lock) = lock {
+        let ids = reading
+            .cited
+            .iter()
+            .map(|item| {
+                let letter = match item.kind {
+                    cite::Kind::Rule => 'R',
+                    cite::Kind::Principle => 'P',
+                };
+                (
+                    format!("{} §{letter}{}", item.standard, item.number),
+                    &item.version,
+                )
+            })
+            .chain(
+                reading
+                    .principles
+                    .iter()
+                    .map(|item| (format!("CP-{}", item.number), &item.version)),
+            );
+        for (id, version) in ids {
+            if let Some(destination) = lock.forward.get(&id) {
+                cited.retain(|(standard, digits)| format!("{standard} §R{digits}") != id);
+                for target in &destination.successors {
+                    for pair in cite::citations(target) {
+                        if vendored.contains_key(&pair.0) && !cited.contains(&pair) {
+                            cited.push(pair);
+                        }
+                    }
+                }
+                forwarded.push(super::Forwarded {
+                    id,
+                    version: version.clone(),
+                    destination: destination.clone(),
+                });
+            }
+        }
+    }
+    forwarded
+}
+
 /// The vendored copy of `id` in `tree`, with what is wrong with it but
 /// still lets it answer (a `rules.toml` that does not parse), or the
 /// problem that keeps it out.
-fn read(tree: &Tree, id: &str) -> Result<(Vendored, Vec<Problem>), Problem> {
+fn read(tree: &Tree, id: &str, second: bool) -> Result<(Vendored, Vec<Problem>), Problem> {
     let problem = |code, message| Problem {
         code,
         standard: Some(id.to_owned()),
@@ -253,7 +490,11 @@ fn read(tree: &Tree, id: &str) -> Result<(Vendored, Vec<Problem>), Problem> {
     let mut found = Vec::new();
     let facts = match tree.text(&format!("{directory}/rules.toml")) {
         None => None,
-        Some(facts) => match index::parse(&facts) {
+        Some(facts) => match if second {
+            index::parse_facts(&facts).map(|all| all.rules)
+        } else {
+            index::parse(&facts)
+        } {
             Ok(facts) => Some(facts),
             Err(reason) => {
                 found.push(Problem {
@@ -275,6 +516,14 @@ fn read(tree: &Tree, id: &str) -> Result<(Vendored, Vec<Problem>), Problem> {
         bullets: bullets(&text),
         facts,
         binds,
+        parts: if second {
+            part::parts(tree, directory, &format!("{id}.md"))
+        } else {
+            Vec::new()
+        },
+        bound_parts: Vec::new(),
+        rule_parts: BTreeMap::new(),
+        topics: frontmatter::items(&text, "tags").unwrap_or_default(),
     };
     Ok((standard, found))
 }
@@ -340,6 +589,13 @@ fn cite(
         standard
             .bullets
             .iter()
+            .chain(
+                standard
+                    .parts
+                    .iter()
+                    .filter(|part| !part.is_draft())
+                    .flat_map(|part| &part.rules),
+            )
             .find(|bullet| bullet.number == number)
     });
     let Some(bullet) = found else {
@@ -419,7 +675,11 @@ fn merged_into(facts: &Facts, number: u32) -> Option<u32> {
 
 /// A standard's live rules by cluster, in file order; a rule under no
 /// `###` heading sits in `Rules`.
-fn clusters(standard: &Vendored) -> Vec<Cluster> {
+fn clusters(
+    id: &str,
+    standard: &Vendored,
+    deviations: &BTreeMap<String, super::Deviation>,
+) -> Vec<Cluster> {
     let mut found: Vec<Cluster> = Vec::new();
     for bullet in standard
         .bullets
@@ -428,6 +688,9 @@ fn clusters(standard: &Vendored) -> Vec<Cluster> {
     {
         let name = bullet.cluster.as_deref().unwrap_or("Rules");
         let line = Line {
+            deviation: deviations
+                .get(&format!("{id} §R{}", bullet.number))
+                .cloned(),
             number: bullet.number,
             summary: rule::summary(&bullet.text),
             check: standard
@@ -436,9 +699,13 @@ fn clusters(standard: &Vendored) -> Vec<Cluster> {
                 .and_then(|facts| facts.get(&bullet.number))
                 .map(|entry| entry.check),
         };
+        let subgroup = standard.rule_parts.get(&bullet.number).cloned();
         match found.last_mut() {
-            Some(cluster) if cluster.name == name => cluster.rules.push(line),
+            Some(cluster) if cluster.name == name && cluster.subgroup == subgroup => {
+                cluster.rules.push(line)
+            }
             _ => found.push(Cluster {
+                subgroup,
                 name: name.to_owned(),
                 rules: vec![line],
             }),
@@ -454,6 +721,7 @@ fn headings(clusters: &[Cluster]) -> Vec<Heading> {
         .map(|cluster| {
             let numbers: Vec<u32> = cluster.rules.iter().map(|line| line.number).collect();
             Heading {
+                subgroup: cluster.subgroup.clone(),
                 name: cluster.name.clone(),
                 count: numbers.len(),
                 ranges: rule::ranges(&numbers),

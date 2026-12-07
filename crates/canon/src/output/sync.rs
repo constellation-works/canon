@@ -20,6 +20,9 @@ pub(crate) struct SyncPayload {
     pub(crate) instruction_file: String,
     /// Each vendored standard.
     pub(crate) standards: Vec<SyncStandard>,
+    /// Retired standards removed from the declaration and their rule destinations.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) retirements: Vec<String>,
     /// Each file and directory removed.
     pub(crate) removed: Vec<String>,
     /// How many files were written.

@@ -93,7 +93,7 @@ impl Refusal {
                 "canon.toml declares no [adopt] table; run canon adopt <STD-nn> --canon-url <url>"
                     .to_owned()
             }
-            Self::Config(refusal) => refusal.message(),
+            Self::Config(refusal) => refusal.message_for(config::LATEST),
             Self::Declaration { message, .. } => format!("{message}; run canon lint"),
             Self::NoDataDir => "no data directory holds the canon mirrors".to_owned(),
         }
@@ -223,7 +223,7 @@ pub(crate) fn declared(worktree: &Worktree) -> Result<Result<Declared, Refusal>,
         let invalid = config::Refusal::Invalid("is not valid UTF-8".to_owned());
         return Ok(Err(Refusal::Config(invalid)));
     };
-    let parsed = match config::parse(text) {
+    let parsed = match config::read(text) {
         Ok(parsed) => parsed,
         Err(refusal) => return Ok(Err(Refusal::Config(refusal))),
     };

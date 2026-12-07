@@ -12,7 +12,7 @@ use crate::format::Tree;
 use crate::format::config::{self, Adopt, Canon, Refusal};
 use crate::format::lint::{self, Report};
 use crate::format::vendor::integrity::{self, Integrity, State};
-use crate::format::vendor::lock::{Lock, Unreadable};
+use crate::format::vendor::lock::{Lock, PrinciplesPin, Unreadable};
 use crate::format::vendor::{CHECK, LOCK, block, report};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
@@ -40,6 +40,15 @@ pub(crate) struct Located {
     pub(crate) found: Result<(Repository, Adopt), Unread>,
 }
 
+struct Comparison<'a> {
+    repository: &'a Repository,
+    current: Option<&'a Tree>,
+    view: Option<lint::View>,
+    principles: Option<PrinciplesPin>,
+    today: String,
+    closed_tasks: std::collections::BTreeSet<String>,
+}
+
 /// Read the canon at `rev` (default `HEAD`) in the repository at `dir`,
 /// and each adopter it declares from its clone in `clones`.
 pub(super) fn read(
@@ -47,27 +56,55 @@ pub(super) fn read(
     dir: PathBuf,
     rev: Option<&str>,
     clones: Option<&Path>,
+    closed_tasks: std::collections::BTreeSet<String>,
 ) -> Result<Outcome, Error> {
     let search_path = ctx.state().search_path().cloned();
     let repository = Repository::new(dir.clone(), search_path.clone());
     let commit = repository.commit(rev.unwrap_or("HEAD"))?;
-    let Some((text, canon)) = declaration(&repository, &commit)? else {
+    let Some((text, canon)) = declaration(&repository, &commit, config::LATEST)? else {
         return Err(Error::NoCanon { dir, commit });
     };
-    let report = lint_at(&repository, &commit, &text, &canon.path)?;
+    let (report, tree) = lint_tree(&repository, &commit, &text, &canon.path)?;
     let mut standards = Vec::with_capacity(report.standards.len());
     for standard in &report.standards {
         let path = format!("{}/{}", canon.path, standard.directory);
         standards.push(Standard {
             id: standard.id.clone(),
             version: standard.version,
-            tree: repository.tree_id(&commit, &path)?,
+            tree: repository.standard_tree_id(&commit, &path, canon.format)?,
         });
     }
+    let current = (canon.format == 2).then_some(&tree);
+    let active_version = current
+        .and_then(|tree| tree.text(crate::format::principle::FILE))
+        .map(|text| crate::format::principle::parse(&text).0)
+        .filter(|item| item.status.as_deref() == Some("active"))
+        .and_then(|item| item.version);
+    let principles = match active_version {
+        Some(version) => Some(PrinciplesPin {
+            version,
+            tree: repository.tree_id(&commit, &format!("{}/principles", canon.path))?,
+        }),
+        None => None,
+    };
+    let comparison = Comparison {
+        repository: &repository,
+        current,
+        view: current.map(|tree| lint::view(&canon, tree)),
+        principles,
+        today: ctx.now().date().to_string(),
+        closed_tasks,
+    };
     let upkeep = upkeep(&repository, &commit, &canon, &report)?;
     let mut adopters = Vec::with_capacity(canon.adopter.len());
     for declared in &canon.adopter {
-        adopters.push(adopter(clones, search_path.clone(), declared, &standards));
+        adopters.push(adopter(
+            clones,
+            search_path.clone(),
+            declared,
+            &standards,
+            &comparison,
+        ));
     }
     // Fail open: the inbox is a side channel of a reading of git objects,
     // so a store that cannot be read is reported by its code, and the rest
@@ -89,6 +126,7 @@ pub(super) fn read(
 pub(crate) fn declaration(
     repository: &Repository,
     commit: &str,
+    newest: u32,
 ) -> Result<Option<(String, Canon)>, Error> {
     let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
@@ -96,8 +134,9 @@ pub(crate) fn declaration(
         Err(err) => return Err(err.into()),
     };
     let text = String::from_utf8(bytes)
-        .map_err(|_| Error::Refused(Refusal::Invalid("is not valid UTF-8".to_owned())))?;
-    let parsed = config::parse(&text).map_err(Error::Refused)?;
+        .map_err(|_| Error::Refused(Refusal::Invalid("is not valid UTF-8".to_owned()), newest))?;
+    let parsed =
+        config::parse_up_to(&text, newest).map_err(|refusal| Error::Refused(refusal, newest))?;
     Ok(parsed.canon.map(|canon| (text, canon)))
 }
 
@@ -109,11 +148,20 @@ pub(crate) fn lint_at(
     text: &str,
     path: &str,
 ) -> Result<Report, Error> {
+    lint_tree(repository, commit, text, path).map(|(report, _)| report)
+}
+
+fn lint_tree(
+    repository: &Repository,
+    commit: &str,
+    text: &str,
+    path: &str,
+) -> Result<(Report, Tree), Error> {
     match repository.tree(commit, path) {
         Ok(tree) => {
             let mut report = lint::canon(text, &tree);
             report.problems.extend(answers(text, &tree));
-            Ok(report)
+            Ok((report, tree))
         }
         // A name inside the directory that is not plain is that file's
         // error, not a missing directory.
@@ -125,9 +173,10 @@ pub(crate) fn lint_at(
             | GitError::NotFound { .. }
             | GitError::NotDirectory { .. },
         ) => {
-            let mut report = lint::canon(text, &Tree::default());
+            let tree = Tree::default();
+            let mut report = lint::canon(text, &tree);
             report.problems.push(missing(path));
-            Ok(report)
+            Ok((report, tree))
         }
         Err(err) => Err(err.into()),
     }
@@ -177,9 +226,9 @@ fn versions_at(
     commit: &str,
     current: &str,
 ) -> Result<BTreeMap<String, u32>, Error> {
-    let path = match declaration(repository, commit) {
+    let path = match declaration(repository, commit, config::LATEST) {
         Ok(Some((_, canon))) => canon.path,
-        Ok(None) | Err(Error::Refused(_)) => current.to_owned(),
+        Ok(None) | Err(Error::Refused(..)) => current.to_owned(),
         Err(err) => return Err(err),
     };
     match repository.tree(commit, &path) {
@@ -200,6 +249,7 @@ pub(crate) fn locate(
     clones: Option<&Path>,
     search_path: Option<OsString>,
     declared: &config::Adopter,
+    newest: u32,
 ) -> Located {
     let reference = declared.branch.as_ref().map_or_else(
         || "origin/HEAD".to_owned(),
@@ -233,7 +283,7 @@ pub(crate) fn locate(
         }
         Err(err) => return located(None, Err(err.into())),
     };
-    match adopt_at(&repository, &commit) {
+    match adopt_at(&repository, &commit, newest) {
         Ok(Ok(Some(adopt))) => located(Some(commit), Ok((repository, adopt))),
         Ok(Ok(None)) => located(Some(commit), Err(Unread::NotAdopting)),
         Ok(Err(unread)) => located(Some(commit), Err(unread)),
@@ -249,19 +299,22 @@ fn adopter(
     search_path: Option<OsString>,
     declared: &config::Adopter,
     standards: &[Standard],
+    comparison: &Comparison<'_>,
 ) -> Adopter {
     let Located {
         clone,
         reference,
         commit,
         found,
-    } = locate(clones, search_path, declared);
+    } = locate(clones, search_path, declared, config::LATEST);
     let reading = match (found, &commit) {
         (Err(why), _) => Reading::Unread(why),
-        (Ok((repository, adopt)), Some(at)) => match vendored(&repository, at, &adopt, standards) {
-            Ok(vendored) => Reading::Read(vendored),
-            Err(unread) => Reading::Unread(unread),
-        },
+        (Ok((repository, adopt)), Some(at)) => {
+            match vendored(&repository, at, &adopt, standards, comparison) {
+                Ok(vendored) => Reading::Read(vendored),
+                Err(unread) => Reading::Unread(unread),
+            }
+        }
         (Ok(_), None) => Reading::Unread(Unread::RefUnavailable),
     };
     Adopter {
@@ -280,6 +333,7 @@ fn adopter(
 fn adopt_at(
     repository: &Repository,
     commit: &str,
+    newest: u32,
 ) -> Result<Result<Option<Adopt>, Unread>, GitError> {
     let bytes = match repository.read(commit, config::FILE) {
         Ok(bytes) => bytes,
@@ -289,11 +343,11 @@ fn adopt_at(
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(Ok(None));
     };
-    Ok(match config::parse(&text) {
+    Ok(match config::parse_up_to(&text, newest) {
         Ok(parsed) => Ok(parsed.adopt),
         Err(refusal @ (Refusal::FormatUnsupported(_) | Refusal::AdoptFormatUnsupported(_))) => {
             Err(Unread::FormatUnsupported {
-                message: refusal.message(),
+                message: refusal.message_for(newest),
             })
         }
         Err(Refusal::Invalid(_)) => Ok(None),
@@ -309,6 +363,7 @@ fn vendored(
     commit: &str,
     adopt: &Adopt,
     standards: &[Standard],
+    comparison: &Comparison<'_>,
 ) -> Result<Vendored, Unread> {
     let (files, broken) = match repository.tree(commit, &adopt.path) {
         Ok(files) => (files, None),
@@ -345,9 +400,60 @@ fn vendored(
         }
     };
     let (lock, recorded) = recorded(&files)?;
+    let mut pins = rule::pins(recorded, standards);
+    let mut findings = Vec::new();
+    let principles_distance = comparison.principles.as_ref().map(|current| {
+        if lock.as_ref().and_then(|lock| lock.principles.as_ref()) == Some(current) {
+            "current"
+        } else {
+            "behind"
+        }
+    });
+    if let (Some(current), Some(view)) = (comparison.current, &comparison.view) {
+        let names = if adopt.profile.is_some() {
+            repository.file_names(commit)?
+        } else {
+            Vec::new()
+        };
+        let vocabulary = current
+            .text(crate::format::vocabulary::FILE)
+            .map(|text| crate::format::vocabulary::parse(&text).0)
+            .unwrap_or_default();
+        let profile = lint::adopter::profile_in_effect(adopt, &vocabulary, &names);
+        findings.extend(lint::adopter::undeclared(adopt, &vocabulary, &names));
+        findings.extend(lint::adopter::against_canon(
+            &adopt.canonical_parts(&vocabulary),
+            view,
+            &profile,
+        ));
+        findings.extend(lint::adopter::debts(
+            adopt,
+            &comparison.today,
+            &comparison.closed_tasks,
+        ));
+        if let Some(lock) = &lock {
+            let pinned = std::cell::OnceCell::new();
+            for pin in &mut pins {
+                use crate::format::vendor::distance::Distance;
+                if pin.distance == Distance::Behind
+                    && let Some(record) = lock.standard.iter().find(|record| record.id == pin.id)
+                    && pinned
+                        .get_or_init(|| crate::app::sync::Head::pinned(comparison.repository, lock))
+                        .as_ref()
+                        .is_some_and(|old| {
+                            old.same_binding(comparison.repository, record, current, adopt, &names)
+                        })
+                {
+                    pin.distance = Distance::Inapplicable;
+                }
+            }
+        }
+    }
     Ok(Vendored {
-        lock,
-        pins: rule::pins(recorded, standards),
+        findings,
+        principles_distance,
+        lock: lock.is_some(),
+        pins,
         integrity,
         block,
     })
@@ -411,19 +517,19 @@ fn own(repository: &Repository, commit: &str, path: &str) -> Result<Tree, GitErr
 ///
 /// [`Unread::FormatUnsupported`] when the lock is of a format this tool
 /// does not read: it is not read as a missing one.
-fn recorded(files: &Tree) -> Result<(bool, Vec<Recorded>), Unread> {
+fn recorded(files: &Tree) -> Result<(Option<Lock>, Vec<Recorded>), Unread> {
     match files.text(LOCK).map(|text| Lock::parse(&text)) {
         Some(Ok(lock)) => {
             let pins = lock
                 .standard
-                .into_iter()
+                .iter()
                 .map(|pin| Recorded {
-                    id: pin.id,
+                    id: pin.id.clone(),
                     version: pin.version,
-                    tree: Some(pin.tree),
+                    tree: Some(pin.tree.clone()),
                 })
                 .collect();
-            return Ok((true, pins));
+            return Ok((Some(lock), pins));
         }
         Some(Err(refusal @ Unreadable::FormatUnsupported(_))) => {
             return Err(Unread::FormatUnsupported {
@@ -440,5 +546,5 @@ fn recorded(files: &Tree) -> Result<(bool, Vec<Recorded>), Unread> {
             tree: None,
         })
         .collect();
-    Ok((false, pins))
+    Ok((None, pins))
 }

@@ -95,7 +95,7 @@ impl Principles {
 }
 
 /// One live principle.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Principle {
     /// `n` of `CP-n`.
     pub number: u32,

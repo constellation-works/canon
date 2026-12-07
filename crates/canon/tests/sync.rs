@@ -569,11 +569,11 @@ fn sync_refuses_writing_nothing() {
     std::fs::create_dir_all(&future).unwrap();
     std::fs::write(
         future.join("canon.toml"),
-        "[canon]\nformat = 2\nname = \"x\"\n",
+        "[canon]\nformat = 3\nname = \"x\"\n",
     )
     .unwrap();
     fx.git(&future, &["init", "-q"]);
-    commit(&fx, &future, "format 2");
+    commit(&fx, &future, "format 3");
     let later = adopter(&fx, "later", &future, &["STD-01"]);
     let cases = [
         (&unknown, &canon, "standard_unknown"),
@@ -1645,7 +1645,7 @@ fn names_formats(error: &serde_json::Value, found: u32) {
     let message = error["error"].as_str().unwrap_or_default();
     assert!(
         message.contains(&format!("format {found} is not supported"))
-            && message.contains("needs format 1"),
+            && message.contains("reads formats 1 and 2"),
         "{error}"
     );
 }
@@ -1657,13 +1657,13 @@ fn sync_refuses_an_adopter_file_of_a_later_format_and_writes_nothing() {
     let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
     sync(&fx, &dir, &canon);
     let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
-    let later = config.replacen("[adopt]\n", "[adopt]\nformat = 2\nsurprise = true\n", 1);
+    let later = config.replacen("[adopt]\n", "[adopt]\nformat = 3\nsurprise = true\n", 1);
     let combined = format!(
         "[canon]\nformat = 1\nname = \"x\"\n\n{}",
-        config.replacen("[adopt]\n", "[adopt]\nformat = 2\n", 1)
+        config.replacen("[adopt]\n", "[adopt]\nformat = 3\n", 1)
     );
 
-    for (text, found) in [(&later, 2), (&combined, 2)] {
+    for (text, found) in [(&later, 3), (&combined, 3)] {
         std::fs::write(dir.join("canon.toml"), text).unwrap();
         let before = tree(&dir);
         let (code, error) = sync_error(&fx, &dir, &canon);
@@ -1691,7 +1691,7 @@ fn sync_refuses_a_lock_of_a_later_format_and_a_missing_lock_still_syncs() {
     sync(&fx, &dir, &canon);
     let lock = dir.join("docs/standards/canon.lock");
     let written = std::fs::read_to_string(&lock).unwrap();
-    std::fs::write(&lock, written.replacen("format = 1", "format = 2", 1)).unwrap();
+    std::fs::write(&lock, written.replacen("format = 1", "format = 3", 1)).unwrap();
     let before = tree(&dir);
 
     let (code, error) = sync_error(&fx, &dir, &canon);
@@ -1700,7 +1700,7 @@ fn sync_refuses_a_lock_of_a_later_format_and_a_missing_lock_still_syncs() {
     assert_eq!(error["code"], "format_unsupported", "{error}");
     let message = error["error"].as_str().unwrap();
     assert!(message.contains("canon.lock"), "{message}");
-    names_formats(&error, 2);
+    names_formats(&error, 3);
     assert_eq!(tree(&dir), before, "the refusal wrote");
 
     std::fs::remove_file(&lock).unwrap();

@@ -33,6 +33,8 @@ pub enum Command {
         /// The directory holding the adopters' clones, one per name; `None`
         /// reads no adopter.
         clones: Option<PathBuf>,
+        /// Closed task ids supplied by the caller for debt reviews.
+        closed_tasks: std::collections::BTreeSet<String>,
     },
 }
 
@@ -148,6 +150,10 @@ pub struct Pin {
 /// What an adopter's clone holds at its ref.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vendored {
+    /// Declines and deviations that need review.
+    pub findings: Vec<crate::format::lint::Problem>,
+    /// Distance of the active principles, when the canon holds them.
+    pub principles_distance: Option<&'static str>,
     /// Whether the vendored copy has a `canon.lock`; without one the pins
     /// are read from each standard's frontmatter and carry no tree.
     pub lock: bool,
@@ -248,8 +254,8 @@ pub enum Error {
         commit: String,
     },
     /// The canon's `canon.toml` at the commit cannot be read.
-    #[error("{}", .0.message())]
-    Refused(config::Refusal),
+    #[error("{}", .0.message_for(*.1))]
+    Refused(config::Refusal, u32),
     /// A repository could not be read.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
@@ -261,7 +267,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NoCanon { .. } => "canon_not_found",
-            Self::Refused(refusal) => refusal.code(),
+            Self::Refused(refusal, _) => refusal.code(),
             Self::Git(err) => err.code(),
         }
     }
@@ -271,7 +277,7 @@ impl Error {
     pub fn kind(&self) -> Kind {
         match self {
             Self::NoCanon { .. } => Kind::NotFound,
-            Self::Refused(_) => Kind::Refused,
+            Self::Refused(..) => Kind::Refused,
             Self::Git(err) => err.kind(),
         }
     }
@@ -283,7 +289,7 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
-            Error::NoCanon { .. } | Error::Refused(_) => Self::new(err.kind(), err.code(), err),
+            Error::NoCanon { .. } | Error::Refused(..) => Self::new(err.kind(), err.code(), err),
             Error::Git(read) => read.into(),
         }
     }
@@ -306,9 +312,12 @@ impl App for StatusApp {
     /// Dispatch only: the error translation is the chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Read { dir, rev, clones } => {
-                read::read(ctx, dir, rev.as_deref(), clones.as_deref())
-            }
+            Command::Read {
+                dir,
+                rev,
+                clones,
+                closed_tasks,
+            } => read::read(ctx, dir, rev.as_deref(), clones.as_deref(), closed_tasks),
         }
     }
 

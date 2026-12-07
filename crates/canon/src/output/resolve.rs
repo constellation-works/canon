@@ -11,6 +11,12 @@ pub(crate) struct ResolvePayload {
     pub(crate) standards: Vec<ResolveStandard>,
     /// Each rule the text cites, in the order first cited.
     pub(crate) citations: Vec<ResolveCitation>,
+    /// Citations resolved through the lock.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) forwarded: Vec<canon_core::app::resolve::Forwarded>,
+    /// Cited live canon principles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) principles: Vec<canon_core::format::principle::Principle>,
     /// What could not be resolved.
     pub(crate) errors: Vec<ResolveError>,
     /// The rules the indexes list, against the limit.
@@ -20,6 +26,9 @@ pub(crate) struct ResolvePayload {
 /// One binding standard.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ResolveStandard {
+    /// Bound format 2 parts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) parts: Vec<String>,
     /// `STD-nn`.
     pub(crate) id: String,
     /// The vendored version.
@@ -74,6 +83,9 @@ pub(crate) enum ResolveIndex {
 /// One cluster of a full index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ResolveCluster {
+    /// The subgroup holding this cluster.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) subgroup: Option<String>,
     /// The `###` heading, or `Rules`.
     pub(crate) name: String,
     /// Its live rules.
@@ -83,6 +95,9 @@ pub(crate) struct ResolveCluster {
 /// One rule of a full index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ResolveRule {
+    /// The local deviation, when one applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) deviation: Option<canon_core::app::resolve::Deviation>,
     /// `Rn`.
     pub(crate) id: String,
     /// Its first sentence.
@@ -95,6 +110,9 @@ pub(crate) struct ResolveRule {
 /// One cluster of a reduced index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ResolveHeading {
+    /// The subgroup holding this cluster.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) subgroup: Option<String>,
     /// The `###` heading, or `Rules`.
     pub(crate) name: String,
     /// How many live rules it has.
@@ -167,14 +185,32 @@ pub(super) fn to_text(resolve: &ResolvePayload) -> String {
             standard.version,
             reasons.join("; ")
         );
+        if !standard.parts.is_empty() {
+            let _ = writeln!(out, "  parts: {}", standard.parts.join(", "));
+        }
         match &standard.index {
             ResolveIndex::Full { clusters } => {
                 for cluster in clusters {
-                    let _infallible = writeln!(out, "  {}", cluster.name);
+                    let part = cluster
+                        .subgroup
+                        .as_ref()
+                        .map_or_else(String::new, |key| format!("{key}/"));
+                    let _infallible = writeln!(out, "  {part}{}", cluster.name);
                     for rule in &cluster.rules {
                         let check = rule.check.unwrap_or("-");
                         let _infallible =
                             writeln!(out, "    {:<4} {:<8} {}", rule.id, check, rule.text);
+                        if let Some(deviation) = &rule.deviation {
+                            let scope = deviation
+                                .scope
+                                .as_ref()
+                                .map_or_else(String::new, |scope| format!(" ({scope})"));
+                            let _ = writeln!(
+                                out,
+                                "      {}{scope}: {}",
+                                deviation.kind, deviation.decision
+                            );
+                        }
                     }
                 }
             }
@@ -205,6 +241,28 @@ pub(super) fn to_text(resolve: &ResolvePayload) -> String {
             }
         }
         out.push('\n');
+    }
+    for principle in &resolve.principles {
+        let _ = writeln!(out, "CP-{}: {}", principle.number, principle.title);
+    }
+    for citation in &resolve.forwarded {
+        let mut ends = citation.destination.successors.clone();
+        ends.extend(
+            citation
+                .destination
+                .relocated
+                .iter()
+                .map(|line| format!("relocated: {line}")),
+        );
+        let to = if ends.is_empty() {
+            "deleted".into()
+        } else {
+            ends.join(", ")
+        };
+        let _ = writeln!(out, "{} → {to}", citation.id);
+        if let Some(version) = &citation.version {
+            let _ = writeln!(out, "  text at v{version} is in the canon history");
+        }
     }
     if resolve.bound.reduced {
         let _infallible = writeln!(

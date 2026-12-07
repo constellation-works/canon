@@ -34,7 +34,8 @@ const TOOL: &str = concat!("canon ", env!("CARGO_PKG_VERSION"));
 /// The canon commit read, with its name and files.
 struct Read {
     commit: String,
-    name: String,
+    canon: config::Canon,
+    removed_ids: Vec<String>,
     tree: Tree,
     selected: Vec<Selected>,
     trees: BTreeMap<String, String>,
@@ -44,14 +45,51 @@ struct Read {
 pub(crate) struct Head {
     /// The full commit id.
     pub(crate) commit: String,
-    /// The canon's name.
-    pub(crate) name: String,
-    /// The directory its standards are in.
-    pub(crate) path: String,
-    /// The standard IDs retired at this commit.
-    pub(crate) retired: Vec<config::Retired>,
+    /// The declaration, including the forwarding records of retired standards.
+    pub(crate) canon: config::Canon,
     /// The files under that directory.
     pub(crate) tree: Tree,
+}
+
+impl Head {
+    /// Read the recorded commit without fetching. An absent object or an
+    /// older canon without parts cannot establish inapplicable drift.
+    pub(crate) fn pinned(
+        repository: &Repository,
+        lock: &crate::format::vendor::lock::Lock,
+    ) -> Option<Self> {
+        let commit = &lock.canon.commit;
+        if lock.format != 2
+            || !matches!(commit.len(), 40 | 64)
+            || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let pinned = head(repository, commit).ok()?;
+        (pinned.canon.format == 2).then_some(pinned)
+    }
+
+    /// Confirm the locked tree belongs to this commit before comparing obligations.
+    pub(crate) fn same_binding(
+        &self,
+        repository: &Repository,
+        pin: &crate::format::vendor::lock::Pin,
+        current: &Tree,
+        adopt: &config::Adopt,
+        names: &[String],
+    ) -> bool {
+        let Ok(selected) = vendor::select(&self.tree, std::slice::from_ref(&pin.id)) else {
+            return false;
+        };
+        let Some(standard) = selected.first() else {
+            return false;
+        };
+        let path = format!("{}/{}", self.canon.path, standard.directory);
+        repository
+            .standard_tree_id(&self.commit, &path, 2)
+            .is_ok_and(|tree| tree == pin.tree)
+            && vendor::distance::unchanged(&self.tree, current, &pin.id, adopt, names)
+    }
 }
 
 /// Where a canon is read from.
@@ -138,12 +176,61 @@ pub(super) fn vendor(
         )?;
     let source = Source {
         url: &adopt.canon,
-        name: &read.name,
+        name: &read.canon.name,
         commit: &read.commit,
         tree: &read.tree,
     };
-    let vendored = vendor::vendor(&source, &read.selected, &read.trees, adopt, TOOL)
-        .map_err(|refusal| refused(Refusal::Vendor(refusal)))?;
+    let structure = if read.canon.format == 2 {
+        let vocabulary = read
+            .tree
+            .text(crate::format::vocabulary::FILE)
+            .ok_or_else(|| refused(Refusal::Canon("vocabulary.toml is missing".into())))?;
+        let (vocabulary, problems) = crate::format::vocabulary::parse(&vocabulary);
+        if let Some(message) = problems.first() {
+            return Err(refused(Refusal::Canon(message.clone())));
+        }
+        if let Some(problem) =
+            crate::format::lint::adopter::profile_keys(adopt, &vocabulary).first()
+        {
+            return Err(refused(Refusal::Declaration(
+                crate::app::fetch::Refusal::Declaration {
+                    code: problem.code,
+                    message: problem.message.clone(),
+                },
+            )));
+        }
+        let names = if adopt.profile.is_some() {
+            worktree.file_names()?
+        } else {
+            Vec::new()
+        };
+        Some(vendor::Structure {
+            canon: &read.canon,
+            binding: adopt.canonical_parts(&vocabulary),
+            profile: crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, &names),
+        })
+    } else {
+        None
+    };
+    let updated_config = if read.removed_ids.is_empty() {
+        None
+    } else {
+        let source = std::str::from_utf8(&declared.bytes)
+            .map_err(|_| refused(Refusal::Canon("invalid declaration encoding".into())))?;
+        Some(
+            crate::format::adopt::remove_retired(source, &adopt.standards, &read.removed_ids)
+                .map_err(|reason| refused(Refusal::Canon(reason.message())))?,
+        )
+    };
+    let vendored = vendor::generate(
+        &source,
+        &read.selected,
+        &read.trees,
+        adopt,
+        TOOL,
+        structure.as_ref(),
+    )
+    .map_err(|refusal| refused(Refusal::Vendor(refusal)))?;
     let old = match worktree.tree(&adopt.path) {
         Ok(tree) => tree,
         Err(WorktreeError::NotFound { .. }) => Tree::default(),
@@ -246,6 +333,29 @@ pub(super) fn vendor(
             worktree.replace_unchanged(&instruction, text.as_bytes(), spliced.as_bytes())?;
         }
     }
+    let mut retirements = Vec::new();
+    if let Some(updated) = updated_config {
+        let view = crate::format::lint::view(&read.canon, &read.tree);
+        for id in &read.removed_ids {
+            retirements.push(format!("removed retired {id} from [adopt] standards"));
+            for (citation, successors) in &view.forward {
+                if citation
+                    .split_once(" §")
+                    .is_some_and(|(standard, _)| standard == id)
+                {
+                    let mut ends = successors.clone();
+                    ends.extend(view.relocated.get(citation).into_iter().flatten().cloned());
+                    let went = if ends.is_empty() {
+                        "deleted".to_owned()
+                    } else {
+                        ends.join(", ")
+                    };
+                    retirements.push(format!("{citation}: {went}"));
+                }
+            }
+        }
+        worktree.replace_unchanged(config::FILE, &declared.bytes, updated.as_bytes())?;
+    }
     let standards = vendored
         .standards
         .iter()
@@ -258,7 +368,8 @@ pub(super) fn vendor(
     Ok(Outcome::Synced {
         root: root.to_path_buf(),
         url: adopt.canon.clone(),
-        name: read.name,
+        name: read.canon.name,
+        retirements,
         commit: read.commit,
         path: adopt.path.clone(),
         instruction_file: instruction,
@@ -276,14 +387,17 @@ pub(super) fn vendor(
 fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Failure> {
     let Head {
         commit,
-        name,
-        path,
-        retired,
+        canon,
         tree,
     } = head(repository, rev)?;
-    let selected = vendor::select(&tree, ids).map_err(|refusal| {
+    let (removed_ids, retained): (Vec<_>, Vec<_>) = ids
+        .iter()
+        .cloned()
+        .partition(|id| canon.format == 2 && canon.retired.iter().any(|retired| retired.id == *id));
+    let selected = vendor::select(&tree, &retained).map_err(|refusal| {
         let refusal = match refusal {
-            vendor::Refusal::Unknown { ref id, .. } => retired
+            vendor::Refusal::Unknown { ref id, .. } => canon
+                .retired
                 .iter()
                 .find(|entry| entry.id == *id)
                 .map_or(refusal.clone(), |entry| vendor::Refusal::Retired {
@@ -298,15 +412,22 @@ fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Fail
     })?;
     let mut trees = BTreeMap::new();
     for chosen in &selected {
-        let directory = format!("{path}/{}", chosen.directory);
+        let directory = format!("{}/{}", canon.path, chosen.directory);
         trees.insert(
             chosen.directory.clone(),
-            repository.tree_id(&commit, &directory)?,
+            repository.standard_tree_id(&commit, &directory, canon.format)?,
+        );
+    }
+    if canon.format == 2 && tree.text(crate::format::principle::FILE).is_some() {
+        trees.insert(
+            "principles".into(),
+            repository.tree_id(&commit, &format!("{}/principles", canon.path))?,
         );
     }
     Ok(Read {
         commit,
-        name,
+        canon,
+        removed_ids,
         tree,
         selected,
         trees,
@@ -355,7 +476,7 @@ pub(crate) fn head(repository: &Repository, rev: &str) -> Result<Head, Failure> 
     let text = String::from_utf8(bytes)
         .map_err(|_| canon_invalid(format!("{} at {commit} is not valid UTF-8", config::FILE)))?;
     let parsed =
-        config::parse(&text).map_err(|refusal| Failure::Refused(Refusal::Format(refusal)))?;
+        config::read(&text).map_err(|refusal| Failure::Refused(Refusal::Format(refusal)))?;
     let canon = parsed.canon.ok_or_else(|| {
         canon_invalid(format!("{} at {commit} has no [canon] table", config::FILE))
     })?;
@@ -371,9 +492,7 @@ pub(crate) fn head(repository: &Repository, rev: &str) -> Result<Head, Failure> 
     };
     Ok(Head {
         commit,
-        name: canon.name,
-        path: canon.path,
-        retired: canon.retired,
+        canon,
         tree,
     })
 }
@@ -393,6 +512,9 @@ fn stale(
     shadowing: &BTreeSet<String>,
     on_disk: &BTreeSet<String>,
 ) -> Vec<(String, bool)> {
+    let previous = old
+        .text(vendor::LOCK)
+        .and_then(|text| vendor::lock::Lock::parse(&text).ok());
     let kept: BTreeSet<&str> = selected
         .iter()
         .map(|chosen| chosen.directory.as_str())
@@ -402,12 +524,22 @@ fn stale(
     for path in old.files.keys() {
         let Some((top, _)) = path.split_once('/') else {
             let legacy_standard = path.strip_suffix(".md").and_then(standard_id).is_some();
-            if legacy_standard || LEGACY_ROOT_FILES.contains(&path.as_str()) {
+            if (path == "vocabulary.toml"
+                && previous.as_ref().is_some_and(|lock| lock.format == 2)
+                && !vendored.files.files.contains_key(path))
+                || legacy_standard
+                || LEGACY_ROOT_FILES.contains(&path.as_str())
+            {
                 files.push((path.clone(), false));
             }
             continue;
         };
-        let owned = top == INSTRUCTIONS || kept.contains(top);
+        let owned = (top == "principles"
+            && previous
+                .as_ref()
+                .is_some_and(|lock| lock.principles.is_some()))
+            || top == INSTRUCTIONS
+            || kept.contains(top);
         if standard_id(top).is_some() && !kept.contains(top) {
             directories.insert(top.to_owned());
         } else if owned && !vendored.files.files.contains_key(path) {
@@ -515,7 +647,12 @@ fn linked<'a>(old: &'a Tree, vendored: &Vendored) -> Option<&'a str> {
         .find(|path| {
             let top = path.split('/').next().unwrap_or(path);
             let prefix = format!("{path}/");
-            top == INSTRUCTIONS
+            (top == "principles"
+                && old
+                    .text(vendor::LOCK)
+                    .and_then(|text| vendor::lock::Lock::parse(&text).ok())
+                    .is_some_and(|lock| lock.principles.is_some()))
+                || top == INSTRUCTIONS
                 || standard_id(top).is_some()
                 || path.strip_suffix(".md").and_then(standard_id).is_some()
                 || LEGACY_ROOT_FILES.contains(path)

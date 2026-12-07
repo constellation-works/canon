@@ -10,7 +10,7 @@ use crate::composition::Ctx;
 use crate::format::config::Adopt;
 use crate::format::frontmatter;
 use crate::format::vendor::distance::{self, Distance, Found};
-use crate::format::vendor::lock::{Lock, Pin, Unreadable};
+use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
 use crate::git::{Error as GitError, Repository};
 use crate::script::Script;
@@ -81,24 +81,29 @@ pub(super) fn check(
     let (pins, pin_error) = match pins {
         Ok(Ok(pins)) => (pins, None),
         Ok(Err(found)) => return Err(refused(Refusal::LockFormat(found))),
-        Err(err @ WorktreeError::TooLarge { .. }) => (
-            Vec::new(),
-            Some(format!("canon.lock could not be read: {err}")),
-        ),
+        Err(err @ WorktreeError::TooLarge { .. }) => {
+            (None, Some(format!("canon.lock could not be read: {err}")))
+        }
         Err(err) => return Err(err.into()),
+    };
+    let names = if pins.as_ref().is_some_and(|lock| lock.format == 2) && adopt.profile.is_some() {
+        worktree.file_names()?
+    } else {
+        Vec::new()
     };
     let state = ctx.state();
     let explicit = to.is_some() || canon.is_some();
-    let (canon, standards, unreachable) = match measured(ctx, adopt, &pins, to, canon) {
-        Ok(Some((measured, standards))) => (Some(measured), standards, None),
-        Ok(None) => (None, Vec::new(), None),
-        Err(err) if explicit => return Err(err.into_error(root)),
-        Err(err) => (
-            None,
-            Vec::new(),
-            Some(format!("the canon could not be read: {}", err.message())),
-        ),
-    };
+    let (canon, standards, unreachable) =
+        match measured(ctx, adopt, pins.as_ref(), &names, to, canon) {
+            Ok(Some((measured, standards))) => (Some(measured), standards, None),
+            Ok(None) => (None, Vec::new(), None),
+            Err(err) if explicit => return Err(err.into_error(root)),
+            Err(err) => (
+                None,
+                Vec::new(),
+                Some(format!("the canon could not be read: {}", err.message())),
+            ),
+        };
     // Share the worktree with other checks, which only read it, and
     // exclude sync while the script verifies the vendor generation; then
     // ensure the pin distances still describe the lock observed before
@@ -112,6 +117,27 @@ pub(super) fn check(
             return Err(refused(Refusal::Changed));
         }
         (_, Err(err)) => return Err(err.into()),
+    }
+    if pins.as_ref().is_some_and(|lock| lock.format == 2) {
+        let script = worktree.read(&format!("{}/{CHECK}", adopt.path))?;
+        let vocabulary = worktree.read(&format!(
+            "{}/{}",
+            adopt.path,
+            crate::format::vocabulary::FILE
+        ))?;
+        let (vocabulary, _) =
+            crate::format::vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
+        let effective = crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, &names);
+        let expected = vendor::check::effective_record(&effective);
+        let script = String::from_utf8_lossy(&script);
+        if !script.lines().any(|line| line == expected)
+            || crate::format::lint::adopter::checks_stale(adopt, &script).is_some()
+        {
+            return Err(refused(Refusal::ChecksStale));
+        }
+        if worktree.read(crate::format::config::FILE)? != declared.bytes {
+            return Err(refused(Refusal::Changed));
+        }
     }
     let ran = Script::new(root.to_path_buf(), state.check_vars().to_vec()).run(&adopt.path)?;
     Ok(Outcome::Checked {
@@ -137,14 +163,15 @@ pub(super) fn check(
 fn measured(
     ctx: &Ctx<'_>,
     adopt: &Adopt,
-    pins: &[Pin],
+    lock: Option<&Lock>,
+    names: &[String],
     to: Option<&str>,
     canon: Option<&Path>,
 ) -> Result<Option<(Canon, Vec<Standard>)>, Unreachable> {
     match locate(ctx.state(), &adopt.canon, canon).map_err(Unreachable::Git)? {
         Located::Found(repository, default) => {
             let head = head(&repository, to.unwrap_or(default))?;
-            let standards = measure(&repository, &head, pins)?;
+            let standards = measure(&repository, &head, lock, adopt, names)?;
             let measured = Canon {
                 url: adopt.canon.clone(),
                 commit: head.commit,
@@ -167,25 +194,36 @@ fn measured(
 /// worktree refuses (a link, a special file) is an error, and so is any
 /// other read failure; the caller treats only [`WorktreeError::TooLarge`]
 /// as an unavailable distance.
-fn pins(worktree: &Worktree, path: &str) -> Result<Result<Vec<Pin>, i64>, WorktreeError> {
+fn pins(worktree: &Worktree, path: &str) -> Result<Result<Option<Lock>, i64>, WorktreeError> {
     let bytes = match worktree.read(&format!("{path}/{LOCK}")) {
         Ok(bytes) => bytes,
-        Err(WorktreeError::NotFound { .. }) => return Ok(Ok(Vec::new())),
+        Err(WorktreeError::NotFound { .. }) => return Ok(Ok(None)),
         Err(err) => return Err(err),
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(Ok(Vec::new()));
+        return Ok(Ok(None));
     };
     Ok(match Lock::parse(&text) {
-        Ok(lock) => Ok(lock.standard),
+        Ok(lock) => Ok(Some(lock)),
         Err(Unreadable::FormatUnsupported(found)) => Err(found),
-        Err(Unreadable::Invalid(_)) => Ok(Vec::new()),
+        Err(Unreadable::Invalid(_)) => Ok(None),
     })
 }
 
 /// Each of `pins` against the canon at `head`: its version there, and its
 /// directory's tree id when the version is the pinned one.
-fn measure(repository: &Repository, head: &Head, pins: &[Pin]) -> Result<Vec<Standard>, Failure> {
+fn measure(
+    repository: &Repository,
+    head: &Head,
+    lock: Option<&Lock>,
+    adopt: &Adopt,
+    names: &[String],
+) -> Result<Vec<Standard>, Failure> {
+    let Some(lock) = lock else {
+        return Ok(Vec::new());
+    };
+    let pins = &lock.standard;
+    let pinned = std::cell::OnceCell::new();
     let mut standards = Vec::with_capacity(pins.len());
     for pin in pins {
         let selected = match vendor::select(&head.tree, std::slice::from_ref(&pin.id)) {
@@ -212,12 +250,24 @@ fn measure(repository: &Repository, head: &Head, pins: &[Pin]) -> Result<Vec<Sta
             .and_then(|raw| frontmatter::positive(&raw));
         let found = current.map_or(Found::Unreadable, Found::Version);
         let same_tree = if current == Some(pin.version) {
-            let directory = format!("{}/{}", head.path, chosen.directory);
-            Some(repository.tree_id(&head.commit, &directory)? == pin.tree)
+            let directory = format!("{}/{}", head.canon.path, chosen.directory);
+            Some(
+                repository.standard_tree_id(&head.commit, &directory, head.canon.format)?
+                    == pin.tree,
+            )
         } else {
             None
         };
-        let distance = distance::measure(pin.version, found, same_tree);
+        let mut distance = distance::measure(pin.version, found, same_tree);
+        if distance == Distance::Behind
+            && head.canon.format == 2
+            && pinned
+                .get_or_init(|| Head::pinned(repository, lock))
+                .as_ref()
+                .is_some_and(|old| old.same_binding(repository, pin, &head.tree, adopt, names))
+        {
+            distance = Distance::Inapplicable;
+        }
         standards.push(Standard {
             id: pin.id.clone(),
             pinned: pin.version,

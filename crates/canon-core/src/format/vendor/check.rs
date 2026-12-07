@@ -4,7 +4,7 @@
 //! It checks integrity first: every vendored file matches `SHA256SUMS`, no
 //! file is unlisted (`.DS_Store` aside, as a sync's tree read skips it),
 //! and the instruction file holds the generated managed block.
-//! Only when that holds does it run each adopted standard's `checks/*.sh`
+//! Only when that holds does it run the selected portable scripts
 //! from the repository root. A script changed without its `SHA256SUMS` entry
 //! never runs; one changed together with its entry runs, because the manifest
 //! is local and unauthenticated, so the caller must trust the checkout and
@@ -22,12 +22,12 @@ const TEMPLATE: &str = r#"#!/bin/sh
 #   1. every file in this directory matches SHA256SUMS and none is unlisted
 #      (.DS_Store, which macOS writes and sync never vendors, aside);
 #   2. the instruction file holds the generated canon managed block;
-# and only when both hold runs each adopted standard's checks/*.sh from the
+# and only when both hold runs @CHECKS@ from the
 # repository root. Run it from anywhere, for example in CI:
 #   sh @PATH@/check.sh
 # Exit status: 0 = intact and clean, 1 = tampered or findings, 2 = cannot run.
 
-set -u
+@RECORD@set -u
 
 vendored=@VENDORED@
 instruction=@INSTRUCTION@
@@ -110,7 +110,7 @@ fi
 
 findings=0
 broken=0
-for script in STD-*/checks/*.sh; do
+for script in @SCRIPTS@; do
   [ -f "$script" ] || continue
   (cd "$root" && sh "$here/$script")
   code=$?
@@ -133,13 +133,61 @@ exit 0
 /// `instruction_file`, both relative to the repository root.
 #[must_use]
 pub fn script(path: &str, instruction_file: &str, block: &str) -> String {
+    render(path, instruction_file, block, "", "STD-*/checks/*.sh")
+}
+
+/// Generate a checker with a deterministic list of portable scripts.
+pub(super) fn selected(
+    adopt: &crate::format::config::Adopt,
+    block: &str,
+    scripts: &std::collections::BTreeSet<String>,
+    profile: &std::collections::BTreeSet<String>,
+) -> String {
+    let list = scripts
+        .iter()
+        .map(|path| quote(path))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let record = crate::format::lint::adopter::check_record(adopt).join("\n");
+    let record = format!("{record}\n{}\n", effective_record(profile));
+    render(&adopt.path, &adopt.instruction_file, block, &record, &list)
+}
+
+/// Substitute only template tokens, keeping inserted shell words literal.
+fn render(path: &str, instruction: &str, block: &str, record: &str, list: &str) -> String {
     let up = vec![".."; path.split('/').count()].join("/");
-    TEMPLATE
-        .replace("@BLOCK_HASH@", &super::checksum::digest(block.as_bytes()))
-        .replace("@PATH@", path)
-        .replace("@VENDORED@", &quote(path))
-        .replace("@INSTRUCTION@", &quote(instruction_file))
-        .replace("@UP@", &up)
+    let hash = super::checksum::digest(block.as_bytes());
+    let directory = quote(path);
+    let instruction = quote(instruction);
+    let mut out = String::new();
+    let mut template = TEMPLATE;
+    while let Some((before, token)) = template.split_once('@') {
+        out.push_str(before);
+        let (name, rest) = token.split_once('@').unwrap_or((token, ""));
+        out.push_str(match name {
+            "BLOCK_HASH" => &hash,
+            "PATH" => path,
+            "VENDORED" => &directory,
+            "INSTRUCTION" => &instruction,
+            "UP" => &up,
+            "CHECKS" if record.is_empty() => "each adopted standard's checks/*.sh",
+            "CHECKS" => "the portable scripts selected for this repository",
+            "RECORD" => record,
+            "SCRIPTS" => list,
+            _ => name,
+        });
+        template = rest;
+    }
+    out.push_str(template);
+    out
+}
+
+/// Line recording which profile keys affected the generated list of checks.
+pub(crate) fn effective_record(profile: &std::collections::BTreeSet<String>) -> String {
+    format!(
+        "# canon effective profile: [{}]",
+        profile.iter().cloned().collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// `value` as one single-quoted `sh` word.

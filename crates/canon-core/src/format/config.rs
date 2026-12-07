@@ -120,9 +120,7 @@ mod one {
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// The format version this tool writes, and the one every command but
-/// `lint` reads: `sync`, `status`, `check`, `adopt` and `amend` refuse a later
-/// one by name.
+/// The original format, used when an adopter omits its format and when starting a new canon.
 pub const FORMAT: u32 = 1;
 
 /// The latest format `lint` reads (docs/format.md §1): format 2 adds
@@ -276,6 +274,28 @@ pub struct Adopt {
 }
 
 impl Adopt {
+    /// Read subgroup declines and local globs under their current vocabulary keys.
+    pub(crate) fn canonical_parts(&self, vocabulary: &super::vocabulary::Vocabulary) -> Self {
+        let mut record = self.clone();
+        for decline in &mut record.declined {
+            if let Some(key) = decline
+                .subgroup
+                .as_deref()
+                .and_then(|key| vocabulary.profile_key(key))
+            {
+                decline.subgroup = Some(key.to_owned());
+            }
+        }
+        for (name, globs) in std::mem::take(&mut record.binds) {
+            let target = name
+                .split_once('/')
+                .and_then(|(id, key)| vocabulary.profile_key(key).map(|key| format!("{id}/{key}")))
+                .unwrap_or(name);
+            record.binds.entry(target).or_default().extend(globs);
+        }
+        record
+    }
+
     /// The format the declaration follows: its `format`, or 1 when absent.
     #[must_use]
     pub fn format(&self) -> u32 {
@@ -398,8 +418,7 @@ impl Refusal {
     }
 }
 
-/// Parse `canon.toml` for a command that reads format 1 only: `sync`,
-/// `status`, `check`, `adopt` and `amend`. The format of each table is read
+/// Parse `canon.toml` for a format 1 command such as `adopt` or `amend`. Read each table's format
 /// before its fields are parsed strictly, so a later format's new keys are
 /// reported as the format, not as unknown keys. `[canon]` is read first;
 /// `[adopt]`'s `format` may be absent, which means [`FORMAT`].
@@ -423,7 +442,7 @@ pub fn read(text: &str) -> Result<Config, Refusal> {
 }
 
 /// Parse `canon.toml`, each table in a format from 1 to `newest`.
-fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
+pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
     let table: toml::Table =
         toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
     let known = |found: i64| (1..=i64::from(newest)).contains(&found);

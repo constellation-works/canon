@@ -87,6 +87,7 @@ fn output(outcome: Outcome) -> Output {
             path,
             instruction_file,
             standards,
+            retirements,
             removed,
             written,
             changelog,
@@ -100,7 +101,7 @@ fn output(outcome: Outcome) -> Output {
                 standards.len(),
                 removed.len()
             );
-            let mut warnings = Vec::new();
+            let mut warnings = retirements.clone();
             for entry in &changelog {
                 for note in entry
                     .text
@@ -139,6 +140,7 @@ fn output(outcome: Outcome) -> Output {
                         from: standard.from,
                     })
                     .collect(),
+                retirements,
                 removed,
                 written,
                 changelog: changelog

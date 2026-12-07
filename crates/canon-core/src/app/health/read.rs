@@ -31,7 +31,7 @@ pub(super) fn read(
     let search_path = ctx.state().search_path().cloned();
     let repository = Repository::new(dir.clone(), search_path.clone());
     let commit = repository.commit(rev.unwrap_or("HEAD"))?;
-    let Some((text, canon)) = declaration(&repository, &commit)? else {
+    let Some((text, canon)) = declaration(&repository, &commit, config::FORMAT)? else {
         return Err(Error::NoCanon { dir, commit });
     };
     let report = lint_at(&repository, &commit, &text, &canon.path)?;
@@ -129,7 +129,8 @@ fn adopters(
     declared
         .iter()
         .map(|adopter| {
-            let Located { commit, found, .. } = locate(Some(clones), search_path.clone(), adopter);
+            let Located { commit, found, .. } =
+                locate(Some(clones), search_path.clone(), adopter, config::FORMAT);
             let gates = match (found, commit) {
                 (Ok((_, adopt)), Some(_)) => Ok(rule::gates(facts, &adopt)),
                 (Ok(_), None) => Err(Unread::RefUnavailable),

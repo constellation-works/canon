@@ -699,6 +699,8 @@ pub struct View {
     /// Each retired id (`STD-nn §Rn`, `STD-nn §Pn` or `CP-n`) with the live
     /// ids it ends in after every hop; empty when nothing took it over.
     pub forward: BTreeMap<String, Vec<String>>,
+    /// Locations outside the canon reached through each retired citation.
+    pub relocated: BTreeMap<String, Vec<String>>,
 }
 
 /// A retired standard in a [`View`].
@@ -822,6 +824,20 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
                 .is_some_and(|entry| entry.state == State::Live)
         })
     };
+    let mut locations = BTreeMap::new();
+    for entry in &canon.retired {
+        for (number, line) in &entry.relocated {
+            locations.insert(format!("{} §{number}", entry.id), line);
+        }
+    }
+    for (id, facts) in &facts_by_id {
+        for (number, reach) in &facts.reach {
+            if let Some(line) = &reach.relocated {
+                locations.insert(format!("{id} §R{number}"), line);
+            }
+        }
+    }
+    let mut relocated = BTreeMap::new();
     let mut forward = BTreeMap::new();
     let mut retired_nodes: BTreeSet<String> = graph.keys().cloned().collect();
     for (id, facts) in &facts_by_id {
@@ -850,12 +866,20 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
                 queue.extend(targets.iter().map(|(target, _)| target.clone()));
             }
         }
+        let lines: BTreeSet<_> = seen
+            .iter()
+            .filter_map(|id| locations.get(id).map(|line| (*line).clone()))
+            .collect();
+        if !lines.is_empty() {
+            relocated.insert(node.clone(), lines.into_iter().collect());
+        }
         forward.insert(node, ends.into_iter().collect());
     }
     View {
         standards,
         retired,
         forward,
+        relocated,
     }
 }
 
@@ -935,6 +959,7 @@ fn edges(
     for entry in &canon.retired {
         for (key, targets) in entry.rules.iter().flatten() {
             let from = format!("{} §{key}", entry.id);
+            graph.entry(from.clone()).or_default();
             for target in targets {
                 graph
                     .entry(from.clone())
@@ -944,6 +969,7 @@ fn edges(
         }
     }
     for retired in principles.iter().flat_map(|principles| &principles.retired) {
+        graph.entry(format!("CP-{}", retired.number)).or_default();
         for target in &retired.replaced_by {
             graph
                 .entry(format!("CP-{}", retired.number))

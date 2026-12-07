@@ -138,6 +138,12 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
   reads: a positive integer with no leading zero, so `03` is unreadable).
   Without a lock, the pins come from each standard's frontmatter, and an
   equal version reads `current`.
+- In format 2, `inapplicable` means the canon has a later version whose changes leave
+  this adopter's binding rules and principles unchanged. The adopter's `findings` list
+  includes `decline_due` for a decline that needs review and `debt_due` for an expired debt.
+  Supply a confirmed closed task with `--closed-task <ID>`, repeating the flag for more
+  tasks. Date-based debts use today's UTC date. The caller supplies tracker state so
+  status can run offline. `principles_distance` reports the active principles' distance.
 - `integrity` is what the copy's `check.sh` would say, from git objects:
   `{"state", "paths", "paths_omitted"}`, `state` being `ok`, `tampered`
   (a file differs from `SHA256SUMS`, is unlisted or is missing, or the
@@ -708,6 +714,12 @@ file that became a directory, or back, is replaced. Unchanged files are not
 rewritten, and a file whose mode changed is written anew, so a second run
 changes nothing. Nothing from the canon runs.
 
+With a format 2 canon, sync copies the vocabulary and active principles even for an
+empty adoption list. It generates each standard's index and includes every subgroup in the
+copy. The managed block names the effective profile and links to the principles. For
+a retired standard, sync removes the id from the declaration and reports the destination
+of each rule in `retirements`.
+
 A sync is a diff to review like a dependency bump. It prints, as warnings,
 each changelog entry between the old pin and the new one, each check script
 added or changed, and each `[[adopt.deviation]]` whose rule changed after
@@ -723,7 +735,7 @@ has already run and succeeds or fails on its own, then prints a warning on
 stderr after its output.
 
 `sync` refuses, writing nothing: a declaration `canon lint` rejects (its
-code), a retired standard (`standard_retired`, naming its successor or saying
+code), a format 1 retired standard (`standard_retired`, naming its successor or saying
 it has none), a standard the canon does not have (`standard_unknown`) or has twice
 (`standard_ambiguous`), a canon commit with no `canon.toml` or `[canon]`, or
 a standard the format cannot read (`canon_invalid`), a canon in a format
@@ -789,7 +801,8 @@ the script runs and refuses if the pins changed during measurement.
 With a canon to read, the mirror `canon fetch` fills or a local clone
 `--canon <dir>`, at its default commit or `--to <rev>`, it also says how far
 each pin in `canon.lock` is from that commit: `current`, `behind` (a later
-version), `editorial` (the same version with other bytes, by the directory's
+version with binding changes, or an unreadable pinned tree), `inapplicable` (a later
+format 2 version with equivalent binding parts), `editorial` (the same version with other bytes, by the directory's
 tree hash), `ahead` (an earlier version), `missing` (the canon has no such
 standard) or `unreadable` (the canon's copy has no version this tool reads).
 A pin that is not current is also a warning, and an `ahead` pin warns that
@@ -834,8 +847,8 @@ canon resolve --tags big --standard STD-02
 ```
 
 `resolve` says which adopted standards bind a change, and lists each one's
-rule index. It reads only `canon.toml` and the vendored copy, never the
-canon, so it gives the same answer with or without a mirror. A standard
+rule index. It reads the adopter's declaration and vendored copy. Format 2 also checks
+repository file names for profile detection. Resolution works offline. A standard
 binds when:
 
 - a tag in its `binds` is one of `--tags`, matched ignoring case (the
@@ -853,6 +866,16 @@ binds when:
   `[adopt.binds]` only adds globs;
 - `--text` cites it, as `STD-nn §Rn` (also `STD-07@3 §R4, R9`,
   `§R1 and §R2`, any case).
+
+Format 2 binds the common part of each matching active or deprecated standard. An active
+or deprecated subgroup in the effective profile binds when its own tags, path globs, a
+glob from `[adopt.binds]`, or a citation matches. A subgroup with no binds follows its
+standard. A declined subgroup is skipped. With no `profile` key all subgroups are eligible.
+A detected but undeclared key adds a `profile_undeclared` error and its rules still bind.
+`--topic <key>` lists the parts tagged with that keyword. The JSON includes binding
+`parts`, the `subgroup` of each subgroup cluster and the `deviation` on each affected rule.
+Cited live canon principles appear in `principles`. Retired citations appear in `forwarded` with their live successors and relocated text.
+For a versioned retired citation, consult the canon history for its original text.
 
 Each index lists the standard's live rules by cluster: the number, the
 first sentence and the check kind from `rules.toml` (`null` without one).

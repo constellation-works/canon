@@ -236,6 +236,6 @@ fn phrase(title: &str) -> Option<String> {
 }
 
 /// The `../` steps from the instruction file's directory to the root.
-fn up(instruction_file: &str) -> String {
+pub(super) fn up(instruction_file: &str) -> String {
     "../".repeat(instruction_file.matches('/').count())
 }

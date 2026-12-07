@@ -155,7 +155,7 @@ pub fn deviations(deviations: &[Deviation], standards: &[Standard], new: &Tree) 
         };
         let Some(entry) = new
             .text(&format!("{}/rules.toml", standard.directory))
-            .and_then(|text| index::parse(&text).ok())
+            .and_then(|text| index::parse_facts(&text).ok().map(|facts| facts.rules))
             .and_then(|parsed| parsed.get(&citation.rule).cloned())
         else {
             continue;
