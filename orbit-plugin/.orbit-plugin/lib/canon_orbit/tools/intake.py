@@ -2,7 +2,9 @@
 
 When a scribe store is configured, `canon inbox import --from scribe` first files each new scribe
 `standard` entry as a correction (canon notes the pickup and never files an entry twice). Then
-every open correction without its tasks gets two, in the calling workspace, the canon's checkout:
+every open correction without its tasks gets two, in the calling workspace, which must be the
+canon's own checkout (any other workspace is refused `workspace_not_canon` before anything is
+imported or filed, because `canon.amend` changes only the checkout it runs in):
 a decision task on the owner's crew that quotes the correction as data, and an amend task blocked
 by it. The owner's answer on the decision task is the approval; the amend task drafts the change
 in the canon's own words and writes it with canon.amend. Filed pairs are recorded under plugin
@@ -64,6 +66,7 @@ DECISION_CRITERIA = [
 
 def run(request, ctx):
     canon_root = ctx.canon_root()
+    _require_canon_workspace(ctx, canon_root)
     imported = _import(ctx, canon_root)
     listed, _ = ctx.canon.call(["inbox", "list", canon_root, "--kind=correction",
                                 "--state=open"], cwd=canon_root)
@@ -75,6 +78,18 @@ def run(request, ctx):
         finally:
             _save(ctx, canon_root, state)
     return dict(result, canon=listed.get("canon"), imported=imported)
+
+
+def _require_canon_workspace(ctx, canon_root):
+    """The amend task runs `canon.amend` in the workspace it is filed in, and canon amends only a
+    canon checkout, so a pair filed in an adopter could never be carried out."""
+    if os.path.realpath(ctx.workspace_root) != os.path.realpath(canon_root):
+        raise ToolError(
+            "workspace_not_canon",
+            "canon.intake files its tasks in the calling workspace, and the amend task can only "
+            "change the canon's own checkout (%s); call it from the canon's workspace, not %s"
+            % (canon_root, ctx.workspace_root),
+        )
 
 
 def _import(ctx, canon_root):
