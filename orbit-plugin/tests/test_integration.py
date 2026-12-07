@@ -146,6 +146,39 @@ class Adapter(support.Sandbox):
         self.assertTrue(os.path.isfile(lock))
         self.assertEqual(os.listdir(os.path.join(self.state, "sync")), [])
 
+    def test_sync_refuses_format_two_retirement_without_writing_the_workspace(self):
+        source = os.path.join(support.REPO, "crates", "canon-core", "tests", "fixture",
+                              "canon-two")
+        canon = os.path.join(self.tmp, "canon-two")
+        shutil.copytree(source, canon)
+        git(canon, "init", "-q")
+        git(canon, "add", "-A")
+        git(canon, "commit", "-qm", "format two canon")
+        app = self.mkdir("format-two-app")
+        git(app, "init", "-q")
+        self.write(app, "canon.toml", '[adopt]\nformat = 2\nprofile = ["rust"]\n'
+                   'canon = "https://example.invalid/canon"\nstandards = ["STD-02"]\n')
+        self.write(app, "AGENTS.md", "# Agents\n")
+        self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
+        git(app, "add", "-A")
+        git(app, "commit", "-qm", "adopt")
+        self.canon("amend", canon, "--input=-", stdin=json.dumps({
+            "op": "retire-standard", "standard": "STD-02", "expect_version": 2,
+            "successors": {"R1": ["STD-01 §R3"], "R2": [], "R3": ["CP-4"]},
+            "relocated": {"R2": "docs/runbook.md, leaving a TODO"},
+            "changelog": "took over a rule of the retired STD-02.",
+        }))
+        git(canon, "add", "-A")
+        git(canon, "commit", "-qm", "retire STD-02")
+        self.config["canon_root"] = canon
+        self.assertEqual(self.refused(app, "sync")["code"], "declaration_not_granted")
+        self.assertEqual(git(app, "status", "--porcelain", "--untracked-files=all"), "")
+        self.assertIn('standards = ["STD-02"]', self.read(app, "canon.toml"))
+        self.assertEqual(os.listdir(os.path.join(self.state, "sync")), [])
+        self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
+        self.assertNotIn('"STD-02"', self.read(app, "canon.toml"))
+        self.assertNotEqual(git(app, "status", "--porcelain"), "")
+
     def test_sync_refuses_a_workspace_that_has_not_adopted(self):
         bare = self.mkdir("bare")
         self.assertEqual(self.refused(bare, "sync")["code"], "not_synced")

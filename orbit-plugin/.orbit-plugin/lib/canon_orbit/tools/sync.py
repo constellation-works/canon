@@ -29,6 +29,9 @@ def run(request, ctx):
     with ctx.lock("sync"):
         staging = _stage(ctx, root)
         try:
+            declaration = os.path.join(staging, "canon.toml")
+            with open(declaration, "rb") as handle:
+                original_declaration = handle.read()
             payload, warnings = ctx.canon.call(
                 ["sync", "--dir=" + staging, "--canon=" + canon_root, "--to=" + to],
                 cwd=staging)
@@ -39,6 +42,12 @@ def run(request, ctx):
                     % (payload.get("path"), payload.get("instruction_file"), VENDORED,
                        INSTRUCTION),
                 )
+            with open(declaration, "rb") as handle:
+                if handle.read() != original_declaration:
+                    raise ToolError(
+                        "declaration_not_granted",
+                        "sync needs to update canon.toml; run `canon sync` as the workspace owner",
+                    )
             changed, removed = write_back(staging, root)
         finally:
             shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
