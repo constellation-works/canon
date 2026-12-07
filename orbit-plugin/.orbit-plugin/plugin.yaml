@@ -118,7 +118,8 @@ spec:
         one canon commit (default the tip of canon_ref), then run `canon check` on the result. canon
         writes into a staged copy under plugin state; the adapter copies back only what changed.
         Refuses a workspace that has not adopted, or whose canon.toml names another path or
-        instruction file.
+        instruction file. A sync that would change canon.toml (a retired standard) is refused as
+        `declaration_not_granted`; the workspace owner runs `canon sync`.
       execution_kind: mutating
       agent_callable: true
       mcp_scope: workspace
