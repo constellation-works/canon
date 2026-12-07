@@ -284,7 +284,8 @@ class Adapter(support.Sandbox):
     def test_intake_in_the_canon_files_a_pair_whose_amend_succeeds_there(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
                                   "correction": {"quote": "a URL is fine", "source": "chat"}})
-        self.ok(self.canon_dir, "intake")
+        filed = self.ok(self.canon_dir, "intake")["filed"]
+        self.assertEqual(len(filed), 1)
         out = self.ok(self.canon_dir, "amend", {"change": R2_CHANGE})
         self.assertEqual(out["standard"], "STD-01")
 
