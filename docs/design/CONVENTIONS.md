@@ -49,9 +49,9 @@ roadmap, changelog or tutorial inside a feature folder.
 prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the scaffold
 above with these differences:
 
-- `3_vision.md` is required. It leads with the outcome canon is building towards (what
-  it is, who it is for, what it is not, what done looks like, the smallest version that
-  proves it), then open questions and references.
+- `3_vision.md` is required. It gives the high-level picture canon is striving towards,
+  then open questions and references. It does not say how, for whom or by what measure;
+  those belong in the overview and the design.
 - Its `1_overview.md` maps every feature folder once. A change that adds, archives or
   renames a feature folder updates that map in the same pull request.
 - Where a feature design owns a mechanism, the project design links to it and does not
