@@ -1,7 +1,7 @@
 # canon's Orbit adapter
 
 An Orbit plugin, namespace `canon`, that puts canon's rules to work in an Orbit workspace
-([design, section 12.1](../docs/design/canon/2_design.md#121-orbit)). Every reading about
+([design, section 12.1](../docs/design/0-canon/2_design.md#121-orbit)). Every reading about
 standards is a `canon --json` call; the adapter adds only the Orbit half: the sandbox grants, the
 task worktree a sync writes into, the tasks it files and notes, and an inbox kept as Orbit
 frictions. Orbit keeps dispatch and worktree authority: no tool starts a run, picks a worktree or

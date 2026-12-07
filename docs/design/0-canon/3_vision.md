@@ -7,7 +7,7 @@ status: Draft
 feature: 0-canon
 type: design
 doc_role: vision
-summary: "Where canon is heading: rules that work like inheritance. A root canon holds what binds everywhere, each adopter inherits a rule, overrides it or leaves it out and keeps rules of its own, a rule that worked in one adopter can be requested for the root and then reaches the rest, and a root rule that adopters override or nobody uses fades."
+summary: "Where canon is heading, rules that work like inheritance: a root canon holds what binds everywhere; each adopter inherits a rule, overrides it or leaves it out and keeps rules of its own; a rule that worked in one adopter can be requested for the root and then reaches the rest; and a root rule that adopters override or nobody uses fades"
 ---
 
 # Vision: canon

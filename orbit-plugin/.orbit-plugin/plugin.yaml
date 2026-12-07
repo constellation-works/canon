@@ -1,4 +1,4 @@
-# canon's Orbit adapter (docs/design/canon/2_design.md, sections 12.1, 13 and 15). Python 3
+# canon's Orbit adapter (docs/design/0-canon/2_design.md, sections 12.1, 13 and 15). Python 3
 # standard library over the canon CLI, which must be on PATH: every tool shapes one or a few
 # `canon --json` calls and the Orbit callbacks the call needs. Orbit keeps dispatch and worktree
 # authority; the adapter never starts a run, picks a worktree or names another workspace.
