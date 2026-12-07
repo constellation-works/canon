@@ -167,13 +167,22 @@ pub(super) fn vendor(
             )));
         }
     };
-    let read =
-        read(&repository, to.unwrap_or(default), &adopt.standards).map_err(
-            |failure| match failure {
-                Failure::Refused(refusal) => refused(refusal),
-                Failure::Git(err) => Error::Git(err),
-            },
-        )?;
+    let old = match worktree.tree(&adopt.path) {
+        Ok(tree) => tree,
+        Err(WorktreeError::NotFound { .. }) => Tree::default(),
+        Err(err) => return Err(err.into()),
+    };
+    let before = report::pins(&old).map_err(|found| refused(Refusal::LockFormat(found)))?;
+    let read = read(
+        &repository,
+        to.unwrap_or(default),
+        &adopt.standards,
+        &before,
+    )
+    .map_err(|failure| match failure {
+        Failure::Refused(refusal) => refused(refusal),
+        Failure::Git(err) => Error::Git(err),
+    })?;
     let source = Source {
         url: &adopt.canon,
         name: &read.canon.name,
@@ -231,11 +240,6 @@ pub(super) fn vendor(
         structure.as_ref(),
     )
     .map_err(|refusal| refused(Refusal::Vendor(refusal)))?;
-    let old = match worktree.tree(&adopt.path) {
-        Ok(tree) => tree,
-        Err(WorktreeError::NotFound { .. }) => Tree::default(),
-        Err(err) => return Err(err.into()),
-    };
     let instruction = worktree.follow(&adopt.instruction_file)?;
     if let Some(overlap) = instruction_overlap(
         &adopt.instruction_file,
@@ -275,7 +279,6 @@ pub(super) fn vendor(
             file: instruction.clone(),
         })
     })?;
-    let before = report::pins(&old).map_err(|found| refused(Refusal::LockFormat(found)))?;
     let changelog = report::changelog(&before, &vendored.standards, &vendored.files);
     let scripts = report::scripts(&old, &vendored.files);
     let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);
@@ -338,10 +341,15 @@ pub(super) fn vendor(
         let view = crate::format::lint::view(&read.canon, &read.tree);
         for id in &read.removed_ids {
             retirements.push(format!("removed retired {id} from [adopt] standards"));
+            let forwarded_id = read
+                .canon
+                .retired_for(id, before.get(id).copied())
+                .and_then(|entry| entry.until)
+                .map_or_else(|| id.clone(), |until| format!("{id}@{until}"));
             for (citation, successors) in &view.forward {
                 if citation
                     .split_once(" §")
-                    .is_some_and(|(standard, _)| standard == id)
+                    .is_some_and(|(standard, _)| standard == forwarded_id)
                 {
                     let mut ends = successors.clone();
                     ends.extend(view.relocated.get(citation).into_iter().flatten().cloned());
@@ -384,16 +392,20 @@ pub(super) fn vendor(
 
 /// Read the canon at `rev`: its commit, its `[canon]` table, the files
 /// under its path, and the directory and tree id of each of `ids`.
-fn read(repository: &Repository, rev: &str, ids: &[String]) -> Result<Read, Failure> {
+fn read(
+    repository: &Repository,
+    rev: &str,
+    ids: &[String],
+    pins: &BTreeMap<String, u32>,
+) -> Result<Read, Failure> {
     let Head {
         commit,
         canon,
         tree,
     } = head(repository, rev)?;
-    let (removed_ids, retained): (Vec<_>, Vec<_>) = ids
-        .iter()
-        .cloned()
-        .partition(|id| canon.format == 2 && canon.is_retired(id));
+    let (removed_ids, retained): (Vec<_>, Vec<_>) = ids.iter().cloned().partition(|id| {
+        canon.format == 2 && canon.retired_for(id, pins.get(id).copied()).is_some()
+    });
     let selected = vendor::select(&tree, &retained).map_err(|refusal| {
         let refusal = match refusal {
             vendor::Refusal::Unknown { ref id, .. } => canon

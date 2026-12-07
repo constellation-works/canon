@@ -191,6 +191,25 @@ impl Canon {
             .filter(|entry| entry.id == id)
             .find_map(|entry| entry.until)
     }
+
+    /// The retired entry for `id` that applies to an adopter holding
+    /// `pinned` (`None` when the adopter holds no pin for `id`): an entry
+    /// for a reissued number when `pinned <= until`, or an entry whose
+    /// number was not given out again (`until` is `None`).
+    #[must_use]
+    pub fn retired_for(&self, id: &str, pinned: Option<u32>) -> Option<&Retired> {
+        pinned
+            .and_then(|version| {
+                self.retired.iter().find(|entry| {
+                    entry.id == id && entry.until.is_some_and(|until| version <= until)
+                })
+            })
+            .or_else(|| {
+                self.retired
+                    .iter()
+                    .find(|entry| entry.id == id && entry.until.is_none())
+            })
+    }
 }
 
 /// One retired standard id.

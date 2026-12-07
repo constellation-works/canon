@@ -553,6 +553,105 @@ fn renumber_is_refused_while_an_adopter_cites_the_number_without_a_version() {
 }
 
 #[test]
+fn sync_preserves_adopter_intent_when_a_reissued_number_is_pinned_to_its_former_holder() {
+    let canon = Canon::new(|_| {});
+
+    // Adopter syncs while STD-02 means TODO comments (v2), then skips the
+    // retirement commit.
+    let skipped = adopter(&canon, "[\"STD-02\"]", "notes\n");
+    let sync_cmd = |dir: &Path, args: &[&str]| {
+        let mut all = args.to_vec();
+        all.push("--json");
+        let out = canon.fx.cmd(&all).current_dir(dir).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{all:?}: {}", text(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let canon_arg = canon.dir.to_str().unwrap().to_owned();
+    let initial = sync_cmd(&skipped, &["sync", "--canon", &canon_arg]);
+    assert_eq!(initial["standards"][0]["id"], "STD-02");
+    assert_eq!(initial["standards"][0]["version"], 2);
+    assert!(skipped.join("docs/standards/STD-02-todo-comments").is_dir());
+
+    // Canon retires STD-02 and renumbers STD-01 (commit messages) into STD-02.
+    canon.amend(&json!({
+        "op": "retire-standard",
+        "standard": "STD-02",
+        "expect_version": 2,
+        "successors": {"R1": ["STD-01 §R3"], "R2": [], "R3": ["CP-4"]},
+        "relocated": {"R2": "docs/runbook.md, leaving a TODO"},
+        "changelog": "took over a rule of the retired STD-02."
+    }));
+    canon.commit();
+    canon.amend(&json!({
+        "op": "renumber",
+        "map": {"STD-01": "STD-02"},
+        "changelog": "renumbered STD-01 to STD-02."
+    }));
+    canon.commit();
+
+    // Skipping the retirement commit must not silently swap to STD-02-commit-messages.
+    let retired = sync_cmd(&skipped, &["sync", "--canon", &canon_arg]);
+    assert_eq!(retired["standards"], json!([]), "{retired}");
+    assert!(!skipped.join("docs/standards/STD-02-todo-comments").exists());
+    assert!(
+        !skipped
+            .join("docs/standards/STD-02-commit-messages")
+            .exists()
+    );
+    let retirements = retired["retirements"].as_array().unwrap();
+    assert!(
+        retirements
+            .iter()
+            .any(|line| line == "removed retired STD-02 from [adopt] standards"),
+        "{retirements:?}"
+    );
+    assert!(
+        retirements
+            .iter()
+            .any(|line| line.as_str().unwrap().contains("STD-02@2 §R1: STD-02 §R3")),
+        "{retirements:?}"
+    );
+    let config = std::fs::read_to_string(skipped.join("canon.toml")).unwrap();
+    assert!(config.contains("standards = []"), "{config}");
+
+    // Deliberately adopting the new STD-02 afterwards installs commit-messages.
+    std::fs::write(
+        skipped.join("canon.toml"),
+        config.replace("standards = []", "standards = [\"STD-02\"]"),
+    )
+    .unwrap();
+    let resynced = sync_cmd(&skipped, &["sync", "--canon", &canon_arg]);
+    assert_eq!(resynced["standards"][0]["id"], "STD-02");
+    assert!(resynced["standards"][0]["version"].as_u64().unwrap() > 2);
+    assert!(
+        skipped
+            .join("docs/standards/STD-02-commit-messages")
+            .is_dir()
+    );
+    let repeat = sync_cmd(&skipped, &["sync", "--canon", &canon_arg]);
+    assert_eq!(repeat["standards"][0]["id"], "STD-02");
+    assert_eq!(repeat["written"], 0);
+
+    // A fresh adopter using `canon adopt` (format 1 declaration) without a
+    // former-holder pin also syncs the new STD-02.
+    let fresh = canon.fx.elsewhere("clones/fresh-app");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let adopted = sync_cmd(
+        &fresh,
+        &[
+            "adopt",
+            "--canon-url",
+            "https://example.invalid/canon",
+            "STD-02",
+        ],
+    );
+    assert_eq!(adopted["standards"], json!(["STD-02"]));
+    let fresh_sync = sync_cmd(&fresh, &["sync", "--canon", &canon_arg]);
+    assert_eq!(fresh_sync["standards"][0]["id"], "STD-02");
+    assert!(fresh.join("docs/standards/STD-02-commit-messages").is_dir());
+}
+
+#[test]
 fn place_moves_a_rule_between_parts_and_takes_a_version_only_then() {
     let canon = Canon::new(|_| {});
     let out = canon.amend(

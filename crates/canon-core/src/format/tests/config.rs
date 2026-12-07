@@ -73,3 +73,28 @@ fn an_adopt_format_that_is_not_an_integer_is_invalid() {
 
     assert_eq!(refusal.code(), "config_invalid");
 }
+
+#[test]
+fn retired_for_preserves_a_pin_at_or_below_until_and_allows_unpinned_or_newer_pins() {
+    let parsed = crate::format::config::read(
+        r#"
+[canon]
+format = 2
+name = "example"
+retired = [
+    { id = "STD-02", until = 2 },
+    { id = "STD-04" },
+]
+"#,
+    )
+    .unwrap();
+    let canon = parsed.canon.unwrap();
+
+    assert!(canon.retired_for("STD-04", None).is_some());
+    assert!(canon.retired_for("STD-04", Some(1)).is_some());
+    assert!(canon.retired_for("STD-02", Some(1)).is_some());
+    assert!(canon.retired_for("STD-02", Some(2)).is_some());
+    assert!(canon.retired_for("STD-02", Some(3)).is_none());
+    assert!(canon.retired_for("STD-02", None).is_none());
+    assert!(canon.retired_for("STD-01", Some(1)).is_none());
+}
