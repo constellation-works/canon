@@ -3,19 +3,27 @@
 import os
 import signal
 import subprocess
+import threading
+import time
 
 from .errors import ToolError
 
 KILL_GRACE_SECONDS = 5
 OUTPUT_CAP = 16 * 1024 * 1024
+CHUNK = 64 * 1024
 
 
-def run(argv, stdin=None, cwd=None, env=None, timeout=60, pass_fds=()):
+def run(argv, stdin=None, cwd=None, env=None, timeout=60, pass_fds=(), output_cap=None):
     """Return `(exit code, stdout text, stderr text)`; a stalled child is killed with its group.
 
-    Raises ToolError `program_unavailable` when argv[0] cannot start and `program_timeout`
-    when the child outlives `timeout` seconds.
+    Both streams are drained as the child writes, and the capture stops at `output_cap` bytes
+    per stream (default OUTPUT_CAP): the child is killed with its group rather than buffered.
+
+    Raises ToolError `program_unavailable` when argv[0] cannot start, `program_timeout` when
+    the child outlives `timeout` seconds and `program_output_too_large` when either stream
+    passes the cap.
     """
+    cap = OUTPUT_CAP if output_cap is None else output_cap
     try:
         child = subprocess.Popen(
             argv,
@@ -33,23 +41,104 @@ def run(argv, stdin=None, cwd=None, env=None, timeout=60, pass_fds=()):
             "%s cannot start: %s" % (argv[0], error.strerror or error),
         ) from None
     data = stdin.encode("utf-8") if isinstance(stdin, str) else stdin
+    over = threading.Event()
+    captures = {"stdout": _Capture(child.stdout, cap, over),
+                "stderr": _Capture(child.stderr, cap, over)}
+    threads = [threading.Thread(target=capture.drain, daemon=True)
+               for capture in captures.values()]
+    if data is not None:
+        threads.append(threading.Thread(target=_feed, args=(child.stdin, data), daemon=True))
     try:
-        out, err = child.communicate(input=data, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _stop(child)
-        raise ToolError(
-            "program_timeout",
-            "%s did not finish within %d s" % (os.path.basename(argv[0]), timeout),
-            retryable=True,
-        ) from None
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + timeout
+        finished = _await(child, threads, over, deadline)
+        if over.is_set():
+            name = next(name for name, capture in captures.items() if capture.exceeded)
+            raise ToolError(
+                "program_output_too_large",
+                "%s wrote more than %d bytes to %s; the call was stopped"
+                % (os.path.basename(argv[0]), cap, name),
+                detail={"stream": name, "limit_bytes": cap},
+            )
+        if not finished:
+            raise ToolError(
+                "program_timeout",
+                "%s did not finish within %d s" % (os.path.basename(argv[0]), timeout),
+                retryable=True,
+            )
     except BaseException:
         _stop(child)
         raise
-    return child.returncode, _text(out), _text(err)
+    finally:
+        for thread in threads:
+            thread.join(KILL_GRACE_SECONDS)
+        for stream in (child.stdin, child.stdout, child.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+    return child.returncode, captures["stdout"].text(), captures["stderr"].text()
 
 
-def _text(raw):
-    return raw[:OUTPUT_CAP].decode("utf-8", "replace") if raw else ""
+class _Capture:
+    """Reads one pipe to its end, keeping at most `cap` bytes and flagging the first excess."""
+
+    def __init__(self, stream, cap, over):
+        self.stream = stream
+        self.cap = cap
+        self.over = over
+        self.chunks = []
+        self.size = 0
+        self.exceeded = False
+
+    def drain(self):
+        fd = self.stream.fileno()
+        while True:
+            try:
+                chunk = os.read(fd, CHUNK)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self.size += len(chunk)
+            if self.size > self.cap:
+                self.exceeded = True
+                self.over.set()
+                return
+            self.chunks.append(chunk)
+
+    def text(self):
+        return b"".join(self.chunks).decode("utf-8", "replace")
+
+
+def _feed(pipe, data):
+    try:
+        pipe.write(data)
+        pipe.close()
+    except OSError:
+        pass
+
+
+def _await(child, threads, over, deadline):
+    """Wait for the child to exit and its streams to end; False once `deadline` passes.
+
+    Returns early, True or False, when a stream passes its cap (the caller checks `over`).
+    """
+    while True:
+        if over.is_set():
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if not any(thread.is_alive() for thread in threads[:2]):
+            try:
+                child.wait(timeout=remaining)
+                return True
+            except subprocess.TimeoutExpired:
+                return False
+        over.wait(min(remaining, 0.05))
 
 
 def _stop(child):
@@ -59,7 +148,7 @@ def _stop(child):
         except ProcessLookupError:
             break
         try:
-            child.communicate(timeout=KILL_GRACE_SECONDS)
+            child.wait(timeout=KILL_GRACE_SECONDS)
             break
         except subprocess.TimeoutExpired:
             continue

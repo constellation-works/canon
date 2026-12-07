@@ -7,12 +7,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 import support
-from canon_orbit import cli, context, inbox_backend, schema
+from canon_orbit import cli, context, inbox_backend, process, schema
 from canon_orbit.errors import ToolError
 from canon_orbit.tools import bind, drift, misses, resolve, sync
 
@@ -257,6 +259,63 @@ class Export(unittest.TestCase):
                                    "--rev", "HEAD", "--out", out],
                                   capture_output=True, text=True, timeout=60, check=False)
             self.assertEqual((done.returncode, os.listdir(out)), (1, []))
+
+
+class Process(unittest.TestCase):
+    """The child runner: within-limit output, a deadline and a cap enforced while draining."""
+
+    def child(self, source, **options):
+        return process.run([sys.executable, "-I", "-c", source], **options)
+
+    def test_within_the_cap_both_streams_and_the_exit_code_come_back(self):
+        code, out, err = self.child(
+            "import sys; sys.stdout.write('héllo'); sys.stderr.write('warn'); sys.exit(3)",
+            output_cap=64)
+        self.assertEqual((code, out, err), (3, "héllo", "warn"))
+
+    def test_output_of_exactly_the_cap_is_kept(self):
+        _, out, _ = self.child("import sys; sys.stdout.write('a' * 8)", output_cap=8)
+        self.assertEqual(out, "a" * 8)
+
+    def test_stdin_reaches_the_child(self):
+        _, out, _ = self.child("import sys; sys.stdout.write(sys.stdin.read().upper())",
+                               stdin="abc", output_cap=64)
+        self.assertEqual(out, "ABC")
+
+    def test_stdout_past_the_cap_stops_the_child_while_it_is_still_writing(self):
+        started = time.monotonic()
+        with self.assertRaises(ToolError) as caught:
+            self.child("import sys\nwhile True: sys.stdout.write('x' * 4096); sys.stdout.flush()",
+                       output_cap=8, timeout=30)
+        self.assertLess(time.monotonic() - started, 20)
+        error = caught.exception
+        self.assertEqual(error.code, "program_output_too_large")
+        self.assertFalse(error.retryable)
+        self.assertEqual(error.detail, {"stream": "stdout", "limit_bytes": 8})
+        self.assertIn("8 bytes", error.message)
+
+    def test_stderr_past_the_cap_is_refused_and_named(self):
+        with self.assertRaises(ToolError) as caught:
+            self.child("import sys; sys.stderr.write('e' * 100)", output_cap=8)
+        self.assertEqual(caught.exception.code, "program_output_too_large")
+        self.assertEqual(caught.exception.detail["stream"], "stderr")
+
+    def test_a_large_stdin_and_large_stdout_do_not_deadlock(self):
+        payload = "z" * (1024 * 1024)
+        _, out, _ = self.child("import sys; sys.stdout.write(sys.stdin.read())",
+                               stdin=payload, output_cap=2 * 1024 * 1024, timeout=30)
+        self.assertEqual(len(out), len(payload))
+
+    def test_a_stalled_child_is_a_retryable_timeout(self):
+        with self.assertRaises(ToolError) as caught:
+            self.child("import time; time.sleep(60)", timeout=1)
+        self.assertEqual(caught.exception.code, "program_timeout")
+        self.assertTrue(caught.exception.retryable)
+
+    def test_a_missing_program_is_unavailable(self):
+        with self.assertRaises(ToolError) as caught:
+            process.run(["/nonexistent/canon-orbit-test"])
+        self.assertEqual(caught.exception.code, "program_unavailable")
 
 
 class Envelope(support.Sandbox):
