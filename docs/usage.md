@@ -1215,6 +1215,7 @@ the actor.
 Each tool is annotated as reading (`readOnlyHint: true`) or as one that
 may write; a tool that runs a program, as `check` runs the vendored
 `check.sh` and `inbox_import` runs scribe, counts as one that may write.
+The `status` tool writes files only when its `report` argument is supplied.
 The tools, in the order `tools/list` gives them:
 
 <!-- tools: checked against tools/list -->
@@ -1223,7 +1224,7 @@ The tools, in the order `tools/list` gives them:
 | `init` | `canon init` | writes |
 | `lint` | `canon lint` | reads |
 | `migrate` | `canon migrate` | writes |
-| `status` | `canon status` | writes with `--report`; otherwise reads |
+| `status` | `canon status` | writes |
 | `upkeep` | `canon upkeep` | reads |
 | `upkeep_keep` | `canon upkeep keep` | writes |
 | `upkeep_close` | `canon upkeep close` | writes |

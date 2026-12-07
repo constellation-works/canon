@@ -9,7 +9,7 @@ Options:
       --rev <REV>         Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
       --clones <DIR>      The directory holding the adopters' clones, each at <DIR>/<name> [default: none; every adopter is unread]
       --closed-task <ID>  Task ids confirmed closed by the caller, for reviewing debts [default: none]
-      --report <DIR>      Write standard pages and an adopter matrix to this directory
+      --report <DIR>      Write standard pages and an adopter matrix to this directory [default: none, no files are written]
   -h, --help              Print help
   -V, --version           Print version
 
