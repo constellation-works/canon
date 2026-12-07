@@ -22,24 +22,30 @@ approved to build. The approved design is in [1_overview.md](1_overview.md) and
 ## 1. Outcome
 
 Rules work like inheritance in an object-oriented design. The root canon codifies what holds
-everywhere. Each adopter inherits a root rule, overrides it, or leaves it out, and keeps
+everywhere, and its owner is the main lawmaker. Each adopter inherits a root rule, overrides it, or leaves it out, and keeps
 rules of its own. The owner compares it to federal and state law.
 
 Rules also travel upward. An adopter can ask for a rule that has worked for it to become a
-root rule. The other adopters decide by vote, because each knows the conditions of its own
+root rule. The other adopters vote on it, because each knows the conditions of its own
 repository and the owner does not. A root rule reaches every adopter that inherits it. Good
 practice spreads this way, and bad or outdated practice fades.
 
 The aim is a system with just the right guardrails, pathways and processes for the whole
 of it to evolve.
 
-Three things are settled, all by the owner on 2026-12-06:
+Four things are settled, all by the owner on 2026-12-06:
 
 - **A rule becomes a root rule by vote, and the owner can veto.** Each adopter reads the
   request, analyses it against its own repository and votes yes or no. A majority makes it
   a root rule. Short of a majority, the adopters that want the rule take it as their own.
-  The owner takes no part until the result, and can then veto it. This departs from the
-  approved design's third principle, that only the owner changes a rule.
+  The owner takes no part until the result, and can then veto it.
+- **The vote is for spreading, and the owner stays the lawmaker.** The vote exists so that
+  good practice reaches the root without waiting for the owner to write it. It is one more
+  way for a rule to arrive, beside the owner's own. The owner writes, changes and retires
+  root rules as before and has the last word, as a supreme court does. A vote adds a rule
+  and does nothing else: it does not change one, retire one or mark one final. This
+  qualifies the approved design's third principle, that only the owner changes a rule, by
+  that one path.
 
 - **A root rule can be final.** The owner marks it, and a final rule cannot be overridden.
   The first to be marked are the rules that protect a record or a security boundary.
@@ -142,21 +148,19 @@ the direction is not yet supported by the mechanism.
 4. **Does a passed vote wait for the owner?** A veto can be a window after which the rule
    takes effect, or a step the result waits at. A window lets a rule reach every adopter
    while the owner is away.
-5. **Can a vote make a rule final, or remove one?** Marking a rule final is the owner's.
-   Retiring a root rule by vote is not decided.
-6. **What makes a rule successful enough to ask for?** Time in force, misses since it was
+5. **What makes a rule successful enough to ask for?** Time in force, misses since it was
    written, a gate that passes, a second adopter taking it up unasked. The request needs a
    record to point at, so the record has to exist first.
-7. **How is an adopter's own rule cited?** `STD-nn §Rn` names one canon's rule, and the
+6. **How is an adopter's own rule cited?** `STD-nn §Rn` names one canon's rule, and the
    overview lists a second canon per adopter as [not in the design](1_overview.md#7-not-in-it).
    This direction needs a second level, so that line would change, and a rule that moves to
    the root needs its old id to point at the new one.
-8. **Can one rule be left out?** Today an adopter takes a whole standard or none. Leaving
+7. **Can one rule be left out?** Today an adopter takes a whole standard or none. Leaving
    out one rule is a deviation with no replacement.
-9. **Does an override outlive a change to the rule it overrides?** `canon sync` already
+8. **Does an override outlive a change to the rule it overrides?** `canon sync` already
    lists a deviation whose rule changed. Should the override lapse until it is decided
    again?
-10. **How is a rule's use measured when nobody cites it?** The design's
+9. **How is a rule's use measured when nobody cites it?** The design's
    [limitations](2_design.md#16-limitations) say signals undercount. Fading depends on
    this at both levels.
 
