@@ -32,6 +32,13 @@ this way, and bad or outdated practice fades.
 The aim is a system with just the right guardrails, pathways and processes for the whole
 of it to evolve.
 
+Two limits are settled, both by the owner on 2026-12-06:
+
+- **A root rule can be final.** The owner marks it, and a final rule cannot be overridden.
+  The first to be marked are the rules that protect a record or a security boundary.
+- **An override needs the owner's approval.** Whoever runs an adopter proposes it and the
+  owner decides.
+
 ### What it is
 
 A governance layer for repositories where agents write the code, in two levels: a root
@@ -52,7 +59,8 @@ other names.
 
 - The owner of the root canon, who should not have to write every rule from the top.
 - Whoever runs an adopting repository. In the constellation that is the repository's
-  resident agent. They decide what the repository inherits, overrides and adds.
+  resident agent. They decide what the repository inherits and adds, and propose what it
+  overrides.
 - An agent that needs to know which rules bind the change in front of it, at both levels,
   and why each one exists.
 - A reader of a public adopter who meets a rule and wants its source and its history.
@@ -62,8 +70,8 @@ other names.
 - A rulebook. The tool ships no rules, and a new root canon starts empty.
 - A deep hierarchy. Two levels, a root and an adopter. Each level added makes it harder to
   say which rule binds a change.
-- A way to escape a rule quietly. An override is a record the root can read, with its
-  reason.
+- A way to escape a rule quietly. An override takes the owner's approval, and it is a
+  record the root can read, with its reason.
 - A rule language, an enforcement engine or a model. A rule is prose, its check is a
   script, and the agent in the session drafts.
 
@@ -71,8 +79,9 @@ other names.
 
 1. A correction the owner makes once is a rule in every adopter that inherits it, after one
    approval and one sync.
-2. An adopter overrides a root rule with a rule of its own, and the root lists every
-   override of every rule with its reason.
+2. An adopter overrides a root rule with a rule of its own, on the owner's approval, and
+   the root lists every override of every rule with its reason. An override of a final
+   rule is refused by the tool.
 3. A rule that began in one adopter becomes a root rule on a request that carries its
    record there. It reaches the other adopters at their next sync, and the first adopter's
    copy then points at the root rule.
@@ -107,13 +116,13 @@ the direction is not yet supported by the mechanism.
 
 ## 2. Open Questions
 
-1. **Which root rules can never be overridden?** Federal law has supremacy, and an
-   object-oriented design has methods a subclass may not replace. Rules that protect a
-   record or a security boundary are the likely candidates. Is that a mark on the rule, set
-   by the owner?
-2. **Who decides at each level?** The approved design says only the owner changes a rule.
-   In this direction that holds for the root. An override, and an adopter's own rule, are
-   decided by whoever runs the adopter. Does the owner approve those, or only see them?
+1. **What else is final, and can the mark come off?** The first final rules are those that
+   protect a record or a security boundary. An adopter that does not adopt a standard
+   escapes every rule in it, a final one included. Does a final rule bind every adopter
+   whatever it adopts?
+2. **Does an adopter's own rule need approval?** An override does. A rule that overrides
+   nothing is decided by whoever runs the adopter. Does the owner approve it, or only see
+   it?
 3. **What makes a rule successful enough to ask for?** Time in force, misses since it was
    written, a gate that passes, a second adopter taking it up unasked. The request needs a
    record to point at, so the record has to exist first.
