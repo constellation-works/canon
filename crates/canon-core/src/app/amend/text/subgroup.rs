@@ -15,6 +15,8 @@ pub(in crate::app::amend) struct Subgroup<'subgroup> {
     pub(in crate::app::amend) status: &'subgroup str,
     /// Its tags.
     pub(in crate::app::amend) tags: &'subgroup [String],
+    /// The task tags it binds on.
+    pub(in crate::app::amend) bind_tags: &'subgroup [String],
     /// The globs it binds on.
     pub(in crate::app::amend) globs: &'subgroup [String],
     /// The standard's short title, the `#` heading of `STD-nn.md`.
@@ -31,6 +33,7 @@ pub(in crate::app::amend) fn render(subgroup: &Subgroup<'_>) -> Vec<(String, Str
         title,
         status,
         tags,
+        bind_tags,
         globs,
         standard,
         table,
@@ -45,9 +48,7 @@ pub(in crate::app::amend) fn render(subgroup: &Subgroup<'_>) -> Vec<(String, Str
         let tags: Vec<String> = tags.iter().map(|tag| scalar(tag)).collect();
         rules.push(format!("tags: [{}]", tags.join(", ")));
     }
-    if !globs.is_empty() {
-        rules.extend(binds(&[], globs));
-    }
+    rules.extend(binds(bind_tags, globs));
     rules.extend([
         "---".to_owned(),
         String::new(),

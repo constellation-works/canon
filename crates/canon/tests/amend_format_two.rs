@@ -658,6 +658,65 @@ fn split_keeps_the_number_and_records_where_the_new_rule_came_from() {
 }
 
 #[test]
+fn subgroup_binds_preserve_task_tags_and_select_rules() {
+    let canon = Canon::new(|_| {});
+    canon.amend(
+        &json!({"op": "subgroup", "standard": "STD-01", "expect_version": 3,
+        "subgroup": "rust", "action": "create", "tags": ["rust"],
+        "binds": {"tags": ["special"], "globs": ["src/**"]},
+        "changelog": "creates the Rust subgroup."}),
+    );
+    let part = canon.read("STD-01-commit-messages/rust/rules.md");
+    assert!(
+        part.contains("tags: [rust]\nbinds:\n  tags: [special]\n  globs: [\"src/**\"]\n"),
+        "{part}"
+    );
+    canon.amend(
+        &json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+        "subgroup": "rust", "realizes": ["R1"], "cluster": "Subject",
+        "text": "A Rust crate's commit subject MUST name the crate.",
+        "why": "A workspace has many crates.", "check": "review-only", "kind": "review",
+        "origin": "direction", "changelog": "adds R5 for Rust."}),
+    );
+    canon.commit();
+    let adopter = adopter(&canon, "[\"STD-01\"]", "notes\n");
+    let synced = canon
+        .fx
+        .cmd(&["sync", "--canon", canon.dir.to_str().unwrap(), "--json"])
+        .current_dir(&adopter)
+        .output()
+        .unwrap();
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let out = resolve(&canon, &adopter, &["--tags", "special"]);
+    assert_eq!(out["errors"], json!([]), "{out}");
+    let clusters = out["standards"][0]["index"]["clusters"].as_array().unwrap();
+    assert!(
+        clusters.iter().any(|cluster| cluster["subgroup"] == "rust"
+            && cluster["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|rule| rule["id"] == "R5")),
+        "{out}"
+    );
+}
+
+#[test]
+fn subgroup_with_only_task_tag_binds_writes_the_mapping() {
+    let canon = Canon::new(|_| {});
+    canon.amend(
+        &json!({"op": "subgroup", "standard": "STD-01", "expect_version": 3,
+        "subgroup": "rust", "action": "create", "binds": {"tags": ["special"]},
+        "changelog": "creates the Rust subgroup."}),
+    );
+    let part = canon.read("STD-01-commit-messages/rust/rules.md");
+    assert!(
+        part.contains("tags: [rust]\nbinds:\n  tags: [special]\n"),
+        "{part}"
+    );
+}
+
+#[test]
 fn a_subgroup_is_created_filled_and_retired_and_a_standard_moves_forward() {
     let canon = Canon::new(|_| {});
     let subgroup = |action: &str, version: u32| {
