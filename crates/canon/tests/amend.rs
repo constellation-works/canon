@@ -1,10 +1,12 @@
-//! `canon amend` through the built binary, on a copy of this repository's
-//! own vendored standards migrated to format 1 and committed: STD-01 (a
+//! `canon amend` through the built binary, on a frozen copy of this
+//! repository's vendored standards in their legacy layout
+//! (`tests/fixture/amend/`), migrated to format 1 and committed: STD-01 (a
 //! newest-first changelog, a three-column `checks.md`), STD-03 (paragraph
 //! reasons in `why.md`) and STD-11 (an oldest-first changelog, `##` cluster
 //! sections in `why.md`), plus the format's `_template/`. Each test builds
-//! its own copy. Versions are read from the copy, never hard-coded, so the
-//! suite keeps passing as the vendored standards move.
+//! its own copy. Versions are read from the copy, never hard-coded. The
+//! fixture is frozen so re-vendoring `docs/standards/` (now format 2, with
+//! subgroups in subdirectories) cannot change what `canon migrate` receives.
 //!
 //! The cases port the fixtures of the Python `standards.amend` tests, except
 //! where docs/design/0-canon/2_design.md §4 names a change: `add` and `create`
@@ -33,8 +35,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use support::{Fixture, copy_dir, text};
 
-/// This repository's vendored standards.
-const VENDORED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/standards");
+/// The standards the suite migrates: legacy-layout copies of STD-01, 03, 05,
+/// 08, 11 and 12, frozen from `docs/standards/` before format 2.
+const LEGACY_STANDARDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/amend");
 
 /// The format's template, as `canon init` writes it.
 const TEMPLATE: &str = concat!(
@@ -55,20 +58,14 @@ struct Canon {
 }
 
 impl Canon {
-    /// The vendored standards (copied in their pre-migration legacy layout)
-    /// and the template under `docs/standards/`, migrated and committed.
+    /// The frozen legacy standards and the template under
+    /// `docs/standards/`, migrated and committed.
     fn new() -> Self {
         let fx = Fixture::new();
         let dir = fx.elsewhere("umbrella");
         let standards = dir.join("docs/standards");
         std::fs::create_dir_all(&standards).unwrap();
-        for entry in std::fs::read_dir(VENDORED).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if name.starts_with("STD-") && path.is_dir() {
-                copy_legacy_standard(&path, &standards.join(&name));
-            }
-        }
+        copy_dir(Path::new(LEGACY_STANDARDS), &standards);
         let canon = Self { fx, dir };
         let migrated = canon.run(&["migrate", "constellation"]);
         assert_eq!(
@@ -269,20 +266,6 @@ impl Canon {
             .unwrap();
         let index = std::fs::read(self.dir.join(".git/index")).unwrap();
         (text(&head.stdout), index)
-    }
-}
-
-/// Copy only the pre-migration legacy files of a vendored standard
-/// directory, excluding format-1-only `rules.toml` and subdirectories such as
-/// `checks/` so `canon migrate` receives the pre-migration layout.
-fn copy_legacy_standard(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if entry.file_type().unwrap().is_file() && name != "rules.toml" {
-            std::fs::copy(entry.path(), to.join(name)).unwrap();
-        }
     }
 }
 
