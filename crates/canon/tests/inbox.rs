@@ -24,7 +24,7 @@ mod support;
 use cw_testkit::Goldens;
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use support::{Fixture, text};
 
 /// An editorial change of the fixture's STD-01 §R2.
@@ -42,6 +42,15 @@ fn canon(fx: &Fixture) -> PathBuf {
     fx.git(&dir, &["commit", "-q", "-m", "canon"]);
     std::fs::write(fx.elsewhere("change.json"), CHANGE).unwrap();
     dir
+}
+
+/// Give a fixture the format 2 fields introduced on `[canon]`.
+fn format_two(dir: &Path) {
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[canon]\nformat = 2\nname = \"example\"\npath = \"standards\"\n\n[canon.charter]\nstandard_min = 1\n",
+    )
+    .unwrap();
 }
 
 /// Run in `dir` with `--json`; the exit code and the JSON on stdout, or on
@@ -727,6 +736,134 @@ fn import_files_each_new_scribe_entry_once_through_the_binary() {
         }
     }
     assert!(read > 0, "the canon was read");
+}
+
+#[test]
+fn cli_import_accepts_format_two_and_keeps_dedupe_and_pickup_behavior() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    format_two(&dir);
+    let path = fx.fake_scribe(&serde_json::json!({
+        "entries": [{
+            "id": "standard-1",
+            "content": "the owner's words",
+            "said": "#scribe standard",
+            "quote": null,
+            "project": "global",
+            "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        }],
+        "truncated": false
+    }));
+    let run = || {
+        let out = fx
+            .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(if out.stdout.is_empty() {
+            &out.stderr
+        } else {
+            &out.stdout
+        })
+        .unwrap();
+        (out.status.code().unwrap(), value)
+    };
+
+    let (code, first) = run();
+    assert_eq!(code, 0, "{first}");
+    assert_eq!(first["canon"], "example");
+    assert_eq!(first["filed"][0]["item"]["canon"], "example");
+    let id = first["filed"][0]["item"]["id"].clone();
+
+    let (code, second) = run();
+    assert_eq!(code, 0, "{second}");
+    assert!(second["filed"].as_array().unwrap().is_empty(), "{second}");
+    assert_eq!(second["already"][0]["id"], id, "{second}");
+    let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .matches("entry pickup standard-1 --author canon --json")
+            .count(),
+        2,
+        "{calls}"
+    );
+}
+
+#[test]
+fn relay_import_files_and_picks_up_entries_for_a_format_two_canon() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    format_two(&dir);
+
+    let relay = fx.elsewhere("relay");
+    std::fs::create_dir_all(relay.join("lists")).unwrap();
+    std::fs::write(relay.join("relay.json"), r#"{"format":1}"#).unwrap();
+    std::fs::write(
+        relay.join("lists/standard.json"),
+        serde_json::json!({
+            "format": 1,
+            "tag": "standard",
+            "pulled_at": "2099-01-01T00:00:00Z",
+            "answer": {
+                "entries": [{
+                    "id": "standard-1",
+                    "status": "active",
+                    "content": "the owner's words",
+                    "project": "global",
+                    "cite": {"session": "s-1"},
+                    "author": {"kind": "user"},
+                    "action": {"picked_up": false, "past_cancel_window": true}
+                }],
+                "truncated": false
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let relay_root = relay.to_str().unwrap();
+    let run = || {
+        json(
+            &fx,
+            &dir,
+            &[
+                "inbox",
+                "import",
+                "--from",
+                "scribe",
+                "--scribe-source",
+                "relay",
+                "--scribe-root",
+                relay_root,
+            ],
+        )
+    };
+
+    let (code, first) = run();
+    assert_eq!(code, 0, "{first}");
+    assert_eq!(first["canon"], "example");
+    assert_eq!(first["filed"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["filed"][0]["item"]["canon"], "example");
+    let id = first["filed"][0]["item"]["id"].clone();
+
+    // The relay pickup note hides the entry on the next import.
+    let (code, second) = run();
+    assert_eq!(code, 0, "{second}");
+    assert!(second["filed"].as_array().unwrap().is_empty(), "{second}");
+
+    // If a repeated entry arrives without its pickup note, the stored source
+    // dedupes it and canon records another pickup.
+    for note in std::fs::read_dir(relay.join("outbox")).unwrap() {
+        std::fs::remove_file(note.unwrap().path()).unwrap();
+    }
+    let (code, third) = run();
+    assert_eq!(code, 0, "{third}");
+    assert!(third["filed"].as_array().unwrap().is_empty(), "{third}");
+    assert_eq!(third["already"][0]["id"], id, "{third}");
+    let (_, list) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
 }
 
 /// The fake scribe's directory: the first entry of the PATH it returned.

@@ -43,6 +43,13 @@ impl Fake {
         let temp = TempRoot::new("CANON").unwrap();
         let root = temp.path().join("scribe");
         std::fs::create_dir(&root).unwrap();
+        let canon = temp.path().join("canon");
+        std::fs::create_dir(&canon).unwrap();
+        std::fs::write(
+            canon.join("canon.toml"),
+            "[canon]\nformat = 1\nname = \"house\"\n",
+        )
+        .unwrap();
         let program = temp.path().join("scribe-fake");
         std::fs::write(&program, FAKE_SCRIBE).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -68,6 +75,18 @@ impl Fake {
         self.temp.path().join("scribe")
     }
 
+    fn canon(&self) -> PathBuf {
+        self.temp.path().join("canon")
+    }
+
+    fn format_two(&self) {
+        std::fs::write(
+            self.canon().join("canon.toml"),
+            "[canon]\nformat = 2\nname = \"house\"\n\n[canon.charter]\nstandard_min = 1\n",
+        )
+        .unwrap();
+    }
+
     fn list(&self, entries: &[serde_json::Value]) {
         let listing =
             serde_json::json!({"entries": entries, "total": entries.len(), "truncated": false});
@@ -77,8 +96,8 @@ impl Fake {
     fn import(&self) -> Result<Imported, &'static str> {
         let command = Command::Import {
             from: self.scribe.clone(),
-            canon: Some(String::from("house")),
-            dir: PathBuf::from("."),
+            canon: None,
+            dir: self.canon(),
         };
         let origin = Origin::new(Surface::CLI, None);
         match inbox::exec(&self.runtime, &origin, command).into_parts().0 {
@@ -214,6 +233,30 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
     assert_eq!(
         fake.calls().first().unwrap(),
         "entry list --tag standard --status active --json"
+    );
+}
+
+#[test]
+fn a_format_two_directory_names_imports_and_repeated_entries_are_deduped() {
+    let fake = Fake::new();
+    fake.format_two();
+    fake.list(&[entry("standard-1", "user", false)]);
+
+    let first = fake.import().unwrap();
+    assert_eq!(first.canon, "house");
+    assert_eq!(first.filed.len(), 1);
+    assert_eq!(first.filed[0].item.canon.as_str(), "house");
+
+    let second = fake.import().unwrap();
+    assert!(second.filed.is_empty());
+    assert_eq!(second.already.len(), 1);
+    assert_eq!(second.already[0].id, first.filed[0].item.id);
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.starts_with("entry pickup"))
+            .count(),
+        2
     );
 }
 
