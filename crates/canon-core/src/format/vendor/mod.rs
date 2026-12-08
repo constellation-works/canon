@@ -364,9 +364,9 @@ pub(crate) fn generate(
         ));
     }
     let script = if let Some(structure) = structure {
-        check::selected(adopt, &block, &scripts, &structure.profile)
+        check::selected(adopt, &block, &scripts, &structure.profile, &lock)
     } else {
-        check::script(&adopt.path, &adopt.instruction_file, &block)
+        check::script(&adopt.path, &adopt.instruction_file, &block, &lock)
     };
     let lock = lock.text();
     files

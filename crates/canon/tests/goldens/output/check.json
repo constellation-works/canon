@@ -5,6 +5,7 @@
   },
   "exit": 0,
   "lines": [
+    "canon check: provenance was not verified (set CI=true to verify)",
     "canon check: OK (docs/standards intact, block present, checks clean)"
   ],
   "path": "docs/standards",

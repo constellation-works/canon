@@ -1019,3 +1019,70 @@ fn check_refuses_a_lock_of_a_later_format_and_a_missing_lock_is_another_result()
     assert_ne!(code, Some(0), "the missing lock fails the integrity check");
     assert_eq!(tree(&dir), missing);
 }
+
+#[test]
+fn provenance_checks_the_declared_source_in_ci_and_skips_offline() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    let remote = fx.elsewhere("remote.git");
+    let output = fx
+        .command("git")
+        .args([
+            "clone",
+            "--bare",
+            canon.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let dir = fx.elsewhere("provenance-repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "[adopt]\ncanon = {:?}\nstandards = [\"STD-01\"]\n",
+            remote.display().to_string()
+        ),
+    )
+    .unwrap();
+    let sync = |fx: &Fixture| run_in(fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert!(sync(&fx).status.success());
+    let run = |ci: bool| {
+        let mut command = fx.cmd(&["check", "--json"]);
+        command.current_dir(&dir);
+        if ci {
+            command.env("CI", "true");
+        }
+        command.output().unwrap()
+    };
+    let reachable = run(true);
+    assert!(
+        reachable.status.success(),
+        "{} {}",
+        text(&reachable.stdout),
+        text(&reachable.stderr)
+    );
+    let offline = run(false);
+    assert!(offline.status.success());
+    assert!(text(&offline.stdout).contains("provenance was not verified"));
+    std::fs::write(canon.join("extra"), "new commit\n").unwrap();
+    let missing = commit(&fx, &canon, "unpublished");
+    assert_ne!(first, missing);
+    assert!(sync(&fx).status.success());
+    let dangling = run(true);
+    let payload = text(&dangling.stdout);
+    assert_eq!(dangling.status.code(), Some(1), "{payload}");
+    assert!(
+        payload.contains(&missing) && payload.contains("land the change in the canon"),
+        "{payload}"
+    );
+    std::fs::rename(&remote, fx.elsewhere("offline.git")).unwrap();
+    let unavailable = run(true);
+    let payload = text(&unavailable.stdout);
+    assert_eq!(unavailable.status.code(), Some(2), "{payload}");
+    assert!(
+        payload.contains("declared source could not be read"),
+        "{payload}"
+    );
+}

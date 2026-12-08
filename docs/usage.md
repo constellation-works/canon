@@ -899,6 +899,8 @@ canon check
 canon check --canon . --to HEAD --json
 ```
 
+When `CI=true`, the generated `check.sh` clones the declared canon source and verifies that the pinned commit is reachable from its refs. A missing commit fails with a remedy; an unreachable source is a separate error. Without `CI=true`, the check remains offline and reports that provenance was not verified. Set `CI=true` when invoking either `canon check` or `sh docs/standards/check.sh` in CI; Git and network access to the declared source are required. Re-sync adopters to install the updated checker.
+
 `check` runs `sh ./<path>/check.sh` from the repository's root, where
 `[adopt] path` names the vendored directory: the file in your working tree,
 expected to be the copy `canon sync` generated. The launcher does not verify
@@ -908,7 +910,7 @@ integrity checks — the vendored files against `SHA256SUMS`, the managed
 block — run inside the script itself, so a modified `check.sh` runs before
 anything verifies it, and the process group, 600-second deadline, 1 MiB
 output cap and allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL`
-and `TMPDIR` only) bound that child without authenticating it. Only run
+`TMPDIR` and `CI` only) bound that child without authenticating it. Only run
 `check` in a checkout whose script you trust, and review each sync's diff
 like a dependency bump. The command
 exits as the script does: 0 when intact and clean, 1 for a changed, added
@@ -939,7 +941,7 @@ format 2 version with equivalent binding parts), `editorial` (the same version w
 tree hash), `ahead` (an earlier version), `missing` (the canon has no such
 standard) or `unreadable` (the canon's copy has no version this tool reads).
 A pin that is not current is also a warning, and an `ahead` pin warns that
-the mirror may be older than `canon.lock`. It never fetches: with no mirror,
+the mirror may be older than `canon.lock`. Distance measurement never fetches: with no mirror,
 or a mirror or canon it cannot read (a URL that names no mirror, no
 `origin/HEAD`, a `canon.toml` the format rejects), it leaves the distance
 out, says why in a notice, and continues toward the script. The later lock

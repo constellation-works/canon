@@ -34,9 +34,9 @@ pub const OUTPUT_CAP: usize = 1 << 20;
 
 /// The variables a check gets from the captured environment, and nothing
 /// else (STD-05): `sh` and the tools a check calls are found on `PATH`,
-/// and the locale and temporary directory are the operator's. No terminal
+/// and the locale, temporary directory and CI setting are the operator's. No terminal
 /// variable: the output is captured, never a terminal.
-pub const VARS: [&str; 5] = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"];
+pub const VARS: [&str; 6] = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CI"];
 
 /// The name of the script under the vendored directory.
 const SCRIPT: &str = "check.sh";

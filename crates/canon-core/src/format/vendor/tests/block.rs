@@ -6,7 +6,12 @@ const BLOCK: &str = "<!-- canon:begin -->\nnew\n<!-- canon:end -->\n";
 
 #[test]
 fn held_checks_the_digest_in_new_scripts_and_ignores_surrounding_text() {
-    let script = crate::format::vendor::check::script("docs/standards", "AGENTS.md", BLOCK);
+    let lock = crate::format::vendor::lock::Lock::parse(concat!(
+        "format = 1\ntool = \"canon\"\n[canon]\n",
+        "url = \"url\"\nname = \"name\"\ncommit = \"commit\"\n"
+    ))
+    .unwrap();
+    let script = crate::format::vendor::check::script("docs/standards", "AGENTS.md", BLOCK, &lock);
     let intact = format!("before\n{BLOCK}after\n");
     assert!(held(intact.as_bytes(), Some(script.as_bytes())));
     assert!(!held(
