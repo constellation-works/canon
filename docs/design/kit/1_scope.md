@@ -2,17 +2,21 @@
 title: Kit — Scope
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-27
+updated_date: 2026-12-07
 status: Accepted
 feature: kit
 doc_role: scope
 type: design
-summary: The decisions every kind of copy keeps, a record of each standard deviation and each rule left unexercised by the code and gate scripts that copy still carries.
+summary: The original design for keeping template-kind decisions visible across project copies; current canon initialization no longer implements those per-kind copies.
 stage: shipped
 next: —
 ---
 
 # Kit — Scope
+
+This scope records the kind-specific copy design that motivated the kit
+decisions; it does not describe current canon behavior. Current code and
+verification are recorded below.
 
 ## Problem
 
@@ -40,8 +44,11 @@ so it survives in every kind.
 
 ## Verification
 
-`scripts/check-template.py` names each decision by title and the kinds that
-carry it, and fails when a title is missing, superseded, or sits on the wrong
-side of a `crates` region. `crates/canon/tests/template.rs` runs the same
-check on the copy `scripts/init.sh` makes for each kind, and the template's CI
-runs it on each kind's scratch copy.
+The per-kind copy machinery described by this design is absent from the
+current repository: `scripts/init.sh`, `scripts/template-manifest.txt`,
+`scripts/check-template.py` and `crates/canon/tests/template.rs` are not
+tracked. Current canon initialization is implemented in
+`crates/canon-core/src/app/init/create.rs` and covered by
+`crates/canon/tests/init.rs`; it writes `canon.toml` and a standard skeleton
+under `<path>/_template/`. No current gate checks decision regions or
+per-kind copies.
