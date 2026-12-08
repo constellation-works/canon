@@ -22,11 +22,13 @@ In scope: the code in this repository and what it builds.
 That is the `canon` binary and its crates, the files it keeps in its
 data directory (the audit log `audit.jsonl` and its `.audit.lock`, the
 SQLite inbox store `store.db` and its `store.db-wal` and `store.db-shm`
-files, the operator's `config.toml`, and the `canons/` git mirrors), the
-child processes it starts (the checkout's `check.sh` under `sh`, the
-configured inbox backend command, the scribe program, and `git` for
-fetch), and the MCP
-server it runs on stdin and stdout (`canon mcp`).
+files, the advisory lock files `setup.lock` and `amend-<key>.lock`, the
+operator's `config.toml`, and the `canons/` git mirrors), the child
+processes it starts (the checkout's `check.sh` under `sh`, the configured
+inbox backend command, the scribe program, and `git`: `fetch` runs it
+with your profile, and every other `git` call runs sealed, with no system
+or global configuration and no hooks), and the MCP server it runs on
+stdin and stdout (`canon mcp`).
 
 Out of scope, and reported where they live:
 
