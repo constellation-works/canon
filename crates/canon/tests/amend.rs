@@ -1,5 +1,5 @@
 //! `canon amend` through the built binary, on a frozen legacy-layout copy of
-//! six standards (`tests/fixture/amend/standards/`, never this repository's
+//! ten standards (`tests/fixture/amend/standards/`, never this repository's
 //! `docs/standards`, which a sync re-vendors in a newer layout) migrated to
 //! format 1 and committed: STD-01 (a
 //! newest-first changelog, a three-column `checks.md`), STD-03 (paragraph

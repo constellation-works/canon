@@ -8,7 +8,7 @@ One script can carry the gates for R1, R3, R4, R8, R10, R11, R16, R17, R20 and R
 |---|---|
 | R1 | A CI step that fails when a skill directory holds a file outside `SKILL.md`, `references/`, `scripts/`, `assets/` and the directories the repository lists as allowed (`evals/`). Orbit: none yet. Every adopter: `sh docs/standards/check.sh`, vendored by `.orbit-plugin/lib/sync-standards.sh`. |
 | R2 | A CI step that fails when a second location of a skill is neither a symlink to the canonical directory nor byte-identical to it. Orbit: `scripts/sync-plugin-skills.sh --check`, run by `scripts/ci-guardrails.sh`. |
-| R3 | A CI step that fails unless `name` equals the installed name (the directory name, or `<namespace>-<directory>` for a skill under `.orbit-plugin/skills/`, the namespace read from that plugin's `plugin.yaml`) and matches the allowed characters and length. Orbit: none yet. Every adopter: `sh docs/standards/check.sh`, vendored by `.orbit-plugin/lib/sync-standards.sh` (the plugin case: ORB-27272). |
+| R3 | A CI step that fails unless `name` equals the installed name (the directory name, or `<namespace>-<directory>` for a skill under `.orbit-plugin/skills/`, the namespace read from that plugin's `plugin.yaml`) and matches the allowed characters and length. Orbit: none yet. Every adopter: `sh docs/standards/check.sh`, vendored by `.orbit-plugin/lib/sync-standards.sh` (the plugin case: ORB-NNNNN). |
 | R4 | A CI step that fails when `description` is empty or over 1,024 characters. What it says is review-only. Orbit: none yet. Every adopter: `sh docs/standards/check.sh`, vendored by `.orbit-plugin/lib/sync-standards.sh`. |
 | R5 | review-only. |
 | R6 | review-only. |
