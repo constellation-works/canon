@@ -21,6 +21,35 @@ use std::fs;
 use support::script::copy_script;
 
 #[test]
+fn design_templates_leave_last_validated_as_a_placeholder() {
+    let root = support::script::repo_root();
+    for relative_path in [
+        "docs/design/_templates/references/glossary.md",
+        "docs/design/_templates/specs/_mechanism.md",
+    ] {
+        let document = fs::read_to_string(root.join(relative_path)).unwrap();
+        let frontmatter = document
+            .strip_prefix("---\n")
+            .and_then(|document| document.split_once("\n---\n"))
+            .map(|(frontmatter, _)| frontmatter)
+            .unwrap_or_else(|| panic!("{relative_path} must start with YAML frontmatter"));
+        let last_validated = frontmatter
+            .lines()
+            .filter_map(|line| {
+                line.split_once(':')
+                    .and_then(|(key, value)| (key == "last_validated").then_some(value.trim()))
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            last_validated.as_slice(),
+            ["YYYY-MM-DD"],
+            "{relative_path} must not claim a validation date before a feature is checked"
+        );
+    }
+}
+
+#[test]
 fn check_doc_frontmatter_exempts_agent_instruction_files_under_docs() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path();
