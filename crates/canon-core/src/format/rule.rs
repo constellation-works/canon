@@ -58,7 +58,7 @@ pub fn principle_bullets(text: &str) -> Vec<Bullet> {
 #[must_use]
 pub fn summary(text: &str) -> String {
     let (name, body) = label(text.trim_start());
-    let body = body.replace('*', "");
+    let body = strip_emphasis(body);
     let sentence = first_sentence(body.trim());
     let name = name.map(|name| name.trim().trim_end_matches('.'));
     let whole = match name {
@@ -72,6 +72,55 @@ pub fn summary(text: &str) -> String {
     }
     let cut: String = whole.chars().take(SUMMARY_LIMIT - 1).collect();
     format!("{}{ELLIPSIS}", cut.trim_end())
+}
+
+/// The body with Markdown emphasis marks (`*`) dropped outside code spans.
+/// A code span runs from an opening backtick run to the next run of the
+/// same length; its bytes are kept whole, `*` included. An unmatched run
+/// is literal text, so a `*` after it is still dropped.
+fn strip_emphasis(body: &str) -> String {
+    let mut clean = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(open) = rest.find('`') {
+        clean.push_str(&rest[..open].replace('*', ""));
+        rest = &rest[open..];
+        let run = rest.bytes().take_while(|byte| *byte == b'`').count();
+        match find_close(rest, run) {
+            Some(end) => {
+                clean.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+            None => {
+                clean.push_str(&rest[..run]);
+                rest = &rest[run..];
+            }
+        }
+    }
+    clean.push_str(&rest.replace('*', ""));
+    clean
+}
+
+/// The byte length through the closing backtick run of the code span `text`
+/// opens with (`run` backticks), or `None` when no run of that length
+/// follows. A longer or shorter run is span content, not the close.
+fn find_close(text: &str, run: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut pos = run;
+    while pos < bytes.len() {
+        if bytes[pos] == b'`' {
+            let mut len = 0;
+            while pos + len < bytes.len() && bytes[pos + len] == b'`' {
+                len += 1;
+            }
+            if len == run {
+                return Some(pos + run);
+            }
+            pos += len;
+        } else {
+            pos += 1;
+        }
+    }
+    None
 }
 
 /// The italic name `*...*` a text opens with, and the text after it.
