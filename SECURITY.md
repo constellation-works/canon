@@ -2,7 +2,7 @@
 type: policy
 summary: How to report a security problem in canon privately, what the report may cover, and the limits the tool knowingly has.
 created_date: 2026-11-25
-updated_date: 2026-11-25
+updated_date: 2026-12-08
 ---
 
 # Security
@@ -20,7 +20,11 @@ it.
 
 In scope: the code in this repository and what it builds.
 That is the `canon` binary and its crates, the files it keeps in its
-data directory (the database, its lock and the audit log), and the MCP
+data directory (the audit log `audit.jsonl` and its lock, the SQLite
+inbox store `store.db`, the operator's `config.toml`, and the `canons/`
+git mirrors), the child processes it starts (the checkout's `check.sh`
+under `sh`, the configured inbox backend command, the scribe program,
+and `git` for fetch), and the MCP
 server it runs on stdin and stdout (`canon mcp`).
 
 Out of scope, and reported where they live:
@@ -36,9 +40,26 @@ Out of scope, and reported where they live:
 A change that knowingly leaves a limit lists it here in the same change.
 
 - **One local user.** `canon` acts with the authority of the user who
-  runs it and trusts that user. It opens no network socket, and its data
+  runs it and trusts that user. It opens no network socket of its own;
+  the only network use is the `git` child that `fetch` starts. Its data
   directory is checked to be owner-only on every read and write; it is not
   built for a directory other users can write.
+- **Check runs the checkout's script.** `canon check` (and the MCP `check`
+  tool, with the server's access) runs `sh ./<path>/check.sh` from the
+  repository's root without verifying it is the copy `sync` generated: it
+  refuses only a script reached through a link, then runs whatever is
+  there. The deadline, output cap and allow-listed environment bound that
+  child without authenticating it. Only run `check` in a checkout whose
+  script you trust, and review each sync's diff like a dependency bump.
+- **Configured programs run as you.** The `[inbox] command` backend named
+  in the data directory's `config.toml`, and the scribe program run by
+  `inbox import --from scribe`, run with your authority and no shell, with
+  only `PATH`, `HOME` and the names you allow. Name only programs you
+  trust, and keep the config writable by you alone.
+- **Fetch uses your git profile.** `fetch` runs `git` with your git
+  configuration, credential helpers, ssh agent and proxies, and keeps
+  the clones under `canons/`. A mirror whose origin is not the declared
+  canon URL is refused.
 - **No encryption at rest.** The database and the audit log are plain
   files; anyone who can read the data directory can read them.
 - **The MCP server trusts its client.** It serves whatever process launched
