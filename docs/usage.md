@@ -1159,10 +1159,10 @@ each filed entry's pickup is then noted directly on it, `scribe entry
 pickup <id> --author canon`. With `--scribe-source relay`, each pickup
 is instead queued as a note in `outbox/` for the relay to forward later,
 so the source entry is not updated synchronously and no local scribe is
-needed. An entry an item already
-holds the source of is not filed again, only noted or queued, so an import that
-stopped between the two files nothing twice; a pickup that cannot be
-noted or queued is a warning, and the next import notes or queues it. While the inbox holds
+needed. An entry an item already holds the source of is not filed again,
+only noted or queued, so an import that stopped between the two files
+nothing twice; a pickup that cannot be noted or queued is a warning, and
+the next import notes or queues it. While the inbox holds
 a bad row, whose source cannot be read, the import is refused
 (`inbox_import_blocked`): it could file that row's entry again. Two
 imports run at once can each file the same entry; run one at a time.
