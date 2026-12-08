@@ -20,11 +20,12 @@ it.
 
 In scope: the code in this repository and what it builds.
 That is the `canon` binary and its crates, the files it keeps in its
-data directory (the audit log `audit.jsonl` and its lock, the SQLite
-inbox store `store.db`, the operator's `config.toml`, and the `canons/`
-git mirrors), the child processes it starts (the checkout's `check.sh`
-under `sh`, the configured inbox backend command, the scribe program,
-and `git` for fetch), and the MCP
+data directory (the audit log `audit.jsonl` and its `.audit.lock`, the
+SQLite inbox store `store.db` and its `store.db-wal` and `store.db-shm`
+files, the operator's `config.toml`, and the `canons/` git mirrors), the
+child processes it starts (the checkout's `check.sh` under `sh`, the
+configured inbox backend command, the scribe program, and `git` for
+fetch), and the MCP
 server it runs on stdin and stdout (`canon mcp`).
 
 Out of scope, and reported where they live:
@@ -52,10 +53,11 @@ A change that knowingly leaves a limit lists it here in the same change.
   child without authenticating it. Only run `check` in a checkout whose
   script you trust, and review each sync's diff like a dependency bump.
 - **Configured programs run as you.** The `[inbox] command` backend named
-  in the data directory's `config.toml`, and the scribe program run by
-  `inbox import --from scribe`, run with your authority and no shell, with
-  only `PATH`, `HOME` and the names you allow. Name only programs you
-  trust, and keep the config writable by you alone.
+  in the data directory's `config.toml` runs with your authority and no
+  shell, with only `PATH`, `HOME` and the names listed in `[inbox] env`.
+  The scribe program run by `inbox import --from scribe` also runs with
+  your authority and no shell, with only `PATH`, `HOME` and `SCRIBE_ROOT`.
+  Name only programs you trust, and keep the config writable by you alone.
 - **Fetch uses your git profile.** `fetch` runs `git` with your git
   configuration, credential helpers, ssh agent and proxies, and keeps
   the clones under `canons/`. A mirror whose origin is not the declared
