@@ -3,7 +3,7 @@ type: design
 summary: "Spec: <Mechanism>"
 created_date: YYYY-MM-DD
 updated_date: YYYY-MM-DD
-last_validated: 2026-12-07
+last_validated: YYYY-MM-DD
 ---
 
 # Spec: <Mechanism>
