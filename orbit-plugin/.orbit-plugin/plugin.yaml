@@ -31,7 +31,7 @@ spec:
     fs:
       # The canon checkout (read at canon_ref from git objects by canon), the adopters' clones
       # (canon.status and canon.drift read each at origin/<branch>), the calling workspace and the
-      # scribe store canon.intake imports from.
+      # scribe store or relay spool canon.intake imports from.
       read:
         - "{{config.canon_root}}"
         - "{{config.clones}}"
@@ -39,7 +39,7 @@ spec:
         - "{{config.scribe_root}}"
       # canon.sync writes the workspace's docs/standards/ and stages its run under plugin state;
       # canon.amend writes one standard's directory under docs/standards/ of the canon checkout it
-      # is called in; canon.intake's import writes the scribe store's pickup notes. Orbit refuses a
+      # is called in; canon.intake's import writes pickups to scribe or its relay spool. Orbit refuses a
       # root holding the workspace's .git, so AGENTS.md is granted as a single file and written in
       # place (README.md, Sync).
       write: ["{{workspace}}/docs/standards", "{{plugin_state}}", "{{config.scribe_root}}"]
@@ -70,7 +70,9 @@ spec:
       clones: /var/tmp
       # The human crew a correction's decision task is filed on; canon.intake needs it.
       decision_crew: ""
-      # The scribe store canon.intake imports corrections from. /var/tmp means no import.
+      # Read a local scribe store (cli) or a local relay spool (relay).
+      scribe_source: cli
+      # The store or spool canon.intake imports from. /var/tmp means unset.
       scribe_root: /var/tmp
       scribe_program: scribe
       # Where the inbox's frictions are searched: `shared` (every workspace on the host) or
@@ -179,7 +181,7 @@ spec:
         Turn each open correction in the canon inbox into two tasks in the calling workspace,
         which must be the canon's own checkout (any other is refused workspace_not_canon): a
         decision task on config.decision_crew and an amend task blocked by it that requires
-        canon.amend. Imports new corrections from the scribe store first when scribe_root is set.
+        canon.amend. Imports new corrections from the scribe store or relay spool first when scribe_root is set.
         Files each pair once and at most ten pairs per call.
       execution_kind: mutating
       mcp_scope: workspace

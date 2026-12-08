@@ -44,18 +44,27 @@ Under `[plugins.canon]`:
 | `canon_ref` | `origin/agent-main` | The ref the canon is read at |
 | `clones` | `/var/tmp` (unset) | The directory holding each adopter's clone at `<clones>/<name>`; `drift` needs it |
 | `decision_crew` | `""` | The human crew a correction's decision task is filed on; `intake` needs it |
-| `scribe_root` | `/var/tmp` (unset) | The scribe store `intake` imports corrections from; unset, it imports nothing |
-| `scribe_program` | `scribe` | The scribe program canon runs to import |
+| `scribe_source` | `cli` | `cli` runs local scribe. `relay` reads the local scribe relay spool |
+| `scribe_root` | `/var/tmp` (unset) | Absolute path of the scribe store in `cli` mode or the spool in `relay` mode. An unset root in `cli` mode processes existing inbox corrections only |
+| `scribe_program` | `scribe` | The executable canon runs in `cli` mode |
 | `inbox_scope` | `shared` | Where the inbox's frictions are searched: `shared` or `workspace` |
 
 `/var/tmp` stands for unset because a grant must name an existing directory.
 
+For a relay host, set `scribe_source = "relay"` and point `scribe_root` to the relay spool.
+Canon reads its `relay.json` and `lists/standard.json`, skips entries whose pickups are
+in the list, `outbox/` or `sent/`, and publishes new pickup notes atomically in `outbox/`.
+The relay forwards those notes to scribe. Relay mode requires a configured root. A
+configured source that fails to provide a readable, complete list stops intake with an
+error. Relay lists older than ten minutes also stop intake.
+
 ## Grants
 
 `orbit plugin enable canon --grant fs,orbit_tools,agent_tools`. The manifest's comments say what
-each grant is for. In short: it reads the canon, the clones, the workspace and the scribe store;
-it writes the workspace's `docs/standards/`, its own state and the scribe store, and the single
-file `AGENTS.md`; it calls `orbit.task.list`, `.show`, `.add`, `.update`, `.artifact` (get),
+each grant is for. In short, it reads the canon, the clones, the workspace and the scribe store
+or relay spool. It writes the workspace's `docs/standards/`, its own state, the scribe store
+or relay spool, and the single file `AGENTS.md`. It calls `orbit.task.list`, `.show`,
+`.add`, `.update`, `.artifact` (get),
 `orbit.friction` and `orbit.search`; and `canon.sync` is agent-callable, because the sync task
 `canon.drift` files requires it.
 
@@ -103,8 +112,7 @@ workspace with `workspace_not_canon` before it imports or files anything.
   once can both write, and the later write wins.
 - The tests run the inbox command through canon with a fake `orbit`. Whether Orbit's callback
   descriptor reaches the inbox command through canon is first exercised by an installed adapter.
-- The umbrella plugin keeps its other intakes and the scribe relay. The adapter has no
-  `work-intake`, no relay source and no skills.
+- The umbrella owns the scribe relay job and its other intakes, including `work-intake`.
 
 ## Tests
 

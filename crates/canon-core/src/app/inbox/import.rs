@@ -9,6 +9,7 @@
 
 use super::backend::Inbox;
 use super::file::{canon_of, filed};
+use super::relay::Relay;
 use super::scribe::{self, Listing};
 use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped};
 use crate::composition::Ctx;
@@ -16,6 +17,7 @@ use crate::script::{CALL_VARS, Call, CallError, Why};
 use canon_store::contract::ItemId;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -26,15 +28,21 @@ const SCRIBE_DEADLINE: Duration = Duration::from_secs(60);
 /// `PATH` and `HOME`.
 const SCRIBE_ROOT: &str = "SCRIBE_ROOT";
 
-/// Where the entries come from: the scribe program and, when given, its
-/// store.
+/// Where the entries come from and where pickups are noted.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Scribe {
-    /// The program, found on `PATH` unless a path.
-    pub program: String,
-    /// Its data directory; `None` leaves it to scribe (`SCRIBE_ROOT`, else
-    /// its default).
-    pub root: Option<PathBuf>,
+pub enum Scribe {
+    /// Scribe runs locally.
+    Cli {
+        /// The program, found on `PATH` unless a path.
+        program: String,
+        /// Its store. `None` leaves it to scribe (`SCRIBE_ROOT`, else its default).
+        root: Option<PathBuf>,
+    },
+    /// A relay mirrors the entries from another host.
+    Relay {
+        /// The local relay spool.
+        root: PathBuf,
+    },
 }
 
 /// Read the new entries, then file and note each one in turn.
@@ -50,7 +58,23 @@ pub(super) fn import(
             dir: dir.to_path_buf(),
         })?,
     };
-    let call = call(ctx, scribe)?;
+    match scribe {
+        Scribe::Cli { program, root } => {
+            let call = call(ctx, program, root.as_deref())?;
+            let listing = cli_listing(&call)?;
+            file_entries(ctx, canon, dir, &listing, |entry| cli_pickup(&call, entry))
+        }
+        Scribe::Relay { root } => {
+            let relay = Relay::new(root.clone());
+            let listing = relay.listing(ctx.now())?;
+            file_entries(ctx, canon, dir, &listing, |entry| {
+                relay.pickup(entry, ctx.now())
+            })
+        }
+    }
+}
+
+fn cli_listing(call: &Call) -> Result<Listing, Error> {
     let answer = call
         .run(
             &args(&["entry", "list", "--tag", scribe::TAG, "--status", "active"]),
@@ -58,26 +82,46 @@ pub(super) fn import(
         )
         .map_err(Error::Scribe)?;
     let listing: Listing =
-        serde_json::from_slice(&answer).map_err(|err| malformed(&call, &err.to_string()))?;
+        serde_json::from_slice(&answer).map_err(|err| malformed(call, &err.to_string()))?;
     if listing.truncated {
-        return Err(malformed(&call, "the entry list was cut short"));
+        return Err(malformed(call, "the entry list was cut short"));
     }
+    Ok(listing)
+}
+
+fn file_entries<NoteError: Display>(
+    ctx: &Ctx<'_>,
+    canon: String,
+    dir: &Path,
+    listing: &Listing,
+    note: impl Fn(&str) -> Result<(), NoteError>,
+) -> Result<Outcome, Error> {
     let inbox = Inbox::open(ctx.state())?;
     let mut known = sources(&inbox)?;
     let mut imported = Imported {
-        canon: canon.clone(),
+        canon,
         filed: Vec::new(),
         already: Vec::new(),
         skipped: Vec::new(),
         deferred: Vec::new(),
         path: inbox.path(),
     };
+    let pickup = |entry: &str| match note(entry) {
+        Ok(()) => {
+            tracing::debug!(entry, "scribe pickup noted");
+            None
+        }
+        Err(err) => {
+            tracing::warn!(entry, error = %err, "scribe pickup not noted");
+            Some(err.to_string())
+        }
+    };
     for entry in listing.entries.iter().filter(|entry| !entry.picked_up()) {
         if let Some(id) = known.get(&entry.source()).cloned() {
             imported.already.push(Linked {
                 entry: entry.id.clone(),
                 id,
-                unnoted: pickup(&call, &entry.id),
+                unnoted: pickup(&entry.id),
             });
             continue;
         }
@@ -90,7 +134,7 @@ pub(super) fn import(
             });
             continue;
         }
-        let new = match scribe::correction(entry, &canon, dir) {
+        let new = match scribe::correction(entry, &imported.canon, dir) {
             Ok(new) => new,
             Err(reason) => {
                 imported.skipped.push(Skipped {
@@ -100,7 +144,7 @@ pub(super) fn import(
                 continue;
             }
         };
-        let item = match filed(ctx, &inbox, new, &canon) {
+        let item = match filed(ctx, &inbox, new, &imported.canon) {
             Ok(item) => item,
             // The entry's own fields are refused; the next is read.
             Err(Error::Invalid(reason)) => {
@@ -113,7 +157,7 @@ pub(super) fn import(
             Err(err) => return Err(err),
         };
         known.insert(entry.source(), item.id.clone());
-        let unnoted = pickup(&call, &entry.id);
+        let unnoted = pickup(&entry.id);
         imported.filed.push(Filed {
             entry: entry.id.clone(),
             item,
@@ -132,16 +176,16 @@ pub(super) fn import(
 
 /// The scribe program, its store when named, and only the variables it
 /// needs.
-fn call(ctx: &Ctx<'_>, scribe: &Scribe) -> Result<Call, Error> {
-    if scribe.program.is_empty() {
+fn call(ctx: &Ctx<'_>, program: &str, root: Option<&Path>) -> Result<Call, Error> {
+    if program.is_empty() {
         return Err(Error::Invalid(String::from(
             "the scribe program is empty: name it, or leave the default",
         )));
     }
     let vars = ctx.state().vars(CALL_VARS.into_iter().chain([SCRIBE_ROOT]));
-    let call = Call::new(vec![scribe.program.clone()], SCRIBE_DEADLINE, vars)
+    let call = Call::new(vec![program.to_owned()], SCRIBE_DEADLINE, vars)
         .ok_or_else(|| Error::Invalid(String::from("the scribe program is empty")))?;
-    Ok(match &scribe.root {
+    Ok(match root {
         Some(root) => {
             let mut arg = OsString::from("--root=");
             arg.push(root);
@@ -151,22 +195,13 @@ fn call(ctx: &Ctx<'_>, scribe: &Scribe) -> Result<Call, Error> {
     })
 }
 
-/// Note the pickup of `entry` under canon's author; why not, when it fails.
-fn pickup(call: &Call, entry: &str) -> Option<String> {
-    let noted = call.run(
+/// Note the pickup of `entry` under canon's author.
+fn cli_pickup(call: &Call, entry: &str) -> Result<(), CallError> {
+    call.run(
         &args(&["entry", "pickup", entry, "--author", scribe::AUTHOR]),
         &[],
-    );
-    match noted {
-        Ok(_) => {
-            tracing::debug!(entry, "scribe pickup noted");
-            None
-        }
-        Err(err) => {
-            tracing::warn!(entry, error = %err, "scribe pickup not noted");
-            Some(err.to_string())
-        }
-    }
+    )?;
+    Ok(())
 }
 
 /// The ids of the items already filed from scribe, by their source. A bad

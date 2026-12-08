@@ -171,6 +171,7 @@ app/                 Defines one app per subject; imports composition, format, g
     host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write
     import.rs        one flow: scribe's new standard entries filed once as corrections, each pickup then noted
+    relay.rs         reads the local scribe relay's list and pickup queues, and publishes pickup notes through Worktree
     scribe.rs        pure: what the import reads of scribe, and an entry as a correction
     read.rs          list and show: read-only, bad rows returned beside the items
     draft.rs         one flow: the change checked by amend's own checks, the item's transition checked, then stored
@@ -240,7 +241,7 @@ script/              Runs check.sh and configured programs under the kit's super
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
   mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
-  read.rs            read, tree, exists, exists_unlinked, is_dir, exists_at and is_executable
+  read.rs            read, tree, names, exists, exists_unlinked, is_dir, exists_at and is_executable
   dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
   write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder

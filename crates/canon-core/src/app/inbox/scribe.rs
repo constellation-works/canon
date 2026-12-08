@@ -31,6 +31,9 @@ pub(super) struct Listing {
 pub(super) struct Entry {
     /// Its id.
     pub(super) id: String,
+    /// Its status in an unfiltered relay list.
+    #[serde(default)]
+    pub(super) status: Option<String>,
     /// What it records, in scribe's words.
     #[serde(default)]
     pub(super) content: String,

@@ -264,6 +264,8 @@ impl Worktree {
 /// The mode a new file takes; a replaced file keeps its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// `0600`.
+    Private,
     /// `0644`.
     Plain,
     /// `0755`.

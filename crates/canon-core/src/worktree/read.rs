@@ -44,7 +44,7 @@ impl Worktree {
             path: path.to_owned(),
             source,
         };
-        let file = std::fs::File::open(&full).map_err(io)?;
+        let file = std::fs::File::open(&full).map_err(|source| classify(path, source))?;
         let mut bytes = Vec::new();
         file.take(FILE_CAP + 1)
             .read_to_end(&mut bytes)
@@ -55,6 +55,23 @@ impl Worktree {
             });
         }
         Ok(bytes)
+    }
+
+    /// The names immediately under a contained directory, without following its children.
+    pub(crate) fn names(&self, path: &str) -> Result<Vec<String>, Error> {
+        let full = self.contained(path)?;
+        std::fs::read_dir(&full)
+            .map_err(|source| classify(path, source))?
+            .map(|entry| {
+                entry
+                    .map_err(|source| classify(path, source))?
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| Error::NameInvalid {
+                        path: path.to_owned(),
+                    })
+            })
+            .collect()
     }
 
     /// Every file beneath the directory `path` (`""` for the root), keyed

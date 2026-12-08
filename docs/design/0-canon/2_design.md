@@ -939,7 +939,10 @@ as the intake does today; an item that already holds an entry's source is not fi
 so an import that stopped between filing and noting files nothing twice. An entry another
 consumer has picked up is not new to it. With Orbit
 present the adapter in 12.1 runs this on a routine; without Orbit it is run by hand or from a
-timer. The host-side scribe relay is unchanged and stays in the umbrella.
+timer. On a relay host the adapter passes `--scribe-source relay` and the spool root.
+Canon imports from the relay's whole, fresh `standard` list, checks `outbox/` and `sent/`
+for pickups the list does not show yet, and publishes notes atomically in `outbox/`.
+The relay job that pulls lists and forwards pickups stays in the umbrella.
 
 ## 13. The tool's repository
 

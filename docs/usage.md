@@ -1163,13 +1163,20 @@ a bad row, whose source cannot be read, the import is refused
 (`inbox_import_blocked`): it could file that row's entry again. Two
 imports run at once can each file the same entry; run one at a time.
 
-Scribe runs as `--scribe-program` (default `scribe`, found on `PATH`;
-the `inbox_import` tool always runs `scribe` on its own store, so an MCP
-client names neither a program nor a store), with `--root=DIR` when
+With the default `--scribe-source cli`, scribe runs as `--scribe-program`
+(default `scribe`, found on `PATH`), with `--root=DIR` when
 `--scribe-root` names its store, `--json` and no stdin,
 under a 60 s deadline, with only `PATH`, `HOME` and `SCRIBE_ROOT` of the
 environment. A scribe that fails, stalls or answers a cut or malformed
 list is `scribe_failed` or `scribe_timeout`, and nothing is imported.
+
+With `--scribe-source relay`, `--scribe-root` must name the local relay spool.
+Canon reads `relay.json` and `lists/standard.json` and queues pickup notes atomically
+in `outbox/`. It skips active entries whose pickup is already in the list, `outbox/`,
+or `sent/`. A missing, unreadable, malformed or truncated relay list, or one older
+than ten minutes, is refused as `scribe_relay_unavailable` before any entry is filed.
+The same code covers an unreadable manifest or pickup queue.
+
 With `--json` the import is `{"canon", "filed": [{"entry", "item",
 "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped":
 [{"entry", "reason"}], "deferred": [{"entry", "until"}]}`. With the
@@ -1394,9 +1401,9 @@ The tools, in the order `tools/list` gives them:
 A tool's parameters are its command's arguments, with three exceptions: a
 tool reads no file of the client's, so `amend` and `inbox_draft` take the
 change itself as `change` where the command line takes `--input FILE`;
-`inbox_import` takes neither `--scribe-program` nor `--scribe-root`, so a
-client never chooses the program canon runs or the store it reads; and
-`canon mcp` itself is not a tool.
+`inbox_import` uses the server's local scribe program and store. Its parameters
+exclude the CLI's `--scribe-source`, `--scribe-program` and `--scribe-root`.
+`canon mcp` starts the server.
 
 ## Configuration
 

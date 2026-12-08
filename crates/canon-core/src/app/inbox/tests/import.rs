@@ -53,7 +53,7 @@ impl Fake {
             ("CANON_SECRET", "never passed"),
         ]);
         let runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
-        let scribe = Scribe {
+        let scribe = Scribe::Cli {
             program: program.display().to_string(),
             root: None,
         };

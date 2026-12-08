@@ -5,6 +5,7 @@ git repository, and an adopter clone `app` vendored from it at version 1 and pus
 remote, so `canon status --clones` reads it at origin/agent-main.
 """
 
+import datetime
 import json
 import os
 import shutil
@@ -27,6 +28,20 @@ R2_CHANGE = {
     "text": "A TODO MUST say what is left in one sentence.",
     "changelog": "R2 becomes a MUST.",
 }
+
+
+def relay_entry(number, *, author="agent", name="intake-test", quote=None, picked_up=False,
+                status="active"):
+    return {
+        "id": "standard-%s" % number,
+        "tag": "standard",
+        "status": status,
+        "project": "canon",
+        "author": {"kind": author, "name": name},
+        "content": "A rule proposed for the canon.",
+        "quote": quote,
+        "action": {"picked_up": picked_up, "past_cancel_window": True},
+    }
 
 
 # Skipped only when nothing names a binary; with CANON_BIN set (make orbit-plugin-test) a missing
@@ -266,6 +281,104 @@ class Adapter(support.Sandbox):
         self.assertEqual(len(self.load_db()["frictions"]), 1)
 
     # intake, amend
+
+    def relay(self, name="spool"):
+        spool = self.mkdir(name)
+        self.config.update(scribe_source="relay", scribe_root=spool,
+                           scribe_program=os.path.join(self.bin_dir, "absent-scribe"))
+        self.write(spool, "relay.json", json.dumps({
+            "format": 1, "ssh_host": "scribe-host", "program": "scribe", "remote_root": "",
+        }))
+        return spool
+
+    def relay_list(self, spool, entries, *, truncated=False, age=0):
+        pulled = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=age)
+        self.write(spool, "lists/standard.json", json.dumps({
+            "format": 1, "tag": "standard", "pulled_at": pulled.isoformat(), "with_window": True,
+            "answer": {"entries": entries, "truncated": truncated},
+        }))
+
+    def test_intake_reads_relay_and_queues_only_new_pickups(self):
+        spool = self.relay()
+        entries = [relay_entry(number, author="user", picked_up=True) for number in range(39, 44)]
+        entries += [relay_entry(44), relay_entry(45, quote="Require a reason."),
+                    relay_entry(46, author="user"), relay_entry(47, author="user"),
+                    relay_entry(48, name="assistant", quote="An assistant claim."),
+                    relay_entry(49, author="user", status="retired")]
+        self.relay_list(spool, entries)
+        for folder, number in (("outbox", 46), ("sent", 47)):
+            self.write(spool, folder + "/existing.json", json.dumps({
+                "format": 1, "entry": "standard-%s" % number, "author": "another-consumer",
+                "result": None, "rejected": False,
+            }))
+
+        result = self.ok(self.canon_dir, "intake")
+        [filed] = result["imported"]["filed"]
+        self.assertEqual(filed["entry"], "standard-45")
+        self.assertIsNone(filed["unnoted"])
+        self.assertEqual(filed["item"]["quote"], "Require a reason.")
+        skipped = {row["entry"]: row["reason"] for row in result["imported"]["skipped"]}
+        self.assertEqual(set(skipped), {"standard-44", "standard-48"})
+        self.assertIn("no quote", skipped["standard-44"])
+        self.assertIn("approved assistant claim", skipped["standard-48"])
+        self.assertEqual(len(result["filed"]), 1)
+        self.assertEqual(len(self.load_db()["frictions"]), 1)
+        outbox = os.path.join(spool, "outbox")
+        [note] = set(os.listdir(outbox)) - {"existing.json"}
+        self.assertFalse(note.startswith("."))
+        self.assertTrue(note.endswith(".json"))
+        self.assertEqual(json.loads(self.read(outbox, note)), {
+            "format": 1, "entry": "standard-45", "author": "canon", "result": None, "rejected": False,
+        })
+        os.replace(os.path.join(outbox, note), os.path.join(spool, "sent", note))
+        again = self.ok(self.canon_dir, "intake")
+        self.assertEqual(again["imported"]["filed"], [])
+        self.assertEqual(again["imported"]["already"], [])
+        self.assertEqual(os.listdir(outbox), ["existing.json"])
+        self.assertEqual(len(self.load_db()["tasks"]), 2)
+
+    def test_intake_queues_a_pickup_for_a_source_already_filed(self):
+        self.ok(self.canon_dir, "gap", {"rule": "STD-01@1 §R1", "text": "Existing correction.",
+                                        "correction": {"quote": "Use a reason.",
+                                                       "source": "scribe:standard-45"}})
+        spool = self.relay()
+        self.relay_list(spool, [relay_entry(45, quote="Use a reason.")])
+        result = self.ok(self.canon_dir, "intake")["imported"]
+        self.assertEqual(result["filed"], [])
+        [linked] = result["already"]
+        self.assertEqual(linked["entry"], "standard-45")
+        self.assertIsNone(linked["unnoted"])
+        outbox = os.path.join(spool, "outbox")
+        [note] = os.listdir(outbox)
+        self.assertEqual(json.loads(self.read(outbox, note))["entry"], "standard-45")
+        self.assertEqual(len(self.load_db()["frictions"]), 1)
+
+    def test_intake_refuses_an_unavailable_or_incomplete_source(self):
+        self.config.update(scribe_root=self.mkdir("store"),
+                           scribe_program=os.path.join(self.bin_dir, "absent-scribe"))
+        self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "scribe_failed")
+        self.config["scribe_source"] = "unknown"
+        self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "not_configured")
+        self.config.update(scribe_source="relay", scribe_root="")
+        self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "not_configured")
+        self.config["scribe_root"] = os.path.join(self.tmp, "missing-spool")
+        self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "scribe_relay_unavailable")
+        for failure in ("missing-list", "unreadable", "malformed", "truncated", "stale"):
+            with self.subTest(failure=failure):
+                spool = self.relay(failure)
+                if failure == "unreadable":
+                    self.mkdir(failure, "lists", "standard.json")
+                elif failure == "malformed":
+                    self.write(spool, "lists/standard.json", "{")
+                elif failure in ("truncated", "stale"):
+                    self.relay_list(spool, [relay_entry(45, author="user")],
+                                    truncated=failure == "truncated",
+                                    age=601 if failure == "stale" else 0)
+                self.assertEqual(self.refused(self.canon_dir, "intake")["code"],
+                                 "scribe_relay_unavailable")
+                self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
+        self.assertEqual(self.load_db()["tasks"], [])
+        self.assertEqual(self.load_db()["frictions"], [])
 
     def test_intake_files_one_task_pair_per_correction(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",

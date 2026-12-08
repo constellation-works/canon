@@ -21,14 +21,20 @@
       "type": "string",
       "description": "The human crew a correction's decision task is filed on."
     },
+    "scribe_source": {
+      "type": "string",
+      "enum": ["cli", "relay"],
+      "default": "cli",
+      "description": "Read scribe with its CLI or from the local relay spool."
+    },
     "scribe_root": {
       "type": "string",
-      "description": "The scribe store canon.intake imports from; /var/tmp means unset."
+      "description": "Local scribe store in cli mode or required relay spool in relay mode. /var/tmp means unset."
     },
     "scribe_program": {
       "type": "string",
       "minLength": 1,
-      "description": "The scribe program canon runs to import."
+      "description": "The scribe program canon runs in cli mode."
     },
     "inbox_scope": {
       "type": "string",
