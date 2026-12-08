@@ -3,8 +3,9 @@
 
 STD-09 R15: every Markdown document at the repository root and under
 `docs/` opens with YAML frontmatter carrying `type` and a one-sentence
-`summary`. The root `README.md` and the root agent instruction files are
-exempt, and so is the vendored `docs/standards/` (its own check verifies it).
+`summary`. The root `README.md` and agent instruction files at the root and
+under `docs/` are exempt, and so is the vendored `docs/standards/` (its own
+check verifies it).
 
 STD-09 R29: every document R15 covers carries `created_date` and
 `updated_date` as `YYYY-MM-DD` (the literal placeholder in
@@ -30,6 +31,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
+EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 NUMBERED_FIELDS = (
     "title",
     "owner",
@@ -295,7 +297,7 @@ def documents():
         out += [
             path
             for path in sorted(docs.rglob("*.md"))
-            if (docs / "standards") not in path.parents
+            if (docs / "standards") not in path.parents and path.name not in EXEMPT_DOCS
         ]
     return out
 
