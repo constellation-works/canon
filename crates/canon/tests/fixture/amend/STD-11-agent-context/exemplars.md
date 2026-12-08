@@ -10,7 +10,7 @@ Paths are relative to `codebases/orbit/`, and skill paths to `crates/orbit-core/
 - R6 and R8, followed — `orbit/SKILL.md` lines 64 to 86 (`## Choose the reference`): a table from the task in hand to the one reference for it. Lines 8 to 10 say "Read only the reference needed for the current action; this is not a reading checklist."
 - R9, followed — `orbit/references/task-review.md` (5,749 bytes) and `search.md` (4,390): one task each, named for it.
 - R11, counter-example — `orbit/SKILL.md` has five bullets or paragraphs over 500 characters, the longest 1,575.
-- R14, followed — `CLAUDE.md` lines 28 onward (`## Gates`) states what to run now; a rule that came from an incident ends with its id (`ORB-16683`, `F2026-10-118`).
+- R14, followed — `CLAUDE.md` lines 28 onward (`## Gates`) states what to run now; a rule that came from an incident ends with its id (`a task`, `F2026-10-118`).
 - R16, followed — `orbit/SKILL.md` is 9,409 bytes in 137 lines.
 - R16, counter-example — `orbit-setup/references/configuration.md` is 131,911 bytes in 2,181 lines, and four more references are over 70,000 bytes (`orbit-orchestrate/references/run-debugging.md`, `orchestration.md`, `orbit/references/tool-surface.md`, `orbit-setup/references/maintenance.md`).
 - R19, counter-example — no Orbit skill has an `evals/` directory.
