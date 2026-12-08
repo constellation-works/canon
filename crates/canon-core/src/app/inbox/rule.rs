@@ -286,9 +286,9 @@ pub(super) fn unresolved(rows: Vec<Stored>, canon: &str) -> Unresolved {
 /// hosts no canon. With `[adopt]` and no `[canon]`, the vendored copy's
 /// directory, where the lock that names the canon is.
 pub(super) fn named(config: &str) -> Result<Named, Error> {
-    let config = crate::format::config::parse(config).map_err(|refusal| Error::Declaration {
+    let config = crate::format::config::read(config).map_err(|refusal| Error::Declaration {
         code: refusal.code(),
-        message: refusal.message(),
+        message: refusal.message_for(crate::format::config::LATEST),
     })?;
     Ok(match (config.canon, config.adopt) {
         (Some(canon), _) => Named::Canon(canon.name),

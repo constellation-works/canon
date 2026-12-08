@@ -1096,6 +1096,9 @@ names; `--canon <NAME>` names it instead, and with neither it is refused as
 `canon_unknown`. A `canon.toml` that does not parse gives `lint`'s code
 (`config_invalid`, `format_unsupported`), a `canon.lock` that does not
 `lock_invalid`; `inbox list` reads them the same way and fails closed. The
+built-in inbox accepts format 1 and format 2 when it resolves a canon's name
+from `canon.toml`; a later or unknown format is refused as
+`format_unsupported`. The
 built-in store assigns decimal ids in order and never reuses them; a command
 backend assigns its own ids, which may be decimal or tokens.
 
