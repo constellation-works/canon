@@ -146,6 +146,26 @@ fn a_summary_is_the_first_sentence_after_an_italic_name() {
 }
 
 #[test]
+fn a_summary_keeps_a_star_inside_a_code_span() {
+    assert_eq!(
+        summary(
+            " *No glob imports.* A `use` MUST NOT import with `*`, enforced by \
+             `clippy::wildcard_imports` and `clippy::enum_glob_use`."
+        ),
+        "No glob imports. A `use` MUST NOT import with `*`, enforced by \
+         `clippy::wildcard_imports` and `clippy::enum_glob_use`."
+    );
+    assert_eq!(
+        summary(" Code MUST NOT use *glob* imports with `*`. Next."),
+        "Code MUST NOT use glob imports with `*`."
+    );
+    assert_eq!(
+        summary(" Code `` `*` `` stays whole"),
+        "Code `` `*` `` stays whole"
+    );
+}
+
+#[test]
 fn a_long_summary_is_cut_with_an_ellipsis() {
     let long = summary(
         " `Result<T, E>` MUST carry a typed error, never a string: the whole point is that a \
