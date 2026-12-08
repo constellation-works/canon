@@ -21,6 +21,49 @@ use std::fs;
 use support::script::copy_script;
 
 #[test]
+fn check_doc_frontmatter_exempts_agent_instruction_files_under_docs() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = copy_script("check-doc-frontmatter.py", root);
+
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join("docs/AGENTS.md"), "# Writing guide\n").unwrap();
+    fs::write(root.join("docs/CLAUDE.md"), "@AGENTS.md\n").unwrap();
+
+    let instructions_out = temp
+        .command("python3")
+        .arg(&script)
+        .output_with_deadline()
+        .unwrap();
+    let instructions_stderr = String::from_utf8_lossy(&instructions_out.stderr);
+    assert_eq!(
+        instructions_out.status.code(),
+        Some(0),
+        "{instructions_stderr}"
+    );
+    assert!(
+        String::from_utf8_lossy(&instructions_out.stdout).contains("ok (0 document(s))"),
+        "{}",
+        String::from_utf8_lossy(&instructions_out.stdout)
+    );
+
+    fs::write(root.join("docs/notes.md"), "# Notes\n").unwrap();
+    let notes_out = temp
+        .command("python3")
+        .arg(&script)
+        .output_with_deadline()
+        .unwrap();
+    let notes_stderr = String::from_utf8_lossy(&notes_out.stderr);
+    assert_eq!(notes_out.status.code(), Some(1), "{notes_stderr}");
+    assert!(
+        notes_stderr.contains("docs/notes.md: no YAML frontmatter"),
+        "{notes_stderr}"
+    );
+    assert!(!notes_stderr.contains("docs/AGENTS.md"), "{notes_stderr}");
+    assert!(!notes_stderr.contains("docs/CLAUDE.md"), "{notes_stderr}");
+}
+
+#[test]
 fn check_doc_frontmatter_refuses_invalid_yaml() {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path();
