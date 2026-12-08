@@ -2,8 +2,10 @@
 id: STD-09-project-docs
 title: Project docs — a shared structure for the README and common repository documentation
 summary: Normative rules for the README and common project documentation, including shared frontmatter, an index, links, changelog, architecture, runbooks, contributing and security.
-tags: [standard, docs, readme]
+tags: [standard, docs]
 version: 6
+status: active
+concern: "Can a reader outside the project use the repository's documents?"
 created_date: 2026-11-21
 updated_date: 2026-11-30
 last_validated: 2026-11-21
@@ -19,7 +21,7 @@ Every rule is portable. The README minimum is a centered header with a version a
 Orbit is the worked example, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
 Other standards own the neighbouring rules, and this one does not repeat them:
-- **Code architecture** is [STD-02](../STD-02-rust-architecture-and-errors/STD-02.md); **feature designs** are [STD-06](../STD-06-design-docs-and-feature-tracking/STD-06.md).
+- **Code architecture** is [STD-02](../STD-02-architecture-and-errors/STD-02.md); **feature designs** are [STD-06](../STD-06-design-docs-and-feature-tracking/STD-06.md).
 - **Commands and examples that run as written** are [STD-04](../STD-04-testing-and-verification/STD-04.md) §R14, and a README claim the code does not uphold is STD-04 §R13.
 - **Each fact once, detail reachable by reference** is [STD-08](../STD-08-economy/STD-08.md). This standard applies it to the README.
 
