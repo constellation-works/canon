@@ -456,6 +456,7 @@ fn file_identity(_path: &Path) -> std::io::Result<FileIdentity> {
 fn new_permissions(mode: Mode) -> Option<std::fs::Permissions> {
     use std::os::unix::fs::PermissionsExt as _;
     Some(std::fs::Permissions::from_mode(match mode {
+        Mode::Private => 0o600,
         Mode::Plain => 0o644,
         Mode::Executable => 0o755,
     }))

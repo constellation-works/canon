@@ -8,8 +8,9 @@ Arguments:
 Options:
       --from <SOURCE>             Where the entries come from: scribe [default: none; required] [possible values: scribe]
       --canon <NAME>              File them for this canon [default: the one DIR names]
-      --scribe-program <PROGRAM>  The scribe program, found on PATH unless a path [default: scribe]
-      --scribe-root <DIR>         Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else ~/.scribe]
+      --scribe-source <SOURCE>    Read scribe directly or through a local relay spool [default: cli] [possible values: cli, relay]
+      --scribe-program <PROGRAM>  For cli, the program, found on PATH unless a path [default: scribe]
+      --scribe-root <DIR>         Relay spool (required for relay) or scribe store [default: for cli, $SCRIBE_ROOT else ~/.scribe]
   -h, --help                      Print help
   -V, --version                   Print version
 

@@ -57,9 +57,13 @@ A change that knowingly leaves a limit lists it here in the same change.
 - **Configured programs run as you.** The `[inbox] command` backend named
   in the data directory's `config.toml` runs with your authority and no
   shell, with only `PATH`, `HOME` and the names listed in `[inbox] env`.
-  The scribe program run by `inbox import --from scribe` also runs with
+  In `--scribe-source cli` mode, `inbox import --from scribe` runs scribe with
   your authority and no shell, with only `PATH`, `HOME` and `SCRIBE_ROOT`.
   Name only programs you trust, and keep the config writable by you alone.
+- **The relay spool carries source authority.** With `--scribe-source relay`,
+  canon treats the spool's scribe snapshot as the source of owner quotes.
+  Use a spool written only by the trusted relay and its consumers. The CLI
+  chooses the spool root and canon refuses symbolic links below that root.
 - **Fetch uses your git profile.** `fetch` runs `git` with your git
   configuration, credential helpers, ssh agent and proxies, and keeps
   the clones under `canons/`. A mirror whose origin is not the declared

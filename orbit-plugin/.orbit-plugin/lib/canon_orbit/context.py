@@ -106,12 +106,16 @@ def resolve_config(raw):
     scope = _string(raw, "inbox_scope", "shared")
     if scope not in ("shared", "workspace"):
         raise ToolError("not_configured", "inbox_scope is shared or workspace, got %r" % scope)
+    source = _string(raw, "scribe_source", "cli")
+    if source not in ("cli", "relay"):
+        raise ToolError("not_configured", "scribe_source is cli or relay, got %r" % source)
     return {
         "canon_root": _root(raw, "canon_root"),
         "canon_ref": ref,
         "clones": _root(raw, "clones"),
         "decision_crew": _string(raw, "decision_crew", ""),
         "scribe_root": _root(raw, "scribe_root"),
+        "scribe_source": source,
         "scribe_program": _string(raw, "scribe_program", "scribe") or "scribe",
         "inbox_scope": scope,
     }

@@ -21,6 +21,8 @@ mod import;
 
 mod read;
 
+mod relay;
+
 mod resolve;
 
 mod rule;
@@ -31,6 +33,7 @@ mod write;
 
 pub use backend::BackendError;
 pub use import::Scribe;
+pub use relay::RelayError;
 pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
 
 use crate::app::amend::{Amended, Input};
@@ -331,6 +334,9 @@ pub enum Error {
     /// Scribe gave no usable answer.
     #[error("scribe: {0}")]
     Scribe(crate::script::CallError),
+    /// The relay spool could not be read or written.
+    #[error("scribe relay: {0}")]
+    Relay(#[from] RelayError),
     /// The amend app refused the change, or failed writing it.
     #[error(transparent)]
     Amend(#[from] crate::app::amend::Error),
@@ -362,6 +368,7 @@ impl Error {
             Self::Backend(err) => err.code(),
             Self::Scribe(err) if err.timed_out() => "scribe_timeout",
             Self::Scribe(_) => "scribe_failed",
+            Self::Relay(_) => "scribe_relay_unavailable",
             Self::Amend(err) => err.code(),
             Self::Worktree(err) => err.code(),
             Self::Store(err) => err.code(),
@@ -382,7 +389,7 @@ impl Error {
             | Self::IdExhausted { .. }
             | Self::ImportBlocked { .. } => Kind::Refused,
             Self::HostConfig { .. } => Kind::Config,
-            Self::Scribe(_) => Kind::Io,
+            Self::Scribe(_) | Self::Relay(_) => Kind::Io,
             Self::Backend(BackendError::Call(_)) => Kind::Io,
             Self::Backend(BackendError::Refused { code, .. }) => match code.as_str() {
                 "item_not_found" => Kind::NotFound,
@@ -420,7 +427,8 @@ impl From<Error> for cw_base::Error {
             | Error::ImportBlocked { .. }
             | Error::HostConfig { .. }
             | Error::Backend(_)
-            | Error::Scribe(_)) => {
+            | Error::Scribe(_)
+            | Error::Relay(_)) => {
                 let kind = err.kind();
                 let code = err.code();
                 Self::new(kind, code, err)

@@ -258,13 +258,15 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
   would choose what its own harness loads: an escalation of its own configuration that
   STD-05 keeps away from an agent's input. The owner installs it from a shell. `NOT_TOOLS` in
   `tool_parity.rs` names it, so the exemption is tested, not just an absence.
-- A tool's parameters are its command's arguments, with three exceptions, each because a
+- A tool's parameters are its command's arguments, with exceptions where a
   client must not reach past the tool's input:
   - `amend` and `inbox_draft` take the change itself as `change`, not `--input FILE`: a tool
     has no standard input and reads no file of the client's.
   - `inbox_import` takes no `--scribe-program`: a client never names a program canon runs.
   - `inbox_import` takes no `--scribe-root`: a client could point it at a store it wrote,
     and its entries would be filed as the owner's words.
+  - `inbox_import` uses the server's local scribe. The CLI's `--scribe-source` selects
+    the relay only when the operator supplies its spool root.
 - `check` is annotated as one that may write although it writes nothing: it runs the
   adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would promise
   more than canon can keep.
@@ -420,9 +422,8 @@ onto an item.
   digits, such as `007`, are a token, so no backend id is refused for looking numeric. On
   the built-in store such an id names no item: `inbox show 01` is `item_not_found`, not a
   usage error.
-- `inbox_import` is a tool like every other command,
-  without `--scribe-program`: a client never names a program for canon to run, so the tool
-  always runs `scribe` (STD-05: an agent's input does not choose what executes).
+- `inbox_import` uses the server's local `scribe` and store.
+  See [The MCP surface](#the-mcp-surface) for the CLI options it excludes.
 - The pickup is noted with `--author canon` and no `--result`: scribe takes no reference to
   a canon item, and the item's source already points back to the entry. No cursor file is
   kept; an item holding an entry's source is the record that it was filed.

@@ -11,7 +11,7 @@ use crate::output::{
 use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
 use canon_core::contract::{ItemId, Kind, StateName};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -185,6 +185,13 @@ pub(crate) struct InboxResolveArgs {
     pub(crate) covered: Option<String>,
 }
 
+/// Where the CLI gets scribe entries.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ScribeSource {
+    Cli,
+    Relay,
+}
+
 /// Arguments to `inbox import`, and the `inbox_import` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -197,7 +204,11 @@ pub(crate) struct InboxImportArgs {
     #[arg(long, value_name = "NAME")]
     #[serde(default)]
     pub(crate) canon: Option<String>,
-    /// The scribe program, found on PATH unless a path [default: scribe]
+    /// Read scribe directly or through a local relay spool [default: cli]
+    #[arg(long, value_enum, value_name = "SOURCE")]
+    #[serde(skip)]
+    scribe_source: Option<ScribeSource>,
+    /// For cli, the program, found on PATH unless a path [default: scribe]
     #[arg(
         long,
         value_name = "PROGRAM",
@@ -207,8 +218,8 @@ pub(crate) struct InboxImportArgs {
     // Not a tool input: an MCP client never names a program canon runs.
     #[serde(skip, default = "scribe")]
     pub(crate) scribe_program: String,
-    /// Scribe's data directory [default: scribe's own, $SCRIBE_ROOT else
-    /// ~/.scribe]
+    /// Relay spool (required for relay) or scribe store
+    /// [default: for cli, $SCRIBE_ROOT else ~/.scribe]
     #[arg(long, value_name = "DIR")]
     // Not a tool input: a client could point it at a store it wrote, and
     // its entries would be filed as the owner's words.
@@ -277,11 +288,19 @@ fn command(verb: InboxCommand) -> Result<inbox::Command, Error> {
             if args.from != "scribe" {
                 return Err(usage_error("--from takes scribe"));
             }
-            inbox::Command::Import {
-                from: Scribe {
+            let from = match args.scribe_source.unwrap_or(ScribeSource::Cli) {
+                ScribeSource::Cli => Scribe::Cli {
                     program: args.scribe_program,
                     root: args.scribe_root,
                 },
+                ScribeSource::Relay => Scribe::Relay {
+                    root: args.scribe_root.ok_or_else(|| {
+                        usage_error("--scribe-source relay requires --scribe-root")
+                    })?,
+                },
+            };
+            inbox::Command::Import {
+                from,
                 canon: args.canon,
                 dir: args.dir,
             }

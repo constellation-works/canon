@@ -93,6 +93,10 @@ const HINTS: &[(&str, &str)] = &[
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
     ),
     (
+        "scribe_relay_unavailable",
+        "check the relay spool and timer, then retry when the relay has pulled a fresh, complete list",
+    ),
+    (
         "standard_ambiguous",
         "the canon has two directories for one id; fix the canon, then run 'canon sync' again",
     ),

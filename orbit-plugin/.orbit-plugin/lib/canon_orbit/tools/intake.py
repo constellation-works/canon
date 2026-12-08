@@ -1,7 +1,7 @@
 """canon.intake: each open correction in the canon's inbox becomes a decision and an amend task.
 
-When a scribe store is configured, `canon inbox import --from scribe` first files each new scribe
-`standard` entry as a correction (canon notes the pickup and never files an entry twice). Then
+When a scribe source is configured, `canon inbox import --from scribe` first files each new scribe
+`standard` entry as a correction and notes its pickup. Then
 every open correction without its tasks gets two, in the calling workspace, which must be the
 canon's own checkout (any other workspace is refused `workspace_not_canon` before anything is
 imported or filed, because `canon.amend` changes only the checkout it runs in):
@@ -27,7 +27,6 @@ STATE_DIRECTORY = "intake"
 DECIDE = "Canon correction %s: decide"
 AMEND = "Canon correction %s: amend"
 _TITLE = re.compile(r"^Canon correction (\S+): (decide|amend)$")
-SCRIBE_OFFLINE = ("scribe_failed", "scribe_timeout")
 
 DECISION_TEXT = """\
 The owner said something that may amount to a canon rule. Decide what the canon does with it. \
@@ -67,11 +66,11 @@ DECISION_CRITERIA = [
 def run(request, ctx):
     canon_root = ctx.canon_root()
     _require_canon_workspace(ctx, canon_root)
-    imported = _import(ctx, canon_root)
-    listed, _ = ctx.canon.call(["inbox", "list", canon_root, "--kind=correction",
-                                "--state=open"], cwd=canon_root)
-    items = [item for item in listed.get("items") or () if item.get("kind") == "correction"]
     with ctx.lock("intake"):
+        imported = _import(ctx, canon_root)
+        listed, _ = ctx.canon.call(["inbox", "list", canon_root, "--kind=correction",
+                                    "--state=open"], cwd=canon_root)
+        items = [item for item in listed.get("items") or () if item.get("kind") == "correction"]
         state = _load(ctx, canon_root)
         try:
             result = _file_all(ctx, items, state)
@@ -93,17 +92,18 @@ def _require_canon_workspace(ctx, canon_root):
 
 
 def _import(ctx, canon_root):
-    if not ctx.config["scribe_root"]:
+    root = ctx.config["scribe_root"]
+    source = ctx.config["scribe_source"]
+    if not root:
+        if source == "relay":
+            raise ToolError("not_configured", "set [plugins.canon] scribe_root to the relay spool")
         return None
-    args = ["inbox", "import", canon_root, "--from=scribe",
-            "--scribe-root=" + ctx.config["scribe_root"],
-            "--scribe-program=" + ctx.config["scribe_program"]]
-    try:
-        payload, _ = ctx.canon.call(args, cwd=canon_root)
-    except ToolError as error:
-        if error.code in SCRIBE_OFFLINE:
-            return {"offline": True, "code": error.code, "message": error.message}
-        raise
+    args = ["inbox", "import", canon_root, "--from=scribe", "--scribe-root=" + root]
+    if source == "relay":
+        args.append("--scribe-source=relay")
+    else:
+        args.append("--scribe-program=" + ctx.config["scribe_program"])
+    payload, _ = ctx.canon.call(args, cwd=canon_root)
     return payload
 
 
