@@ -77,8 +77,8 @@ fn vendor_copies_the_standards_and_instructions_and_lists_every_file_in_the_sums
     );
     assert_eq!(vendored.files.files["check.sh"].kind, FileKind::Executable);
     assert!(vendored.block.contains(concat!(
-        "If a vendored file has a defect, attach the patch to the task and stop; ",
-        "fix it in the canon and never sync from a local canon clone."
+        "If a vendored standards file is wrong, attach a patch for the canon to the task ",
+        "and stop; never sync from a local canon clone."
     )));
     let sums = vendored.files.text("SHA256SUMS").unwrap_or_default();
     assert_eq!(sums.lines().count(), 7);

@@ -61,7 +61,7 @@ pub fn text(name: &str, standards: &[Standard], adopt: &Adopt) -> Result<String,
          this repository's design docs citing `STD-nn@<version> §Rn` and list it under \
          `[[adopt.deviation]]` in `canon.toml`; never edit `{path}/` \
          (`sh {path}/check.sh` enforces this).\n\
-         If a vendored file has a defect, attach the patch to the task and stop; fix it in the canon and never sync from a local canon clone.\n\
+         If a vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync from a local canon clone.\n\
          Reviewers check every change against the adopted standards and report violations \
          as `STD-nn §Rn` with file:line evidence.\n{END}\n"
     ));
