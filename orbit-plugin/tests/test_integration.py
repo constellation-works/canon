@@ -282,17 +282,27 @@ class Adapter(support.Sandbox):
         self.assertEqual(self.load_db()["frictions"][0]["status"], "resolved")
 
     def test_a_long_first_sentence_files_a_bounded_title_and_the_whole_text(self):
-        text = ("Orbit's friction title takes at most 120 characters, and this first sentence "
-                "runs well past that limit on its own. A second sentence follows it.")
+        text = ("Orbit's friction title has a clear cutoff before " + "unbroken" * 12
+                + ". A second sentence follows it.")
         self.ok(self.app, "gap", {"rule": "new", "text": text})
         [friction] = self.load_db()["frictions"]
+        self.assertEqual(friction["title"],
+                         "[canon] gap new: Orbit's friction title has a clear cutoff before…")
         self.assertLessEqual(len(friction["title"]), 120)
-        self.assertTrue(friction["title"].endswith("…"), friction["title"])
         self.assertIn(text, friction["body"])
         self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["text"], text)
 
     def test_the_fake_orbit_refuses_a_friction_title_past_the_limit(self):
         request = os.path.join(self.tmp, "friction.json")
+        with open(request, "w", encoding="utf-8") as handle:
+            json.dump({"action": "add", "title": "t" * 120, "body": "b", "tags": []}, handle)
+        accepted = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
+                                   "--input-file", request], capture_output=True, text=True,
+                                  check=False)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        [friction] = self.load_db()["frictions"]
+        self.assertEqual(len(friction["title"]), 120)
+
         with open(request, "w", encoding="utf-8") as handle:
             json.dump({"action": "add", "title": "t" * 121, "body": "b", "tags": []}, handle)
         done = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
@@ -300,7 +310,7 @@ class Adapter(support.Sandbox):
                               check=False)
         self.assertEqual(done.returncode, 1)
         self.assertIn("must be at most 120 characters, got 121", done.stderr)
-        self.assertEqual(self.load_db()["frictions"], [])
+        self.assertEqual(self.load_db()["frictions"], [friction])
 
     def canon_inbox(self, *args):
         """canon's own view of the adapter's inbox, through the adapter's data directory."""
