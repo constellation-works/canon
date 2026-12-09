@@ -2178,6 +2178,94 @@ fn sync_pins_only_a_commit_its_declared_source_has() {
     assert_eq!(refs(&fx, &scratch), scratch_refs);
 }
 
+#[test]
+fn a_shallow_clone_that_cannot_show_the_pin_on_its_source_never_calls_it_unpublished() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    let upstream = fx.elsewhere("upstream.git");
+    let upstream_arg = upstream.display().to_string();
+    fx.git(
+        fx.base(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            &canon.display().to_string(),
+            &upstream_arg,
+        ],
+    );
+    let why = canon.join("standards/STD-02-copy/why.md");
+    std::fs::write(&why, "# Why\n\nLater.\n").unwrap();
+    let later = commit(&fx, &canon, "later upstream");
+    // The source's branches end at the later commit, and `old` keeps the
+    // first one advertised until both clones below are made.
+    fx.git(
+        &canon,
+        &[
+            "push",
+            "-q",
+            &upstream_arg,
+            "HEAD:refs/heads/main",
+            "HEAD:refs/heads/master",
+            &format!("{first}:refs/heads/old"),
+        ],
+    );
+    // A depth-one clone of every branch holds both commits, each cut off
+    // from its history; a full clone holds the whole history.
+    let shallow = fx.elsewhere("shallow");
+    fx.git(
+        fx.base(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--no-single-branch",
+            &format!("file://{upstream_arg}"),
+            &shallow.display().to_string(),
+        ],
+    );
+    let full = fx.elsewhere("full");
+    fx.git(
+        fx.base(),
+        &["clone", "-q", &upstream_arg, &full.display().to_string()],
+    );
+    // Now the source advertises only the later tip.
+    fx.git(&upstream, &["update-ref", "-d", "refs/heads/old"]);
+    let held = fx
+        .command("git")
+        .arg("-C")
+        .arg(&shallow)
+        .args(["cat-file", "-t", &first])
+        .output()
+        .unwrap();
+    let dir = adopter(&fx, "repo", &upstream, &["STD-01", "STD-02"]);
+    let before = files(&dir);
+
+    let (cut_off, refusal) = sync_to(&fx, &dir, &shallow, &first);
+    let after_refusal = files(&dir);
+    let (whole, synced) = sync_to(&fx, &dir, &full, &first);
+    let (tip, at_tip) = sync_to(&fx, &dir, &shallow, &later);
+
+    assert_eq!(
+        text(&held.stdout).trim(),
+        "commit",
+        "the clone holds the pin"
+    );
+    assert_ne!(cut_off, Some(0), "{refusal}");
+    assert_eq!(refusal["code"], "shallow_clone", "{refusal}");
+    let message = refusal["error"].as_str().unwrap_or_default();
+    assert!(message.contains(&first), "names the commit: {message}");
+    assert!(message.contains("shallow"), "{message}");
+    assert!(!message.contains("is not on"), "{message}");
+    assert_eq!(after_refusal, before, "the undecided sync wrote");
+    assert_eq!(whole, Some(0), "{synced}");
+    assert_eq!(synced["commit"], first.as_str(), "{synced}");
+    // A tip the source advertises is proven on it, shallow or not.
+    assert_eq!(tip, Some(0), "{at_tip}");
+    assert_eq!(at_tip["commit"], later.as_str(), "{at_tip}");
+}
+
 /// Copy the directory tree `from` to `to`.
 fn copy_dir_all(from: &Path, to: &Path) {
     for (rel, bytes) in files(from) {

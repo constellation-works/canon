@@ -331,16 +331,7 @@ impl Repository {
     ///
     /// [`Error`] when `git` fails or prints neither `true` nor `false`.
     pub fn is_shallow(&self) -> Result<bool, Error> {
-        const CALL: &str = "rev-parse";
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(&Call::new(CALL).flag("--is-shallow-repository"))
-            .map_err(|err| translate(err, ""))?;
-        match reply.stdout.trim_ascii() {
-            b"true" => Ok(true),
-            b"false" => Ok(false),
-            _ => Err(Error::Unreadable { call: CALL }),
-        }
+        shallow(&self.git("rev-parse")?)
     }
 
     /// A standard's git tree id, omitting the generated INDEX.md in format 2.
@@ -456,8 +447,11 @@ impl Repository {
 
     /// Whether `commit` is reachable from one of the repository's
     /// remote-tracking refs of `origin` (`refs/remotes/origin/*`), as of its
-    /// last fetch; a commit the repository does not hold is not. `None` when
-    /// the repository has no such ref. Reads nothing over the network.
+    /// last fetch; in a full history, a commit the repository does not hold
+    /// is not. `None` when the repository has no such ref, or when it is a
+    /// shallow clone and no ref reaches the commit: a graft can hide the
+    /// ancestry that would, so only a positive is proven there. Reads
+    /// nothing over the network.
     ///
     /// # Errors
     ///
@@ -483,9 +477,9 @@ impl Repository {
         }
         let types = object_types(&git, std::iter::once(commit.to_owned()))?;
         if types.get(commit).map(String::as_str) != Some("commit") {
-            return Ok(Some(false));
+            return Ok(if shallow(&git)? { None } else { Some(false) });
         }
-        reaches(&git, commit, &tips).map(Some)
+        settles(&git, commit, &tips)
     }
 
     /// The repository's physical root, for a `git` that runs `call` there:
@@ -756,6 +750,35 @@ pub(super) fn reaches(git: &Git, commit: &str, tips: &[String]) -> Result<bool, 
         )
         .map_err(|err| translate(err, ""))?;
     Ok(reply.stdout.iter().all(u8::is_ascii_whitespace))
+}
+
+/// Whether `commit`, which the repository `git` runs in holds, is one of
+/// `tips` or an ancestor of one, where that can be proven: `Some(true)` when
+/// a tip reaches it, `Some(false)` when none does in a full history, and
+/// `None` when none does in a shallow clone, whose grafts can cut off the
+/// ancestry that would reach it. Every tip must be a commit the repository
+/// holds.
+pub(super) fn settles(git: &Git, commit: &str, tips: &[String]) -> Result<Option<bool>, Error> {
+    if reaches(git, commit, tips)? {
+        Ok(Some(true))
+    } else if shallow(git)? {
+        Ok(None)
+    } else {
+        Ok(Some(false))
+    }
+}
+
+/// Whether the repository `git` runs in is a shallow clone.
+fn shallow(git: &Git) -> Result<bool, Error> {
+    const CALL: &str = "rev-parse";
+    let reply = git
+        .run(&Call::new(CALL).flag("--is-shallow-repository"))
+        .map_err(|err| translate(err, ""))?;
+    match reply.stdout.trim_ascii() {
+        b"true" => Ok(true),
+        b"false" => Ok(false),
+        _ => Err(Error::Unreadable { call: CALL }),
+    }
 }
 
 /// The path `git rev-parse --show-toplevel` printed: its bytes less the one

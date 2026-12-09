@@ -288,6 +288,10 @@ impl WithdrawalFailure {
 /// any advertised tip `repository` lacks is fetched into it first, by ref
 /// name, as objects only: no ref, tag or `FETCH_HEAD` is written. A local
 /// path is read like any remote; a remote helper (`<helper>::`) never is.
+/// `Some(true)` when an advertised tip reaches the commit, `Some(false)`
+/// when none does in `repository`'s full history, and `None` when none
+/// does and `repository` is a shallow clone, whose grafts can cut off the
+/// ancestry that would: there the answer is unknown, never `false`.
 ///
 /// # Errors
 ///
@@ -299,7 +303,7 @@ pub fn published(
     url: &str,
     commit: &str,
     vars: Vec<(OsString, OsString)>,
-) -> Result<bool, Error> {
+) -> Result<Option<bool>, Error> {
     if url.is_empty()
         || url.starts_with('-')
         || url.chars().any(char::is_control)
@@ -341,7 +345,7 @@ pub fn published(
         .values()
         .any(|(object, peeled)| peeled.unwrap_or(object) == commit)
     {
-        return Ok(true);
+        return Ok(Some(true));
     }
     let types = super::object_types(&git, refs.values().map(|(object, _)| (*object).to_owned()))?;
     let missing: Vec<&str> = refs
@@ -370,7 +374,7 @@ pub fn published(
         .into_iter()
         .filter(|tip| types.get(tip).is_some_and(|kind| kind == "commit"))
         .collect();
-    super::reaches(&git, commit, &tips)
+    super::settles(&git, commit, &tips)
 }
 
 /// Make `origin/HEAD` match the remote's default: set it when Git can infer

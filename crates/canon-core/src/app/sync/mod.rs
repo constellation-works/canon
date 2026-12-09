@@ -136,6 +136,16 @@ pub enum Refusal {
         /// The commit.
         commit: String,
     },
+    /// The source was read, but the canon repository is a shallow clone and
+    /// none of the source's branches or tags reaches the commit in the
+    /// history it holds: a graft can cut off the ancestry that would, so
+    /// whether the commit is on the source is unknown.
+    Shallow {
+        /// The declared source.
+        url: String,
+        /// The commit.
+        commit: String,
+    },
     /// The canon's declared source could not be read to confirm the commit
     /// is on it.
     SourceUnreadable {
@@ -169,6 +179,7 @@ impl Refusal {
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
             Self::Unpublished { .. } => "canon_commit_unpublished",
+            Self::Shallow { .. } => "shallow_clone",
             Self::SourceUnreadable { .. } => "canon_source_unreadable",
             Self::Busy { .. } => "concurrent_edit",
         }
@@ -201,6 +212,12 @@ impl Refusal {
                 "commit {commit} is not on the canon's source {url}, so no lock may pin it; \
                  land the change in the canon, then run canon sync again"
             ),
+            Self::Shallow { url, commit } => format!(
+                "the canon clone is shallow, so no branch or tag of the canon's source {url} \
+                 can be shown to reach commit {commit}, nor shown not to; fetch the clone's \
+                 whole history (git fetch --unshallow), then run canon sync again; nothing \
+                 was written"
+            ),
             Self::SourceUnreadable { url, reason } => format!(
                 "the canon's source {url} could not be read to confirm the commit is on it \
                  ({reason}); nothing was written"
@@ -228,7 +245,8 @@ impl Refusal {
             | Self::Vendor(_)
             | Self::Block { .. }
             | Self::Link { .. }
-            | Self::Unpublished { .. } => Kind::Refused,
+            | Self::Unpublished { .. }
+            | Self::Shallow { .. } => Kind::Refused,
             Self::SourceUnreadable { .. } => Kind::Io,
             Self::Busy { .. } => Kind::Busy,
         }
