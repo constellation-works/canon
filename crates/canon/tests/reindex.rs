@@ -97,6 +97,30 @@ fn the_lint_names_the_first_differing_line_and_the_command() {
 }
 
 #[test]
+fn the_lint_names_the_first_differing_line_when_the_generator_header_is_missing() {
+    let canon = Canon::new();
+    let path = canon.index("STD-02");
+    let fresh = std::fs::read_to_string(&path).unwrap();
+    let header = fresh.lines().next().unwrap();
+    let malformed = fresh.replacen(header, "not an index", 1);
+    assert_ne!(malformed, fresh, "the fixture has the generator header");
+    std::fs::write(path, malformed).unwrap();
+
+    let problems = canon.stale_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("at line 1:"), "{problems:?}");
+    assert!(
+        problems[0].contains("expected \"<!-- canon index generator 1:"),
+        "{problems:?}"
+    );
+    assert!(
+        problems[0].contains("found \"not an index\""),
+        "{problems:?}"
+    );
+    assert!(problems[0].contains("canon reindex"), "{problems:?}");
+}
+
+#[test]
 fn reindex_rewrites_a_stale_index_and_nothing_else() {
     let canon = Canon::new();
     let fresh = canon.stale("STD-02");

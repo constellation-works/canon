@@ -673,12 +673,19 @@ impl<'canon> Context<'canon> {
                     }
                 }
                 Some(_) => {}
-                None => findings.error(
-                    "index_stale",
-                    format!(
-                        "{id}: INDEX.md does not open with the generator line canon writes; run 'canon reindex' to rewrite it"
-                    ),
-                ),
+                None => {
+                    let fresh = listing::render(id, &parts, facts);
+                    let difference = listing::first_difference(&current, &fresh).map_or_else(
+                        || "the text is unexpectedly identical".to_owned(),
+                        |item| item.describe(),
+                    );
+                    findings.error(
+                        "index_stale",
+                        format!(
+                            "{id}: INDEX.md does not open with the generator line canon writes; differs at {difference}; run 'canon reindex' to rewrite it"
+                        ),
+                    );
+                }
             }
         }
         let live = |part: &Part| part.rules.iter().filter(|bullet| !bullet.retired).count();
