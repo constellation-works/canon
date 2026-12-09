@@ -2,6 +2,7 @@
 
 use super::{Error, Outcome};
 use crate::composition::Ctx;
+use crate::format::baseline;
 use crate::format::config::{self, Adopt};
 use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::lint::{self, Problem, Report, Severity, adopter};
@@ -219,6 +220,11 @@ fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result
             &adopt,
             &String::from_utf8_lossy(&bytes),
         ));
+    }
+    if let Some(bytes) = source.read(baseline::FILE)? {
+        report
+            .problems
+            .extend(adopter::baseline(&adopt, &String::from_utf8_lossy(&bytes)));
     }
     Ok(report)
 }

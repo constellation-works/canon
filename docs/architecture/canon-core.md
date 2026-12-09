@@ -218,6 +218,7 @@ app/                 Defines one app per subject; imports composition, format, g
 format/              Defines the canon format, versions 1 and 2, and its lint; imports no sibling modules.
   config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
+  baseline.rs        canon.baseline: its entries, malformed lines and repeated keys
   cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, a standard id alone, and CP-n
   frontmatter.rs     a rules file's frontmatter fields, lists and binds
   rule.rs            the rule and principle bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name; a rule's summary

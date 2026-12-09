@@ -18,6 +18,13 @@
 //! its manifest for provenance. It exits 0 (intact and clean), 1 (tampered,
 //! or a check found something) or 2 (cannot run: no SHA-256 tool, or a check
 //! that could not run and none that found something).
+//!
+//! With a `canon.baseline` beside `canon.toml` it also counts the findings the
+//! scripts print by rule and path and compares them with the file's entries,
+//! in `sh` and `awk`, so CI needs no canon binary: more than an entry, or a
+//! finding with no entry, fails and is printed; fewer is a notice. A script
+//! that exits 1 and prints no finding line fails; a baseline line it cannot
+//! read is "cannot run". With no `canon.baseline`, any finding fails.
 
 /// The script, with its settings in `@…@` placeholders.
 const TEMPLATE: &str = r#"#!/bin/sh
@@ -130,6 +137,17 @@ fi
 
 findings=0
 broken=0
+baseline="$root/canon.baseline"
+if [ -e "$baseline" ] || [ -L "$baseline" ]; then
+  if [ ! -f "$baseline" ] || [ -L "$baseline" ]; then
+    printf 'canon check: cannot run: canon.baseline is not a regular file\n' >&2
+    exit 2
+  fi
+  have_baseline=1
+else
+  have_baseline=0
+fi
+all=
 # Each script gets only the variables `canon check` passes (STD-05 R10), so CI's
 # variables and secrets never reach code vendored from the canon.
 for script in @SCRIPTS@; do
@@ -151,18 +169,78 @@ for script in @SCRIPTS@; do
       flags=
       ;;
   esac
-  (cd "$root" && env -i ${PATH+"PATH=$PATH"} ${HOME+"HOME=$HOME"} ${LANG+"LANG=$LANG"} \
+  # The output is held so the baseline can count its findings, then printed
+  # as the script wrote it.
+  out=$(cd "$root" && env -i ${PATH+"PATH=$PATH"} ${HOME+"HOME=$HOME"} ${LANG+"LANG=$LANG"} \
     ${LC_ALL+"LC_ALL=$LC_ALL"} ${TMPDIR+"TMPDIR=$TMPDIR"} $runner $flags "$here/$script")
   code=$?
+  if [ -n "$out" ]; then printf '%s\n' "$out"; fi
+  lines=$(printf '%s\n' "$out" | grep -c '^STD-[0-9][0-9]* §R[0-9][0-9]* ')
+  if [ "$have_baseline" -eq 1 ]; then
+    all="$all
+$out"
+  fi
   case $code in
     0) ;;
-    1) findings=1 ;;
+    1)
+      # With a baseline the comparison below decides; a script that exits 1
+      # without one finding line gives it nothing to count, so that fails.
+      if [ "$have_baseline" -eq 0 ] || [ "$lines" -eq 0 ]; then findings=1; fi
+      ;;
     *)
       printf 'canon check: cannot run %s (exit %s)\n' "$vendored/$script" "$code" >&2
       broken=1
       ;;
   esac
 done
+if [ "$have_baseline" -eq 1 ]; then
+  # Findings are counted by rule and path (a trailing :<line> dropped) and
+  # compared with canon.baseline: more than an entry, or no entry, fails;
+  # fewer is a notice. The awk prints F, N or M lines: a failure, a notice or
+  # a baseline line it cannot read.
+  verdict=$(printf '%s\n' "$all" | awk -v baseline="$baseline" '
+    function plural(n) { return n == 1 ? "1 finding" : n " findings" }
+    BEGIN {
+      while ((getline l < baseline) > 0) {
+        n++
+        if (split(l, f, "\t") != 3 || f[1] !~ /^STD-[0-9]+ §R[0-9]+$/ || f[2] !~ /^[1-9][0-9]*$/ || f[3] == "" || index(f[3], "\r")) {
+          print "M canon.baseline line " n ": not `STD-nn §Rn`, a positive count and a path, tab-separated"
+          continue
+        }
+        key = f[1] SUBSEP f[3]
+        if (key in allowed) { print "M canon.baseline line " n ": " f[1] " for " f[3] " repeats an earlier line"; continue }
+        allowed[key] = f[2] + 0; rule[key] = f[1]; path[key] = f[3]
+      }
+    }
+    match($0, /^STD-[0-9]+ §R[0-9]+ /) {
+      r = substr($0, 1, RLENGTH - 1)
+      p = substr($0, RLENGTH + 1)
+      i = index(p, ": ")
+      if (i) p = substr(p, 1, i - 1)
+      sub(/:[0-9]+$/, "", p)
+      key = r SUBSEP p
+      found[key]++; rule[key] = r; path[key] = p
+    }
+    END {
+      for (key in found) {
+        if (!(key in allowed)) print "F " rule[key] " " path[key] ": " plural(found[key]) ", no canon.baseline entry"
+        else if (found[key] > allowed[key]) print "F " rule[key] " " path[key] ": " plural(found[key]) ", canon.baseline allows " allowed[key]
+        else if (found[key] < allowed[key]) print "N " rule[key] " " path[key] ": " plural(found[key]) ", canon.baseline records " allowed[key]
+      }
+      for (key in allowed) if (!(key in found)) print "N " rule[key] " " path[key] ": no findings, canon.baseline records " allowed[key]
+    }') || verdict='M the baseline comparison could not run'
+  verdict=$(printf '%s\n' "$verdict" | LC_ALL=C sort)
+  if printf '%s\n' "$verdict" | grep -q '^M '; then
+    printf '%s\n' "$verdict" | grep '^M ' | sed 's/^M /canon check: cannot run: /' >&2
+    broken=1
+  else
+    if printf '%s\n' "$verdict" | grep -q '^F '; then
+      printf '%s\n' "$verdict" | grep '^F ' | sed 's/^F /canon check: FAIL: /' >&2
+      findings=1
+    fi
+    printf '%s\n' "$verdict" | grep '^N ' | sed 's/^N /canon check: notice: /; s/$/; the baseline can be lowered/' >&2
+  fi
+fi
 if [ "$findings" -ne 0 ]; then exit 1; fi
 if [ "$broken" -ne 0 ]; then exit 2; fi
 printf 'canon check: OK (%s intact, block present, checks clean)\n' "$vendored"

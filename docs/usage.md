@@ -100,7 +100,7 @@ canon lint --json | jq '.problems[] | select(.severity == "error")'
 stable code (format.md §8, §9.9) and one line. A clean canon prints nothing on
 stdout and a notice on stderr. Any error makes it exit 1 after the rows, with
 `lint_failed`; a warning or a note does not. In format 2 it also lints `vocabulary.toml`,
-`principles/`, each standard's subgroups and `INDEX.md`, and where retired ids are forwarded. In a repository whose `canon.toml` has `[adopt]`, `lint` also validates the declaration, under the standard `adopt`: each id in `standards`, `[adopt.binds]` and the keys of `[adopt.gates]` and `[[adopt.deviation]]` (format.md §8). A format 2 record is also checked against the files beside it: its profile keys against the vendored `vocabulary.toml`, each decision's path and anchor, and the vendored `check.sh`'s record of the profile and declines (format.md §9.7). With both tables, one report holds both. `--rev <REV>` reads the canon at that
+`principles/`, each standard's subgroups and `INDEX.md`, and where retired ids are forwarded. In a repository whose `canon.toml` has `[adopt]`, `lint` also validates the declaration, under the standard `adopt`: each id in `standards`, `[adopt.binds]` and the keys of `[adopt.gates]` and `[[adopt.deviation]]` (format.md §8). A format 2 record is also checked against the files beside it: its profile keys against the vendored `vocabulary.toml`, each decision's path and anchor, and the vendored `check.sh`'s record of the profile and declines (format.md §9.7), and `canon.baseline` beside it for a malformed line, a repeated key and a rule with no deviation (format.md §7.1). With both tables, one report holds both. `--rev <REV>` reads the canon at that
 commit from git objects instead of the working tree, so the directory must be
 a repository's root; a revision that names no commit fails with `rev_unknown`
 and a hint to pass one that exists or to commit first. With `--json`, the result is
@@ -1058,6 +1058,18 @@ without access to the canon, which may be private: `sh <path>/check.sh`
 that holds a Python script (`checks/<name>.py`) also needs `python3` on the
 `PATH` where `check.sh` runs: it runs the script as `python3 -I -B <script>`,
 and a missing `python3` is a check that cannot run, exit 2, never findings.
+
+With a `canon.baseline` beside `canon.toml` (format.md §7.1), `check.sh` also compares
+what the scripts printed with it, in `sh` and `awk` and so with no canon binary. It counts
+the finding lines (`STD-nn §Rn <path>[:<line>]: <what>`) by rule and path. A path with more
+findings than its entry, or a finding with no entry, fails with exit 1 and is printed on
+stderr; a path with fewer findings than its entry passes, and a notice says the baseline can
+be lowered. A script that exits 1 without printing a finding line still fails. A baseline
+line it cannot read or a repeated key is a check that cannot run, exit 2. With no
+`canon.baseline`, any finding fails. `canon lint` reports an entry for a rule with no
+`[[adopt.deviation]]` (`baseline_no_deviation`), a malformed line (`baseline_malformed`) and a
+repeated rule and path (`baseline_duplicate`); it does not yet write the file or check that an
+entry was not raised.
 Each generated `check.sh`
 embeds the SHA-256 of the `canon.lock` the same sync wrote, in its
 `# canon-lock-sha256:` line, and fails offline, exit 1, when `canon.lock` is

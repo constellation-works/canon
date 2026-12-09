@@ -1141,3 +1141,128 @@ fn a_python_script_without_python3_is_a_check_that_cannot_run() {
         "{stderr}"
     );
 }
+
+/// `sh docs/standards/check.sh` in `dir`, the way CI runs it with no canon
+/// binary: its exit code, stdout and stderr.
+fn run_script(fx: &Fixture, dir: &Path) -> (Option<i32>, String, String) {
+    let out = fx
+        .command("sh")
+        .current_dir(dir)
+        .arg("docs/standards/check.sh")
+        .output()
+        .unwrap();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// The adopter with `src/a.rs` holding two untracked TODOs and `src/b.rs`
+/// holding one.
+fn adopter_with_todos(fx: &Fixture) -> PathBuf {
+    let (canon, _) = canon(fx);
+    let dir = adopter(fx, &canon);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n// TODO two\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// TODO three\n").unwrap();
+    dir
+}
+
+#[test]
+fn with_no_baseline_any_finding_fails_the_script() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let (code, stdout, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("STD-01 §R1 src/a.rs:1: TODO names no tracked item"));
+    assert!(!stderr.contains("baseline"), "{stderr}");
+}
+
+#[test]
+fn a_path_at_or_under_its_baseline_count_passes_and_a_lower_count_is_noticed() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (at, stdout, stderr) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n").unwrap();
+    let (under, _, notice) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+    let (gone, _, removed) = run_script(&fx, &dir);
+
+    assert_eq!(at, Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("checks clean"), "{stdout}");
+    assert!(!stderr.contains("notice"), "{stderr}");
+    assert_eq!(under, Some(0), "{notice}");
+    assert!(
+        notice.contains(
+            "canon check: notice: STD-01 §R1 src/a.rs: 1 finding, canon.baseline records 2; \
+             the baseline can be lowered"
+        ),
+        "{notice}"
+    );
+    assert_eq!(gone, Some(0), "{removed}");
+    assert!(
+        removed.contains("STD-01 §R1 src/b.rs: no findings, canon.baseline records 1"),
+        "{removed}"
+    );
+}
+
+#[test]
+fn a_path_over_its_count_and_a_finding_with_no_entry_fail_and_are_printed() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+    let (code, stdout, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(
+            "canon check: FAIL: STD-01 §R1 src/a.rs: 2 findings, canon.baseline allows 1"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .contains("canon check: FAIL: STD-01 §R1 src/b.rs: 1 finding, no canon.baseline entry"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("checks clean"), "{stdout}");
+}
+
+#[test]
+fn a_baseline_line_the_script_cannot_read_is_a_check_that_cannot_run() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1 1 src/b.rs\nSTD-01 §R1\t3\tsrc/a.rs\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 2: not"), "{stderr}");
+    assert!(
+        stderr.contains("canon.baseline line 3: STD-01 §R1 for src/a.rs repeats"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn canon_check_runs_the_baseline_gate_through_the_script() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (clean, payload, _) = check(&fx, &dir, &[]);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t2\tsrc/a.rs\n").unwrap();
+    let (over, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(clean, Some(0), "{payload}");
+    assert_eq!(over, Some(1), "{error}");
+}
