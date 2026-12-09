@@ -1065,7 +1065,8 @@ the finding lines (`STD-nn §Rn <path>[:<line>]: <what>`) by rule and path. A pa
 findings than its entry, or a finding with no entry, fails with exit 1 and is printed on
 stderr; a path with fewer findings than its entry passes, and a notice says the baseline can
 be lowered. A script that exits 1 without printing a finding line still fails. A baseline
-line it cannot read or a repeated key is a check that cannot run, exit 2. With no
+line it cannot read, a repeated key, or a `canon.baseline` it cannot open or read is a check
+that cannot run, exit 2. With no
 `canon.baseline`, any finding fails. `canon lint` reports an entry for a rule with no
 `[[adopt.deviation]]` (`baseline_no_deviation`), a malformed line (`baseline_malformed`) and a
 repeated rule and path (`baseline_duplicate`); it does not yet write the file or check that an
