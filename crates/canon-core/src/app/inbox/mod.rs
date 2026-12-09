@@ -38,6 +38,7 @@ pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
 
 use crate::app::amend::{Amended, Input};
 use crate::composition::{Ctx, Runtime, State};
+use crate::script::Call;
 use canon_store::BadRecord;
 use canon_store::contract::{Item, ItemId, StateName};
 use cw_app::{App, AuditMeta, Finished, Origin};
@@ -459,7 +460,7 @@ impl App for InboxApp {
             Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
             Command::Show(id) => read::show(ctx, &id),
             Command::Draft { id, input } => draft::draft(ctx, &id, &input),
-            Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, resolution),
+            Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, &resolution),
             Command::Write { id, dir } => write::write(ctx, id, dir),
             Command::Import { from, canon, dir } => import::import(ctx, &from, canon, &dir),
         }
@@ -511,6 +512,43 @@ pub(crate) fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_ba
     let mut unresolved = rule::unresolved(inbox.all()?, canon);
     unresolved.shadowed = inbox.shadowed(state);
     Ok(unresolved)
+}
+
+/// Move the existing item `id` to the state `apply` decides, in one write:
+/// what `draft` and `resolve` share.
+///
+/// A command backend is sent the changed item by `send`, with the state it
+/// was read in, and there is no local fallback. The built-in store decides
+/// the transition before it is created (STD-02 R34), refusing a missing,
+/// bad or resolved item, then decides it again against the row the write
+/// sees, in the same transaction as the `put`. `apply` runs on each read,
+/// so it carries the action's own rule and error.
+///
+/// The changed item and where it lives, for the caller's trace.
+fn transition(
+    ctx: &Ctx<'_>,
+    id: &ItemId,
+    send: fn(&Call, &Item, &backend::Expect) -> Result<Item, Error>,
+    apply: impl Fn(Item) -> Result<Item, Error>,
+) -> Result<(Item, PathBuf), Error> {
+    let inbox = backend::Inbox::open(ctx.state())?;
+    if let Some(call) = inbox.command() {
+        let (item, expect) = backend::for_write(call, id, inbox.path())?;
+        return Ok((send(call, &apply(item)?, &expect)?, inbox.path()));
+    }
+    let store = ctx.state().store();
+    {
+        let snapshot = store.read_before_write()?;
+        apply(rule::found(snapshot.inbox().get(id)?, id, store.path())?)?;
+    }
+    let item = store.write(|tx| {
+        let item = rule::found(tx.inbox().get(id)?, id, store.path())
+            .and_then(&apply)
+            .map_err(cw_base::Error::from)?;
+        tx.inbox().put(&item)?;
+        Ok(item)
+    })?;
+    Ok((item, store.path()))
 }
 
 /// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows
