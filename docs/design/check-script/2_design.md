@@ -7,13 +7,14 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved, nothing built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
+summary: "Approved; only the cleared environment is built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
 ---
 
 # Design: check script
 
-The owner approved this design on 2026-12-08. Nothing here is built: command names, flags,
-file names and error codes are settled by the build with goldens. Section 1
+The owner approved this design on 2026-12-08. Nothing here is built except the cleared
+environment, which shipped in `cd31031` (section 3): command names, flags, file names and
+error codes are settled by the build with goldens. Section 1
 says what exists and where it was read; section 11 lists what was measured and what was not.
 
 ## 1. What exists

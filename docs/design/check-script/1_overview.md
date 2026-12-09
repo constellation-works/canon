@@ -9,13 +9,14 @@ type: design
 doc_role: overview
 stage: building
 next: "Build step 1: check.sh runs Python scripts and reads the finding line with an optional line number."
-summary: "Approved, nothing built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
+summary: "Approved; only the cleared environment is built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
 ---
 
 # Overview: check script
 
 The owner approved this design on 2026-12-08 with its six recommendations as written
-([section 4](#4-decided-at-approval)). Nothing here is built.
+([section 4](#4-decided-at-approval)). Nothing here is built except the cleared environment,
+which shipped in `cd31031` ([section 3](#3-at-a-glance)).
 
 The owner asked that each rule of a standard be able to carry a script that checks and audits
 it, and that canon store and manage those scripts. Most of that mechanism exists: a standard
@@ -37,7 +38,7 @@ Read on 2026-12-08 in the five repositories that check the source-style standard
 | No place for a script | A structure gate for STD-02 R53 lives as a command in a table cell of `checks.md`, to be copied. It had three versions in two days: 801 characters of shell, 2,757 of inline Python, 307 of `rg` |
 | A gate that is only lint configuration | Orbit's root workspace does not enable three lints STD-12 names, and scribe does not enable one |
 | Nobody declares a gate | None of the 13 adopter declarations holds `[adopt.gates]`, so `canon health` cannot count per-adopter coverage |
-| The scripts run with CI's whole environment | The generated `check.sh` starts each script with `sh` and passes its own environment on; only `canon check` clears it |
+| The scripts run with CI's whole environment | The generated `check.sh` starts each script with `sh` and passed its own environment on, before `cd31031`; only `canon check` cleared it |
 
 ## 2. Core concepts
 
