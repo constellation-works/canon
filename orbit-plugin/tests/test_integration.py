@@ -272,6 +272,14 @@ class Adapter(support.Sandbox):
         self.assertIn("canoninbox v1", friction["body"])
         listed = self.canon_inbox("list")
         self.assertEqual([item["id"] for item in listed["items"]], [friction["canonical_id"]])
+        shown = self.canon_inbox("show", friction["canonical_id"])
+        self.assertEqual((shown["id"], shown["text"]),
+                         (friction["canonical_id"], "Nothing covers FIXME."))
+        resolved = self.canon_inbox("resolve", friction["canonical_id"], "--rejected",
+                                    "covered by the test")
+        self.assertEqual((resolved["id"], resolved["state"]),
+                         (friction["canonical_id"], "rejected"))
+        self.assertEqual(self.load_db()["frictions"][0]["status"], "resolved")
 
     def canon_inbox(self, *args):
         """canon's own view of the adapter's inbox, through the adapter's data directory."""
