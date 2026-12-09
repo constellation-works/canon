@@ -13,6 +13,7 @@ import subprocess
 import unittest
 
 import support
+from canon_orbit import canon_cli
 from support import git
 
 CANON = support.canon_program()
@@ -290,6 +291,23 @@ class Adapter(support.Sandbox):
         self.assertTrue(friction["title"].endswith("…"), friction["title"])
         self.assertIn(text, friction["body"])
         self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["text"], text)
+
+    def test_an_oversized_rule_reference_files_a_bounded_title_and_the_whole_rule(self):
+        # The tool schema caps `rule` at 64 characters; native canon takes the id as it is, so
+        # this calls `canon gap` the way the adapter does, with the adapter's data directory.
+        rule = "STD-%s@1 §R2" % ("1" * 120)
+        data = os.path.join(self.state, "data")
+        canon_cli.prepare_data_root(data)
+        done = subprocess.run([CANON, "--root", data, "--json", "gap", self.app,
+                               "--rule=" + rule, "--text=Nothing covers this rule."],
+                              capture_output=True, text=True, check=False, env=self.env(),
+                              cwd=self.app)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        [friction] = self.load_db()["frictions"]
+        self.assertEqual(friction["title"], "[canon] gap…")
+        self.assertIn(rule, friction["body"])
+        self.assertIn("Nothing covers this rule.", friction["body"])
+        self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["rule"], rule)
 
     def test_the_fake_orbit_refuses_a_friction_title_past_the_limit(self):
         request = os.path.join(self.tmp, "friction.json")
