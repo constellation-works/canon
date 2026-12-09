@@ -437,10 +437,11 @@ entry, fails (exit 1) and is printed; one with fewer, or an entry whose path has
 with a notice that the baseline can be lowered. Without the file any finding fails. A script
 that exits 1 and prints no finding line fails whatever the baseline holds. A baseline line
 `check.sh` cannot read (a CRLF line is one), or a repeated key, is a check that cannot run
-(exit 2), as is a `canon.baseline` that is not a regular file or that cannot be opened or read.
-If that baseline error occurs together with a script that exits 1 without printing a finding line,
-the script failure takes precedence: `check.sh` exits 1 and still prints the baseline diagnostic.
-Otherwise, the baseline error exits 2, including when a script prints structured findings. The
+(exit 2), as is a `canon.baseline` that cannot be opened or read. A `canon.baseline` that is not a
+regular file exits 2 before any script runs. If a baseline line, a repeated key or an unreadable
+`canon.baseline` occurs together with a script that exits 1 without printing a finding line, the
+script failure takes precedence: `check.sh` exits 1 and still prints the baseline diagnostic.
+Otherwise, that baseline error exits 2, including when a script prints structured findings. The
 comparison is `sh` and `awk` in the generated script; it needs no canon binary. Counts are per
 file: a change that fixes one finding and adds another in the same file passes.
 
