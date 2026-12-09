@@ -114,7 +114,7 @@ copies, as one. A report directory inside a standard is refused as
 is not. The owner chooses where to keep and commit snapshots.
 
 The table has one row per adopter and pin: `ADOPTER STANDARD PINNED
-CANON DISTANCE INTEGRITY BLOCK`. The notice gives the commit, the lint's
+CANON DISTANCE INTEGRITY BLOCK PUBLISHED`. The notice gives the commit, the lint's
 counts, how many adopters were read, whether an upkeep pass is due, and the
 canon's unresolved inbox items. With `--json`, the result is `{"dir",
 "commit", "lint", "standards", "adopters", "upkeep", "inbox"}`:
@@ -122,7 +122,8 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
 - `lint` is `{"ok", "error_count", "warning_count"}`; `canon lint --rev`
   lists the problems. Each standard is `{"id", "version", "tree"}`.
 - Each adopter is `{"name", "clone", "ref", "commit", "state", "reason",
-  "error", "lock", "pins", "integrity", "block"}`. `state` is `read` or
+  "error", "lock", "locked_commit", "published", "pins", "integrity",
+  "block"}`. `state` is `read` or
   `unread`; `reason` says why one is unread: `no_clones` (no
   `--clones`), `not_cloned` (no repository at `<clones>/<name>`),
   `ref_unavailable` (no commit at the ref), `not_adopting` (no
@@ -136,8 +137,20 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
   the file, the format found and the format read (the adopter is not read
   from other data, and the sentence also goes to stderr as a warning;
   `detail` is `null` otherwise). `lock` says whether the copy has a
-  `canon.lock`. A `canon.toml` in DIR itself with an `[adopt] format` this
-  tool does not read fails the command with `format_unsupported`.
+  `canon.lock`, and `locked_commit` is the canon commit it pins.
+- `published` is the audit of that pin: `true` when the commit is
+  reachable from one of the canon repository's `refs/remotes/origin/*`,
+  `false` when it is not, such as a pin synced from a commit that was never
+  pushed, and `null` for an unread adopter, a copy with no `canon.lock`, a
+  pin `git` cannot check, or when the canon repository has no `origin`
+  remote-tracking ref. It reads the canon repository's refs as of its last fetch
+  and never uses the network, so fetch the canon repository first (`git
+  fetch origin`) for a current audit: a commit pushed since reads `false`
+  until then. Each adopter whose `published` is `false` is also a warning on
+  stderr naming the commit, and its `PUBLISHED` cell is `no`; the Orbit
+  plugin's `canon.status` lists them as `unpublished`. A `canon.toml` in
+  DIR itself with an `[adopt] format` this tool does not read fails the
+  command with `format_unsupported`.
 - Each pin is `{"id", "pinned", "current", "behind", "distance"}`:
   `current` is the canon's version, and `behind` that less the pinned
   one. `distance` is the measure `check` reports: `current`, `behind`,
@@ -858,7 +871,8 @@ of it, or brings that clone up to date. The URL must be `https://`,
 remote helper is refused (`canon_url_unsupported`, exit 2); read a local
 clone with `canon sync --canon <dir>` instead. A mirror whose `remote.origin.url` is not the
 declared URL is refused by `fetch` and `sync` (`mirror_mismatch`). It is
-the only command that uses the network: its `git`
+the only command that fetches a canon (`sync` asks the canon's URL only
+whether it has the commit to pin, below): its `git`
 runs with your own git configuration and an allow-listed environment
 (`PATH`, `HOME`, the ssh agent, the proxies and the certificate variables),
 so your credential helpers and ssh keys apply. With `--json`, the result is
@@ -877,7 +891,7 @@ equal to the declaration at one canon commit: the mirror's `origin/HEAD`,
 or with `--canon <dir>` that local clone's `HEAD`, or the commit `--to`
 names in either. It reads the canon from git objects, never a working tree,
 so an uncommitted edit in the canon is never vendored, and it never
-fetches: without a mirror it fails with `canon_not_fetched`. It writes the
+fetches a mirror: without a mirror it fails with `canon_not_fetched`. It writes the
 files format.md §7 lists, rewrites the managed block in
 `[adopt] instruction_file` (default `AGENTS.md`, a link followed and kept),
 and removes only what it owns and no longer vendors, before it writes, so a
@@ -931,6 +945,30 @@ ID when the kernel exposes it; the identity is diagnostic and can be unavailable
 the lock is released. Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 
+A sync never writes a `canon.lock` that pins a commit the canon's declared
+URL does not have. After the refusals above are checked and before anything
+is written, while it holds the worktree lock, sync asks the `[adopt] canon`
+URL whether the commit is on it: one of the commits its branches
+(`refs/heads/*`) or tags (`refs/tags/*`) advertise, or an ancestor of one; a
+commit only on another ref, such as a pull request's, is not. Its `git` runs
+as `fetch`'s does, with your own git configuration and the allow-listed
+environment, so your credentials apply, under a 300-second deadline per call.
+It lists those refs with `git ls-remote`, and when the repository it reads
+(the mirror, or the `--canon` clone) lacks an advertised tip, it first fetches
+those refs' objects into that repository, writing no ref, tag or
+`FETCH_HEAD`. A local path URL is read like any other; a remote helper
+(`<helper>::`) never is. The check applies with `--canon` and `--to` too, so
+a commit made in a local clone of the canon and never pushed is refused,
+writing nothing (`canon_commit_unpublished`): the message names the commit
+and says to land the change in the canon, then run `canon sync` again. A URL
+that cannot be read (no network, no access, no repository there, a deadline
+passed, or a URL that is empty, starts with `-`, holds a control character or
+names a remote helper) is a separate refusal that also writes nothing and
+never passes (`canon_source_unreadable`). The managed block tells an agent
+the same: "If a vendored standards file is wrong, attach a patch for the canon
+to the task and stop; never sync from a local canon clone." `canon status`
+audits the pins already written (see [Status](#status)).
+
 ## Check
 
 ```sh
@@ -943,15 +981,17 @@ canon check --canon . --to HEAD --json
 expected to be the copy `canon sync` generated. The launcher does not verify
 that: it only refuses a `check.sh` that is a symbolic link, or one with a
 link on the way to it (`path_link`), then runs whatever is there. The
-integrity checks — the vendored files against `SHA256SUMS`, the managed
-block — run inside the script itself, so a modified `check.sh` runs before
+integrity checks — the vendored files against `SHA256SUMS`, `canon.lock`
+against the lock the script was generated with, the managed block — run
+inside the script itself, so a modified `check.sh` runs before
 anything verifies it, and the process group, 600-second deadline, 1 MiB
 output cap and allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL`
 and `TMPDIR` only) bound that child without authenticating it. Only run
 `check` in a checkout whose script you trust, and review each sync's diff
 like a dependency bump. The command
 exits as the script does: 0 when intact and clean, 1 for a changed, added
-or removed file, a missing block or a check's findings (`check_failed`), and
+or removed file, a `canon.lock` other than the bound one, a missing block
+or a check's findings (`check_failed`), and
 2 when the script cannot run (`check_cannot_run`): no SHA-256 tool, a check
 that exits 2, a signal, the deadline, or no `check.sh` yet (run `canon sync`).
 Whenever the script runs, what it printed comes first, on stdout, and the
@@ -965,6 +1005,19 @@ usage error among those refusals is a `--to` with no `--canon` whose canon URL
 names no mirror (`canon_url_unsupported`, `canon_url_invalid`): it exits 2, as a missing
 `check.sh` does, and prints no payload. The MCP `check` tool runs the same
 script with the server's access, so the same trust applies.
+
+The check needs no network and no `git`, so it runs in an adopter's CI
+without access to the canon, which may be private: `sh <path>/check.sh`
+(or `canon check` with no mirror and no `--canon`) uses only POSIX `sh`,
+`sha256sum` or `shasum`, and the usual text tools. Each generated `check.sh`
+embeds the SHA-256 of the `canon.lock` the same sync wrote, in its
+`# canon-lock-sha256:` line, and fails offline, exit 1, when `canon.lock` is
+missing or differs from it (`<path>/canon.lock differs from the lock this
+check.sh was generated for`), even when `SHA256SUMS` was edited to match. It
+does not ask whether the locked commit is on the canon's URL: `canon sync`
+refuses to write such a lock, and `canon status` audits the pins written
+([Fetch and sync](#fetch-and-sync), [Status](#status)). Nothing in the
+check clones or fetches the canon.
 
 A concurrent sync can make check return `concurrent_edit`; wait for the writer
 to finish and run `canon check` again. Check holds the repository lock while

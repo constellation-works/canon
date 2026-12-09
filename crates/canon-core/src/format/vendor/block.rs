@@ -18,6 +18,12 @@ pub const LEGACY_BEGIN: &str = "<!-- constellation-standards:begin -->";
 /// The line that closed the block the umbrella's sync wrote.
 pub const LEGACY_END: &str = "<!-- constellation-standards:end -->";
 
+/// What an agent does with a vendored file it finds wrong: the fix lands in
+/// the canon, never in a sync from a local clone, whose commit no published
+/// canon has.
+pub const GUIDANCE: &str = "If a vendored standards file is wrong, attach a patch for the canon \
+     to the task and stop; never sync from a local canon clone.";
+
 /// The most characters a standard's phrase in the block may hold.
 const PHRASE_CAP: usize = 120;
 
@@ -27,7 +33,8 @@ pub struct Malformed;
 
 /// The block for `standards` of the canon `name`, as the declaration
 /// `adopt` vendors them: a heading, one line per standard with its pin, a
-/// link and its title, and the sentences on deviations and review.
+/// link and its title, the sentences on deviations and review, and
+/// [`GUIDANCE`].
 ///
 /// # Errors
 ///
@@ -62,7 +69,7 @@ pub fn text(name: &str, standards: &[Standard], adopt: &Adopt) -> Result<String,
          `[[adopt.deviation]]` in `canon.toml`; never edit `{path}/` \
          (`sh {path}/check.sh` enforces this).\n\
          Reviewers check every change against the adopted standards and report violations \
-         as `STD-nn §Rn` with file:line evidence.\n{END}\n"
+         as `STD-nn §Rn` with file:line evidence.\n{GUIDANCE}\n{END}\n"
     ));
     Ok(out)
 }

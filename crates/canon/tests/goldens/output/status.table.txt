@@ -1,5 +1,5 @@
-ADOPTER  STANDARD  PINNED  CANON  DISTANCE         INTEGRITY  BLOCK
-kept     STD-01    1       1      current          ok         yes
-second   STD-01    1       1      current          ok         yes
-absent   -         -       -      not_cloned       -          -
-plain    -         -       -      ref_unavailable  -          -
+ADOPTER  STANDARD  PINNED  CANON  DISTANCE         INTEGRITY  BLOCK  PUBLISHED
+kept     STD-01    1       1      current          ok         yes    -
+second   STD-01    1       1      current          ok         yes    -
+absent   -         -       -      not_cloned       -          -      -
+plain    -         -       -      ref_unavailable  -          -      -

@@ -240,7 +240,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
     questions.toml   the shipped question lists, one [[question]] per question
     tests/           unit tests for foresight and its questions
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
-  mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
+  mirror.rs          a canon's mirror under the data directory (clone and fetch) and `published` (is a commit on a canon's URL); the only networked git
   history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path
 script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
   call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables

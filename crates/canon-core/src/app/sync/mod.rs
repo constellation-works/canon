@@ -1,7 +1,9 @@
 //! The `sync` app: make an adopter's vendored directory equal to its
 //! declaration at one canon commit (design §5.2). Audited, since it
 //! writes. It reads the canon from git objects, never a working tree, and
-//! runs nothing from it.
+//! runs nothing from it. Before it writes, it asks the canon's declared URL
+//! whether that commit is on it, and refuses one that is not, or a URL it
+//! cannot read, so no lock pins a commit only a local clone has.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `vendor.rs`; what it writes is
@@ -126,6 +128,22 @@ pub enum Refusal {
         /// Its path, relative to the root.
         path: String,
     },
+    /// The commit to pin is not on the canon's declared source: not a
+    /// branch or tag tip there, nor an ancestor of one.
+    Unpublished {
+        /// The declared source.
+        url: String,
+        /// The commit.
+        commit: String,
+    },
+    /// The canon's declared source could not be read to confirm the commit
+    /// is on it.
+    SourceUnreadable {
+        /// The declared source.
+        url: String,
+        /// Why, in one line.
+        reason: String,
+    },
     /// Another operation holds the same adopter's worktree lock.
     Busy {
         /// Process reported as holding the lock, if available.
@@ -150,6 +168,8 @@ impl Refusal {
             Self::Vendor(refusal) => refusal.code(),
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
+            Self::Unpublished { .. } => "canon_commit_unpublished",
+            Self::SourceUnreadable { .. } => "canon_source_unreadable",
             Self::Busy { .. } => "concurrent_edit",
         }
     }
@@ -177,6 +197,14 @@ impl Refusal {
                 "{path:?} is a link, special file or unsafe name where sync writes or removes; \
                  remove it by hand, then sync again"
             ),
+            Self::Unpublished { url, commit } => format!(
+                "commit {commit} is not on the canon's source {url}, so no lock may pin it; \
+                 land the change in the canon, then run canon sync again"
+            ),
+            Self::SourceUnreadable { url, reason } => format!(
+                "the canon's source {url} could not be read to confirm the commit is on it \
+                 ({reason}); nothing was written"
+            ),
             Self::Busy { holder } => {
                 let identity = holder
                     .map(|pid| format!(" (pid {pid})"))
@@ -199,7 +227,9 @@ impl Refusal {
             | Self::LockFormat(_)
             | Self::Vendor(_)
             | Self::Block { .. }
-            | Self::Link { .. } => Kind::Refused,
+            | Self::Link { .. }
+            | Self::Unpublished { .. } => Kind::Refused,
+            Self::SourceUnreadable { .. } => Kind::Io,
             Self::Busy { .. } => Kind::Busy,
         }
     }

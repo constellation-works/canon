@@ -1,6 +1,7 @@
 //! The `fetch` app: fill or update the mirror of the canon an adopter
 //! declares, under `canons/` in the data directory. Audited, since it writes; the one
-//! command that touches the network (design §5.2).
+//! command that fetches a canon (design §5.2). `sync` also asks the canon's URL,
+//! only to confirm the commit it pins is there.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `update.rs`. Reading the declaration lives here

@@ -37,6 +37,10 @@ const HINTS: &[(&str, &str)] = &[
         "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
     ),
     (
+        "canon_commit_unpublished",
+        "land the change in the canon's repository (push it, or attach a patch for the canon and stop), then run 'canon sync' again at a commit the canon has",
+    ),
+    (
         "canon_exists",
         "pass another directory, or move the entry it names out of the way",
     ),
@@ -51,6 +55,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "canon_not_found",
         "pass the directory that holds canon.toml",
+    ),
+    (
+        "canon_source_unreadable",
+        "make the canon's URL in [adopt] canon readable by git with your credentials ('git ls-remote <url>' must list it), then run 'canon sync' again",
     ),
     (
         "canon_url_invalid",

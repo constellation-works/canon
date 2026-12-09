@@ -85,6 +85,14 @@ fn vendor_copies_the_standards_and_instructions_and_lists_every_file_in_the_sums
             .block
             .contains("- `STD-02@2` — [docs/standards/STD-02-b/STD-02.md]")
     );
+    assert!(
+        vendored.block.lines().any(|line| line
+            == "If a vendored standards file is wrong, attach a patch for the canon to the \
+                task and stop; never sync from a local canon clone."),
+        "{}",
+        vendored.block
+    );
+    assert!(vendored.block.ends_with("\n<!-- canon:end -->\n"));
 }
 
 #[test]

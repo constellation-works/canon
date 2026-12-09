@@ -90,6 +90,7 @@ impl Canon {
         copy_dir(Path::new(FIXTURE), &dir);
         prepare(&dir);
         fx.git(&dir, &["init", "-q"]);
+        fx.serve("https://example.invalid/canon", &dir);
         let canon = Self { fx, dir };
         canon.commit();
         canon
