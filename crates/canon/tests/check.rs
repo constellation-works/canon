@@ -1185,6 +1185,44 @@ fn run_script(fx: &Fixture, dir: &Path) -> (Option<i32>, String, String) {
     (out.status.code(), text(&out.stdout), text(&out.stderr))
 }
 
+/// Update one generated check's digest in the manifest after changing it.
+fn refresh_checksum(fx: &Fixture, standards: &Path, relative: &str) {
+    let checksum = Checksum::Sha256sum.backing(fx);
+    let digest = fx
+        .command(checksum)
+        .arg(relative)
+        .current_dir(standards)
+        .output()
+        .unwrap();
+    assert!(digest.status.success(), "{}", text(&digest.stderr));
+    let digest = text(&digest.stdout)
+        .split_whitespace()
+        .next()
+        .expect("checksum output has a digest")
+        .to_owned();
+
+    let sums_path = standards.join("SHA256SUMS");
+    let sums = std::fs::read_to_string(&sums_path).unwrap();
+    let mut replaced = false;
+    let updated = sums
+        .lines()
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let _old_digest = fields.next();
+            let path = fields.next().unwrap_or_default();
+            if path == relative {
+                replaced = true;
+                format!("{digest}  {path}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(replaced, "{relative} is listed in SHA256SUMS");
+    std::fs::write(sums_path, format!("{updated}\n")).unwrap();
+}
+
 /// The adopter with `src/a.rs` holding two untracked TODOs and `src/b.rs`
 /// holding one.
 fn adopter_with_todos(fx: &Fixture) -> PathBuf {
@@ -1303,6 +1341,26 @@ fn a_crlf_baseline_line_is_a_check_that_cannot_run_with_or_without_findings() {
     assert!(stderr.contains("canon.baseline line 2: not"), "{stderr}");
     assert_eq!(without, Some(2), "{clean_stdout}{clean_stderr}");
     assert!(!clean_stdout.contains("checks clean"), "{clean_stdout}");
+}
+
+#[test]
+fn an_unstructured_child_failure_precedes_a_malformed_baseline_and_keeps_its_diagnostic() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    let child = dir.join("docs/standards").join(relative);
+    std::fs::write(&child, "#!/bin/sh\nexit 1\n").unwrap();
+    refresh_checksum(&fx, &dir.join("docs/standards"), relative);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\r\n").unwrap();
+
+    let (code, stdout, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("canon check: cannot run: canon.baseline line 1: not"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty(), "{stdout}");
 }
 
 #[test]
