@@ -7,19 +7,22 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; only the cleared environment is built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
+summary: "Approved; the cleared environment and Python check scripts are built: what existed for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
 ---
 
 # Design: check script
 
-The owner approved this design on 2026-12-08. Nothing here is built except the cleared
-environment, which shipped in `cd31031` (section 3): command names, flags, file names and
-error codes are settled by the build with goldens. Section 1
-says what exists and where it was read; section 11 lists what was measured and what was not.
+The owner approved this design on 2026-12-08. Built: the cleared environment, which shipped in
+`cd31031` (section 3), and the Python script contract (section 2), which shipped in `b5f4d21`.
+Not built: the count comparison, `canon audit`, the baseline and the rest of the build order in
+[1_overview.md section 5](1_overview.md#5-build-order). Command names, flags, file names and
+error codes are settled by the build with goldens. Section 1 says what existed and where it
+was read; section 11 lists what was measured and what was not.
 
-## 1. What exists
+## 1. What existed before the build
 
-Read in the code at `3d0b862`, not only the docs:
+Read in the code at `3d0b862`, before the build, not only the docs. Section 2 says what the
+build changed:
 
 - **The files.** A standard may hold `checks/`, flat, `<name>.sh` only; lint refuses anything
   else and reports a script no rule names (`script_unused`) or a named script that is missing
@@ -35,14 +38,15 @@ Read in the code at `3d0b862`, not only the docs:
   format 2 the selected scripts are those of live portable rules in the parts that bind.
 - **The containment.** `canon check` runs `check.sh` in its own process group with a
   600-second deadline, a 1 MiB output cap and five variables: `PATH`, `HOME`, `LANG`,
-  `LC_ALL`, `TMPDIR` (`crates/canon-core/src/script/mod.rs`). The generated `check.sh`
-  run directly, which is how every adopter's `make` target runs it, starts each script
-  under `env -i` with the same five variables
-  (`crates/canon-core/src/format/vendor/check.rs`; `crates/canon/tests/check.rs` covers
-  both routes). Before `cd31031` it passed its whole environment to each script.
+  `LC_ALL`, `TMPDIR` (`crates/canon-core/src/script/mod.rs`). The generated `check.sh`,
+  run directly (how every adopter's `make` target runs it), passed its whole environment to
+  each script at `3d0b862` (`crates/canon-core/src/format/vendor/check.rs`). `cd31031` made it
+  start each script under `env -i` with the same five variables; `crates/canon/tests/check.rs`
+  covers both routes.
 - **The move.** `amend`'s `change` sets a rule's check kind and script, and bumps the version.
-  `editorial` refuses a kind or script as `invalid_input` (`crates/canon-core/src/app/amend/change.rs`).
-  Only `change` and `merge` stamp `changed` (`crates/canon-core/src/app/amend/edit.rs`).
+  No refusal of an `editorial` that does so existed at `3d0b862`; `525d680` added one, refusing
+  it as `invalid_input` (`crates/canon-core/src/app/amend/change.rs`). Only `change` and `merge`
+  stamp `changed` (`crates/canon-core/src/app/amend/edit.rs`).
 
 So a canon can already ship a script per rule. What stops the adopters' checkers from moving
 in is below.
@@ -51,13 +55,16 @@ in is below.
 
 Changes to format.md section 5. Everything not named here stays.
 
-| Today | Proposed | The need |
+Rows 1, 3 and 4 shipped in `b5f4d21` and row 5 in `cd31031`. Row 2 is written in
+`docs/format.md` section 5; `canon lint` does not check a script's imports.
+
+| Before the build | After the build | The need |
 |---|---|---|
 | `<name>.sh`, run with `sh` | Also `<name>.py`, run as `python3 -I -B <script>` | All five copies of the source-style checker are Python or wrap it; the R53 gate became 2,757 characters of inline Python for want of a file |
 | Nothing said about other files | A script is one file and loads only its language's standard library | A reviewer of a sync reads one file; a planted module beside it cannot be imported |
 | `STD-nn §Rn <path>: <what>` | The same, and the path may end `:<line>` | The Python copies print `path:line: Rn: message` on stderr and scribe's prints a third shape; the baseline counts by rule and path, so there must be one shape, on stdout |
 | Exit 0, 1, 2 | Unchanged; a missing interpreter is 2 | Scribe's copy exits 1 when it cannot scan, which reads as findings |
-| The same five variables, whichever way a script is started (`check.sh` or `canon check`) | Unchanged | Section 3 |
+| `canon check` gives a script five variables; `check.sh` run directly gives it its whole environment | The same five variables, whichever way a script is started (`check.sh` or `canon check`) | Section 3 |
 
 `-I` keeps Python from reading `PYTHON*` variables, the user's site directory and the
 script's own directory; `-B` keeps it from writing bytecode beside a vendored file, which the
@@ -70,7 +77,8 @@ removes. An exception one adopter needs is a deviation with baseline entries (se
 which records it where a reviewer and the canon's owner can see it.
 
 **The cost.** An adopter whose standards carry a Python script needs `python3` on the path
-where `check.sh` runs. Today the generated script needs only POSIX sh and a SHA-256 tool.
+where `check.sh` runs. The generated script needs POSIX sh and a SHA-256 tool, and `python3` where
+an adopted standard holds a `.py` script; before `b5f4d21` it needed nothing beyond those two.
 The Python version a script may assume is the build's to pin; the scripts ran here on 3.14
 and the oldest in use across the adopters' runners was not read.
 
