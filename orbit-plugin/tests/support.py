@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,7 +50,8 @@ class Sandbox(unittest.TestCase):
         self.orbit_bin = os.path.join(self.orbit_dir, "orbit")
         shutil.copy(os.path.join(HERE, "fake_orbit.py"), self.orbit_bin)
         os.chmod(self.orbit_bin, 0o755)
-        self.db = {"tasks": [], "frictions": [], "artifacts": {}}
+        self.db = {"tasks": [], "frictions": [], "artifacts": {},
+                   "agent_refused": sorted(agent_refused_tools())}
         self.save_db()
         self.config = {}
         self.bin_dir = self.mkdir("bin")
@@ -102,3 +104,22 @@ class Sandbox(unittest.TestCase):
         response = self.call(workspace, tool, request)
         self.assertFalse(response.get("ok"), response)
         return response["error"]
+
+
+def agent_refused_tools():
+    """The manifest's mutating tools not marked agent_callable. Real Orbit refuses each of them as
+    a task's required tool, because agent work cannot call them, and so does the fake."""
+    path = os.path.join(HERE, os.pardir, ".orbit-plugin", "plugin.yaml")
+    refused, name, mutating, agent = set(), None, False, False
+    with open(path, encoding="utf-8") as handle:
+        for line in list(handle) + ["    - name: end\n"]:
+            match = re.match(r"^    - name: (\S+)", line)
+            if match:
+                if name and mutating and not agent:
+                    refused.add("canon." + name)
+                name, mutating, agent = match.group(1), False, False
+            elif line.strip() == "execution_kind: mutating":
+                mutating = True
+            elif line.strip() == "agent_callable: true":
+                agent = True
+    return refused

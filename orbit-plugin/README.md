@@ -99,9 +99,10 @@ Routine names are unique on a host, so the routines in `.orbit-plugin/definition
 templates. To use one, copy it into an adopting workspace's `.orbit/routines/` as
 `canon-<job>-<workspace>.yaml`, set `name` to match, and enable it there. `intake` is the
 exception: copy it as `canon-intake.yaml` into the canon's own workspace (the checkout
-`canon_root` names), not an adopter. Its amend task runs `canon.amend` in the workspace it is
-filed in, which canon amends only in a canon checkout, so `canon.intake` refuses any other
-workspace with `workspace_not_canon` before it imports or files anything.
+`canon_root` names), not an adopter. Its amend task runs the `canon amend` command in the
+workspace it is filed in, as ordinary agent work that requires no plugin tool. canon amends only
+a canon checkout, so `canon.intake` refuses any other workspace with `workspace_not_canon` before
+it imports or files anything.
 
 ## Limits
 

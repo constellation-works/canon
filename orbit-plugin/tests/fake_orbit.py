@@ -55,6 +55,11 @@ def find(db, task_id):
 
 
 def task_add(db, request):
+    for tool in request.get("required_tools") or ():
+        if tool in db.get("agent_refused", ()):
+            fail("invalid input: required_tools cannot require '%s': its mutating plugin tool "
+                 "requires operator or runner capability and cannot be called by "
+                 "agent_implement (invalid_input)" % tool)
     task = dict(request, id="T-%d" % (len(db["tasks"]) + 1), status="backlog", comments=[])
     task.setdefault("tags", [])
     db["tasks"].append(task)

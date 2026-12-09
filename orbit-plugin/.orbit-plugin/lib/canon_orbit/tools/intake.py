@@ -4,10 +4,11 @@ When a scribe source is configured, `canon inbox import --from scribe` first fil
 `standard` entry as a correction and notes its pickup. Then
 every open correction without its tasks gets two, in the calling workspace, which must be the
 canon's own checkout (any other workspace is refused `workspace_not_canon` before anything is
-imported or filed, because `canon.amend` changes only the checkout it runs in):
+imported or filed, because `canon amend` changes only the checkout it runs in):
 a decision task on the owner's crew that quotes the correction as data, and an amend task blocked
 by it. The owner's answer on the decision task is the approval; the amend task drafts the change
-in the canon's own words and writes it with canon.amend. Filed pairs are recorded under plugin
+in the canon's own words and writes it with the `canon amend` command in its own checkout, as
+ordinary agent work that needs no plugin tool (RB-22 step 2b). Filed pairs are recorded under plugin
 state, and the tasks are found again by title, so a lost reply files nothing twice.
 """
 
@@ -46,7 +47,8 @@ Act on the owner's answer to the decision task this task is blocked by, for inbo
 1. Read the answer. Without one, stop and say so.
 2. approve: write the change as a canon amend input in the canon's own words, never the quote \
 (canon refuses a draft that holds it: `item_quote_in_draft`); attach it with \
-`canon inbox draft {item} --input <file>`, then write it with `canon.amend` and `item: {item}`. \
+`canon inbox draft {item} --input <file>`, then write it with `canon amend --item {item}` in this \
+task's checkout of the canon; the command needs no plugin tool. \
 Once the change lands, record `canon inbox resolve {item} --applied STD-nn@<version>`.
 3. covered: `canon inbox resolve {item} --covered 'STD-nn §Rn'`, with no diff.
 4. reject: `canon inbox resolve {item} --rejected '<reason>'`, with no diff.
@@ -80,7 +82,7 @@ def run(request, ctx):
 
 
 def _require_canon_workspace(ctx, canon_root):
-    """The amend task runs `canon.amend` in the workspace it is filed in, and canon amends only a
+    """The amend task runs `canon amend` in the workspace it is filed in, and canon amends only a
     canon checkout, so a pair filed in an adopter could never be carried out."""
     if os.path.realpath(ctx.workspace_root) != os.path.realpath(canon_root):
         raise ToolError(
@@ -201,7 +203,6 @@ def amend_payload(item, decision_id):
         "description": AMEND_TEXT.format(item=item["id"]) + "\n" + "\n".join(facts[:4]) + "\n",
         "acceptance_criteria": list(AMEND_CRITERIA),
         "tags": list(TAGS),
-        "required_tools": ["canon.amend"],
         "relations": [{"type": "blocked_by", "target": decision_id}],
         "context_files": ["file:canon.toml"],
         "type": "chore",
