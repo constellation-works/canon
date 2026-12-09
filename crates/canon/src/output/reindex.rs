@@ -33,7 +33,7 @@ pub(crate) struct ReindexedPayload {
     pub(crate) id: String,
     /// Its directory, beneath the standards directory.
     pub(crate) directory: String,
-    /// `written`, `current`, `left` (another generator's file) or `none` (a format 1
+    /// `written`, `current`, `left` (a newer generator's file) or `none` (a format 1
     /// canon has no generated index).
     pub(crate) status: String,
 }
