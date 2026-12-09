@@ -268,7 +268,7 @@ lists the operations format 2 adds:
 | `change` | A rule's normative text, and any other part given | `standard`, `expect_version`, `rule`, `text`, `changelog` |
 | `retire` | Retires a rule; its number is never reused | `standard`, `expect_version`, `rule`, `text` (the retired bullet's text), `changelog` |
 | `merge` | `rule` takes new text; each rule in `absorbs` is retired into it, with `merged_into` | `standard`, `expect_version`, `rule`, `absorbs`, `text`, `changelog` |
-| `editorial` | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts, without a version bump | `standard`, `expect_version`, `changelog`, and `rule` for a rule's part |
+| `editorial` | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts other than `kind` and `script`, without a version bump | `standard`, `expect_version`, `changelog`, and `rule` for a rule's part |
 
 The fields:
 
@@ -288,16 +288,17 @@ The fields:
   already records, so it need not restate them. `retire` takes none of these
   facts: it keeps the rule's existing facts and refuses any explicit `kind`,
   `script`, `partial`, `origin` or `refs` as `invalid_input`, writing
-  nothing. A `kind`, changed or restated,
+  nothing. On `add`, `change` or `merge`, a `kind`, changed or restated,
   drops the field the kind cannot hold (`script` unless the kind is
   `portable`, `partial` unless it is `local`). A `script` or `partial` the
   kind can hold is kept when the change omits it, and replaces what is there
-  when the change gives it. On an otherwise valid change of an op that takes
-  these facts (`add`, `change`, `merge` or `editorial`), an explicit `script`
-  the kind cannot hold, or a `partial` of `true` it cannot hold, is refused:
-  the kind is the change's, or the rule's current one when the change gives
-  none. Such a change fails as `canon_invalid`, with the lint's problem, and
-  writes nothing.
+  when the change gives it. On `add`, `change` or `merge`, an explicit
+  `script` the kind cannot hold, or a `partial` of `true` it cannot hold, is
+  refused: the kind is the change's, or the rule's current one when the
+  change gives none. An `editorial` change cannot set `kind` or `script` at
+  all because it does not bump the version; use `op: change` for a versioned
+  amend. When lint rejects a fact combination as incompatible, the amend
+  fails as `canon_invalid`, with the lint's problem, and writes nothing.
 - `changelog` is the entry's text; `source`, when given, is cited in it as
   `(source: <source>)`.
 - `binds` (`{"tags": [...], "globs": [...]}`) sets the frontmatter `binds`.

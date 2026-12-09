@@ -15,7 +15,8 @@ Run every command from the root of the canon's git checkout, the directory holdi
    | A rule's normative text (or a standard's own principle in format 2) | `change` |
    | Drops a rule; its number is never reused | `retire` |
    | One rule takes over others | `merge` |
-   | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts, with no change to what a rule requires | `editorial` |
+   | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts other than `kind` and `script`, with no change to what a rule requires | `editorial` |
+   | A rule's `kind` or `script`, which `editorial` refuses | `change` |
 
    Format 1 only (`format = 1`; refused as `format_unsupported` in format 2):
 
