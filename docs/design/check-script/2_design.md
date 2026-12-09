@@ -3,17 +3,17 @@ title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
 updated_date: 2026-12-08
-status: Draft
+status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Draft, nothing built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
+summary: "Approved, nothing built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
 ---
 
 # Design: check script
 
-Draft, not accepted. Nothing here is built, so each change below is a proposal, and command
-names, flags, file names and error codes are settled by the build with goldens. Section 1
+The owner approved this design on 2026-12-08. Nothing here is built: command names, flags,
+file names and error codes are settled by the build with goldens. Section 1
 says what exists and where it was read; section 11 lists what was measured and what was not.
 
 ## 1. What exists
@@ -96,7 +96,7 @@ nothing and makes no network request (STD-05 R20).
 | Deadline and output cap | A script that hangs or floods | Only under `canon check`; `check.sh` alone relies on the CI job's limit |
 
 **What nothing enforces.** A script can read any file the CI user can read and open a
-network connection. No sandbox is proposed. One that behaves the same on the Linux and macOS
+network connection. No sandbox is built; the owner accepted that at approval. One that behaves the same on the Linux and macOS
 runners the adopters use was not looked for, and the scripts have one author, the canon's
 owner. The defence is that a script is one file, changes only through the canon's own
 review, and reaches an adopter only through a diff the adopter merges.
@@ -238,7 +238,11 @@ do: the script that CI runs must not be able to write.
 1. **STD-12's Rust layout rules** (R12, R13, R16, R19, R21, R22, R26, R27): one Python
    script, taken from the template's copy, which is the origin, flattened to one file and
    printing the contract's line. Each adopter's sync deletes its own copy and its `make`
-   line. This removes the five copies.
+   line. This removes the five copies. The script follows the rule text of the version it
+   lands with. Version 10 of STD-12 changed how R12 treats a run of `mod` declarations, and
+   the five copies disagree on exactly that: one allows a blank line there, one reports more
+   than one, one neither requires nor reports any, and one has no such case. Version 10 was
+   not read here; the copy vendored in this repository is version 9.
 2. **STD-12 R1**, the checker's names mode, as a second script.
 3. **STD-02 R53**: its `rg` line becomes a script, and `checks.md` stops carrying a command
    to copy.

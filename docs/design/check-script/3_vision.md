@@ -3,16 +3,16 @@ title: "Vision: check script"
 owner: claude
 created_date: 2026-12-08
 updated_date: 2026-12-08
-status: Draft
+status: Accepted
 feature: check-script
 type: design
 doc_role: vision
-summary: "Draft: every rule a machine can check is checked by one script the canon owns, the same in every adopter, and each adopter's debt is a figure that only goes down."
+summary: "Every rule a machine can check is checked by one script the canon owns, the same in every adopter, and each adopter's debt is a figure that only goes down."
 ---
 
 # Vision: check script
 
-Draft, not accepted. A direction, not a plan; the owner has not approved it.
+A direction, not a plan. The owner approved the design on 2026-12-08; the questions below are open.
 
 ## 1. Outcome
 

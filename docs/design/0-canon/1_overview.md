@@ -107,7 +107,7 @@ Six principles shape every part of the design:
 This folder is the design for canon as a whole (`DS-00`) and holds its mechanisms. Two
 other designs stand beside it. [kit](../kit/1_scope.md) records the decisions the copy
 of the Rust CLI template keeps and each standard deviation it carries.
-[check script](../check-script/1_overview.md) is a draft, not accepted: the canon ships the
+[check script](../check-script/1_overview.md) is approved and not built: the canon ships the
 script that checks each mechanical rule, with an audit and a baseline. The template's
 [scaffold](../_archived/scaffold/1_overview.md) design is archived. Where canon is heading
 is in [3_vision.md](3_vision.md).

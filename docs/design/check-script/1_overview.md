@@ -3,18 +3,19 @@ title: "Overview: check script"
 owner: claude
 created_date: 2026-12-08
 updated_date: 2026-12-08
-status: Draft
+status: Accepted
 feature: check-script
 type: design
 doc_role: overview
-stage: designing
-next: "The owner reviews the draft and answers its six open points; nothing is built before that."
-summary: "Draft, not accepted: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
+stage: building
+next: "Build step 1: check.sh runs Python scripts and reads the finding line with an optional line number."
+summary: "Approved, nothing built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
 ---
 
 # Overview: check script
 
-Draft, not accepted. Nothing here is built.
+The owner approved this design on 2026-12-08 with its six recommendations as written
+([section 4](#4-decided-at-approval)). Nothing here is built.
 
 The owner asked that each rule of a standard be able to carry a script that checks and audits
 it, and that canon store and manage those scripts. Most of that mechanism exists: a standard
@@ -64,30 +65,23 @@ What is new, what is migration, and the need each answers.
 | A lint gate as a script that reads the configuration | [7](2_design.md#7-a-gate-that-is-configuration) | Migration | The missing lints above |
 | Moving the five checkers into the canon | [9](2_design.md#9-migration-order) | Migration | The five copies |
 
-## 4. Open points for the owner
+## 4. Decided at approval
 
-Each has one recommendation, and the design text assumes it.
+The owner settled these six on 2026-12-08, each as recommended. The reason and the cost of each
+are in [4_decisions.md](4_decisions.md).
 
-1. **Which languages.** POSIX sh and Python 3, standard library only, one file a script.
-   *Recommended.* Nothing else has been needed. The cost: an adopter whose standards carry a
-   Python script needs `python3` in CI.
-2. **What contains a script.** A cleared environment, the interpreter's isolated mode, a
-   script that is one reviewed file, and the sync's diff as the adopter's approval. No
-   sandbox: a script can still read the runner's disk and reach the network.
-   *Recommended:* accept that, and say it in the docs.
+1. **Languages.** POSIX sh and Python 3, standard library only, one file a script. Nothing
+   else.
+2. **Containment.** A cleared environment, the interpreter's isolated mode, a script that is
+   one reviewed file, and the sync's diff as the adopter's approval. No sandbox: a script can
+   still read the runner's disk and reach the network, and the docs say so.
 3. **The baseline.** Counts per rule and file in the adopter's repository, allowed only for a
    rule with a recorded deviation, raised only in the change that moves the pin.
-   *Recommended.* The alternative is no baseline: a deviation switches a rule's script off for
-   that adopter, which loses the ratchet Orbit has today.
-4. **How a rule becomes `portable`.** By a `change`, which bumps the standard's version, so
-   the existing drift routine carries it to every adopter and each adopter's deviations on it
-   are re-read. A later fix to a script's bytes stays editorial. *Recommended.*
-5. **A fix mode.** *Recommended: leave it out.* Orbit's copy has one for two rules, and its
-   debt is being retired now by mechanical changes. Bring it in when a second repository
-   needs the same fixer.
-6. **A gate that is lint configuration.** A script that reads the manifest and fails when the
-   lint is off; no new check kind. *Recommended.* It proves the gate is configured, not that
-   CI runs it.
+4. **A rule becomes `portable` by a `change`**, which bumps the standard's version. The
+   editorial route is refused. A later fix to a script's bytes stays editorial.
+5. **No fix mode.**
+6. **A gate that is lint configuration** is a script that reads the manifest and fails when
+   the lint is off. No new check kind.
 
 ## 5. Build order
 
@@ -100,8 +94,8 @@ Each has one recommendation, and the design text assumes it.
 
 ## 6. Not in it
 
-- **A fix mode.** Open point 5.
-- **A sandbox.** Open point 2.
+- **A fix mode.** Decision 5.
+- **A sandbox.** Decision 2.
 - **Other languages, and scripts that import a package.**
 - **Arguments to a script**, a path list among them. A whole-tree run of the checker takes
   about two seconds here; on Orbit's 5,285 files it was not timed.
