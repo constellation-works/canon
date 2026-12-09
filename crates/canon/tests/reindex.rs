@@ -213,6 +213,32 @@ fn reindex_refuses_an_unknown_standard_and_leaves_another_generators_index() {
 }
 
 #[test]
+fn reindex_refuses_a_directory_at_the_index_path_and_writes_nothing() {
+    let canon = Canon::new();
+    let path = canon.index("STD-02");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(
+        path.is_dir(),
+        "the fixture now holds a directory at the index"
+    );
+    let before = tree(&canon.dir);
+    let out = canon.run(&["reindex", "--standard", "STD-02", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: Value =
+        serde_json::from_slice(&out.stderr).unwrap_or_else(|_| panic!("{}", text(&out.stderr)));
+    assert_eq!(error["code"], "layout_invalid", "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("is not a regular file"),
+        "{error}"
+    );
+    assert!(tree(&canon.dir) == before, "the checkout is unchanged");
+}
+
+#[test]
 fn reindex_rewrites_an_index_an_older_generator_wrote() {
     let canon = Canon::new();
     let path = canon.index("STD-02");
