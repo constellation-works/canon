@@ -79,3 +79,8 @@ vendors them into the repositories that adopt them.
   and one JSON document with `--json`; a failure carries a stable code and a
   hint. Changes are written to an audit log in the data directory (`--root`,
   `CANON_ROOT`, default `~/.canon`).
+
+### Known issues
+
+- On a musl Linux system such as Alpine, `install.sh` installs the GNU
+  binary, which cannot start there; build from source instead.
