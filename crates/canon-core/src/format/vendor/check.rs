@@ -128,9 +128,12 @@ fi
 
 findings=0
 broken=0
+# Each script gets only the variables `canon check` passes (STD-05 R10), so CI's
+# variables and secrets never reach code vendored from the canon.
 for script in @SCRIPTS@; do
   [ -f "$script" ] || continue
-  (cd "$root" && sh "$here/$script")
+  (cd "$root" && env -i ${PATH+"PATH=$PATH"} ${HOME+"HOME=$HOME"} ${LANG+"LANG=$LANG"} \
+    ${LC_ALL+"LC_ALL=$LC_ALL"} ${TMPDIR+"TMPDIR=$TMPDIR"} sh "$here/$script")
   code=$?
   case $code in
     0) ;;
