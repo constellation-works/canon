@@ -15,7 +15,7 @@ import time
 import unittest
 
 import support
-from canon_orbit import cli, context, inbox_backend, process, schema
+from canon_orbit import cli, context, inbox_backend, orbit_cli, process, schema
 from canon_orbit.errors import ToolError
 from canon_orbit.tools import bind, drift, misses, resolve, sync
 
@@ -260,6 +260,41 @@ class Export(unittest.TestCase):
                                    "--rev", "HEAD", "--out", out],
                                   capture_output=True, text=True, timeout=60, check=False)
             self.assertEqual((done.returncode, os.listdir(out)), (1, []))
+
+
+class CallbackRefusal(unittest.TestCase):
+    """An `orbit tool run` refusal is reported by its JSON error, past any log line before it."""
+
+    WARN = ('2026-12-09T04:18:03.163449Z  WARN orbit.core.actor: no actor identity resolved; '
+            'recording last-resort unknown actor="unknown"')
+
+    def call(self, stderr, stdout=""):
+        with tempfile.TemporaryDirectory() as root:
+            fake = os.path.join(root, "orbit")
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write("#!%s\nimport sys\nsys.stdout.write(%r)\nsys.stderr.write(%r)\n"
+                             "sys.exit(1)\n" % (sys.executable, stdout, stderr))
+            os.chmod(fake, 0o700)
+            orbit = orbit_cli.Orbit(root)
+            orbit.program = fake
+            with self.assertRaises(ToolError) as caught:
+                orbit.call("orbit.friction", {"action": "add"})
+        return caught.exception
+
+    def test_the_json_error_after_a_warning_is_the_message(self):
+        error = self.call(self.WARN + "\n" + self.WARN + "\n"
+                          + '{"error":"capability denied: friction write","code":"denied"}\n')
+        self.assertEqual(error.code, "orbit_callback_failed")
+        self.assertEqual(error.message,
+                         "orbit.friction failed: capability denied: friction write (denied)")
+        self.assertIn("WARN", error.detail["stderr"])
+
+    def test_a_plain_error_line_after_a_warning_is_the_message(self):
+        error = self.call(self.WARN + "\nerror: the store is locked\n")
+        self.assertEqual(error.message, "orbit.friction failed: error: the store is locked")
+
+    def test_only_log_lines_name_the_exit_status(self):
+        self.assertEqual(self.call(self.WARN + "\n").message, "orbit.friction failed: exit 1")
 
 
 class Process(unittest.TestCase):
