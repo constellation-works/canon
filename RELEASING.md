@@ -80,10 +80,10 @@ release is marked as such in its notes.
 ## A dry run
 
 Actions → `release binaries` → **Run workflow** (or a pull request that
-touches the workflow, Cargo files, `crates/`, `install.sh` or
-`scripts/test-install.sh`) builds and smoke-tests the four targets exactly as
-a tag does. It creates no draft, so it can run at any time to check the
-machinery.
+touches the workflow, Cargo files, `rust-toolchain.toml`, `crates/`,
+`install.sh` or `scripts/test-install.sh`) builds and smoke-tests the four
+targets exactly as a tag does. It creates no draft, so it can run at any time
+to check the machinery.
 
 ## Install
 
