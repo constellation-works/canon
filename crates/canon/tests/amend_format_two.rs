@@ -1157,13 +1157,16 @@ fn transfer_portable_rule_copies_absent_accepts_identical_and_refuses_different_
     // Different contents in target: refused as script_conflict, writing nothing.
     let different = Canon::new(|dir| prepare_portable_transfer(dir, Some(b"#!/bin/sh\nexit 0\n")));
     let error = different.refused("script_conflict", &transfer);
+    let message = error["error"].as_str().unwrap();
     assert!(
-        error["error"]
-            .as_str()
-            .unwrap()
-            .contains("STD-01 already holds a different checks/todo-item.sh"),
+        message.contains("STD-01 already holds a different checks/todo-item.sh"),
         "{error}"
     );
+    assert!(
+        message.contains("rename one script (op change) before the transfer"),
+        "{error}"
+    );
+    assert!(!message.contains("op editorial"), "{error}");
 }
 
 #[test]

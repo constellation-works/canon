@@ -468,7 +468,7 @@ pub(super) fn transfer(
                 return Err(refused(
                     "script_conflict",
                     format!(
-                        "{to} already holds a different {script}; rename one script (op editorial) before the transfer"
+                        "{to} already holds a different {script}; rename one script (op change) before the transfer"
                     ),
                 ));
             }
