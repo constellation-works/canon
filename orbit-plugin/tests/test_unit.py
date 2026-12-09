@@ -136,6 +136,16 @@ class Inbox(unittest.TestCase):
         self.assertEqual(inbox_backend.parse(text), self.ITEM)
         self.assertTrue(inbox_backend.title(dict(self.ITEM, text="x" * 500)).endswith("…"))
 
+    def test_a_long_title_is_cut_on_a_word_and_marked(self):
+        head = "[canon] gap STD-01@1 §R2: "
+        title = inbox_backend.title(dict(self.ITEM, text=" ".join(["word"] * 60)))
+        self.assertEqual(title, head + " ".join(["word"] * 18) + "…")
+        self.assertLessEqual(len(title), inbox_backend.TITLE_LIMIT)
+        self.assertEqual(inbox_backend.title(dict(self.ITEM, text="short text")),
+                         head + "short text")
+        cut = inbox_backend.title(dict(self.ITEM, text="x" * 500))
+        self.assertEqual(len(cut), inbox_backend.TITLE_LIMIT)
+
     def backend(self, frictions):
         class Fake:
             def __init__(self):
