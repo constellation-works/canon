@@ -459,7 +459,9 @@ fn import_output(imported: Imported) -> Output {
     let warnings = unnoted
         .filter_map(|(entry, why)| {
             why.as_ref().map(|why| {
-                format!("scribe entry {entry}: pickup not noted, the next import notes it: {why}")
+                format!(
+                    "scribe entry {entry}: pickup not noted or queued, a later import retries it while the entry is active and not yet picked up: {why}"
+                )
             })
         })
         .collect();

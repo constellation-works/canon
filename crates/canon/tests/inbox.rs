@@ -34,6 +34,14 @@ const CHANGE: &str = concat!(
     r#""changelog":"reworded R2."}"#,
 );
 
+/// The warning a pickup leaves when neither noted nor queued, for the entry
+/// `standard-1`: a later import retries it only while the entry is active and
+/// not yet picked up.
+const UNNOTED: &str = concat!(
+    "scribe entry standard-1: pickup not noted or queued, ",
+    "a later import retries it while the entry is active and not yet picked up:",
+);
+
 /// The fixture's canon, committed, with the change written beside it.
 fn canon(fx: &Fixture) -> PathBuf {
     let dir = fx.canon("example");
@@ -843,31 +851,7 @@ fn relay_import_files_and_picks_up_entries_for_a_format_two_canon() {
     let dir = canon(&fx);
     format_two(&dir);
 
-    let relay = fx.elsewhere("relay");
-    std::fs::create_dir_all(relay.join("lists")).unwrap();
-    std::fs::write(relay.join("relay.json"), r#"{"format":1}"#).unwrap();
-    std::fs::write(
-        relay.join("lists/standard.json"),
-        serde_json::json!({
-            "format": 1,
-            "tag": "standard",
-            "pulled_at": "2099-01-01T00:00:00Z",
-            "answer": {
-                "entries": [{
-                    "id": "standard-1",
-                    "status": "active",
-                    "content": "the owner's words",
-                    "project": "global",
-                    "cite": {"session": "s-1"},
-                    "author": {"kind": "user"},
-                    "action": {"picked_up": false, "past_cancel_window": true}
-                }],
-                "truncated": false
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let relay = relay_spool(&fx);
     let relay_root = relay.to_str().unwrap();
     let run = || {
         json(
@@ -909,6 +893,211 @@ fn relay_import_files_and_picks_up_entries_for_a_format_two_canon() {
     assert_eq!(third["already"][0]["id"], id, "{third}");
     let (_, list) = json(&fx, &dir, &["inbox", "list"]);
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+}
+
+/// A cli import whose scribe refuses every pickup warns on each run, retries
+/// the pickup each time the entry is still active and unpicked up, and stops
+/// retrying once scribe no longer lists it.
+#[test]
+fn a_refused_cli_pickup_is_warned_and_retried_while_the_entry_stays_active() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let path = fx.fake_scribe(&serde_json::json!({
+        "entries": [{
+            "id": "standard-1",
+            "content": "the owner's words",
+            "said": "#scribe standard",
+            "quote": null,
+            "project": "global",
+            "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        }],
+        "truncated": false
+    }));
+    refuse_pickups(&path);
+    let run = || {
+        fx.cmd(&["inbox", "import", "--from", "scribe", "--json"])
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output()
+            .unwrap()
+    };
+
+    let first = run();
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    assert!(
+        text(&first.stderr).contains(UNNOTED),
+        "{}",
+        text(&first.stderr)
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    let id = first["filed"][0]["item"]["id"].clone();
+
+    // The entry is still active and unpicked up, so the next import retries
+    // the pickup, is refused again, and files nothing twice.
+    let second = run();
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    assert!(
+        text(&second.stderr).contains(UNNOTED),
+        "{}",
+        text(&second.stderr)
+    );
+    let second: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(
+        (&second["filed"], &second["already"][0]["id"]),
+        (&serde_json::json!([]), &id),
+        "{second}"
+    );
+    let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .matches("entry pickup standard-1 --author canon --json")
+            .count(),
+        2,
+        "{calls}"
+    );
+
+    // Once scribe no longer lists the entry as active, no import retries it
+    // and none warns about it.
+    std::fs::write(
+        path_of(&path).join("list.json"),
+        r#"{"entries":[],"truncated":false}"#,
+    )
+    .unwrap();
+    let third = run();
+    assert_eq!(third.status.code(), Some(0), "{}", text(&third.stderr));
+    assert!(
+        !text(&third.stderr).contains("pickup not noted"),
+        "{}",
+        text(&third.stderr)
+    );
+    let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .matches("entry pickup standard-1 --author canon --json")
+            .count(),
+        2,
+        "{calls}"
+    );
+}
+
+/// A relay import whose outbox cannot take a pickup note warns on each run,
+/// queues the note once the outbox takes it, and warns no more.
+#[test]
+fn a_relay_pickup_that_cannot_be_queued_is_warned_and_retried_by_each_import() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let outbox = relay.join("outbox");
+    std::fs::create_dir_all(&outbox).unwrap();
+    // The outbox is still listed, but no note can be written into it.
+    std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let relay_root = relay.to_str().unwrap();
+    let run = || {
+        fx.cmd(&[
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--json",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            relay_root,
+        ])
+        .current_dir(&dir)
+        .output()
+        .unwrap()
+    };
+
+    let first = run();
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    assert!(
+        text(&first.stderr).contains(UNNOTED),
+        "{}",
+        text(&first.stderr)
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first["filed"].as_array().unwrap().len(), 1, "{first}");
+    let id = first["filed"][0]["item"]["id"].clone();
+
+    let second = run();
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    assert!(
+        text(&second.stderr).contains(UNNOTED),
+        "{}",
+        text(&second.stderr)
+    );
+    let second: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(
+        (&second["filed"], &second["already"][0]["id"]),
+        (&serde_json::json!([]), &id),
+        "{second}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&outbox).unwrap().count(),
+        0,
+        "no note was queued"
+    );
+
+    // Once the outbox takes the note, the next import queues it and warns no
+    // more.
+    std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let third = run();
+    assert_eq!(third.status.code(), Some(0), "{}", text(&third.stderr));
+    assert!(
+        !text(&third.stderr).contains("pickup not noted"),
+        "{}",
+        text(&third.stderr)
+    );
+    assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 1);
+}
+
+/// A relay spool holding one fresh list with one active standard entry that
+/// no pickup has reached yet.
+fn relay_spool(fx: &Fixture) -> PathBuf {
+    let relay = fx.elsewhere("relay");
+    std::fs::create_dir_all(relay.join("lists")).unwrap();
+    std::fs::write(relay.join("relay.json"), r#"{"format":1}"#).unwrap();
+    std::fs::write(
+        relay.join("lists/standard.json"),
+        serde_json::json!({
+            "format": 1,
+            "tag": "standard",
+            "pulled_at": "2099-01-01T00:00:00Z",
+            "answer": {
+                "entries": [{
+                    "id": "standard-1",
+                    "status": "active",
+                    "content": "the owner's words",
+                    "project": "global",
+                    "cite": {"session": "s-1"},
+                    "author": {"kind": "user"},
+                    "action": {"picked_up": false, "past_cancel_window": true}
+                }],
+                "truncated": false
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    relay
+}
+
+/// Rewrite the fake scribe at `path` so every pickup is refused, as a scribe
+/// that cannot note one answers.
+fn refuse_pickups(path: &std::ffi::OsStr) {
+    let dir = path_of(path);
+    std::fs::write(
+        dir.join("scribe"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\") echo 'spool locked' >&2; exit 1 ;;\n  *) exit 2 ;;\nesac\n",
+            calls = dir.join("calls").display().to_string(),
+            list = dir.join("list.json").display().to_string(),
+        ),
+    )
+    .unwrap();
 }
 
 /// The fake scribe's directory: the first entry of the PATH it returned.
