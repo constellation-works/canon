@@ -24,6 +24,7 @@ Examples:
 In a format 2 canon it rewrites each INDEX.md that is missing, is not one canon wrote or differs
 from a fresh generation, in a format 2 canon's working tree. It bumps no
 version, writes no changelog entry and commits nothing; review the diff, then
-commit it. An INDEX.md that another generator number wrote is left as it is.
+commit it. An INDEX.md that an older generator number wrote is rewritten; one
+that a newer generator number wrote is left as it is.
 It writes nothing when the canon would then have a lint error it did not
 have. A format 1 canon has no generated index, so nothing is written. 'canon lint' reports a stale index as index_stale.
