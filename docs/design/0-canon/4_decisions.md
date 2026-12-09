@@ -293,6 +293,8 @@ SHOULD deviation from STD-03@3 §R26
 
 **Code anchors:** `crates/canon/src/mcp/mod.rs` (`server`, `serve`)
 
+**Principles:** CP-5 over CP-2: without reliable cross-platform executable identity, marking a server as superseded would claim more than available evidence supports.
+
 ### Context
 
 STD-03@3 §R26 (SHOULD) asks that a fix to runtime behaviour reach processes already running: a
