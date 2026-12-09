@@ -3,7 +3,7 @@
 //! [`parse`] reads the text and names each malformed line and each repeated
 //! key; the generated `check.sh` makes the same comparison in `sh` and `awk`.
 
-use super::{adopt, frontmatter};
+use super::adopt;
 use std::collections::BTreeMap;
 
 /// The file beside `canon.toml` that holds the baseline.
@@ -18,7 +18,7 @@ pub struct Entry {
     /// The rule, `STD-nn §Rn`.
     pub rule: String,
     /// The tolerated findings, at least 1.
-    pub count: u32,
+    pub count: String,
     /// The path the findings are in, relative to the repository root.
     pub path: String,
 }
@@ -88,16 +88,19 @@ fn entry(line: usize, text: &str) -> Result<Entry, &'static str> {
     if adopt::parse_citation(rule).is_none_or(|cited| cited.version.is_some()) {
         return Err("the rule is not `STD-nn §Rn`");
     }
-    let Some(count) = frontmatter::positive(count) else {
+    if count.is_empty()
+        || count.starts_with('0')
+        || !count.bytes().all(|byte| byte.is_ascii_digit())
+    {
         return Err("the count is not a positive integer");
-    };
+    }
     if path.is_empty() || path.contains('\r') {
         return Err("the path is empty or holds a carriage return");
     }
     Ok(Entry {
         line,
         rule: rule.to_owned(),
-        count,
+        count: count.to_owned(),
         path: path.to_owned(),
     })
 }

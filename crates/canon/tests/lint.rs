@@ -530,7 +530,7 @@ fn a_baseline_is_linted_for_a_missing_deviation_a_malformed_line_and_a_duplicate
             .replace("[\"go\"]", "[\"rust\"]"),
     )
     .unwrap();
-    let clean = "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
+    let clean = "STD-01 §R1\t4294967296\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
     std::fs::write(dir.join("canon.baseline"), clean).unwrap();
     let out = lint_in(&fx, &dir, &["."]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));

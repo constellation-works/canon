@@ -1237,15 +1237,18 @@ fn a_baseline_line_the_script_cannot_read_is_a_check_that_cannot_run() {
     let dir = adopter_with_todos(&fx);
     std::fs::write(
         dir.join("canon.baseline"),
-        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1 1 src/b.rs\nSTD-01 §R1\t3\tsrc/a.rs\n",
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R01\t1\tsrc/a.rs\nSTD-1 §R1\t1\tsrc/a.rs\n\
+         STD-01 §R1 1 src/b.rs\nSTD-01 §R1\t3\tsrc/a.rs\n",
     )
     .unwrap();
     let (code, _, stderr) = run_script(&fx, &dir);
 
     assert_eq!(code, Some(2), "{stderr}");
     assert!(stderr.contains("canon.baseline line 2: not"), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 3: not"), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 4: not"), "{stderr}");
     assert!(
-        stderr.contains("canon.baseline line 3: STD-01 §R1 for src/a.rs repeats"),
+        stderr.contains("canon.baseline line 5: STD-01 §R1 for src/a.rs repeats"),
         "{stderr}"
     );
 }

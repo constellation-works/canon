@@ -175,7 +175,7 @@ for script in @SCRIPTS@; do
     ${LC_ALL+"LC_ALL=$LC_ALL"} ${TMPDIR+"TMPDIR=$TMPDIR"} $runner $flags "$here/$script")
   code=$?
   if [ -n "$out" ]; then printf '%s\n' "$out"; fi
-  lines=$(printf '%s\n' "$out" | grep -c '^STD-[0-9][0-9]* §R[0-9][0-9]* ')
+  lines=$(printf '%s\n' "$out" | grep -c '^STD-[0-9][0-9][0-9]* §R[1-9][0-9]* ')
   if [ "$have_baseline" -eq 1 ]; then
     all="$all
 $out"
@@ -203,7 +203,7 @@ if [ "$have_baseline" -eq 1 ]; then
     BEGIN {
       while ((getline l < baseline) > 0) {
         n++
-        if (split(l, f, "\t") != 3 || f[1] !~ /^STD-[0-9]+ §R[0-9]+$/ || f[2] !~ /^[1-9][0-9]*$/ || f[3] == "" || index(f[3], "\r")) {
+        if (split(l, f, "\t") != 3 || f[1] !~ /^STD-[0-9][0-9]+ §R[1-9][0-9]*$/ || f[2] !~ /^[1-9][0-9]*$/ || f[3] == "" || index(f[3], "\r")) {
           print "M canon.baseline line " n ": not `STD-nn §Rn`, a positive count and a path, tab-separated"
           continue
         }
@@ -212,7 +212,7 @@ if [ "$have_baseline" -eq 1 ]; then
         allowed[key] = f[2] + 0; rule[key] = f[1]; path[key] = f[3]
       }
     }
-    match($0, /^STD-[0-9]+ §R[0-9]+ /) {
+    match($0, /^STD-[0-9][0-9]+ §R[1-9][0-9]* /) {
       r = substr($0, 1, RLENGTH - 1)
       p = substr($0, RLENGTH + 1)
       i = index(p, ": ")
