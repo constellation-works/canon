@@ -21,7 +21,7 @@ canon setup
 ```
 
 1. `install.sh` verifies the binary and installs `canon` in `~/.local/bin`. Replace `vX.Y.Z` with the release tag.
-2. `canon setup` installs the skill for Claude Code, Codex and Antigravity, and prints the command that registers the MCP server with each.
+2. `canon setup` installs the skill for Claude Code, Codex and Antigravity. For Claude Code and Codex it prints the command that registers the MCP server; for Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart.
 3. Open a new chat and ask an agent to adopt a standard in your repository, or try a canon of your own:
 
 ```sh

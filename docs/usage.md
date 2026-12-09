@@ -59,7 +59,7 @@ canon setup
 
 Download `install.sh` from a [GitHub release](https://github.com/constellation-works/canon/releases). It verifies the binary and installs it to `~/.local/bin`. It runs on macOS, and on Linux with glibc; on a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`.
 
-`canon setup` installs the canon skill for Claude Code, Codex and Antigravity, and prints the command that registers canon's MCP server with each. Open a new chat afterwards. In an Orbit workspace, the canon Orbit plugin adds the intake and the inbox; its [README](../orbit-plugin/README.md) covers installing it.
+`canon setup` installs the canon skill for Claude Code, Codex and Antigravity. For Claude Code and Codex it prints the command that registers canon's MCP server; for Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart. Open a new chat afterwards. In an Orbit workspace, the canon Orbit plugin adds the intake and the inbox; its [README](../orbit-plugin/README.md) covers installing it.
 
 ## When something goes wrong
 
