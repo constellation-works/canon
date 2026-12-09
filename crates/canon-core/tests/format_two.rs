@@ -380,7 +380,7 @@ fn canon_cases() -> Vec<Case> {
                 edit(tree, &listing_of(STD02), "- R2 · review", "- R2 · local");
             },
             miss: |_, tree| {
-                edit(tree, &listing_of(STD02), "generator 2:", "generator 3:");
+                edit(tree, &listing_of(STD02), "generator 3:", "generator 4:");
                 edit(tree, &listing_of(STD02), "- R2 · review", "- R2 · local");
             },
         },
@@ -868,7 +868,7 @@ fn asterisk_canon(index: impl FnOnce(&str) -> String) -> (String, Tree) {
 fn an_index_the_previous_generator_wrote_is_not_stale_after_an_upgrade() {
     // Generator 1 dropped the `*` inside the code span and left it empty.
     let (config, tree) = asterisk_canon(|fresh| {
-        let old = fresh.replacen("generator 2:", "generator 1:", 1).replacen(
+        let old = fresh.replacen("generator 3:", "generator 1:", 1).replacen(
             "never `*` alone",
             "never `` alone",
             1,
@@ -902,5 +902,60 @@ fn a_fresh_index_keeps_the_literal_asterisk_and_a_changed_one_is_stale() {
         1,
         "{:#?}",
         report.problems
+    );
+}
+
+/// The fixture's `directory` listing with `from` replaced by `to` in its
+/// rules file, as the generator writes it.
+fn listing_after(directory: &str, from: &str, to: &str) -> String {
+    let (_, mut tree) = fixture();
+    edit(&mut tree, &main(directory), from, to);
+    let parts = part::parts(&tree, directory, &main(directory)[directory.len() + 1..]);
+    let facts = index::parse_facts(&tree.text(&facts(directory)).unwrap()).unwrap();
+    listing::render(&directory[..6], &parts, &facts)
+}
+
+#[test]
+fn a_rule_summary_keeps_a_multi_backtick_span_that_holds_a_sentence_stop() {
+    let text = listing_after(
+        STD02,
+        "A TODO SHOULD say what is left in one sentence.",
+        "Use ``*. txt`` here. Next.",
+    );
+
+    assert!(
+        text.lines()
+            .any(|line| line == "- R2 · review · Use ``*. txt`` here."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_principle_summary_keeps_a_double_asterisk_in_code_and_drops_the_bold_title() {
+    let text = listing_after(
+        STD01,
+        "- **P1.** The history is read more often than it is written.",
+        "- **P1. A literal `**` stays.** The history is read.",
+    );
+
+    assert!(
+        text.lines()
+            .any(|line| line == "- P1 · A literal `**` stays."),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_escaped_backtick_outside_code_leaves_a_later_span_whole() {
+    let text = listing_after(
+        STD02,
+        "A TODO SHOULD say what is left in one sentence.",
+        r"Use \` then `*` here. Next.",
+    );
+
+    assert!(
+        text.lines()
+            .any(|line| line == r"- R2 · review · Use \` then `*` here."),
+        "{text}"
     );
 }
