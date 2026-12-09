@@ -9,13 +9,14 @@ type: design
 doc_role: overview
 stage: building
 next: "Build step 1: check.sh runs Python scripts and reads the finding line with an optional line number."
-summary: "Approved, nothing built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
+summary: "Approved; only the cleared environment is built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
 ---
 
 # Overview: check script
 
 The owner approved this design on 2026-12-08 with its six recommendations as written
-([section 4](#4-decided-at-approval)). Nothing here is built.
+([section 4](#4-decided-at-approval)). Nothing here is built except the cleared environment,
+which shipped in `cd31031` ([section 3](#3-at-a-glance)).
 
 The owner asked that each rule of a standard be able to carry a script that checks and audits
 it, and that canon store and manage those scripts. Most of that mechanism exists: a standard
@@ -37,7 +38,7 @@ Read on 2026-12-08 in the five repositories that check the source-style standard
 | No place for a script | A structure gate for STD-02 R53 lives as a command in a table cell of `checks.md`, to be copied. It had three versions in two days: 801 characters of shell, 2,757 of inline Python, 307 of `rg` |
 | A gate that is only lint configuration | Orbit's root workspace does not enable three lints STD-12 names, and scribe does not enable one |
 | Nobody declares a gate | None of the 13 adopter declarations holds `[adopt.gates]`, so `canon health` cannot count per-adopter coverage |
-| The scripts run with CI's whole environment | The generated `check.sh` starts each script with `sh` and passes its own environment on; only `canon check` clears it |
+| The scripts run with CI's whole environment | The generated `check.sh` starts each script with `sh` and passed its own environment on, before `cd31031`; only `canon check` cleared it |
 
 ## 2. Core concepts
 
@@ -57,7 +58,7 @@ What is new, what is migration, and the need each answers.
 | Part | Design section | New or migration | The need |
 |---|---|---|---|
 | Python beside POSIX sh | [2](2_design.md#2-the-script-contract) | New | Every real checker is Python; one became an inline program in a table cell |
-| A cleared environment in `check.sh` | [3](2_design.md#3-trust-and-containment) | New | Canon code runs in every adopter's CI with that job's variables |
+| A cleared environment in `check.sh` | [3](2_design.md#3-trust-and-containment) | Shipped in `cd31031` | Canon code runs in every adopter's CI with that job's variables |
 | Changed scripts named at sync | [3](2_design.md#3-trust-and-containment) | New | A script can change with no version change, and an adopter's approval is the sync |
 | `canon audit` | [4](2_design.md#4-audit) | New | Orbit's debt was counted by hand |
 | The baseline and its ratchet | [5](2_design.md#5-the-baseline) | New | A canon-owned gate cannot be switched off by an adopter with debt, and Orbit's present gate is a ratchet |
@@ -85,8 +86,9 @@ are in [4_decisions.md](4_decisions.md).
 
 ## 5. Build order
 
-1. `check.sh`: a cleared environment for every script, Python scripts, and the count
-   comparison against the baseline. The format's section 5 and lint follow.
+1. `check.sh`: Python scripts and the count comparison against the baseline (a cleared
+   environment for every script already shipped in `cd31031`). The format's section 5
+   and lint follow.
 2. `canon audit`.
 3. `canon baseline`, and the ratchet check in `canon check`.
 4. Sync names the scripts whose bytes change.

@@ -7,13 +7,14 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved, nothing built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
+summary: "Approved; only the cleared environment is built: what exists for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
 ---
 
 # Design: check script
 
-The owner approved this design on 2026-12-08. Nothing here is built: command names, flags,
-file names and error codes are settled by the build with goldens. Section 1
+The owner approved this design on 2026-12-08. Nothing here is built except the cleared
+environment, which shipped in `cd31031` (section 3): command names, flags, file names and
+error codes are settled by the build with goldens. Section 1
 says what exists and where it was read; section 11 lists what was measured and what was not.
 
 ## 1. What exists
@@ -34,8 +35,11 @@ Read in the code at `3d0b862`, not only the docs:
   format 2 the selected scripts are those of live portable rules in the parts that bind.
 - **The containment.** `canon check` runs `check.sh` in its own process group with a
   600-second deadline, a 1 MiB output cap and five variables: `PATH`, `HOME`, `LANG`,
-  `LC_ALL`, `TMPDIR` (`crates/canon-core/src/script/mod.rs`). `check.sh` run directly, which
-  is how every adopter's `make` target runs it, passes its whole environment to each script.
+  `LC_ALL`, `TMPDIR` (`crates/canon-core/src/script/mod.rs`). The generated `check.sh`
+  run directly, which is how every adopter's `make` target runs it, starts each script
+  under `env -i` with the same five variables
+  (`crates/canon-core/src/format/vendor/check.rs`; `crates/canon/tests/check.rs` covers
+  both routes). Before `cd31031` it passed its whole environment to each script.
 - **The move.** `amend`'s `change` sets a rule's check kind and script, and bumps the version.
   `editorial` refuses a kind or script as `invalid_input` (`crates/canon-core/src/app/amend/change.rs`).
   Only `change` and `merge` stamp `changed` (`crates/canon-core/src/app/amend/edit.rs`).
@@ -53,7 +57,7 @@ Changes to format.md section 5. Everything not named here stays.
 | Nothing said about other files | A script is one file and loads only its language's standard library | A reviewer of a sync reads one file; a planted module beside it cannot be imported |
 | `STD-nn §Rn <path>: <what>` | The same, and the path may end `:<line>` | The Python copies print `path:line: Rn: message` on stderr and scribe's prints a third shape; the baseline counts by rule and path, so there must be one shape, on stdout |
 | Exit 0, 1, 2 | Unchanged; a missing interpreter is 2 | Scribe's copy exits 1 when it cannot scan, which reads as findings |
-| Five variables under `canon check` only | The same five, always (section 3) | Section 3 |
+| The same five variables, whichever way a script is started (`check.sh` or `canon check`) | Unchanged | Section 3 |
 
 `-I` keeps Python from reading `PYTHON*` variables, the user's site directory and the
 script's own directory; `-B` keeps it from writing bytecode beside a vendored file, which the
@@ -89,7 +93,7 @@ nothing and makes no network request (STD-05 R20).
 
 | Guard | Covers | Does not cover |
 |---|---|---|
-| `check.sh` starts every script under `env -i` with the five variables. New: today only `canon check` does this | Secrets in CI variables (STD-05 R10) | Files under `HOME`, the checkout's own credentials |
+| `check.sh` starts every script under `env -i` with the five variables, as `canon check` already did (shipped in `cd31031`) | Secrets in CI variables (STD-05 R10) | Files under `HOME`, the checkout's own credentials |
 | `python3 -I -B`, one file, standard library | A module planted in the adopter's tree or the user's site; writes beside vendored files | What the standard library itself can do |
 | The integrity check runs before any script | A vendored script edited without its checksum | One edited with it |
 | `canon sync` and `canon status` name each script whose bytes differ between the pin and the target. New | A script that changes with no version change: the reviewer is told code changed | A reviewer who does not read it |
@@ -102,8 +106,9 @@ owner. The defence is that a script is one file, changes only through the canon'
 review, and reaches an adopter only through a diff the adopter merges.
 
 **Need.** STD-05 R10 asks that a child that is not fully trusted start from a cleared
-environment with a named allowlist. The generated `check.sh` does not do that today, and
-every adopter runs it directly.
+environment with a named allowlist. The generated `check.sh` did not do that when read,
+and every adopter runs it directly; since `cd31031` it starts each script under `env -i`
+with the five variables, so both routes clear, and adopters get it at their next sync.
 
 ## 4. Audit
 
