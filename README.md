@@ -10,11 +10,14 @@ This pre-1.0 CLI provides `init`, `lint`, `migrate`, `amend` and `foresight` for
 
 ## Quick start
 
-Install a release binary for macOS or Linux on arm64 or x86_64. The installer is a release asset: download `install.sh` from the [release](https://github.com/constellation-works/canon/releases) and run it with the release tag. It verifies the binary's SHA-256 and installs `canon` in `~/.local/bin`, or in `CANON_INSTALL_DIR`.
+Prerequisites: macOS or Linux on arm64 or x86_64, a POSIX shell, `curl`, and `sha256sum` or `shasum`.
 
 ```sh
+curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
 sh install.sh vX.Y.Z
 ```
+
+The installer verifies the binary's SHA-256 and installs `canon` in `~/.local/bin`, or in `CANON_INSTALL_DIR`. Replace `vX.Y.Z` with the release tag.
 
 Or build it from source with a Rust toolchain and Cargo:
 
