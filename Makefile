@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export feature-board doc-index ci-fast ci-lint ci install clean
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -49,6 +49,7 @@ help:
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
 	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
+	@echo "  make installer-test   Run install.sh against the built canon with a fake download (no network)"
 	@echo "  make orbit-plugin-conformance  orbit plugin validate and test (needs orbit; local)"
 	@echo "  make orbit-plugin-export REV=<commit> OUT=<dir>  The adapter's archive and manifest"
 	@echo "  make feature-board    Regenerate the design feature board"
@@ -156,6 +157,15 @@ endif
 # Gates that need no build
 # ---------------------------------------------------------------------------
 
+# The release installer (install.sh, RELEASING.md): its syntax, then the
+# installer against the built canon with a fake `curl`, covering a checksum
+# mismatch, an unsupported platform and a bad tag (scripts/test-install.sh).
+# The release workflow runs the same script on each target's release binary.
+installer-test:
+	$(CARGO) build -p $(BINARY) $(LOCKED)
+	sh -n install.sh
+	sh scripts/test-install.sh
+
 orbit-plugin-test:
 	$(CARGO) build -p $(BINARY) $(LOCKED)
 	CANON_BIN="$(CURDIR)/target/debug/$(BINARY)" $(ORBIT_PLUGIN_TESTS) -p 'test_integration.py'
@@ -241,7 +251,7 @@ msrv-version:
 # order in a sub-make, so the closing line sees every skip they recorded.
 ci:
 	@mkdir -p target; : >$(SKIPPED_GATES)
-	@$(MAKE) --no-print-directory ci-fast ci-lint test goldens orbit-plugin-test
+	@$(MAKE) --no-print-directory ci-fast ci-lint test goldens orbit-plugin-test installer-test
 	@if [ -s $(SKIPPED_GATES) ]; then \
 		echo "ci: passed, but skipped for a missing tool: $$(sort -u $(SKIPPED_GATES) | paste -sd ';' - | sed 's/;/; /g')" >&2; \
 	else \
