@@ -48,14 +48,17 @@ pub enum Fault {
 }
 
 /// The entries of `text` and every fault in it. A faulty line gives no
-/// entry; a repeated key keeps its first entry.
+/// entry; a repeated key keeps its first entry. Only a line feed ends a line:
+/// a carriage return before it stays in the line and makes it malformed, as
+/// the generated `check.sh` reads it.
 #[must_use]
 pub fn parse(text: &str) -> (Vec<Entry>, Vec<Fault>) {
     let mut entries: Vec<Entry> = Vec::new();
     let mut faults = Vec::new();
     let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
-    for (index, line) in text.lines().enumerate() {
+    for (index, raw) in text.split_inclusive('\n').enumerate() {
         let number = index + 1;
+        let line = raw.strip_suffix('\n').unwrap_or(raw);
         match entry(number, line) {
             Err(why) => faults.push(Fault::Malformed { line: number, why }),
             Ok(found) => {

@@ -552,3 +552,30 @@ fn a_baseline_is_linted_for_a_missing_deviation_a_malformed_line_and_a_duplicate
     assert_eq!(lint_codes(&fx, &dir, false), expected);
     assert_eq!(lint_codes(&fx, &dir, true), expected);
 }
+
+#[test]
+fn a_crlf_baseline_line_is_malformed_as_the_generated_check_reads_it() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\r\n").unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+    let adopt = |code: &str| ("adopt".to_owned(), code.to_owned());
+    let expected = vec![adopt("baseline_malformed")];
+
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+    assert_eq!(lint_codes(&fx, &dir, true), expected);
+}
