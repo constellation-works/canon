@@ -23,8 +23,9 @@
 //! scripts print by rule and path and compares them with the file's entries,
 //! in `sh` and `awk`, so CI needs no canon binary: more than an entry, or a
 //! finding with no entry, fails and is printed; fewer is a notice. A script
-//! that exits 1 and prints no finding line fails; a baseline line it cannot
-//! read is "cannot run". With no `canon.baseline`, any finding fails.
+//! that exits 1 and prints no finding line fails; a `canon.baseline` it cannot
+//! open or read, or a line it cannot parse, is "cannot run". With no
+//! `canon.baseline`, any finding fails.
 
 /// The script, with its settings in `@…@` placeholders.
 const TEMPLATE: &str = r#"#!/bin/sh
@@ -197,11 +198,11 @@ if [ "$have_baseline" -eq 1 ]; then
   # Findings are counted by rule and path (a trailing :<line> dropped) and
   # compared with canon.baseline: more than an entry, or no entry, fails;
   # fewer is a notice. The awk prints F, N or M lines: a failure, a notice or
-  # a baseline line it cannot read.
+  # a baseline it cannot open, read or parse.
   verdict=$(printf '%s\n' "$all" | awk -v baseline="$baseline" '
     function plural(n) { return n == 1 ? "1 finding" : n " findings" }
     BEGIN {
-      while ((getline l < baseline) > 0) {
+      while ((res = (getline l < baseline)) > 0) {
         n++
         if (split(l, f, "\t") != 3 || f[1] !~ /^STD-[0-9][0-9]+ §R[1-9][0-9]*$/ || f[2] !~ /^[1-9][0-9]*$/ || f[3] == "" || index(f[3], "\r")) {
           print "M canon.baseline line " n ": not `STD-nn §Rn`, a positive count and a path, tab-separated"
@@ -211,6 +212,9 @@ if [ "$have_baseline" -eq 1 ]; then
         if (key in allowed) { print "M canon.baseline line " n ": " f[1] " for " f[3] " repeats an earlier line"; continue }
         allowed[key] = f[2] + 0; rule[key] = f[1]; path[key] = f[3]
       }
+      # getline returns -1 when the file cannot be opened or read (awk exits 0
+      # either way), so an unreadable baseline must not read as an empty one.
+      if (res < 0) print "M canon.baseline could not be read"
     }
     match($0, /^STD-[0-9][0-9]+ §R[1-9][0-9]* /) {
       r = substr($0, 1, RLENGTH - 1)
