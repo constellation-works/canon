@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 status: Accepted
 feature: 0-canon
 type: design
@@ -866,7 +866,7 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
   `canon mcp` and `canon setup` aside, each calling the same app and returning the payload
   `--json` prints, and failing with the command's code. `lint`, `status`, `upkeep`,
   `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`, `migrate`,
-  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `fetch`, `sync`, `check`, `gap`,
+  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `reindex`, `fetch`, `sync`, `check`, `gap`,
   `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
   vendored script. The tools are registered explicitly and checked against the command
   tree; docs/usage.md lists them, checked against `tools/list`, with the parameters a tool
@@ -882,6 +882,7 @@ The command line:
 | `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
 | `canon lint` | Validates a canon's standards, an adopter's `[adopt]` declaration, or both; the declaration's codes are in section 5.1. It does not read the vendored copy, which `canon check` verifies (section 5.3) |
 | `canon amend` | Writes one rule change into the canon's working tree |
+| `canon reindex` | Rewrites a format 2 canon's generated `INDEX.md` files from the current rules, with no version bump |
 | `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
 | `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |

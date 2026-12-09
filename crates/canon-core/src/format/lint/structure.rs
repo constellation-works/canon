@@ -661,20 +661,31 @@ impl<'canon> Context<'canon> {
             let current = text(listing::FILE);
             match listing::generator(&current) {
                 Some(listing::GENERATOR) => {
-                    if current != listing::render(id, &parts, facts) {
+                    let fresh = listing::render(id, &parts, facts);
+                    if let Some(difference) = listing::first_difference(&current, &fresh) {
                         findings.error(
                             "index_stale",
                             format!(
-                                "{id}: INDEX.md differs from a fresh generation; regenerate it"
+                                "{id}: INDEX.md differs from a fresh generation at {}; run 'canon reindex' to rewrite it",
+                                difference.describe()
                             ),
                         );
                     }
                 }
                 Some(_) => {}
-                None => findings.error(
-                    "index_stale",
-                    format!("{id}: INDEX.md does not open with the generator line canon writes"),
-                ),
+                None => {
+                    let fresh = listing::render(id, &parts, facts);
+                    let difference = listing::first_difference(&current, &fresh).map_or_else(
+                        || "the text is unexpectedly identical".to_owned(),
+                        |item| item.describe(),
+                    );
+                    findings.error(
+                        "index_stale",
+                        format!(
+                            "{id}: INDEX.md does not open with the generator line canon writes; differs at {difference}; run 'canon reindex' to rewrite it"
+                        ),
+                    );
+                }
             }
         }
         let live = |part: &Part| part.rules.iter().filter(|bullet| !bullet.retired).count();

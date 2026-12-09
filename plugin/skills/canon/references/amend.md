@@ -48,6 +48,10 @@ Run every command from the root of the canon's git checkout, the directory holdi
 2. `canon amend --item <ID>` writes the draft; the item stays `drafted`.
 3. After the owner commits, run `canon inbox resolve <ID> --applied STD-nn@<new version>`.
 
+## A stale index
+
+In a format 2 canon, `canon lint` reports `index_stale` when a standard's generated `INDEX.md` differs from a fresh generation, naming the first differing line. Do not edit the file by hand and do not `amend` for it: run `canon reindex` (`--standard STD-nn` for one standard). It bumps no version and writes no changelog entry. Show the owner `git diff` and commit only when they approve.
+
 ## Refusals
 
 - `version_conflict`: the standard moved since you read it. Read it again and rebase the change.

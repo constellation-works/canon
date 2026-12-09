@@ -16,6 +16,7 @@ use crate::output::inbox::{InboxImportPayload, InboxItem, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
+use crate::output::reindex::ReindexPayload;
 use crate::output::resolve::ResolvePayload;
 use crate::output::setup::SetupPayload;
 use crate::output::status::StatusPayload;
@@ -101,6 +102,8 @@ pub(crate) enum Payload {
     Adopt(AdoptPayload),
     /// A change written to a standard.
     Amend(AmendPayload),
+    /// The indexes a reindex wrote.
+    Reindex(ReindexPayload),
     /// A fetched canon mirror.
     Fetch(FetchPayload),
     /// A sync of the vendored standards.
@@ -141,6 +144,7 @@ impl Payload {
             Self::Migrate(migrate) => Json::Migrate(migrate),
             Self::Adopt(adopt) => Json::Adopt(adopt),
             Self::Amend(amend) => Json::Amend(amend),
+            Self::Reindex(reindex) => Json::Reindex(reindex),
             Self::Fetch(fetch) => Json::Fetch(fetch),
             Self::Sync(sync) => Json::Sync(sync),
             Self::Foresight(foresight) => Json::Foresight(foresight),
@@ -173,6 +177,8 @@ pub(crate) enum Json<'a> {
     Adopt(&'a AdoptPayload),
     /// The files a change wrote.
     Amend(&'a AmendPayload),
+    /// The standards a reindex looked at and the files it wrote.
+    Reindex(&'a ReindexPayload),
     /// The mirror a fetch cloned or updated.
     Fetch(&'a FetchPayload),
     /// What a sync vendored and changed.
