@@ -13,6 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, "db.json")
 TERMINAL = ("done", "archived", "rejected")
+FRICTION_TITLE_LIMIT = 120
 
 
 def load():
@@ -77,6 +78,11 @@ def task_update(db, request):
 
 
 def friction(db, request):
+    # Orbit refuses an over-long friction title on add and update, and stores nothing.
+    title = request.get("title") or ""
+    if len(title) > FRICTION_TITLE_LIMIT:
+        fail("invalid input: friction `title` must be at most %d characters, got %d"
+             % (FRICTION_TITLE_LIMIT, len(title)))
     if request["action"] == "add":
         number = len(db["frictions"]) + 1
         record = {"id": "fr-%d" % number, "canonical_id": "FR-%04d" % number,
