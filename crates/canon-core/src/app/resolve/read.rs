@@ -491,15 +491,12 @@ fn read(tree: &Tree, id: &str, second: bool) -> Result<(Vendored, Vec<Problem>),
     let text = tree
         .text(&format!("{directory}/{id}.md"))
         .ok_or_else(not_vendored)?;
-    let version = frontmatter::fields(&text)
-        .get("version")
-        .and_then(|version| frontmatter::positive(version))
-        .ok_or_else(|| {
-            problem(
-                "standard_invalid",
-                format!("the vendored {id}.md has no positive integer version"),
-            )
-        })?;
+    let version = frontmatter::version(&frontmatter::fields(&text)).ok_or_else(|| {
+        problem(
+            "standard_invalid",
+            format!("the vendored {id}.md has no positive integer version"),
+        )
+    })?;
     let binds = frontmatter::binds(&text).map_err(|reason| Problem {
         pin: Some(version),
         ..problem("binds_invalid", format!("the vendored {id}.md: {reason}"))
