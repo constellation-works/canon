@@ -23,6 +23,7 @@ mod support;
 
 use cw_testkit::Goldens;
 use serde_json::Value;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use support::{Fixture, text};
@@ -993,6 +994,9 @@ fn a_relay_pickup_that_cannot_be_queued_is_warned_and_retried_by_each_import() {
     std::fs::create_dir_all(&outbox).unwrap();
     // The outbox is still listed, but no note can be written into it.
     std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if !directory_mode_binds(&outbox) {
+        return;
+    }
     let relay_root = relay.to_str().unwrap();
     let run = || {
         fx.cmd(&[
@@ -1052,6 +1056,28 @@ fn a_relay_pickup_that_cannot_be_queued_is_warned_and_retried_by_each_import() {
         text(&third.stderr)
     );
     assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 1);
+}
+
+/// Whether mode 0500 on `dir` stops this caller from creating a file in it.
+/// A caller that bypasses directory write permission (root, or one holding
+/// CAP_DAC_OVERRIDE) writes anyway, so a test needing a refusal skips
+/// visibly, naming the capability (STD-04 R8). CI runs as an ordinary user,
+/// where a skip is a failure.
+fn directory_mode_binds(dir: &Path) -> bool {
+    let probe = dir.join("probe");
+    if std::fs::write(&probe, "").is_err() {
+        return true;
+    }
+    std::fs::remove_file(&probe).unwrap();
+    let reason = concat!(
+        "skipped: directory mode 0500 does not stop this caller's writes ",
+        "(needs a caller without CAP_DAC_OVERRIDE)",
+    );
+    assert!(std::env::var_os("CI").is_none(), "{reason}");
+    // Bypass libtest's per-test output capture so the successful early return
+    // remains visible even without `-- --nocapture`.
+    writeln!(std::io::stderr().lock(), "{reason}").unwrap();
+    false
 }
 
 /// A relay spool holding one fresh list with one active standard entry that
