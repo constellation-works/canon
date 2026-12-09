@@ -1,5 +1,5 @@
 //! The change `amend` is asked to write, as its input file spells it
-//! (docs/usage.md), and the checks of its shape made before anything is
+//! (docs/reference.md), and the checks of its shape made before anything is
 //! read.
 
 use super::Error;
@@ -376,7 +376,7 @@ impl Change {
         ];
         match structural.iter().find(|(_, given)| *given) {
             Some((key, _)) => Err(invalid(&format!(
-                "{key} does not apply to this op; docs/usage.md lists each op's fields"
+                "{key} does not apply to this op; docs/reference.md lists each op's fields"
             ))),
             None => Ok(()),
         }

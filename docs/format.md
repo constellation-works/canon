@@ -363,13 +363,13 @@ entry still fails), and the instruction file holds the exact managed block gener
 copy, whose SHA-256 is embedded in `check.sh`. It uses no network and runs no `git`, so an
 adopter's CI needs no access to the canon: whether the locked commit is on the canon's URL is
 decided by `canon sync`, which refuses to write a lock that pins one it is not, and audited by
-`canon status` (usage.md §Fetch and sync, §Status). A script generated before the lock binding
+`canon status` (reference.md §Fetch and sync, §Status). A script generated before the lock binding
 has no `canon-lock-sha256` line and checks the lock only against `SHA256SUMS`. After those checks pass, format 1 runs every adopted `checks/*.sh` and `checks/*.py` from the repository root.
 Format 2 runs the scripts selected under section 9.10. This is a consistency check against a local manifest,
 not provenance verification: if an inner script and its manifest entry are changed together,
 that script can pass the check and run. `canon check` runs the working-tree `check.sh` without
 authenticating it, so the caller must trust the checkout and its manifest, as well as the
-entrypoint, for provenance (usage.md §Check). It exits 0
+entrypoint, for provenance (reference.md §Check). It exits 0
 (intact and clean), 1 (a file changed, added or removed, a lock other than the bound one, no
 block, or a check found something)
 or 2 (no SHA-256 tool, or a check that could not run and none that found something).
@@ -509,7 +509,7 @@ format 2 `canon.toml` declarations and adopter `canon.lock` files. This lookup w
 the inbox uses the built-in SQLite store or a command backend. An explicit `--canon <NAME>`
 supplies the name directly and skips this lookup. An unsupported version during name lookup
 gives `format_unsupported`. `amend` edits a canon of either format, with the operations
-[usage.md](usage.md) lists under *Amend* for each; its `create`, and `upkeep` and `adopt`,
+[reference.md](reference.md) lists under *Amend* for each; its `create`, and `upkeep` and `adopt`,
 still write format 1 only.
 
 A format 1 canon reads and lints in this release exactly as before. A key this section adds

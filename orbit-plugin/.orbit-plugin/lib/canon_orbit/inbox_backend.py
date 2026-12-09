@@ -1,7 +1,7 @@
 """canon's inbox backend command, protocol 1: each inbox item kept as an Orbit friction.
 
 canon runs `bin/canon-orbit inbox-backend` with one JSON request on stdin and reads one JSON answer
-on stdout (docs/usage.md, "A command backend"). canon owns every rule, the quote guard included;
+on stdout (docs/reference.md, "A command backend"). canon owns every rule, the quote guard included;
 this command only stores. An item is one friction: a readable title and body, and the item itself
 in a fenced JSON block after a marker line. Its id is the friction's canonical id (`FR-NNNN`),
 a token canon accepts. `draft` and `resolve` replace the block only while the stored item is

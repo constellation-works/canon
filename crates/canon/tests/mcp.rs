@@ -132,9 +132,11 @@ fn the_usage_table_lists_every_tool_and_its_access() {
             format!("| `{name}` | `{command}` | {access} |")
         })
         .collect();
-    let usage =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/usage.md"))
-            .unwrap();
+    let usage = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/reference.md"
+    ))
+    .unwrap();
     let table: Vec<String> = usage
         .lines()
         .skip_while(|line| !line.starts_with("<!-- tools:"))
@@ -142,7 +144,7 @@ fn the_usage_table_lists_every_tool_and_its_access() {
         .take_while(|line| !line.starts_with("<!-- end tools"))
         .map(str::to_owned)
         .collect();
-    assert_eq!(table, listed, "docs/usage.md's tools table");
+    assert_eq!(table, listed, "docs/reference.md's tools table");
 }
 
 #[test]

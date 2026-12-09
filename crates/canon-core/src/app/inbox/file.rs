@@ -119,7 +119,7 @@ fn repo_of(ctx: &Ctx<'_>, dir: &Path) -> Option<String> {
 
 /// The file at `path` as text, or `None` when it or the root is absent. A
 /// file that is not UTF-8 is refused with the declaration `code` its parse
-/// failure would carry, as `lint` does (docs/usage.md).
+/// failure would carry, as `lint` does (docs/reference.md).
 fn text(worktree: &Worktree, path: &str, code: &'static str) -> Result<Option<String>, Error> {
     match worktree.read(path) {
         Ok(bytes) => String::from_utf8(bytes)

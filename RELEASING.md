@@ -87,6 +87,6 @@ to check the machinery.
 
 ## Install
 
-See [usage](docs/usage.md#install): `sh install.sh vX.Y.Z` for a release
+See [usage](docs/reference.md#install): `sh install.sh vX.Y.Z` for a release
 binary, `cargo install --git https://github.com/constellation-works/canon
 --locked canon` from source.

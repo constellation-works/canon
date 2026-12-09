@@ -6,61 +6,51 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"></a>
 </div>
 
-A git-only CLI that keeps a canon of versioned engineering rules, each with its reason, origin and check, vendors pinned copies into the repositories that adopt them, and reports whether each rule is checked, used and still worth keeping.
-This pre-1.0 CLI provides `init`, `lint`, `status`, `migrate`, `amend`, `reindex`, `foresight`, `upkeep` and `health` for managing a canon, `gap` and `inbox` for its inbox of gaps, misses and corrections, plus `adopt`, `fetch`, `sync`, `check` and `resolve` for repositories that adopt one; `help` prints command help, `setup` installs the agent skill, `mcp` serves the commands as MCP tools, and the [user guide](docs/usage.md) explains command usage.
+Canon keeps your engineering standards in one place and gives every repository a pinned copy, with a check that enforces them. Your agents adopt, sync and check the rules; you decide what the rules say.
+
+**Status:** pre-1.0; commands and file formats may change.
 
 ## Quick start
 
-Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, a POSIX shell, `curl`, and `sha256sum` or `shasum`.
+Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, with `curl` and `sha256sum` or `shasum`.
 
 ```sh
 curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
 sh install.sh vX.Y.Z
+canon setup
 ```
 
-The installer verifies the binary's SHA-256 and installs `canon` in `~/.local/bin`, or in `CANON_INSTALL_DIR`. Replace `vX.Y.Z` with the release tag.
-
-Or build it from source with a Rust toolchain and Cargo:
-
-```sh
-cargo install --git https://github.com/constellation-works/canon --locked canon
-```
-
-Contributors install from a checkout with `cargo install --path crates/canon --locked`.
-
-Start a canon, then check that it follows the format.
+1. `install.sh` verifies the binary and installs `canon` in `~/.local/bin`. Replace `vX.Y.Z` with the release tag.
+2. `canon setup` installs the skill for Claude Code, Codex and Antigravity, and prints the command that registers the MCP server with each.
+3. Open a new chat and ask an agent to adopt a standard in your repository, or try a canon of your own:
 
 ```sh
 canon init my-rules our-canon
 canon lint our-canon
 ```
 
-## Agent plugin
+<details>
+<summary>Build from source</summary>
 
-The [`canon` skill](skills/canon/SKILL.md) and the MCP server ship as one plugin for Claude Code, Codex and Antigravity. With `canon` on `PATH`, install the skill for each harness found, then run the MCP commands it prints:
+With a Rust toolchain and Cargo: `cargo install --git https://github.com/constellation-works/canon --locked canon`. Contributors install from a checkout with `cargo install --path crates/canon --locked`.
+</details>
 
-```sh
-canon setup
-```
+## How it works
 
-[Agent plugin](docs/usage.md#agent-plugin) also covers installing the plugin from this checkout.
+Your standards live in one repository, as numbered standards (`STD-12`) of numbered rules (`§R12`), each with its reason and its check. A repository adopts the standards it needs, and an agent syncs pinned copies into its `docs/standards/`. From then on the repository's CI runs the checks. When an agent finds a rule missing or wrong, it files a gap. A standard you state in a session is filed the same way. Each one comes back to you as a decision. The approved change becomes a new version, and each repository moves to it when an agent syncs.
 
 ## Learn more
 
-- [Documentation index](docs/INDEX.md) for the documentation home.
-
-- [User guide](docs/usage.md) for commands and troubleshooting.
-- [Configuration](docs/usage.md#configuration) for flags, environment variables and defaults.
-- [Architecture](ARCHITECTURE.md) for the crate layout and dependency rules.
-- [Orbit adapter](orbit-plugin/README.md) for canon's tools in an Orbit workspace.
-- [Feature board](docs/design/FEATURES.md) for design documents and their delivery stages.
-- [Changelog](CHANGELOG.md) for release history.
+- [Guide](docs/usage.md): what to ask your agents for, the commands worth running yourself and where decisions come back to you.
+- [Command reference](docs/reference.md): every command, flag, output field and refusal code, and the [configuration](docs/reference.md#configuration) variables.
+- [Format](docs/format.md): how a canon and an adopting repository lay out their files.
+- [Orbit adapter](orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
+- [Documentation index](docs/INDEX.md), the [architecture](ARCHITECTURE.md) and the [feature board](docs/design/FEATURES.md).
+- [Changelog](CHANGELOG.md): release history.
 
 ## Contributing
 
-See the [contributing guide](CONTRIBUTING.md) for the development gates and test workflow, and [SECURITY.md](SECURITY.md) to report a security problem.
-
-This repository follows the constellation standards vendored in [`docs/standards/`](docs/standards/). Outside the constellation umbrella the standards are plain vendored files that `docs/standards/check.sh` only verifies.
+See the [contributing guide](CONTRIBUTING.md) for the development gates, and [SECURITY.md](SECURITY.md) to report a security problem.
 
 ## Licence
 
