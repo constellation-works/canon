@@ -18,8 +18,9 @@ pub const FILE: &str = "INDEX.md";
 /// written by an older binary is not read as stale after an upgrade.
 ///
 /// Generator 2 keeps a literal `*` inside a code span in a summary, which
-/// generator 1 dropped.
-pub const GENERATOR: u32 = 2;
+/// generator 1 dropped. Generator 3 keeps a whole code span that holds a
+/// sentence stop or a `**`, and reads a backslash-escaped backtick as text.
+pub const GENERATOR: u32 = 3;
 
 /// What the first line opens with, before the generator's number.
 const HEAD: &str = "<!-- canon index generator ";
@@ -224,9 +225,9 @@ fn check(facts: &Facts, number: u32) -> &'static str {
 }
 
 /// A principle bullet's summary: its title and first sentence, the marker's
-/// full stop and the bold marks dropped.
+/// full stop and the bold marks dropped outside code spans.
 fn principle_summary(text: &str) -> String {
-    let cleaned = text.trim_start().trim_start_matches('.').replace("**", "");
+    let cleaned = rule::remove_outside_code(text.trim_start().trim_start_matches('.'), "**");
     rule::summary(&cleaned)
 }
 

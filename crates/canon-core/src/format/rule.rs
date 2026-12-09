@@ -4,6 +4,7 @@
 //! each version entry's text for the one-time migration.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 /// The longest summary, in characters, its ellipsis included.
 const SUMMARY_LIMIT: usize = 120;
@@ -75,29 +76,51 @@ pub fn summary(text: &str) -> String {
 }
 
 /// The body with Markdown emphasis marks (`*`) dropped outside code spans.
-/// A code span runs from an opening backtick run to the next run of the
-/// same length; its bytes are kept whole, `*` included. An unmatched run
-/// is literal text, so a `*` after it is still dropped.
 fn strip_emphasis(body: &str) -> String {
-    let mut clean = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(open) = rest.find('`') {
-        clean.push_str(&rest[..open].replace('*', ""));
-        rest = &rest[open..];
-        let run = rest.bytes().take_while(|byte| *byte == b'`').count();
-        match find_close(rest, run) {
-            Some(end) => {
-                clean.push_str(&rest[..end]);
-                rest = &rest[end..];
+    remove_outside_code(body, "*")
+}
+
+/// `text` with every `mark` dropped outside code spans, whose bytes are kept
+/// whole, `mark` included. See [`code_spans`] for what is a span.
+pub(super) fn remove_outside_code(text: &str, mark: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut at = 0;
+    for span in code_spans(text) {
+        clean.push_str(&text[at..span.start].replace(mark, ""));
+        clean.push_str(&text[span.clone()]);
+        at = span.end;
+    }
+    clean.push_str(&text[at..].replace(mark, ""));
+    clean
+}
+
+/// The byte ranges of the Markdown code spans in `text`. A span runs from
+/// an opening backtick run to the next run of the same length, both runs
+/// included. An unmatched run is literal text, and so is a backtick a
+/// backslash escapes; a backslash inside a span is literal.
+fn code_spans(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'\\' if matches!(bytes.get(pos + 1), Some(b'`' | b'\\')) => pos += 2,
+            b'`' => {
+                let run = bytes[pos..]
+                    .iter()
+                    .take_while(|byte| **byte == b'`')
+                    .count();
+                if let Some(end) = find_close(&text[pos..], run) {
+                    spans.push(pos..pos + end);
+                    pos += end;
+                } else {
+                    pos += run;
+                }
             }
-            None => {
-                clean.push_str(&rest[..run]);
-                rest = &rest[run..];
-            }
+            _ => pos += 1,
         }
     }
-    clean.push_str(&rest.replace('*', ""));
-    clean
+    spans
 }
 
 /// The byte length through the closing backtick run of the code span `text`
@@ -135,15 +158,14 @@ fn label(text: &str) -> (Option<&str>, &str) {
 }
 
 /// The text up to its first `.`, `!` or `?` followed by a space or the
-/// end, outside backticks and not after an abbreviation.
+/// end, outside code spans and not after an abbreviation.
 fn first_sentence(text: &str) -> &str {
-    let mut ticks = false;
+    let spans = code_spans(text);
     let mut chars = text.char_indices().peekable();
     while let Some((index, ch)) = chars.next() {
         let ends = chars.peek().is_none_or(|(_, next)| next.is_whitespace());
-        if ch == '`' {
-            ticks = !ticks;
-        } else if matches!(ch, '.' | '!' | '?') && !ticks && ends {
+        let in_code = spans.iter().any(|span| span.contains(&index));
+        if matches!(ch, '.' | '!' | '?') && !in_code && ends {
             let before = text[..index].to_lowercase();
             if ch == '.' && ABBREVIATIONS.iter().any(|word| before.ends_with(word)) {
                 continue;
