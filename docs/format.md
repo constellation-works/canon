@@ -451,8 +451,11 @@ A canon declares it with `[canon] format = 2`, and an adopter with `[adopt] form
 ### 9.1 Who reads format 2
 
 The `lint`, `resolve`, `sync`, `fetch`, `check` and `status` commands read formats 1 and 2.
-A format beyond the reader's supported versions gives `format_unsupported` before its fields
-are interpreted. `amend` edits a canon of either format, with the operations
+When resolving a name from DIR, `gap`, `inbox list` and `inbox import` accept format 1 and
+format 2 `canon.toml` declarations and adopter `canon.lock` files. This lookup works whether
+the inbox uses the built-in SQLite store or a command backend. An explicit `--canon <NAME>`
+supplies the name directly and skips this lookup. An unsupported version during name lookup
+gives `format_unsupported`. `amend` edits a canon of either format, with the operations
 [usage.md](usage.md) lists under *Amend* for each; its `create`, and `upkeep` and `adopt`,
 still write format 1 only.
 

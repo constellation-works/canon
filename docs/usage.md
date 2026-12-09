@@ -1228,12 +1228,15 @@ say where it surfaced; `--repo` defaults to DIR's name when DIR is a git
 checkout's root. The item is for the canon DIR (default `.`) names: the `[canon]
 name` of its `canon.toml`, or for an adopter the canon its `canon.lock`
 names; `--canon <NAME>` names it instead, and with neither it is refused as
-`canon_unknown`. A `canon.toml` that does not parse gives `lint`'s code
-(`config_invalid`, `format_unsupported`), a `canon.lock` that does not
-`lock_invalid`; `inbox list` reads them the same way and fails closed. The
-built-in inbox accepts format 1 and format 2 when it resolves a canon's name
-from `canon.toml`; a later or unknown format is refused as
-`format_unsupported`. The
+`canon_unknown`. A `canon.toml` the reader rejects gives `lint`'s code
+(`config_invalid` or `format_unsupported`); an invalid `canon.lock` gives
+`lock_invalid` or `format_unsupported`. `inbox list` fails closed on the same
+errors. When resolving a name from DIR, `gap`, `inbox list` and `inbox import`
+accept format 1 or format 2 declarations and adopter locks. This lookup
+happens before the inbox backend is opened, so it works with either the
+built-in SQLite store or a command backend. A format the reader does not
+support is refused as `format_unsupported`. An explicit `--canon <NAME>`
+supplies the name directly and skips declaration and lock lookup. The
 built-in store assigns decimal ids in order and never reuses them; a command
 backend assigns its own ids, which may be decimal or tokens.
 
