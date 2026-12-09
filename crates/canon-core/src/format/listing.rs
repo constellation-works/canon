@@ -37,6 +37,10 @@ struct Nested<'parts> {
 }
 
 /// Where a copy of `INDEX.md` first departs from a fresh generation.
+///
+/// A difference in the final newline alone names the line that newline ends.
+/// The side that has the break keeps it at the end of its text, so that side
+/// ends in `\n`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Difference {
     /// The 1-based line number.
@@ -50,23 +54,37 @@ pub struct Difference {
 
 impl Difference {
     /// One line naming the line and quoting both sides, each cut to a
-    /// readable length.
+    /// readable length. A side that ends in a line break is said to be
+    /// followed by one, and the other side, when it has none, is said to
+    /// have none.
     #[must_use]
     pub fn describe(&self) -> String {
-        let side = |line: &Option<String>| match line {
+        let side = |line: Option<&str>, other: Option<&str>| match line {
             None => "end of file".to_owned(),
-            Some(text) if text.chars().count() > QUOTED => {
-                let cut: String = text.chars().take(QUOTED).collect();
-                format!("\"{cut}…\"")
-            }
-            Some(text) => format!("\"{text}\""),
+            Some(text) => match text.strip_suffix('\n') {
+                Some(bare) => format!("{} followed by a line break", quoted(bare)),
+                None if other.is_some_and(|other| other.ends_with('\n')) => {
+                    format!("{} with no line break", quoted(text))
+                }
+                None => quoted(text),
+            },
         };
         format!(
             "line {}: expected {}, found {}",
             self.line,
-            side(&self.expected),
-            side(&self.found)
+            side(self.expected.as_deref(), self.found.as_deref()),
+            side(self.found.as_deref(), self.expected.as_deref())
         )
+    }
+}
+
+/// `text` in quotes, cut to a readable length with an ellipsis.
+fn quoted(text: &str) -> String {
+    if text.chars().count() > QUOTED {
+        let cut: String = text.chars().take(QUOTED).collect();
+        format!("\"{cut}…\"")
+    } else {
+        format!("\"{text}\"")
     }
 }
 
@@ -199,6 +217,9 @@ pub fn first_difference(current: &str, fresh: &str) -> Option<Difference> {
     if current == fresh {
         return None;
     }
+    if let Some(difference) = final_newline_difference(current, fresh) {
+        return Some(difference);
+    }
     let mut now = current.split('\n');
     let mut want = fresh.split('\n');
     let mut line = 1;
@@ -214,6 +235,32 @@ pub fn first_difference(current: &str, fresh: &str) -> Option<Difference> {
         found?;
         line += 1;
     }
+}
+
+/// The difference when `current` and `fresh` differ by their final newline
+/// alone: the line that newline ends, with its break on the side that has
+/// it. `None` for any other difference.
+fn final_newline_difference(current: &str, fresh: &str) -> Option<Difference> {
+    let copy_has_break = if fresh.strip_suffix('\n') == Some(current) {
+        false
+    } else if current.strip_suffix('\n') == Some(fresh) {
+        true
+    } else {
+        return None;
+    };
+    let bare = if copy_has_break { fresh } else { current };
+    let last = bare.rsplit('\n').next().unwrap_or_default();
+    let broken = format!("{last}\n");
+    let (expected, found) = if copy_has_break {
+        (last.to_owned(), broken)
+    } else {
+        (broken, last.to_owned())
+    };
+    Some(Difference {
+        line: bare.matches('\n').count() + 1,
+        expected: Some(expected),
+        found: Some(found),
+    })
 }
 
 /// The check kind `rules.toml` gives rule `number`, or `unknown`.

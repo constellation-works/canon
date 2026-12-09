@@ -578,7 +578,7 @@ characters. A subgroup rule that realizes a live common rule is listed once, nes
 first one, with its key; a part with nothing left to list has no section. The file ends with
 `## Retired`, one line per retired number and where it went: `merged into`, `moved to`,
 `gave way to`, `relocated` or `retired`. `lint` regenerates the file and reports a copy that
-differs (`index_stale`), naming the first line that differs; `canon reindex` rewrites it with no
+differs (`index_stale`), naming the first line that differs (a difference in the final newline alone is named on the line that newline ends, and says which side has the line break); `canon reindex` rewrites it with no
 version bump and no changelog entry. A change to the bytes the generator writes for the same
 rules takes a new generator number, so a copy written by an older binary is never `index_stale`
 after an upgrade. A copy written by another generator number is not compared; `canon reindex`

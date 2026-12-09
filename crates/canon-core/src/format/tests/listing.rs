@@ -41,3 +41,40 @@ fn a_long_line_is_cut_when_quoted() {
     assert!(described.contains('…'), "{described}");
     assert!(described.len() < 200, "{described}");
 }
+
+#[test]
+fn a_missing_final_newline_is_named_on_the_line_it_ends() {
+    let found = first_difference("a\nb", "a\nb\n").expect("they differ");
+    assert_eq!(
+        found,
+        Difference {
+            line: 2,
+            expected: Some("b\n".to_owned()),
+            found: Some("b".to_owned()),
+        }
+    );
+    assert_eq!(
+        found.describe(),
+        "line 2: expected \"b\" followed by a line break, found \"b\" with no line break"
+    );
+}
+
+#[test]
+fn an_extra_final_newline_is_named_on_the_line_it_ends() {
+    let found = first_difference("a\nb\n", "a\nb").expect("they differ");
+    assert_eq!(found.line, 2);
+    assert_eq!(
+        found.describe(),
+        "line 2: expected \"b\" with no line break, found \"b\" followed by a line break"
+    );
+}
+
+#[test]
+fn a_missing_break_after_an_empty_last_line_is_named_on_that_line() {
+    let found = first_difference("a\n", "a\n\n").expect("they differ");
+    assert_eq!(found.line, 2);
+    assert_eq!(
+        found.describe(),
+        "line 2: expected \"\" followed by a line break, found \"\" with no line break"
+    );
+}

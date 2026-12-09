@@ -239,6 +239,32 @@ fn reindex_refuses_a_directory_at_the_index_path_and_writes_nothing() {
 }
 
 #[test]
+fn a_copy_missing_only_its_final_newline_is_named_on_the_line_it_ends() {
+    let canon = Canon::new();
+    let path = canon.index("STD-02");
+    let fresh = std::fs::read_to_string(&path).unwrap();
+    let bare = fresh.strip_suffix('\n').unwrap().to_owned();
+    std::fs::write(&path, &bare).unwrap();
+    let last = bare.rsplit('\n').next().unwrap();
+    let line = bare.matches('\n').count() + 1;
+
+    let problems = canon.stale_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].contains(&format!(
+            "at line {line}: expected \"{last}\" followed by a line break, found \"{last}\" with no line break"
+        )),
+        "{problems:?}"
+    );
+    assert!(problems[0].contains("canon reindex"), "{problems:?}");
+
+    let out = canon.run(&["reindex", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), fresh);
+    assert!(canon.stale_problems().is_empty());
+}
+
+#[test]
 fn reindex_rewrites_an_index_an_older_generator_wrote() {
     let canon = Canon::new();
     let path = canon.index("STD-02");
