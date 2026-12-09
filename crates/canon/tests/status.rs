@@ -699,3 +699,45 @@ fn reports_share_the_status_snapshot_and_refuse_standard_directories() {
     assert!(text(&refused.stderr).contains("report_inside_standard"));
     assert!(!standard.join("missing").exists());
 }
+
+#[test]
+fn status_reports_an_adopter_whose_locked_commit_is_not_on_the_canons_origin() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // The canon's origin has the commit both adopters were synced at.
+    fx.git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // A fix committed in the canon repository and never pushed, which
+    // `second` is then synced at.
+    let why = dir.join("standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "# Why\n\nAn unpushed fix.\n").unwrap();
+    let local = commit(&fx, &dir, "unpushed fix");
+    let second = clones.join("second");
+    let canon = dir.display().to_string();
+    let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+    cmd.current_dir(&second);
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    publish(&fx, &second, "sync the unpushed fix");
+
+    let dir_arg = dir.display().to_string();
+    let clones_arg = clones.display().to_string();
+    let out = fx.run(&["status", &dir_arg, "--clones", &clones_arg, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let warnings = text(&out.stderr);
+
+    let kept = named(&read, "kept");
+    let second = named(&read, "second");
+    assert_ne!(kept["locked_commit"], second["locked_commit"]);
+    assert_eq!(second["locked_commit"], local.as_str());
+    assert_eq!(kept["published"], true, "{kept}");
+    assert_eq!(second["published"], false, "{second}");
+    assert_eq!(named(&read, "absent")["published"], Value::Null);
+    assert!(
+        warnings.contains(&format!(
+            "adopter second: canon.lock pins {local}, which is not on the canon's origin"
+        )),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("adopter kept: canon.lock"), "{warnings}");
+}

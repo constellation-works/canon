@@ -12,6 +12,7 @@
         "state": "ok"
       },
       "lock": true,
+      "locked_commit": "<commit>",
       "name": "kept",
       "pins": [
         {
@@ -22,6 +23,7 @@
           "pinned": 1
         }
       ],
+      "published": null,
       "reason": null,
       "ref": "origin/main",
       "state": "read"
@@ -38,6 +40,7 @@
         "state": "ok"
       },
       "lock": true,
+      "locked_commit": "<commit>",
       "name": "second",
       "pins": [
         {
@@ -48,6 +51,7 @@
           "pinned": 1
         }
       ],
+      "published": null,
       "reason": null,
       "ref": "origin/main",
       "state": "read"
@@ -60,8 +64,10 @@
       "error": null,
       "integrity": null,
       "lock": null,
+      "locked_commit": null,
       "name": "absent",
       "pins": [],
+      "published": null,
       "reason": "not_cloned",
       "ref": "origin/HEAD",
       "state": "unread"
@@ -74,8 +80,10 @@
       "error": null,
       "integrity": null,
       "lock": null,
+      "locked_commit": null,
       "name": "plain",
       "pins": [],
+      "published": null,
       "reason": "ref_unavailable",
       "ref": "origin/dev",
       "state": "unread"

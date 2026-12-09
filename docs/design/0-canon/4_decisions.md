@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-05
+updated_date: 2026-12-08
 status: Accepted
 feature: 0-canon
 type: design
@@ -428,3 +428,33 @@ onto an item.
   a canon item, and the item's source already points back to the entry. No cursor file is
   kept; an item holding an entry's source is the record that it was filed.
 
+
+## A lock pins only a commit the canon's source has
+
+**Recorded:** 2026-12-08 · replaces a design that cloned the canon in adopter CI.
+
+### Context
+
+An adopter synced from a local canon clone could pin a commit that never reached the canon,
+and CI then vendored rules nobody can find. Checking provenance in the adopter's CI would
+need a clone of the canon there, and the canon may be private.
+
+### Decision
+
+- `canon sync` asks the canon's declared URL, with the operator's git credentials, whether a
+  branch or tag there reaches the commit it would pin. It is asked last, after every other
+  refusal and before any write. A commit none reaches is `canon_commit_unpublished`; a URL
+  that cannot be read is `canon_source_unreadable`. Either refusal writes nothing.
+- `check.sh` embeds the digest of the `canon.lock` it was generated with, and fails when the
+  lock differs. `canon check` and the integrity in `canon status` apply the same rule. The
+  check needs no network and runs no git, so nothing in adopter CI clones or fetches.
+- `canon status` reports, per adopter, whether its locked commit is reachable from the
+  canon's `origin` remote-tracking refs, offline, as of the canon's last fetch.
+- The managed block says: "If a vendored standards file is wrong, attach a patch for the
+  canon to the task and stop; never sync from a local canon clone."
+
+### Consequences
+
+- A sync needs read access to the canon's URL, even with `--canon <dir>`.
+- A `check.sh` written before this change has no lock digest and does not check the lock
+  until the next sync.

@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="docs/assets/logo.svg" alt="canon logo" width="96" height="96">
   <h1>canon</h1>
   <p>Versioned engineering rules for the repositories agents work in.</p>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.1.0-blue" alt="Version"></a>
@@ -43,10 +44,6 @@ canon setup
 ```
 
 [Agent plugin](docs/usage.md#agent-plugin) also covers installing the plugin from this checkout.
-
-## Starting point
-Generated from the constellation Rust CLI template, version 43, kind `cli`; [`template.toml`](template.toml) records both.
-Its template baseline and kind are recorded in [`template.toml`](template.toml).
 
 ## Learn more
 

@@ -412,6 +412,12 @@ fn vendored(
         }
     };
     let (lock, recorded) = recorded(&files)?;
+    let locked = lock.as_ref().map(|lock| lock.canon.commit.clone());
+    // An audit, not a gate: a pin the canon cannot place is reported
+    // unknown, never failed.
+    let published = locked
+        .as_deref()
+        .and_then(|commit| comparison.repository.on_origin(commit).ok().flatten());
     let mut pins = rule::pins(recorded, standards);
     let mut findings = Vec::new();
     let principles_distance = comparison.principles.as_ref().map(|current| {
@@ -466,6 +472,8 @@ fn vendored(
         findings,
         principles_distance,
         lock: lock.is_some(),
+        locked,
+        published,
         pins,
         integrity,
         block,

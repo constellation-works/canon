@@ -58,6 +58,11 @@ class Adapter(support.Sandbox):
         with open(os.path.join(self.canon_dir, "canon.toml"), "a", encoding="utf-8") as handle:
             handle.write(ADOPTER)
         git(self.canon_dir, "init", "-q")
+        # The adopter declares the canon at https://example.invalid/canon; the git configuration
+        # in HOME serves that URL from the local canon, so the source a sync confirms its commit
+        # on is read without a network.
+        self.write(self.tmp, ".gitconfig",
+                   '[url "%s"]\n\tinsteadOf = https://example.invalid/canon\n' % self.canon_dir)
         git(self.canon_dir, "add", "-A")
         git(self.canon_dir, "commit", "-qm", "canon")
         self.v1 = git(self.canon_dir, "rev-parse", "HEAD")
@@ -125,6 +130,25 @@ class Adapter(support.Sandbox):
         self.assertEqual([(pin["id"], pin["pinned"], pin["current"]) for pin in adopter["pins"]],
                          [("STD-01", 1, 1)])
         self.assertEqual(out["bind_reports"], [])
+        self.assertEqual(out["unpublished"], [])
+
+    def test_status_lists_an_adopter_pinned_to_a_commit_not_on_the_canons_origin(self):
+        git(self.canon_dir, "update-ref", "refs/remotes/origin/agent-main", self.v1)
+        out = self.ok(self.app, "status")
+        [adopter] = out["canon"]["adopters"]
+        self.assertIs(adopter["published"], True)
+        self.assertEqual(out["unpublished"], [])
+        # A canon commit never pushed to the canon's origin, synced into the adopter.
+        v2 = self.bump_canon()
+        self.canon("sync", "--dir=" + self.app, "--canon=" + self.canon_dir, "--to=" + v2)
+        git(self.app, "add", "-A")
+        git(self.app, "commit", "-qm", "sync an unpushed canon commit")
+        git(self.app, "push", "-q", "origin", "agent-main")
+        git(self.app, "fetch", "-q", "origin")
+        out = self.ok(self.app, "status")
+        self.assertEqual(out["unpublished"], [{"name": "app", "commit": v2}])
+        self.assertTrue(any("canon.lock pins %s" % v2 in line for line in out["warnings"]),
+                        out["warnings"])
 
     def test_resolve_binds_a_path_in_the_standards_globs(self):
         out = self.ok(self.app, "resolve", {"paths": ["src/main.rs"]})
@@ -169,10 +193,12 @@ class Adapter(support.Sandbox):
         git(canon, "init", "-q")
         git(canon, "add", "-A")
         git(canon, "commit", "-qm", "format two canon")
+        with open(os.path.join(self.tmp, ".gitconfig"), "a", encoding="utf-8") as handle:
+            handle.write('[url "%s"]\n\tinsteadOf = https://example.invalid/canon-two\n' % canon)
         app = self.mkdir("format-two-app")
         git(app, "init", "-q")
         self.write(app, "canon.toml", '[adopt]\nformat = 2\nprofile = ["rust"]\n'
-                   'canon = "https://example.invalid/canon"\nstandards = ["STD-02"]\n')
+                   'canon = "https://example.invalid/canon-two"\nstandards = ["STD-02"]\n')
         self.write(app, "AGENTS.md", "# Agents\n")
         self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
         git(app, "add", "-A")

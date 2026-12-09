@@ -348,12 +348,16 @@ copy always corresponds to a commit.
 It removes the directory of a standard that is no longer adopted, and it rewrites the managed
 block in the instruction file between `<!-- canon:begin -->` and `<!-- canon:end -->`: a
 heading with the canon's name, one line per adopted standard with its pin and a link, and the
-sentences on deviations and review. It accepts today's `constellation-standards` markers and
-replaces them.
+sentences on deviations and review, and the sentence "If a vendored standards file is wrong,
+attach a patch for the canon to the task and stop; never sync from a local canon clone." It
+accepts today's `constellation-standards` markers and replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
 mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
-which `canon fetch` fills. `fetch` is the only command that touches the network.
+which `canon fetch` fills. `fetch` is the only command that fetches a canon. Before it writes,
+`sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
+pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
+(`canon_source_unreadable`): a lock never pins a commit that only a local clone has.
 
 Three properties are part of the design:
 
@@ -442,7 +446,10 @@ Generated, POSIX `sh`, with no dependency on the tool, so an adopter's CI needs 
 installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working unchanged.
 
 1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
-   file holds the generated managed block matching the digest embedded in `check.sh`.
+   file holds the generated managed block matching the digest embedded in `check.sh`, and
+   `canon.lock` matches the lock digest embedded in `check.sh` (`# canon-lock-sha256:`), so
+   a lock edited after the sync fails offline. It needs no network and runs no git; a
+   commit's provenance is settled when `sync` writes the lock (section 5.2).
 2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
 
 `.DS_Store`, which macOS writes and a sync's tree read skips, is never reported as unlisted.

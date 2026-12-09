@@ -1709,3 +1709,259 @@ fn sync_refuses_a_lock_of_a_later_format_and_a_missing_lock_still_syncs() {
     assert_eq!(code, Some(0), "a missing lock still syncs: {error}");
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), written);
 }
+
+/// Each ref in the repository `dir`, with its commit, one per line.
+fn refs(fx: &Fixture, dir: &Path) -> String {
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["for-each-ref", "--format=%(objectname) %(refname)"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    text(&out.stdout)
+}
+
+/// `canon sync --canon <scratch> --to <rev> --json` in `dir`: the exit code
+/// and the parsed stdout or stderr.
+fn sync_to(
+    fx: &Fixture,
+    dir: &Path,
+    scratch: &Path,
+    rev: &str,
+) -> (Option<i32>, serde_json::Value) {
+    let scratch = scratch.display().to_string();
+    let out = run_in(
+        fx,
+        dir,
+        &["sync", "--canon", &scratch, "--to", rev, "--json"],
+    );
+    let shown = if out.status.success() {
+        &out.stdout
+    } else {
+        &out.stderr
+    };
+    (
+        out.status.code(),
+        serde_json::from_slice(shown).unwrap_or_default(),
+    )
+}
+
+#[test]
+fn sync_pins_only_a_commit_its_declared_source_has() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    // The declared source is a local bare repository; the sync reads a
+    // scratch clone of it, as a sandboxed run that cannot push would.
+    let upstream = fx.elsewhere("upstream.git");
+    fx.git(
+        fx.base(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            &canon.display().to_string(),
+            &upstream.display().to_string(),
+        ],
+    );
+    let scratch = fx.elsewhere("scratch");
+    fx.git(
+        fx.base(),
+        &[
+            "clone",
+            "-q",
+            &upstream.display().to_string(),
+            &scratch.display().to_string(),
+        ],
+    );
+    // The canon moves on upstream after the scratch clone was made, so the
+    // branch tip the source advertises is not in the clone.
+    let why = canon.join("standards/STD-02-copy/why.md");
+    std::fs::write(&why, "# Why\n\nLater.\n").unwrap();
+    let later = commit(&fx, &canon, "later upstream");
+    fx.git(
+        &canon,
+        &[
+            "push",
+            "-q",
+            &upstream.display().to_string(),
+            "HEAD:refs/heads/main",
+            "HEAD:refs/heads/master",
+        ],
+    );
+    // A fix committed in the scratch clone and never pushed.
+    std::fs::write(
+        scratch.join("standards/STD-02-copy/why.md"),
+        "# Why\n\nLocal fix.\n",
+    )
+    .unwrap();
+    let local = commit(&fx, &scratch, "local fix");
+    let dir = adopter(&fx, "repo", &upstream, &["STD-01", "STD-02"]);
+    let scratch_refs = refs(&fx, &scratch);
+
+    let (reachable, synced) = sync_to(&fx, &dir, &scratch, &first);
+    let pinned = files(&dir.join("docs/standards"));
+    let guide = std::fs::read(dir.join("AGENTS.md")).unwrap();
+    let (unpublished, refusal) = sync_to(&fx, &dir, &scratch, &local);
+    let after_refusal = files(&dir.join("docs/standards"));
+    let unread = fx.elsewhere("repo-unread");
+    copy_dir_all(&dir, &unread);
+    let missing = fx.elsewhere("no-such-canon.git");
+    std::fs::write(
+        unread.join("canon.toml"),
+        format!(
+            "[adopt]\ncanon = \"{}\"\nstandards = [\"STD-01\", \"STD-02\"]\n",
+            missing.display()
+        ),
+    )
+    .unwrap();
+    let before_unread = files(&unread);
+    let (unreadable, unreadable_error) = sync_to(&fx, &unread, &scratch, &first);
+
+    assert_eq!(reachable, Some(0), "{synced}");
+    assert_eq!(synced["commit"], first.as_str(), "{synced}");
+    assert_ne!(first, later);
+    assert_eq!(unpublished, Some(1), "{refusal}");
+    assert_eq!(refusal["code"], "canon_commit_unpublished", "{refusal}");
+    let message = refusal["error"].as_str().unwrap_or_default();
+    assert!(message.contains(&local), "names the commit: {message}");
+    assert!(
+        message.contains("land the change in the canon, then run canon sync again"),
+        "{message}"
+    );
+    assert_eq!(after_refusal, pinned, "the refused sync wrote");
+    assert_eq!(std::fs::read(dir.join("AGENTS.md")).unwrap(), guide);
+    assert!(
+        text(&pinned["canon.lock"]).contains(&format!("commit = \"{first}\"")),
+        "the lock still pins the published commit"
+    );
+    assert_ne!(unreadable, Some(0), "{unreadable_error}");
+    assert_eq!(
+        unreadable_error["code"], "canon_source_unreadable",
+        "{unreadable_error}"
+    );
+    assert_eq!(
+        files(&unread),
+        before_unread,
+        "the unreadable refusal wrote"
+    );
+    // The source is read without changing the clone's refs.
+    assert_eq!(refs(&fx, &scratch), scratch_refs);
+}
+
+/// Copy the directory tree `from` to `to`.
+fn copy_dir_all(from: &Path, to: &Path) {
+    for (rel, bytes) in files(from) {
+        let path = to.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+}
+
+#[test]
+fn check_sh_and_canon_check_bind_the_lock_offline_without_git() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    sync(&fx, &dir, &canon);
+    // A `git` that records any call, first on the PATH.
+    let bin = fx.elsewhere("bin/git");
+    let called = fx.elsewhere("git-called");
+    std::fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\n: > {:?}\nexit 1\n",
+            called.display().to_string()
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "755", &bin);
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let mut path = bin.parent().unwrap().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    let offline = |cmd: &mut std::process::Command| {
+        cmd.env("PATH", &path)
+            .env("http_proxy", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let script = || offline(fx.command("sh").arg("docs/standards/check.sh"));
+    let tool = || offline(&mut fx.cmd(&["check"]));
+    let lock = dir.join("docs/standards/canon.lock");
+    let sums = dir.join("docs/standards/SHA256SUMS");
+    let written = std::fs::read_to_string(&lock).unwrap();
+    let listed = std::fs::read_to_string(&sums).unwrap();
+
+    let intact = script();
+    let intact_tool = tool();
+    // A lock pinning another commit, with SHA256SUMS edited to match, as a
+    // sync from a local clone, or a hand edit, would leave it.
+    let other = written.replacen("commit = \"", "commit = \"0", 1);
+    std::fs::write(&lock, &other).unwrap();
+    let old_sum = listed
+        .lines()
+        .find(|line| line.ends_with(" canon.lock"))
+        .unwrap()
+        .to_owned();
+    let new_sum = format!("{}  canon.lock", sha256(&fx, &lock));
+    std::fs::write(&sums, listed.replace(&old_sum, &new_sum)).unwrap();
+    let rebound = script();
+    let rebound_tool = tool();
+    std::fs::write(&lock, &written).unwrap();
+    std::fs::write(&sums, &listed).unwrap();
+    let restored = script();
+
+    assert_eq!(intact.status.code(), Some(0), "{}", text(&intact.stderr));
+    assert_eq!(
+        intact_tool.status.code(),
+        Some(0),
+        "{}",
+        text(&intact_tool.stderr)
+    );
+    assert_eq!(rebound.status.code(), Some(1), "{}", text(&rebound.stderr));
+    assert!(
+        text(&rebound.stderr).contains(
+            "docs/standards/canon.lock differs from the lock this check.sh was generated for"
+        ),
+        "{}",
+        text(&rebound.stderr)
+    );
+    assert_eq!(
+        rebound_tool.status.code(),
+        Some(1),
+        "{}",
+        text(&rebound_tool.stderr)
+    );
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
+    assert!(!called.exists(), "check.sh or canon check ran git");
+}
+
+/// The SHA-256 of `path`, as the host's tool prints it.
+fn sha256(fx: &Fixture, path: &Path) -> String {
+    let out = fx
+        .command("sh")
+        .arg("-c")
+        .arg(concat!(
+            "if command -v sha256sum >/dev/null 2>&1; ",
+            "then sha256sum \"$1\"; else shasum -a 256 \"$1\"; fi"
+        ))
+        .arg("sh")
+        .arg(path)
+        .output()
+        .unwrap();
+    text(&out.stdout).split(' ').next().unwrap().to_owned()
+}

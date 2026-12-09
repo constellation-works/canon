@@ -1,7 +1,9 @@
 """canon.status: the canon and every adopter, as `canon status` reads them from git objects.
 
 The adapter adds the bind reports each adopter's own canon.bind sweep leaves in plugin state, so
-one call says whether every workspace's binding routine is running.
+one call says whether every workspace's binding routine is running, and lists each adopter whose
+canon.lock pins a commit that is not on the canon's origin (`unpublished`), the periodic audit of
+pins synced from a local clone of the canon.
 """
 
 import json
@@ -18,7 +20,16 @@ def run(request, ctx):
     if ctx.config["clones"]:
         args.append("--clones=" + ctx.config["clones"])
     payload, warnings = ctx.canon.call(args, cwd=ctx.canon_root())
-    return {"canon": payload, "warnings": warnings, "bind_reports": bind_reports(ctx)}
+    return {"canon": payload, "warnings": warnings, "bind_reports": bind_reports(ctx),
+            "unpublished": unpublished(payload)}
+
+
+def unpublished(payload):
+    """Each read adopter whose locked commit `canon status` found is not on the canon's origin."""
+    adopters = payload.get("adopters") if isinstance(payload, dict) else None
+    return [{"name": adopter.get("name"), "commit": adopter.get("locked_commit")}
+            for adopter in adopters or []
+            if isinstance(adopter, dict) and adopter.get("published") is False]
 
 
 def bind_reports(ctx):

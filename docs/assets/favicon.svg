@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>canon</title>
+  <rect width="64" height="64" rx="14" fill="#14213d"/>
+  <g transform="translate(8 8) scale(.75)">
+    <polygon points="32,6 54.52,19 54.52,45 32,58 9.48,45 9.48,19" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke="#e5e5e5"/>
+    <polygon points="32,22 40.66,27 40.66,37 32,42 23.34,37 23.34,27" stroke-width="4" stroke-linejoin="round" fill="#fca311" stroke="#fca311"/>
+  </g>
+</svg>

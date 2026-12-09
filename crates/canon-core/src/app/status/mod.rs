@@ -163,6 +163,14 @@ pub struct Vendored {
     /// Whether the vendored copy has a `canon.lock`; without one the pins
     /// are read from each standard's frontmatter and carry no tree.
     pub lock: bool,
+    /// The canon commit `canon.lock` pins; `None` without a lock.
+    pub locked: Option<String>,
+    /// Whether that commit is on the canon's origin: reachable from one of
+    /// the canon repository's `refs/remotes/origin/*`, as of its last fetch.
+    /// `false` for a pin no published canon has, such as one synced from a
+    /// local clone; `None` without a lock, when the canon repository has no
+    /// such ref, or when it cannot be asked.
+    pub published: Option<bool>,
     /// Each pin, in id order.
     pub pins: Vec<Pin>,
     /// Whether the copy is intact, as its `check.sh` judges it.

@@ -17,7 +17,8 @@ Examples:
   canon fetch --json
 
 It clones the canon [adopt] canon names, or updates its clone, under the
-data directory's canons/; it is the only command that uses the network.
+data directory's canons/. Apart from sync asking the canon's URL whether
+it has the commit to pin, it is the only command that uses the network.
 Run 'canon sync' next.";
 
 /// Arguments to `fetch`, and the `fetch` tool's input.
