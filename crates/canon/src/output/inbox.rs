@@ -111,7 +111,8 @@ pub(crate) struct InboxImportPayload {
     pub(crate) canon: String,
     /// The entries filed now, each with its item.
     pub(crate) filed: Vec<InboxImported>,
-    /// The entries filed by an earlier run, whose pickup is noted now.
+    /// The entries an item already holds the source of, filed by an earlier
+    /// run; each one's pickup is attempted now.
     pub(crate) already: Vec<InboxLinked>,
     /// The entries not filed, with why.
     pub(crate) skipped: Vec<InboxSkipped>,
@@ -126,18 +127,21 @@ pub(crate) struct InboxImported {
     pub(crate) entry: String,
     /// The item filed from it.
     pub(crate) item: InboxItem,
-    /// Why its pickup could not be noted; `null` when it was.
+    /// Why its pickup could not be noted or queued; `null` when it was.
     pub(crate) unnoted: Option<String>,
 }
 
-/// An entry an item was filed from already.
+/// An entry an item already holds the source of, whose pickup was attempted
+/// this run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct InboxLinked {
     /// The scribe entry's id.
     pub(crate) entry: String,
     /// The item's id.
     pub(crate) id: String,
-    /// Why its pickup could not be noted; `null` when it was.
+    /// Why its pickup could not be noted or queued; `null` when it was. A
+    /// later run lists it under `already` again, with the same item, while
+    /// the entry stays active and unpicked up.
     pub(crate) unnoted: Option<String>,
 }
 

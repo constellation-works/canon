@@ -4,8 +4,8 @@
 //!
 //! An entry is new while no consumer has picked it up. It is filed, then
 //! its pickup is noted under the author `canon`; an item already holding
-//! its source (`scribe:<entry id>`) is not filed again, only noted, so a
-//! run that stopped between the two never files an entry twice.
+//! its source (`scribe:<entry id>`) is not filed again, only noted or
+//! queued, so a run that stopped between the two never files an entry twice.
 
 use super::backend::Inbox;
 use super::file::{canon_of, filed};
