@@ -36,9 +36,9 @@ Read in the code at `3d0b862`, not only the docs:
   600-second deadline, a 1 MiB output cap and five variables: `PATH`, `HOME`, `LANG`,
   `LC_ALL`, `TMPDIR` (`crates/canon-core/src/script/mod.rs`). `check.sh` run directly, which
   is how every adopter's `make` target runs it, passes its whole environment to each script.
-- **The move.** `amend`'s `editorial` operation may set a rule's check kind and script. It
-  bumps no version and does not stamp `changed`; only `change` and `merge` stamp it
-  (`crates/canon-core/src/app/amend/edit.rs`).
+- **The move.** `amend`'s `change` sets a rule's check kind and script, and bumps the version.
+  `editorial` refuses a kind or script as `invalid_input` (`crates/canon-core/src/app/amend/change.rs`).
+  Only `change` and `merge` stamp `changed` (`crates/canon-core/src/app/amend/edit.rs`).
 
 So a canon can already ship a script per rule. What stops the adopters' checkers from moving
 in is below.
@@ -191,10 +191,10 @@ same call, and never by `editorial`. `change` bumps the standard's version and s
 A later fix to a script's bytes is `editorial`: the rule says what it said. It reaches an
 adopter at its next sync, named as section 3 says.
 
-`amend` refuses an `editorial` that sets the kind to `portable` or names a script for a rule
-that has none.
+`amend` refuses an `editorial` that sets the rule's kind or names a script, for any rule, as
+`invalid_input` naming `op: change` as the versioned route.
 
-**Need.** Read in the code: an `editorial` today can put a new script into every adopter's CI
+**Need.** Read in the code before that refusal: an `editorial` could put a new script into every adopter's CI
 with no version change and no `changed` stamp, and an adopter that is only editorially behind
 may not be offered a sync. Whether the drift routine acts on an editorial distance was not
 read.

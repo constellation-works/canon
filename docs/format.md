@@ -247,9 +247,10 @@ changed or restated, drops only the field that kind cannot hold (`script` unless
 `portable`, `partial` unless it is `local`). An omitted `script` or `partial` that the kind can hold is
 kept as it is, and an explicitly given one that the kind can hold replaces what is there. On an
 otherwise valid change of an op that takes those facts (`add`, `change`, `merge` or `editorial`),
-an explicit `script` on a kind other than `portable`, or an explicit `partial` of `true` on a kind
-other than `local`, is incompatible: `amend` refuses it as `canon_invalid`, naming the lint problem,
-and writes nothing. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
+an explicit `partial` of `true` on a kind other than `local` is incompatible, and so is an explicit
+`script` on a kind other than `portable` for `add`, `change` or `merge`: `amend` refuses either as
+`canon_invalid`, naming the lint problem, and writes nothing. An `editorial` change cannot set `kind`
+or `script` at all: it is refused as `invalid_input`, and `op: change` is the versioned route. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
 so its first write reorders a hand-ordered file.
 
 ## 5. `checks/`
