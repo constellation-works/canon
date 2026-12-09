@@ -296,7 +296,8 @@ and does not meet.
   and the `canon.toml` deviation for it. The test modules' module-level
   `expect(clippy::disallowed_methods)` would not flag an unbounded channel in a
   test.
-- STD-03@3 §R11–§R15: met, in the kit's supervisor. Every canon child runs under
+- STD-03@3 §R11–§R13: met, in the kit's supervisor. §R14 and §R15 are partly
+  met; their caveats are below. Every canon child runs under
   `cw_supervise::Run`: `sh check.sh` (`script/mod.rs:106–112`), the inbox and
   scribe programs (`script/call.rs:82`), and every Git call through `cw-git`
   (`cw-git/src/run/mod.rs:153`). The kit makes each child a group leader
@@ -322,13 +323,17 @@ and does not meet.
 - STD-03@3 §R25, SHOULD: met. `setup` records a SHA-256 per installed file
   (`app/setup/rule.rs:36`, `flow.rs:267`) and updates or removes a file only
   while its bytes still match that digest (`rule.rs:51`, `:65`).
-- STD-03@3 §R26, SHOULD: not met, gap: a backlog task. `canon mcp` is a long-lived
-  stdio server (`crates/canon/src/mcp/mod.rs:43–44`) with no superseded marking.
+- STD-03@3 §R26, SHOULD: not met, recorded as a deviation rather than a gap.
+  `canon mcp` is a long-lived stdio server (`crates/canon/src/mcp/mod.rs:43–44`)
+  with no superseded marking. `canon.toml` `[[adopt.deviation]]` cites
+  `docs/design/0-canon/4_decisions.md#a-running-canon-mcp-server-is-not-marked-as-superseded`.
 - STD-03@3 §R27: met. `sync` resolves the default rev to one commit before it
   reads (`app/sync/vendor.rs:450`, with `DEFAULT_REV` at `:515`), and `fetch`
   does the same (`app/fetch/update.rs:27`).
-- STD-03@3 §R28: met. `check` compares only the lock pins and the declared
-  `canon.toml` bytes it acts on (`app/check/run.rs:112–141`).
+- STD-03@3 §R28: met. `check` compares the lock pins and the declared
+  `canon.toml` bytes it acts on. For a format-2 lock it also compares the
+  vendored `check.sh` and vocabulary, which the run depends on
+  (`app/check/run.rs:112–141`).
 - STD-03@3 §R29: met. `setup` removes a file only while its bytes match the
   recorded digest (`rule.rs:65`, `flow.rs:287`). `amend` undoes a write only
   while the file holds the bytes it wrote (`app/amend/canon.rs:322–336`). The
@@ -357,9 +362,11 @@ and does not meet.
 - STD-05@1 §R11: met, by judgment. No `CANON_*` variable is in any pass list. The
   `[inbox]` variable names are chosen by the operator in `canon.toml` and are not
   checked against that namespace.
-- STD-05@1 §R12: met, with a caveat. canon passes no secret in its own argv. A
-  mirror URL with userinfo goes into argv and is not refused
-  (`git/mirror.rs:316`). The URL is operator-supplied. Not filed.
+- STD-05@1 §R12: not met for a URL with userinfo. canon passes no secret of its
+  own in argv, but a mirror URL with userinfo goes into argv: `clone` at
+  `git/mirror.rs:146` and `ls-remote` at `git/mirror.rs:316`. `supported`
+  (`git/mirror.rs:694`) accepts such a URL and nothing refuses it. The URL is
+  operator-supplied. Not filed: a gap or a deviation is the owner's call.
 - STD-05@1 §R13, §R14: not met, gap: a backlog task. The inbox persists `NewItem.text`
   and `quote` verbatim (`app/inbox/rule.rs:29`), and no redactor exists under
   `crates/`. §R13 has no exception for content the caller asked to keep.
