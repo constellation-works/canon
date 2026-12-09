@@ -422,7 +422,10 @@ class Adapter(support.Sandbox):
         decision = self.task(pair["decision_task"])
         amend = self.task(pair["amend_task"])
         self.assertEqual(decision["crew"], "owner")
-        self.assertEqual(amend["required_tools"], ["canon.amend"])
+        # Orbit refuses a mutating plugin tool as a required tool for agent work, so the amend
+        # task runs the `canon amend` command and requires none (the fake refuses one too).
+        self.assertEqual(amend.get("required_tools") or [], [])
+        self.assertIn("canon amend --item", amend["description"])
         self.assertEqual(amend["relations"], [{"type": "blocked_by",
                                                "target": pair["decision_task"]}])
         again = self.ok(self.canon_dir, "intake")
