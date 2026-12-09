@@ -2,7 +2,7 @@
 type: guide
 summary: "How to run canon: its commands, output modes, data directory, environment variables and exit status."
 created_date: 2026-11-22
-updated_date: 2026-12-07
+updated_date: 2026-12-08
 ---
 
 # Using canon
@@ -82,7 +82,7 @@ control character) is a `config_invalid` row. A `canon.toml` that is not UTF-8 i
 UTF-8 is a `utf8_invalid` row. The canon's `foresight.toml`, beside its standards, is linted
 too, under the standard `foresight.toml`: a malformed file is `foresight_invalid`, a `rule`
 answer naming a rule the canon lacks is `foresight_rule_unknown` and one naming a retired rule
-is `foresight_rule_retired` (format.md §6.1, §8). `lint` reads only.
+is `foresight_rule_retired` (format.md §6.1, §8). A stale `INDEX.md` is an `index_stale` row naming the first line that differs (its number, the line a fresh generation has and the line found) and `canon reindex`, which rewrites it. `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
@@ -462,6 +462,45 @@ used before.
   adopter cites a number about to be given out without a version. Every
   adopter that cannot be read — including all declared adopters when
   `clones` is omitted — is named in `follow_up`.
+
+## Reindex
+
+```sh
+canon reindex
+canon reindex ../my-canon
+canon reindex --standard STD-01
+canon reindex --json | jq '.standards[] | select(.status == "written")'
+```
+
+`reindex [DIR] [--standard STD-nn]` rewrites the generated `INDEX.md` of a
+format 2 canon from its current rules, without an `amend`: it bumps no
+version, writes no changelog entry and commits nothing, since `INDEX.md`
+is outside a standard's tree id (format.md §9.5). Use it when `lint`
+reports `index_stale`, which a change to the generator leaves in every
+format 2 canon until the indexes are written again. `DIR` is the canon's
+root, default `.`, a git checkout with a commit at `HEAD`; `--standard`
+takes one standard (`std-2` reads as `STD-02`), and without it every
+standard is looked at. An `INDEX.md` is written when it is missing, does
+not open with the generator line, or differs from a fresh generation; one
+that already matches is not touched, and one written by another generator
+number is left as it is, as `lint` does not compare it. In a format 1
+canon, which has no generated index, nothing is written.
+
+Before writing, `reindex` lints the canon as it would then be and refuses
+with `canon_invalid`, writing nothing, when a standard it looked at would
+have an error the canon does not have now. A standard whose `rules.toml` is
+missing or invalid is refused as `index_invalid`, an `INDEX.md` that is not a
+regular file as `layout_invalid`, and a standard the canon lacks as
+`unknown_standard`. It takes the lock `amend` takes, so a second `amend` or
+`reindex` of the same canon meanwhile is refused as `concurrent_edit`; a file
+that changed while the indexes were prepared is refused the same way, and a
+failed write puts back what this run wrote. With `--json`, the result is
+`{"dir", "standards", "files"}`: each standard as `{"id", "directory",
+"status"}`, the status `written`, `current`, `left` (another generator's
+file) or `none` (format 1), and `files` the paths written, relative to the
+root. `reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the
+directory it is given, relative to the server's working directory, with the
+access of the user running it.
 
 ## Foresight
 
@@ -1392,6 +1431,7 @@ The tools, in the order `tools/list` gives them:
 | `health` | `canon health` | reads |
 | `adopt` | `canon adopt` | writes |
 | `amend` | `canon amend` | writes |
+| `reindex` | `canon reindex` | writes |
 | `fetch` | `canon fetch` | writes |
 | `sync` | `canon sync` | writes |
 | `foresight` | `canon foresight` | reads |

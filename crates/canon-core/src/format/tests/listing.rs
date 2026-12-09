@@ -1,0 +1,43 @@
+//! The first line where a copy of `INDEX.md` departs from a fresh generation.
+
+use crate::format::listing::{Difference, first_difference};
+
+#[test]
+fn equal_text_has_no_difference() {
+    assert_eq!(first_difference("a\nb\n", "a\nb\n"), None);
+}
+
+#[test]
+fn the_first_differing_line_is_named_with_both_sides() {
+    let found = first_difference("a\nx\nz\n", "a\nb\nc\n").expect("they differ");
+    assert_eq!(
+        found,
+        Difference {
+            line: 2,
+            expected: Some("b".to_owned()),
+            found: Some("x".to_owned()),
+        }
+    );
+    assert_eq!(found.describe(), "line 2: expected \"b\", found \"x\"");
+}
+
+#[test]
+fn a_copy_that_ends_early_or_runs_on_is_named_at_the_line_it_departs() {
+    let short = first_difference("a\n", "a\nb\n").expect("they differ");
+    assert_eq!(short.line, 2);
+    assert_eq!(short.found.as_deref(), Some(""));
+    let cut = first_difference("a", "a\nb").expect("they differ");
+    assert_eq!(cut.describe(), "line 2: expected \"b\", found end of file");
+    let long = first_difference("a\nb\n", "a").expect("they differ");
+    assert_eq!(long.line, 2);
+    assert_eq!(long.expected, None);
+}
+
+#[test]
+fn a_long_line_is_cut_when_quoted() {
+    let long = "x".repeat(300);
+    let found = first_difference(&long, "y").expect("they differ");
+    let described = found.describe();
+    assert!(described.contains('…'), "{described}");
+    assert!(described.len() < 200, "{described}");
+}

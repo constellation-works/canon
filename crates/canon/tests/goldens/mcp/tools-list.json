@@ -357,6 +357,33 @@
     "annotations": {
       "readOnlyHint": false
     },
+    "description": "Rewrite stale generated INDEX.md files; commits nothing",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The canon's root, which holds canon.toml and is a git checkout",
+          "type": "string"
+        },
+        "standard": {
+          "default": null,
+          "description": "Only this standard; std-2 reads as STD-02 [default: every standard]",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "reindex"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
     "description": "Clone or update the mirror of the canon this repository declares",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

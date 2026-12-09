@@ -14,6 +14,7 @@ use crate::output::inbox;
 use crate::output::init;
 use crate::output::lint;
 use crate::output::migrate;
+use crate::output::reindex;
 use crate::output::resolve;
 use crate::output::setup;
 use crate::output::status;
@@ -80,6 +81,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Migrate(migrated) => sink.emit(&json, |_| migrate::to_table(migrated)),
         Payload::Adopt(adopted) => sink.emit(&json, |_| adopt::to_table(adopted)),
         Payload::Amend(amended) => sink.emit(&json, |_| amend::to_table(amended)),
+        Payload::Reindex(reindexed) => sink.emit(&json, |_| reindex::to_table(reindexed)),
         Payload::Fetch(fetched) => sink.emit(&json, |_| fetch::to_table(fetched)),
         Payload::Sync(synced) => sink.emit(&json, |_| sync::to_table(synced)),
         Payload::Foresight(listed) => sink.emit(&json, |_| foresight::to_table(listed)),

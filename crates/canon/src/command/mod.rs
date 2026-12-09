@@ -32,6 +32,8 @@ mod lint;
 
 mod migrate;
 
+mod reindex;
+
 mod resolve;
 
 mod setup;
@@ -60,6 +62,7 @@ pub(crate) use inbox::{
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
 pub(crate) use migrate::MigrateArgs;
+pub(crate) use reindex::ReindexArgs;
 pub(crate) use resolve::ResolveArgs;
 pub(crate) use setup::SetupArgs;
 pub(crate) use status::StatusArgs;
@@ -93,6 +96,9 @@ pub(crate) enum Command {
     /// Write one change to a standard in the working tree; commits nothing
     #[command(after_help = amend::AMEND_EXAMPLES)]
     Amend(AmendArgs),
+    /// Rewrite stale generated INDEX.md files; commits nothing
+    #[command(after_help = reindex::REINDEX_EXAMPLES)]
+    Reindex(ReindexArgs),
     /// Clone or update the mirror of the canon this repository declares
     #[command(after_help = fetch::FETCH_EXAMPLES)]
     Fetch(FetchArgs),
@@ -131,6 +137,7 @@ impl Command {
             Self::Health(_) => "health",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
+            Self::Reindex(_) => "reindex",
             Self::Fetch(_) => "fetch",
             Self::Sync(_) => "sync",
             Self::Foresight(_) => "foresight",
@@ -161,6 +168,7 @@ pub(crate) fn run<R>(
         Command::Health(args) => health::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
+        Command::Reindex(args) => reindex::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),
         Command::Sync(args) => sync::run(args, runtime, origin, finish),
         Command::Foresight(args) => foresight::run(args, runtime, origin, finish),

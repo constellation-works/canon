@@ -19,12 +19,49 @@ pub const GENERATOR: u32 = 1;
 /// What the first line opens with, before the generator's number.
 const HEAD: &str = "<!-- canon index generator ";
 
+/// The longest a differing line is quoted in a message, in characters.
+const QUOTED: usize = 100;
+
 /// One subgroup rule listed under the common rule it realizes.
 struct Nested<'parts> {
     /// The subgroup's key.
     key: &'parts str,
     /// The rule's bullet.
     bullet: &'parts Bullet,
+}
+
+/// Where a copy of `INDEX.md` first departs from a fresh generation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Difference {
+    /// The 1-based line number.
+    pub line: usize,
+    /// The fresh generation's line there; `None` when the copy runs past
+    /// the end of it.
+    pub expected: Option<String>,
+    /// The copy's line there; `None` when the copy ends first.
+    pub found: Option<String>,
+}
+
+impl Difference {
+    /// One line naming the line and quoting both sides, each cut to a
+    /// readable length.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let side = |line: &Option<String>| match line {
+            None => "end of file".to_owned(),
+            Some(text) if text.chars().count() > QUOTED => {
+                let cut: String = text.chars().take(QUOTED).collect();
+                format!("\"{cut}…\"")
+            }
+            Some(text) => format!("\"{text}\""),
+        };
+        format!(
+            "line {}: expected {}, found {}",
+            self.line,
+            side(&self.expected),
+            side(&self.found)
+        )
+    }
 }
 
 /// The generator that wrote `text`, from its first line; `None` when the
@@ -146,6 +183,31 @@ pub fn render(id: &str, parts: &[Part], facts: &Facts) -> String {
         }
     }
     out
+}
+
+/// The first line where `current` differs from `fresh`, or `None` when
+/// they are the same text. A difference in the final newline alone is
+/// reported on the line it ends.
+#[must_use]
+pub fn first_difference(current: &str, fresh: &str) -> Option<Difference> {
+    if current == fresh {
+        return None;
+    }
+    let mut now = current.split('\n');
+    let mut want = fresh.split('\n');
+    let mut line = 1;
+    loop {
+        let (found, expected) = (now.next(), want.next());
+        if found != expected {
+            return Some(Difference {
+                line,
+                expected: expected.map(str::to_owned),
+                found: found.map(str::to_owned),
+            });
+        }
+        found?;
+        line += 1;
+    }
 }
 
 /// The check kind `rules.toml` gives rule `number`, or `unknown`.

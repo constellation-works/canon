@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
 created_date: 2026-11-25
-updated_date: 2026-12-05
+updated_date: 2026-12-08
 ---
 
 # canon-core
@@ -52,6 +52,9 @@ For the template's own example, start with
   (`canon amend --item`);
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
+  `reindex` rewrites a format 2 canon's generated `INDEX.md` files from the
+  current rules, through `amend`'s lock and guarded write, with no version
+  bump;
   `amend` writes one change (create, add, change, retire, merge or editorial,
   and in a format 2 canon convert, place, transfer, split, subgroup, status,
   principle, retire-standard or the one renumber) to the canon's files in the
@@ -165,6 +168,9 @@ app/                 Defines one app per subject; imports composition, format, g
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
+  reindex/
+    mod.rs           Command, Outcome, Status, exec, as for init; ReindexApp (audited); its Error is amend's
+    write.rs         one flow: the canon opened through amend's reader, each standard's INDEX.md rendered, the result linted, then the files that differ written
   inbox/
     mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() (crate-private) for status
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve

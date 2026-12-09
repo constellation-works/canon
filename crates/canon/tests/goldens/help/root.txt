@@ -8,6 +8,7 @@ Canon:
   status     Read each adopter's pins, integrity and block, and the upkeep due
   migrate    Give a canon in the old layout its canon.toml and rules.toml, once
   amend      Write one change to a standard in the working tree; commits nothing
+  reindex    Rewrite stale generated INDEX.md files; commits nothing
   foresight  List the foresight questions and the canon's answer to each
   upkeep     Compute an upkeep pass's candidates, keep a rule, or close the pass
   health     Report the readings that say whether the canon is governing
