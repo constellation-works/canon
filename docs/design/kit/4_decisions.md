@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-03
+updated_date: 2026-12-08
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -240,27 +240,18 @@ govern. Each binds as soon as it does, and this entry is edited then:
 - No destructive verb, prompt, removed flag or default filter: STD-01@4 §R5,
   §R27, §R35 (and §R33's default-filter clause).
 - No agent or script hand-off, no recovery path: STD-02@11 §R25, §R33.
-- No async code, channels or nested locks in the product: STD-03@2 §R1–§R3.
-  Tests use bounded channels and deadlines for thread and child waits (§R2,
-  §R17, §R22). One store file, so no multi-store commit or replay: §R8, §R9.
-- No spawned or detached processes in the product: STD-03@2 §R11–§R16 and
-  STD-05@1 §R10–§R12. Test fixtures that spawn the binary follow STD-03@2
-  §R17–§R20.
-- No installed defaults, long-lived processes, moving references,
-  integrity guards, deletion, remote calls or git automation: STD-03@2
-  §R25–§R32.
+- No async code and no nested locks: STD-03@3 §R1 (its await clause) and §R3.
+  No function takes two of canon's advisory locks, so §R3 has no order to keep.
+- One store file, written one transaction at a time, so no write spans two
+  stores: STD-03@3 §R8. The store has no recovery code of its own: §R9.
+- No detached process and no self re-exec: STD-03@3 §R16 and §R19. Canon
+  starts no process that outlives its command, and no product path runs
+  `current_exe()`.
 - No capability-dependent tests: every test runs on every CI runner, so
   there is nothing to skip (STD-04@2 §R8).
-- No authorization, plugins, credentials, listeners, consent or tokens:
-  STD-05@1 §R3, §R4, §R15–§R19, §R21, §R22, §R25. The binary makes no
-  network request at all (§R20). Its one identity is the audit line's
-  `actor`, which the kit reads from `USER`, else `USERNAME`: a claim, not an
-  identity the OS vouches for. §R1 and §R2 apply to it as a claim: it is
-  stored in its own field and never used as authority.
-- No persisted free text except content the caller asked to store, kept
-  verbatim, so there is no redaction layer (STD-05@1 §R13, §R14). The audit
-  log persists identifiers and stable codes only; the integration tests pin
-  its fields, and adding a free-text field to it brings §R13 into force.
+- No authorization, plugins, listeners, consent or tokens: STD-05@1 §R3, §R4,
+  §R16–§R19, §R21, §R22, §R25. The one identity recorded is the audit line's
+  `actor`, read from `USER`, else `USERNAME`: a claim that nothing authorizes on.
 
 ### Consequences
 
