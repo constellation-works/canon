@@ -1,8 +1,7 @@
 //! `canon inbox draft`: attach a change to an open or drafted item.
 
-use super::backend::{self, Inbox};
 use super::rule;
-use super::{Error, Outcome};
+use super::{Error, Outcome, backend, transition};
 use crate::app::amend::{self, Input};
 use crate::composition::Ctx;
 use canon_store::contract::{Draft, ItemId};
@@ -16,35 +15,9 @@ pub(super) fn draft(ctx: &Ctx<'_>, id: &ItemId, input: &Input) -> Result<Outcome
     let now = now.replace_nanosecond(0).unwrap_or(now);
     let value = amend::checked(input)?;
     let draft = Draft::try_from(value).map_err(|err| Error::Invalid(err.to_string()))?;
-    let inbox = Inbox::open(ctx.state())?;
-    if let Some(call) = inbox.command() {
-        let (item, expect) = backend::for_write(call, id, inbox.path())?;
-        let item = rule::drafted(item, draft, now)?;
-        let item = backend::draft(call, &item, &expect)?;
-        tracing::info!(id = %item.id, "inbox item drafted");
-        return Ok(Outcome::Changed {
-            item,
-            path: inbox.path(),
-        });
-    }
-    let store = ctx.state().store();
-    {
-        // Refuse a missing, bad or resolved item before the store is
-        // created (STD-02 R34).
-        let snapshot = store.read_before_write()?;
-        let item = rule::found(snapshot.inbox().get(id)?, id, store.path())?;
-        rule::drafted(item, draft.clone(), now)?;
-    }
-    let item = store.write(|tx| {
-        let item = rule::found(tx.inbox().get(id)?, id, store.path())
-            .and_then(|item| rule::drafted(item, draft, now))
-            .map_err(cw_base::Error::from)?;
-        tx.inbox().put(&item)?;
-        Ok(item)
+    let (item, path) = transition(ctx, id, backend::draft, |item| {
+        rule::drafted(item, draft.clone(), now)
     })?;
     tracing::info!(id = %item.id, "inbox item drafted");
-    Ok(Outcome::Changed {
-        item,
-        path: store.path(),
-    })
+    Ok(Outcome::Changed { item, path })
 }
