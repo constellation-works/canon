@@ -407,6 +407,43 @@ the block and nothing outside it, and replaces a block between the umbrella's
 way; a file with no block gets it at the end. A symbolic link at the instruction file is
 followed, within the repository, and kept.
 
+### 7.1 `canon.baseline`
+
+An adopter that cannot fix every finding of a portable check at once records the rest in
+`canon.baseline`, beside `canon.toml` at the repository root. It is optional. Each line is one
+rule and one path, three fields separated by one tab, and the lines are sorted:
+
+```
+STD-12 §R1<TAB>1<TAB>crates/app/src/passes/mod.rs
+STD-12 §R13<TAB>4<TAB>crates/app/src/note/list.rs
+```
+
+| Field | Content |
+|---|---|
+| Rule | `STD-nn §Rn`, with no version |
+| Count | A positive integer with no leading zero: how many findings of that rule the path may keep |
+| Path | The path as the check prints it, relative to the repository root, with no `:<line>` |
+
+A line has exactly three fields and no blank line is allowed. A rule and path pair MUST appear
+once. An entry is only for a rule that has an `[[adopt.deviation]]` in `canon.toml`: the
+deviation says why and until when, the baseline where and how much.
+
+`check.sh` (section 7) reads the file after the scripts have run. It counts the stdout lines
+that begin `STD-nn §Rn ` by rule and path, taking the path as the text up to the first `: `
+without a trailing `:<line>`. A path with more findings than its entry, or a finding with no
+entry, fails (exit 1) and is printed; one with fewer, or an entry whose path has none, passes
+with a notice that the baseline can be lowered. Without the file any finding fails. A script
+that exits 1 and prints no finding line fails whatever the baseline holds. A baseline line
+`check.sh` cannot read, or a repeated key, is a check that cannot run (exit 2), as is a
+`canon.baseline` that is not a regular file. The comparison is `sh` and `awk` in the generated
+script; it needs no canon binary. Counts are per file: a change that fixes one finding and adds
+another in the same file passes.
+
+For a format 2 record `canon lint` reads the file, from the working tree or the commit `--rev`
+names, and reports under the standard `adopt`: `baseline_malformed` for a line that is not as
+above, `baseline_duplicate` for a rule and path that appear twice, and `baseline_no_deviation`
+for a rule with entries and no deviation in the record (once per rule, at its first entry).
+
 ## 8. Lint codes
 
 `canon lint` reports each problem as one line with a stable code, an error, a warning or a
@@ -695,6 +732,7 @@ their own names.
 | `declined_invalid` | error | `lint` | A decline lacks a field, its standard is also adopted, or it is listed twice |
 | `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision`, a `kind` other than waiver or debt, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
 | `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
+| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
 | `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
 | `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |

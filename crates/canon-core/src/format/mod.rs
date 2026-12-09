@@ -2,7 +2,8 @@
 //!
 //! The canon format, versions 1 and 2 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
-//! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), the owner's answers to
+//! ([`adopt`]), an adopter's recorded debt ([`baseline`]), the `YYYY-MM-DD`
+//! form ([`date`]), the owner's answers to
 //! the foresight questions ([`foresight`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
@@ -17,6 +18,8 @@
 //! commit are linted the same way.
 
 pub mod adopt;
+
+pub mod baseline;
 
 pub mod cite;
 

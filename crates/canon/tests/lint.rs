@@ -513,3 +513,42 @@ fn a_format_two_record_is_checked_against_the_files_beside_it_in_both_modes() {
     let out = lint_in(&fx, &dir, &["."]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
+
+#[test]
+fn a_baseline_is_linted_for_a_missing_deviation_a_malformed_line_and_a_duplicate_key() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]"),
+    )
+    .unwrap();
+    let clean = "STD-01 §R1\t4294967296\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
+    std::fs::write(dir.join("canon.baseline"), clean).unwrap();
+    let out = lint_in(&fx, &dir, &["."]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+
+    let broken = "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t3\tsrc/a.rs\nSTD-02 §R4\t1\tsrc/c.rs\n\
+        STD-02 §R4\t1\tsrc/d.rs\nSTD-01 §R1\t0\tsrc/e.rs\nSTD-01 §R1 2 src/f.rs\n";
+    std::fs::write(dir.join("canon.baseline"), broken).unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+    let adopt = |code: &str| ("adopt".to_owned(), code.to_owned());
+    let expected = vec![
+        adopt("baseline_duplicate"),
+        adopt("baseline_malformed"),
+        adopt("baseline_malformed"),
+        adopt("baseline_no_deviation"),
+    ];
+
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+    assert_eq!(lint_codes(&fx, &dir, true), expected);
+}

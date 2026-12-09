@@ -2,6 +2,8 @@
 
 mod adopt;
 
+mod baseline;
+
 mod cite;
 
 mod config;
