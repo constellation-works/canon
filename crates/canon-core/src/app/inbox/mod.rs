@@ -169,8 +169,9 @@ pub struct Imported {
     pub canon: String,
     /// The entries filed now.
     pub filed: Vec<Filed>,
-    /// The entries an item was filed from already, by an earlier run that
-    /// stopped before noting the pickup: noted now.
+    /// The entries an item already holds the source of, filed by an earlier
+    /// run. Each one's pickup is attempted now: it is noted on the entry, or
+    /// queued for the relay, and when the attempt fails `unnoted` says why.
     pub already: Vec<Linked>,
     /// The entries not filed, with why.
     pub skipped: Vec<Skipped>,
@@ -194,14 +195,17 @@ pub struct Filed {
     pub unnoted: Option<String>,
 }
 
-/// An entry an item was filed from already.
+/// An entry an item already holds the source of, whose pickup was attempted
+/// this run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Linked {
     /// The entry's id.
     pub entry: String,
     /// The item filed from it.
     pub id: ItemId,
-    /// Why its pickup could not be noted or queued, when it could not.
+    /// Why its pickup could not be noted or queued, when it could not: a
+    /// later run lists it under `already` again, with the same item, while
+    /// the entry stays active and unpicked up.
     pub unnoted: Option<String>,
 }
 
