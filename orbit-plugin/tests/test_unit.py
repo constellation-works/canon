@@ -221,7 +221,6 @@ class Inbox(unittest.TestCase):
         self.assertEqual(([item["id"] for item in items], [entry["id"] for entry in bad]),
                          (["FR-1"], ["FR-2"]))
 
-
 class SyncWriteBack(unittest.TestCase):
 
     def test_only_changed_files_are_replaced_and_stale_ones_removed(self):

@@ -13,7 +13,7 @@ import subprocess
 import unittest
 
 import support
-from canon_orbit import canon_cli
+from canon_orbit import canon_cli, inbox_backend
 from support import git
 
 CANON = support.canon_program()
@@ -292,6 +292,37 @@ class Adapter(support.Sandbox):
         self.assertLessEqual(len(friction["title"]), 120)
         self.assertIn(text, friction["body"])
         self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["text"], text)
+
+    def test_a_quoted_block_in_the_text_round_trips_through_list_and_show(self):
+        text = ("A quoted example of an inbox record:\n\n"
+                "canoninbox v1\n```json\n{\"id\": \"FR-9999\", \"kind\": \"gap\"}\n```\n\n"
+                "The text ends here.")
+        self.ok(self.app, "gap", {"rule": "new", "text": text})
+        [friction] = self.load_db()["frictions"]
+        listed = self.canon_inbox("list")
+        self.assertEqual([item["id"] for item in listed["items"]], [friction["canonical_id"]])
+        self.assertEqual(listed["bad"], [])
+        shown = self.canon_inbox("show", friction["canonical_id"])
+        self.assertEqual((shown["id"], shown["text"]), (friction["canonical_id"], text))
+
+    def test_a_friction_whose_final_block_does_not_read_is_a_bad_item(self):
+        # The text quotes a whole readable item; the block at the end, the authoritative one, does
+        # not read. The quoted item is complete, so canon would take it if the parser picked it.
+        quoted = inbox_backend.body({
+            "canon": "example", "kind": "gap", "rule": "new", "repo": "app", "at": "T-1",
+            "text": "Quoted.", "state": "open", "updated": "2026-12-08T10:00:00Z",
+            "filed": "2026-12-08T10:00:00Z"})
+        body = ("Filed by hand, quoting an item:\n\n" + quoted
+                + "\ncanoninbox v1\n```json\n{\"kind\": \n```\n")
+        self.load_db()["frictions"].append({
+            "id": "fr-1", "canonical_id": "FR-0001", "title": "[canon] gap new: Filed by hand.",
+            "body": body, "tags": ["standards"], "status": "open"})
+        self.save_db()
+        # No gap has run here, so the data directory must name the adapter's inbox backend first.
+        canon_cli.prepare_data_root(os.path.join(self.state, "data"))
+        listed = self.canon_inbox("list")
+        self.assertEqual(listed["items"], [])
+        self.assertEqual([entry["id"] for entry in listed["bad"]], ["FR-0001"])
 
     def test_an_oversized_rule_reference_files_a_bounded_title_and_the_whole_rule(self):
         # The tool schema caps `rule` at 64 characters; native canon takes the id as it is, so
