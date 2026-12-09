@@ -276,16 +276,23 @@ STD-03@3:
   Git reads (:187) and the publication probe `git ls-remote`
   (:316, `git/mirror.rs:316`). The exception for a lock whose only job is to
   serialize that work is not claimed for either hold.
-- **§R11, §R13: met.** The kit's `Run` makes each child its own process-group
-  leader (`cw-supervise` `run/supervise.rs:57` at rev 99619ff). The call sites
-  are `script/mod.rs:106` (`sh` for `check.sh`) and `script/call.rs:82` (the
-  inbox and scribe programs). Git calls use the kit's git runner (`cw-git`),
-  which this pass did not trace. A timed-out or interrupted child maps to its
-  own end state and is never reported as a clean exit (`match outcome.end` in
-  `script/mod.rs`).
-- **§R12, §R14: delegated to the kit; not re-audited here.** The kit's
-  supervisor waits out a grace period, then kills the group
-  (`run/supervise.rs:96–101`). This pass did not re-read its group probe.
+- **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
+  child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
+  rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`
+  (`sh` for `check.sh`) and `script/call.rs:82` (the inbox and scribe programs).
+  Git calls use the kit's git runner (`cw-git`), which this pass did not trace.
+  A timed-out or interrupted child maps to its own end state and is never
+  reported as a clean exit (`match outcome.end` in `script/mod.rs`). The one
+  path that returns without reaping the child is an open point below.
+- **§R12, §R14: met, as read in the kit at rev 99619ff; the macOS build was not
+  read separately.** On a timeout or interrupt the supervisor sends SIGTERM and
+  SIGCONT to the group and waits the grace period for the leader
+  (`run/supervise.rs:100–101`). It then sends SIGKILL to the group whether or
+  not the leader exited (`run/group.rs:122–131`), so survival is not inferred
+  from the leader's exit. A failed probe leaves the group unswept, which is
+  reported as `swept: false`, never as a clean sweep. A signal goes only to a
+  group whose leader the kit spawned and has not reaped (`run/group.rs:106–113`).
+  The bare-PID clause of §R14 for canon's own lock holder is an open point below.
 - **§R15: met for the byte limits; open for the onward text.** Output is capped:
   `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
   and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is
@@ -296,8 +303,9 @@ STD-03@3:
   reaps its child on drop (:294–297). The fixtures run `CARGO_BIN_EXE_canon`
   (:36), and no product code re-execs itself (`current_exe` appears only in the
   tests). The fixtures pass a child only `HOME`, `PATH`, `CANON_ROOT` and
-  `GIT_CEILING_DIRECTORIES` (:7). This pass did not re-read the liveness check
-  that §R17 asks for.
+  `GIT_CEILING_DIRECTORIES` (:7). The wait polls `try_wait` in-process to the
+  deadline (`finish_with_timeout`, :269–277), which is the liveness check §R17
+  asks for.
 - **§R22: met for wall-clock deadlines; open for ceilings.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
   `script/mod.rs:111`), inbox calls take `[inbox] timeout`
@@ -345,17 +353,19 @@ STD-05@1:
   recorded deviation. The clone (`git/mirror.rs:146–149`) and `ls-remote`
   (:319–320) pass the mirror URL in argv, and `supported()` (:694–696) accepts an
   `https://` URL with userinfo. Git also records the URL, userinfo included, as
-  the mirror's `remote.origin.url`, which `verify` compares (:195).
+  the mirror's `remote.origin.url`, which `verify` compares (:197).
 - **§R13, §R14: gap, canon backlog *redaction at the durability boundary*.** The
   inbox store keeps caller text verbatim as a `Line`
   (`canon-store/src/contract/inbox.rs:221`, up to 500 characters, for example a
   correction's source), and no redactor runs before the write. §R13 has no
   exception for content the caller asked to store.
-- **§R15: met, except for the §R12 case.** canon reads the operator's git
+- **§R15: met, except for the userinfo URL.** canon reads the operator's git
   credentials where the operator keeps them, through named pass-through
   variables (`SSH_AUTH_SOCK`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` in
-  `composition.rs:30`), and copies none into its own state. The userinfo URL is
-  the exception, covered by §R12.
+  `composition.rs:30`). It copies none of them into its own state, except that a
+  mirror URL with userinfo is stored as the mirror's `remote.origin.url`, which
+  `verify` compares (`git/mirror.rs:197`). That case breaches §R15 as well as
+  §R12, and the §R12 gap, FR-0219, covers it.
 - **§R20: met as operator-initiated.** The network is reached only by
   `canon fetch` (`app/fetch/update.rs:24`) and by the publication probe in
   `canon sync` (`app/sync/vendor.rs:316`). `canon check` makes no network request.
@@ -378,6 +388,10 @@ Not decided here. No follow-up is named for these, and the owner must decide eac
   text is not kept.
 - STD-03@3 §R22: the process-count and memory ceilings cannot be verified from
   this repository.
+- STD-03@3 §R13: the kit's `reap` returns without reaping the leader when the
+  leader is still alive after the 2-second `REAP_WAIT` (`run/group.rs:21`,
+  `reap` at :122, rev 99619ff). The leader is SIGKILLed first, so this path is
+  reached only when it outlives SIGKILL past that wait. No follow-up is named.
 
 ### Consequences
 
