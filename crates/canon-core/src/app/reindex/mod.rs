@@ -59,12 +59,13 @@ pub enum Outcome {
 /// What happened to one standard's `INDEX.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// The file was missing, did not open with the generator line, or
-    /// differed from a fresh generation, and was written.
+    /// The file was missing, did not open with the generator line, was
+    /// written by an older generator, or differed from a fresh generation,
+    /// and was written.
     Written,
     /// The file already said what a fresh generation says.
     Current,
-    /// The file was written by another generator number, which this tool
+    /// The file was written by a newer generator number, which this tool
     /// does not compare, so it was left as it was.
     Left,
     /// The canon is format 1, which has no generated `INDEX.md`.

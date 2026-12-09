@@ -672,6 +672,8 @@ impl<'canon> Context<'canon> {
                         );
                     }
                 }
+                // Another generator's copy is not compared: an older one was
+                // valid when written, and a newer one is not this binary's to judge.
                 Some(_) => {}
                 None => {
                     let fresh = listing::render(id, &parts, facts);

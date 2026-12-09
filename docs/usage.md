@@ -520,14 +520,15 @@ canon reindex --json | jq '.standards[] | select(.status == "written")'
 format 2 canon from its current rules, without an `amend`: it bumps no
 version, writes no changelog entry and commits nothing, since `INDEX.md`
 is outside a standard's tree id (format.md §9.5). Use it when `lint`
-reports `index_stale`, which a change to the generator leaves in every
-format 2 canon until the indexes are written again. `DIR` is the canon's
+reports `index_stale`. A change to the generator takes a new generator number,
+so an index an older binary wrote is not reported; `reindex` brings it up to date. `DIR` is the canon's
 root, default `.`, a git checkout with a commit at `HEAD`; `--standard`
 takes one standard (`std-2` reads as `STD-02`), and without it every
 standard is looked at. An `INDEX.md` is written when it is missing, does
 not open with the generator line, or differs from a fresh generation; one
-that already matches is not touched, and one written by another generator
-number is left as it is, as `lint` does not compare it. In a format 1
+that already matches is not touched, one written by an older generator number
+is rewritten, and one written by a newer number is left as it is, as `lint`
+does not compare it. In a format 1
 canon, which has no generated index, nothing is written.
 
 Before writing, `reindex` lints the canon as it would then be and refuses
@@ -540,7 +541,7 @@ regular file as `layout_invalid`, and a standard the canon lacks as
 that changed while the indexes were prepared is refused the same way, and a
 failed write puts back what this run wrote. With `--json`, the result is
 `{"dir", "standards", "files"}`: each standard as `{"id", "directory",
-"status"}`, the status `written`, `current`, `left` (another generator's
+"status"}`, the status `written`, `current`, `left` (a newer generator's
 file) or `none` (format 1), and `files` the paths written, relative to the
 root. `reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the
 directory it is given, relative to the server's working directory, with the
