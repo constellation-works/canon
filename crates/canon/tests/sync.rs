@@ -1059,6 +1059,334 @@ fn sync_cannot_read_a_first_clone_during_default_discovery() {
     }
 }
 
+/// Build a process-local syscall probe: unlike the core's thread-local unit
+/// probes, this also exercises the shipped binary and the real worktree code.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn matrix_probe(fx: &Fixture) -> PathBuf {
+    let source = fx.elsewhere("matrix-probe.c");
+    let library = fx.elsewhere("matrix-probe.so");
+    std::fs::write(
+        &source,
+        r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifdef __APPLE__
+#define INTERPOSE(replacement, original) \
+    __attribute__((used)) static struct { const void *replacement; const void *original; } \
+    interpose_##original __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)&replacement, (const void *)&original };
+#define rename probe_rename
+#define unlink probe_unlink
+#define unlinkat probe_unlinkat
+#define fsync probe_fsync
+#endif
+
+static int marker_unlinked;
+static int mode(const char *name) {
+    const char *value = getenv("MATRIX_STEP");
+    return value && !strcmp(value, name);
+}
+static int staging(const char *path) { return strstr(path, ".clone") != NULL; }
+int rename(const char *from, const char *to) {
+    static int (*real_rename)(const char *, const char *);
+    if (!real_rename) real_rename = dlsym(RTLD_NEXT, "rename");
+    if ((mode("publish") && staging(from) && !staging(to)) ||
+        (mode("withdraw-rename") && !staging(from) && staging(to))) {
+        errno = EIO; return -1;
+    }
+    int result = real_rename(from, to);
+    if (!result && mode("peer") && !staging(from) && staging(to)) {
+        const char *ready = getenv("MATRIX_READY"), *release = getenv("MATRIX_RELEASE");
+        int fd = open(ready, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0) close(fd);
+        for (int i = 0; i < 2000 && access(release, F_OK); i++) usleep(10000);
+    }
+    return result;
+}
+int unlink(const char *path) {
+    static int (*real_unlink)(const char *);
+    if (!real_unlink) real_unlink = dlsym(RTLD_NEXT, "unlink");
+    int result = real_unlink(path);
+    if (!result && mode("marker") && strstr(path, ".canon-unsettled")) marker_unlinked = 1;
+    return result;
+}
+int fsync(int fd) {
+    static int (*real_fsync)(int);
+    if (!real_fsync) real_fsync = dlsym(RTLD_NEXT, "fsync");
+    if (marker_unlinked) { marker_unlinked = 0; errno = EIO; return -1; }
+    return real_fsync(fd);
+}
+int unlinkat(int fd, const char *path, int flags) {
+    static int (*real_unlinkat)(int, const char *, int);
+    if (!real_unlinkat) real_unlinkat = dlsym(RTLD_NEXT, "unlinkat");
+    if (mode("withdraw-remove")) {
+        char link[64], parent[4096];
+        ssize_t len;
+#ifdef __APPLE__
+        (void)link;
+        len = fcntl(fd, F_GETPATH, parent) == 0 ? (ssize_t)strlen(parent) : -1;
+#else
+        snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+        len = readlink(link, parent, sizeof parent - 1);
+#endif
+        if (len >= 0) { parent[len] = 0; if (staging(parent)) { errno = EIO; return -1; } }
+    }
+    return real_unlinkat(fd, path, flags);
+}
+#ifdef __APPLE__
+#undef rename
+#undef unlink
+#undef unlinkat
+#undef fsync
+INTERPOSE(probe_rename, rename)
+INTERPOSE(probe_unlink, unlink)
+INTERPOSE(probe_unlinkat, unlinkat)
+INTERPOSE(probe_fsync, fsync)
+#endif
+"#,
+    )
+    .unwrap();
+    let mut cc = fx.command("cc");
+    if cfg!(target_os = "macos") {
+        cc.arg("-dynamiclib");
+    } else {
+        cc.args(["-shared", "-fPIC"]);
+    }
+    cc.arg("-o").arg(&library).arg(&source);
+    if cfg!(target_os = "linux") {
+        cc.arg("-ldl");
+    }
+    let built = cc.output().unwrap();
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    library
+}
+
+/// A first fetch exposes only a settled mirror to the following sync.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn first_fetch_failure_matrix() {
+    for step in [
+        "success",
+        "clone",
+        "discovery",
+        "publish",
+        "marker",
+        "withdraw-rename",
+        "withdraw-remove",
+        "peer",
+    ] {
+        let fx = Fixture::new();
+        let (upstream, commit) = canon(&fx);
+        let url = served(&fx, "matrix", &upstream);
+        let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+        let script = fx.elsewhere("matrix-upload-pack");
+        std::fs::write(
+            &script,
+            if matches!(
+                step,
+                "discovery" | "withdraw-rename" | "withdraw-remove" | "peer"
+            ) {
+                "#!/bin/sh\necho injected-discovery >&2\nexit 1\n"
+            } else {
+                "#!/bin/sh\nexec git-upload-pack \"$@\"\n"
+            },
+        )
+        .unwrap();
+        chmod(&fx, "700", &script);
+        let config = fx.home().join(".gitconfig");
+        let mut gitconfig = std::fs::read_to_string(&config).unwrap();
+        gitconfig.push_str(&format!(
+            "[remote \"origin\"]\n\tuploadpack = {}\n",
+            script.display()
+        ));
+        std::fs::write(&config, gitconfig).unwrap();
+
+        if step == "clone" {
+            std::fs::rename(&upstream, upstream.with_extension("hidden")).unwrap();
+        }
+        let probe = matrix_probe(&fx);
+        let mut command = fx.cmd(&["fetch", "--json"]);
+        command
+            .current_dir(&dir)
+            .env(
+                if cfg!(target_os = "macos") {
+                    "DYLD_INSERT_LIBRARIES"
+                } else {
+                    "LD_PRELOAD"
+                },
+                &probe,
+            )
+            .env("MATRIX_STEP", step)
+            .env("MATRIX_READY", fx.elsewhere("ready"))
+            .env("MATRIX_RELEASE", fx.elsewhere("release"));
+        let fetched = if step == "peer" {
+            use std::process::Stdio;
+            let mut paused = PausedFetch {
+                child: ChildGuard::new(
+                    command
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .unwrap(),
+                ),
+                release: fx.elsewhere("release"),
+            };
+            paused
+                .wait_ready(&fx.elsewhere("ready"), std::time::Duration::from_secs(20))
+                .unwrap();
+            // The first attempt has withdrawn its clone; a separate successful
+            // fetch owns the public path before the first resumes cleanup.
+            std::fs::write(&script, "#!/bin/sh\nexec git-upload-pack \"$@\"\n").unwrap();
+            let peer = run_in(&fx, &dir, &["fetch", "--json"]);
+            assert_eq!(peer.status.code(), Some(0), "{}", text(&peer.stderr));
+            paused.release().unwrap();
+            // Drain while the guard remains responsible for the child.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while paused.child.child().try_wait().unwrap().is_none() {
+                assert!(std::time::Instant::now() < deadline, "withdrawal timed out");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            use std::io::Read as _;
+            let child = paused.child.child();
+            let status = child.wait().unwrap();
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_end(&mut stdout)
+                .unwrap();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_end(&mut stderr)
+                .unwrap();
+            Output {
+                status,
+                stdout,
+                stderr,
+            }
+        } else {
+            command.output().unwrap()
+        };
+        if step == "clone" {
+            std::fs::rename(upstream.with_extension("hidden"), &upstream).unwrap();
+        }
+        let synced = run_in(&fx, &dir, &["sync", "--json"]);
+        if step != "success" && step != "peer" {
+            assert_eq!(
+                fetched.status.code(),
+                Some(1),
+                "{step}: {}",
+                text(&fetched.stderr)
+            );
+            let error = text(&fetched.stderr);
+            match step {
+                "clone" => assert!(error.contains("git_failed"), "{error}"),
+                "discovery" | "withdraw-rename" | "withdraw-remove" => {
+                    assert!(error.contains("injected-discovery"), "{error}");
+                }
+                "publish" | "marker" => assert!(error.contains("Input/output error"), "{error}"),
+                _ => unreachable!("unexpected failure row {step}"),
+            }
+            assert_eq!(synced.status.code(), Some(1), "{}", text(&synced.stderr));
+            let sync_error: serde_json::Value = serde_json::from_slice(&synced.stderr).unwrap();
+            assert_eq!(sync_error["code"], "canon_not_fetched", "{sync_error}");
+            assert!(!dir.join("docs/standards/canon.lock").exists());
+            let canons = fx.root().join("canons");
+            let paths: Vec<_> = std::fs::read_dir(&canons)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            if step == "withdraw-rename" {
+                assert_eq!(paths.len(), 1, "{error}");
+                assert!(paths[0].join(".canon-unsettled").exists(), "{error}");
+                assert!(
+                    error.contains("final mirror key remains occupied"),
+                    "{error}"
+                );
+                assert!(error.contains("unsettled marker is present"), "{error}");
+                assert!(error.contains(&paths[0].display().to_string()), "{error}");
+            } else if step == "withdraw-remove" {
+                assert_eq!(paths.len(), 1, "{error}");
+                assert!(
+                    paths[0]
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .ends_with(".clone")
+                );
+                assert!(paths[0].join(".canon-unsettled").exists());
+                assert!(
+                    error.contains("private staging directory remains"),
+                    "{error}"
+                );
+                assert!(error.contains("unsettled marker is present"), "{error}");
+                assert!(error.contains(&paths[0].display().to_string()), "{error}");
+                assert!(
+                    error.contains("retry the fetch without removing it"),
+                    "{error}"
+                );
+            } else {
+                assert!(paths.is_empty(), "{step}: {paths:?}: {error}");
+            }
+            if step != "withdraw-rename" {
+                std::fs::write(&script, "#!/bin/sh\nexec git-upload-pack \"$@\"\n").unwrap();
+                let retry = run_in(&fx, &dir, &["fetch", "--json"]);
+                assert_eq!(
+                    retry.status.code(),
+                    Some(0),
+                    "{step}: {}",
+                    text(&retry.stderr)
+                );
+                assert_eq!(
+                    run_in(&fx, &dir, &["sync", "--json"]).status.code(),
+                    Some(0)
+                );
+            } else {
+                let retry = run_in(&fx, &dir, &["fetch", "--json"]);
+                assert_eq!(retry.status.code(), Some(1), "{}", text(&retry.stderr));
+                assert!(paths[0].join(".canon-unsettled").is_file());
+            }
+        } else {
+            let canons = fx.root().join("canons");
+            let paths: Vec<_> = std::fs::read_dir(canons)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            assert_eq!(paths.len(), 1, "{step}: {paths:?}");
+            let mirror = &paths[0];
+            if step == "peer" {
+                assert_eq!(fetched.status.code(), Some(1), "{}", text(&fetched.stderr));
+                let error = text(&fetched.stderr);
+                assert!(
+                    error.contains("final mirror key remains occupied"),
+                    "{error}"
+                );
+                assert!(error.contains("unsettled marker is absent"), "{error}");
+                assert!(error.contains(&mirror.display().to_string()), "{error}");
+            } else {
+                assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));
+            }
+            assert!(mirror.join(".git").exists());
+            assert!(!mirror.join(".canon-unsettled").exists());
+            assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+            let payload: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+            assert_eq!(payload["commit"], commit);
+            assert!(dir.join("docs/standards/canon.lock").exists());
+        }
+    }
+}
+
 #[test]
 fn a_first_fetch_failing_in_default_discovery_exposes_no_mirror_to_sync() {
     let fx = Fixture::new();
