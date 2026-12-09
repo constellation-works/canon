@@ -7,6 +7,7 @@ backend was spawned for. Nothing here names another workspace.
 
 import json
 import os
+import re
 import shutil
 import tempfile
 
@@ -16,6 +17,8 @@ from .errors import ToolError
 
 CALL_TIMEOUT_SECONDS = 30
 STDERR_LIMIT = 2000
+# A tracing line: an RFC 3339 time, then a level.
+LOG_LINE = re.compile(r"^\d{4}-\d{2}-\d{2}T\S+\s+(TRACE|DEBUG|INFO|WARN|ERROR)\b")
 
 
 class Orbit:
@@ -46,10 +49,9 @@ class Orbit:
             code, out, err = process.run(argv, cwd=self.workspace_root, timeout=self.timeout,
                                          pass_fds=callback_fds())
         if code != 0:
-            first = (err.strip() or out.strip() or "exit %d" % code).splitlines()[0][:300]
             raise ToolError(
                 "orbit_callback_failed",
-                "%s failed: %s" % (tool, first),
+                "%s failed: %s" % (tool, refusal(out, err, code)),
                 retryable=True,
                 detail={"tool": tool, "exit_code": code, "stderr": (err or out)[:STDERR_LIMIT]},
             )
@@ -64,3 +66,23 @@ class Orbit:
                 detail={"tool": tool},
             )
         return result
+
+
+def refusal(out, err, code):
+    """What `orbit tool run` refused with: its JSON error, not a log line printed before it.
+
+    Orbit writes tracing lines (`<time>  WARN ...`) to stderr ahead of the `{"error", "code"}`
+    object, so the first line is often a warning and not the refusal.
+    """
+    lines = [line.strip() for line in (out + "\n" + err).splitlines() if line.strip()]
+    for line in reversed(lines):
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("error"), str):
+            code_name = value.get("code")
+            text = value["error"] + (" (%s)" % code_name if isinstance(code_name, str) else "")
+            return text[:300]
+    plain = [line for line in lines if not LOG_LINE.match(line)]
+    return (plain[-1] if plain else "exit %d" % code)[:300]
