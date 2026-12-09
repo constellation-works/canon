@@ -1066,7 +1066,10 @@ findings than its entry, or a finding with no entry, fails with exit 1 and is pr
 stderr; a path with fewer findings than its entry passes, and a notice says the baseline can
 be lowered. A script that exits 1 without printing a finding line still fails. A baseline
 line it cannot read (a CRLF line among them), a repeated key, or a `canon.baseline` it cannot
-open or read is a check that cannot run, exit 2. With no `canon.baseline`, any finding fails. `canon lint` reports an entry for a rule with no
+open or read is a check that cannot run, exit 2. If that error occurs together with a script that
+exits 1 without printing a finding line, the script failure takes precedence: the checker exits 1
+and retains the baseline diagnostic. Otherwise, the baseline error exits 2, including when a
+script prints structured findings. With no `canon.baseline`, any finding fails. `canon lint` reports an entry for a rule with no
 `[[adopt.deviation]]` (`baseline_no_deviation`), a malformed line (`baseline_malformed`) and a
 repeated rule and path (`baseline_duplicate`); it does not yet write the file or check that an
 entry was not raised.
