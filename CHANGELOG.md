@@ -50,6 +50,14 @@ vendors them into the repositories that adopt them.
   a managed block in the instruction file, so edits to the copy are detected.
 - `canon check` runs the vendored `check.sh` and reports how far each pin is
   from the canon (current, behind, editorial, ahead, missing or unreadable).
+- `check.sh` runs each portable check script, a shell script or a Python
+  `checks/<name>.py` run as `python3 -I -B`, with only `PATH`, `HOME`, `LANG`,
+  `LC_ALL` and `TMPDIR`, so CI's variables and secrets never reach code
+  vendored from the canon. A Python script needs `python3` on the `PATH`;
+  without it the check cannot run (exit 2).
+- A `canon.baseline` beside `canon.toml` records accepted findings by rule and path;
+  `check.sh` fails only on findings beyond it, and `canon lint` checks the
+  file against the declared deviations.
 - `canon resolve` says which adopted standards bind a change, with their rule
   indexes.
 - `canon gap` files a gap, a miss or a correction in the canon's inbox, and
