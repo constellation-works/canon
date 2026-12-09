@@ -242,7 +242,9 @@ govern. Each binds as soon as it does, and this entry is edited then:
 - No agent or script hand-off, no recovery path: STD-02@11 §R25, §R33.
 - No async code, channels or nested locks in the product: STD-03@2 §R1–§R3.
   Tests use bounded channels and deadlines for thread and child waits (§R2,
-  §R17, §R22). One store file, so no multi-store commit or replay: §R8, §R9.
+  §R17, §R22). The kit's supervisor is the exception: its two channels are
+  unbounded, see [Supervisor channels are unbounded upstream](#supervisor-channels-are-unbounded-upstream).
+  One store file, so no multi-store commit or replay: §R8, §R9.
 - No spawned or detached processes in the product: STD-03@2 §R11–§R16 and
   STD-05@1 §R10–§R12. Test fixtures that spawn the binary follow STD-03@2
   §R17–§R20.
@@ -267,3 +269,35 @@ govern. Each binds as soon as it does, and this entry is edited then:
 - A reviewer checks a new feature against this list first.
 - Cost: the list goes stale unless the change that starts doing one of
   these things also edits it.
+
+## Supervisor channels are unbounded upstream
+
+**Recorded:** 2026-12
+**Code anchors:** `Cargo.toml` (`cw-supervise` at the satellites pin); `canon.toml` `[[adopt.deviation]]`
+
+### Context
+
+STD-03@3 §R2 requires every channel between concurrent threads to be bounded,
+and its construction site to say what a full producer does. The kit's
+supervisor, `cw-supervise` at satellites rev `99619ff`, creates two unbounded
+`mpsc::channel()`s: the overflow signal in `src/run/supervise.rs` and the
+reader completion in `src/run/reader.rs`. canon runs an adopter's `check.sh`
+through the supervisor, so both channels are on canon's runtime path. The
+change belongs to the satellites owner, and canon does not fork the kit.
+
+### Decision
+
+A deviation from STD-03@3 §R2 for these two channels only; canon's own
+channels are bounded. The bound holds by construction rather than by the
+channel: a run captures at most two streams, so it has at most two readers.
+A reader sends at most one overflow signal, and only under `Overflow::Kill`
+when its cap is exceeded, after which it stops. Each reader sends one
+completion unit when its thread ends. So each channel carries at most two
+messages per run.
+
+### Consequences
+
+- The deviation lasts until a satellites rev bounds both channels. The pin
+  then moves, and this entry and its `canon.toml` deviation are removed.
+- Cost: a third reader, or a second sender per reader, in the kit would make
+  the bound false. A change of that shape must revisit this entry.
