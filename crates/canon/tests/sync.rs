@@ -1086,6 +1086,14 @@ fn matrix_probe(fx: &Fixture) -> PathBuf {
 #define unlink probe_unlink
 #define unlinkat probe_unlinkat
 #define fsync probe_fsync
+/* Under __interpose, dlsym(RTLD_NEXT, ...) hands back the interposed function
+ * itself, so a replacement that looked its original up that way would call
+ * itself until the stack overflowed. dyld does not interpose calls made from
+ * the interposing image, so take the real functions' addresses directly. */
+static void *original(const char *name);
+#define LOOKUP(name) original(#name)
+#else
+#define LOOKUP(name) dlsym(RTLD_NEXT, #name)
 #endif
 
 static int marker_unlinked;
@@ -1096,7 +1104,7 @@ static int mode(const char *name) {
 static int staging(const char *path) { return strstr(path, ".clone") != NULL; }
 int rename(const char *from, const char *to) {
     static int (*real_rename)(const char *, const char *);
-    if (!real_rename) real_rename = dlsym(RTLD_NEXT, "rename");
+    if (!real_rename) real_rename = LOOKUP(rename);
     if ((mode("publish") && staging(from) && !staging(to)) ||
         (mode("withdraw-rename") && !staging(from) && staging(to))) {
         errno = EIO; return -1;
@@ -1112,20 +1120,20 @@ int rename(const char *from, const char *to) {
 }
 int unlink(const char *path) {
     static int (*real_unlink)(const char *);
-    if (!real_unlink) real_unlink = dlsym(RTLD_NEXT, "unlink");
+    if (!real_unlink) real_unlink = LOOKUP(unlink);
     int result = real_unlink(path);
     if (!result && mode("marker") && strstr(path, ".canon-unsettled")) marker_unlinked = 1;
     return result;
 }
 int fsync(int fd) {
     static int (*real_fsync)(int);
-    if (!real_fsync) real_fsync = dlsym(RTLD_NEXT, "fsync");
+    if (!real_fsync) real_fsync = LOOKUP(fsync);
     if (marker_unlinked) { marker_unlinked = 0; errno = EIO; return -1; }
     return real_fsync(fd);
 }
 int unlinkat(int fd, const char *path, int flags) {
     static int (*real_unlinkat)(int, const char *, int);
-    if (!real_unlinkat) real_unlinkat = dlsym(RTLD_NEXT, "unlinkat");
+    if (!real_unlinkat) real_unlinkat = LOOKUP(unlinkat);
     if (mode("withdraw-remove")) {
         char link[64], parent[4096];
         ssize_t len;
@@ -1145,6 +1153,25 @@ int unlinkat(int fd, const char *path, int flags) {
 #undef unlink
 #undef unlinkat
 #undef fsync
+static void *original(const char *name) {
+    if (!strcmp(name, "rename")) return (void *)&rename;
+    if (!strcmp(name, "unlink")) return (void *)&unlink;
+    if (!strcmp(name, "unlinkat")) return (void *)&unlinkat;
+    if (!strcmp(name, "fsync")) return (void *)&fsync;
+    abort();
+}
+/* Rust's sync_all flushes with fcntl(F_FULLFSYNC) on macOS, not fsync, so the
+ * marker step fails that flush too. */
+#include <stdarg.h>
+int probe_fcntl(int fd, int cmd, ...) {
+    va_list args;
+    va_start(args, cmd);
+    void *arg = va_arg(args, void *);
+    va_end(args);
+    if (cmd == F_FULLFSYNC && marker_unlinked) { marker_unlinked = 0; errno = EIO; return -1; }
+    return fcntl(fd, cmd, arg);
+}
+INTERPOSE(probe_fcntl, fcntl)
 INTERPOSE(probe_rename, rename)
 INTERPOSE(probe_unlink, unlink)
 INTERPOSE(probe_unlinkat, unlinkat)
