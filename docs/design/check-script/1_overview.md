@@ -8,17 +8,17 @@ feature: check-script
 type: design
 doc_role: overview
 stage: building
-next: "Build step 1, the rest: check.sh compares finding counts per rule and file with canon.baseline."
-summary: "Approved; the cleared environment and Python check scripts are built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
+next: "Build step 2: canon audit, then canon baseline and the ratchet check in canon check."
+summary: "Approved; the cleared environment, Python check scripts and the baseline count comparison are built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
 ---
 
 # Overview: check script
 
 The owner approved this design on 2026-12-08 with its six recommendations as written
 ([section 4](#4-decided-at-approval)). Built so far: the cleared environment, which shipped in
-`cd31031` ([section 3](#3-at-a-glance)), and Python check scripts with the optional `:<line>`
-finding line, which shipped in `b5f4d21` ([section 2](2_design.md#2-the-script-contract)). Not
-built: the count comparison against the baseline, `canon audit`, the baseline and its ratchet,
+`cd31031` ([section 3](#3-at-a-glance)), Python check scripts with the optional `:<line>`
+finding line, which shipped in `b5f4d21` ([section 2](2_design.md#2-the-script-contract)), and the count comparison against the baseline, which shipped in `7a7abc9` ([section 5](2_design.md#5-the-baseline)). Not
+built: `canon audit`, the `canon baseline` writer and its ratchet in `canon check`,
 and the rest of the [build order](#5-build-order).
 
 The owner asked that each rule of a standard be able to carry a script that checks and audits
@@ -64,7 +64,7 @@ What is new, what is migration, and the need each answers.
 | A cleared environment in `check.sh` | [3](2_design.md#3-trust-and-containment) | Shipped in `cd31031` | Canon code runs in every adopter's CI with that job's variables |
 | Changed scripts named at sync | [3](2_design.md#3-trust-and-containment) | New | A script can change with no version change, and an adopter's approval is the sync |
 | `canon audit` | [4](2_design.md#4-audit) | New | Orbit's debt was counted by hand |
-| The baseline and its ratchet | [5](2_design.md#5-the-baseline) | New | A canon-owned gate cannot be switched off by an adopter with debt, and Orbit's present gate is a ratchet |
+| The baseline and its ratchet | [5](2_design.md#5-the-baseline) | Count comparison shipped in `7a7abc9`; `canon baseline` writer and ratchet new | A canon-owned gate cannot be switched off by an adopter with debt, and Orbit's present gate is a ratchet |
 | A rule becomes `portable` by a version | [6](2_design.md#6-a-rule-becomes-portable) | A rule for an existing operation | `amend` refuses the move as `editorial`; `change` bumps the version and stamps `changed` |
 | A lint gate as a script that reads the configuration | [7](2_design.md#7-a-gate-that-is-configuration) | Migration | The missing lints above |
 | Moving the five checkers into the canon | [9](2_design.md#9-migration-order) | Migration | The five copies |
@@ -89,8 +89,8 @@ are in [4_decisions.md](4_decisions.md).
 
 ## 5. Build order
 
-1. `check.sh`: Python scripts, shipped in `b5f4d21`, with the cleared environment shipped in
-   `cd31031`. The count comparison against the baseline is not built.
+1. `check.sh`: Python scripts, shipped in `b5f4d21`, the cleared environment, shipped in
+   `cd31031`, and the count comparison against the baseline, shipped in `7a7abc9`.
 2. `canon audit`.
 3. `canon baseline`, and the ratchet check in `canon check`.
 4. Sync names the scripts whose bytes change.
