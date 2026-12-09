@@ -57,7 +57,7 @@ What is new, what is migration, and the need each answers.
 | Part | Design section | New or migration | The need |
 |---|---|---|---|
 | Python beside POSIX sh | [2](2_design.md#2-the-script-contract) | New | Every real checker is Python; one became an inline program in a table cell |
-| A cleared environment in `check.sh` | [3](2_design.md#3-trust-and-containment) | New | Canon code runs in every adopter's CI with that job's variables |
+| A cleared environment in `check.sh` | [3](2_design.md#3-trust-and-containment) | Shipped in `cd31031` | Canon code runs in every adopter's CI with that job's variables |
 | Changed scripts named at sync | [3](2_design.md#3-trust-and-containment) | New | A script can change with no version change, and an adopter's approval is the sync |
 | `canon audit` | [4](2_design.md#4-audit) | New | Orbit's debt was counted by hand |
 | The baseline and its ratchet | [5](2_design.md#5-the-baseline) | New | A canon-owned gate cannot be switched off by an adopter with debt, and Orbit's present gate is a ratchet |
@@ -85,8 +85,9 @@ are in [4_decisions.md](4_decisions.md).
 
 ## 5. Build order
 
-1. `check.sh`: a cleared environment for every script, Python scripts, and the count
-   comparison against the baseline. The format's section 5 and lint follow.
+1. `check.sh`: Python scripts and the count comparison against the baseline (a cleared
+   environment for every script already shipped in `cd31031`). The format's section 5
+   and lint follow.
 2. `canon audit`.
 3. `canon baseline`, and the ratchet check in `canon check`.
 4. Sync names the scripts whose bytes change.
