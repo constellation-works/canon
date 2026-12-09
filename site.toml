@@ -6,4 +6,7 @@ accent = { dark = "#FCA311", light = "#8F5600" }
 source = "docs/usage.md"
 
 [[page]]
+source = "docs/reference.md"
+
+[[page]]
 source = "docs/format.md"
