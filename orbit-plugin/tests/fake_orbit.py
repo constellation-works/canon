@@ -78,14 +78,14 @@ def friction(db, request):
                   "title": request["title"], "body": request["body"],
                   "tags": request.get("tags", []), "status": "open"}
         db["frictions"].append(record)
-        return {"record": record}
+        return dict(record)
     if request["action"] == "update":
         for record in db["frictions"]:
             if request["id"] in (record["id"], record["canonical_id"]):
                 for key in ("title", "body", "status"):
                     if key in request:
                         record[key] = request[key]
-                return {"record": record}
+                return dict(record)
         fail("not_found: friction %s" % request["id"])
     fail("unknown friction action %r" % request["action"])
 
@@ -93,8 +93,11 @@ def friction(db, request):
 def search(db, request):
     if request.get("kind") != "friction":
         fail("the fake searches frictions only")
-    found = [{"kind": "friction", "record": record} for record in db["frictions"]
-             if request.get("query", "") in record["body"]]
+    # Orbit's flat hit: the whole body rides in `snippet`; there is no nested record.
+    found = [{"kind": "friction", "source": "lexical", "id": record["id"],
+              "canonical_id": record["canonical_id"], "title": record["title"],
+              "status": record["status"], "snippet": record["body"], "workspace": None}
+             for record in db["frictions"] if request.get("query", "") in record["body"]]
     return {"results": found[:request.get("limit") or 20]}
 
 
