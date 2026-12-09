@@ -66,7 +66,7 @@ Download `install.sh` from a [GitHub release](https://github.com/constellation-w
 | You see | What to do |
 | --- | --- |
 | `canon check` fails in a repository | The repository breaks a rule it adopted. Have the agent fix the code, or record a deviation if the rule doesn't fit |
-| A sync changes nothing you expected | The repository pins an older version: sync with `--to` the revision you want |
+| A sync changes nothing you expected | `canon sync` reads the fetched mirror's `origin/HEAD` by default and does not fetch. Run `canon fetch`; to target another branch or commit, pass `--to <rev>` |
 | `status` says a repository is current, but it isn't | Its clone hasn't fetched. Run `git fetch` in that clone |
 | A permission refusal on a file | Follow the remedy in the error. canon keeps its own files owner-only |
 | The skill or MCP tools don't show up | Run `canon setup` again and open a new chat |
