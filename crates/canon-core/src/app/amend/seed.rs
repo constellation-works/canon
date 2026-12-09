@@ -170,6 +170,15 @@ pub(super) fn seed(
                     source.directory
                 ))
             })?;
+        if script.ends_with(".py") {
+            return Err(Error::Refused {
+                code: "invalid_input",
+                message: format!(
+                    "{}/{script} is a Python script; create wraps POSIX sh scripts only, so a source with one cannot be seeded",
+                    source.directory
+                ),
+            });
+        }
         let mut copy = copy.clone();
         copy.bytes = rebind_findings(&copy.bytes, &source.id, &id);
         files.files.insert(script.to_owned(), copy);

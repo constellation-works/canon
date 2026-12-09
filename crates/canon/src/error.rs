@@ -70,7 +70,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "check_cannot_run",
-        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum), then run 'canon check' again",
+        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum, and python3 for a Python script), then run 'canon check' again",
     ),
     (
         "check_failed",

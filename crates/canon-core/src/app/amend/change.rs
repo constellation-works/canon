@@ -128,7 +128,7 @@ pub struct Change {
     pub check: Option<String>,
     /// What enforces it, for `rules.toml`.
     pub kind: Option<Check>,
-    /// A portable rule's script, `checks/<name>.sh`.
+    /// A portable rule's script, `checks/<name>.sh` or `checks/<name>.py`.
     pub script: Option<String>,
     /// A local gate covers only part of the rule.
     pub partial: Option<bool>,

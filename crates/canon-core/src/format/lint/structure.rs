@@ -218,9 +218,7 @@ impl<'canon> Context<'canon> {
                 }
                 continue;
             }
-            let is_script = rel
-                .strip_prefix("checks/")
-                .is_some_and(|name| !name.contains('/') && name.ends_with(".sh"));
+            let is_script = index::is_script_path(rel);
             if *kind == FileKind::Other {
                 findings.error(
                     "layout_extra",

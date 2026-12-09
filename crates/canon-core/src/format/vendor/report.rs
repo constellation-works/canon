@@ -183,12 +183,12 @@ pub fn deviations(deviations: &[Deviation], standards: &[Standard], new: &Tree) 
     changed
 }
 
-/// Whether `path` is a standard's check script, `STD-nn-<slug>/checks/*.sh`.
+/// Whether `path` is a standard's check script, `STD-nn-<slug>/checks/*.sh` or `*.py`.
 fn is_script(path: &str) -> bool {
     let mut parts = path.split('/');
     matches!(
         (parts.next(), parts.next(), parts.next(), parts.next()),
         (Some(directory), Some("checks"), Some(name), None)
-            if standard_id(directory).is_some() && name.ends_with(".sh")
+            if standard_id(directory).is_some() && index::is_script_name(name)
     )
 }
