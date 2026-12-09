@@ -286,6 +286,46 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
 
+## A running canon mcp server is not marked as superseded
+
+**Recorded:** 2026-12-08 · found while auditing the kit's decision on long-lived processes · a
+SHOULD deviation from STD-03@3 §R26
+
+**Code anchors:** `crates/canon/src/mcp/mod.rs` (`server`, `serve`)
+
+### Context
+
+STD-03@3 §R26 (SHOULD) asks that a fix to runtime behaviour reach processes already running: a
+long-lived process is drained and restarted onto the new binary, or it stays visibly marked as
+running the superseded one. `canon mcp` is a stdio server that a provider starts for a session.
+`serve` runs it on standard input and output until the input closes, so a process started before
+an upgrade keeps the code it was built with. Replacing the binary on disk does not change that
+process.
+
+### Decision
+
+- `canon mcp` neither drains nor marks a running server. `server` sets the `serverInfo` version
+  from `CARGO_PKG_VERSION`, the version compiled in, and no canon code compares it with the
+  installed binary.
+- The deviation is listed in `canon.toml` against `STD-03@3 §R26`, with this entry as its
+  decision.
+- Rejected: marking a superseded server. The check needs the identity of the executable on disk,
+  which differs by platform and by how the binary is replaced, and canon has no such check.
+  Rejected: draining on upgrade. canon does not own the provider's process, so it cannot restart
+  a server.
+
+### Consequences
+
+- A session started before an upgrade runs the code it was built with until the session ends,
+  and its results say nothing about it.
+- When an upgrade changes the version, a client can see the mismatch by comparing the server's
+  `serverInfo` version with `canon --version`. canon does not make that comparison.
+- Cost: a fix to a command does not reach a running session, which must be restarted to load the
+  new binary.
+- Revisit when a runtime fix must reach running sessions, or when the kit offers an
+  executable-identity check that runs on both CI platforms. Then mark the server or record its
+  restart, and remove the deviation.
+
 ## The agent plugin and its setup
 
 The skill and the MCP entry ship as one plugin for three providers (section 11).
