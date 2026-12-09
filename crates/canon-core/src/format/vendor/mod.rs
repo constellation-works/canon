@@ -473,14 +473,11 @@ fn copy(tree: &Tree, chosen: &Selected, files: &mut Tree) -> Result<Standard, Re
         ))
     })?;
     let fields = frontmatter::fields(&text);
-    let version = fields
-        .get("version")
-        .and_then(|raw| frontmatter::positive(raw))
-        .ok_or_else(|| {
-            Refusal::Invalid(format!(
-                "{rules} in the canon has no positive integer version"
-            ))
-        })?;
+    let version = frontmatter::version(&fields).ok_or_else(|| {
+        Refusal::Invalid(format!(
+            "{rules} in the canon has no positive integer version"
+        ))
+    })?;
     let title = fields
         .get("title")
         .filter(|title| !title.is_empty())

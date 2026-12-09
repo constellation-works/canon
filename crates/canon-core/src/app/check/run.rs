@@ -246,8 +246,7 @@ fn measure(
         let current = head
             .tree
             .text(&rules)
-            .and_then(|text| frontmatter::fields(&text).get("version").cloned())
-            .and_then(|raw| frontmatter::positive(&raw));
+            .and_then(|text| frontmatter::version(&frontmatter::fields(&text)));
         let found = current.map_or(Found::Unreadable, Found::Version);
         let same_tree = if current == Some(pin.version) {
             let directory = format!("{}/{}", head.canon.path, chosen.directory);

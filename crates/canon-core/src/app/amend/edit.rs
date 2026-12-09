@@ -533,10 +533,7 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
 
 /// The frontmatter version of `STD-nn.md`, when it is a positive integer.
 pub(super) fn version(text: &str) -> Option<u32> {
-    let raw = frontmatter::fields(text).get("version")?.clone();
-    let valid =
-        !raw.starts_with('0') && !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit());
-    valid.then(|| raw.parse().ok()).flatten()
+    frontmatter::version(&frontmatter::fields(text))
 }
 
 /// The rule a change targets: for `add`, the number to take (the next free

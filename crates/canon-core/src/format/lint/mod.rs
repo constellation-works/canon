@@ -425,9 +425,7 @@ fn lint_frontmatter(
             format!("{id}: the first tag is {first:?}, not standard"),
         );
     }
-    let version = fields
-        .get("version")
-        .and_then(|raw| frontmatter::positive(raw));
+    let version = frontmatter::version(&fields);
     if version.is_none() {
         findings.error(
             "version_invalid",

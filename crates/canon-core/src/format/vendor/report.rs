@@ -80,8 +80,7 @@ pub fn versions(tree: &Tree) -> BTreeMap<String, u32> {
         };
         let version = tree
             .text(file)
-            .and_then(|text| frontmatter::fields(&text).get("version").cloned())
-            .and_then(|raw| frontmatter::positive(&raw));
+            .and_then(|text| frontmatter::version(&frontmatter::fields(&text)));
         if let Some(version) = version {
             found.insert(id, version);
         }
