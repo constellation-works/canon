@@ -144,7 +144,8 @@ class Inbox(unittest.TestCase):
         self.assertEqual(inbox_backend.title(dict(self.ITEM, text="short text")),
                          head + "short text")
         cut = inbox_backend.title(dict(self.ITEM, text="x" * 500))
-        self.assertEqual(len(cut), inbox_backend.TITLE_LIMIT)
+        self.assertEqual(cut, head + "…")
+        self.assertLessEqual(len(cut), inbox_backend.TITLE_LIMIT)
 
     def backend(self, frictions):
         class Fake:

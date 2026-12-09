@@ -169,19 +169,25 @@ def hit(result):
 def title(item):
     """`[canon] gap STD-01@1 §R2: <text>`, at most TITLE_LIMIT characters.
 
-    A longer title is cut on the last word that fits and ends in an ellipsis; a run of text with
-    no space to cut at is cut inside its word. The body keeps the whole text.
+    A longer title is cut on the last word that fits and ends in an ellipsis. If the first text
+    word does not fit, the title keeps its header and marks the omitted text. The body keeps the
+    whole text.
     """
     text = " ".join(str(item.get("text") or "").split())
     head = "[canon] %s %s: " % (item.get("kind"), item.get("rule"))
     full = head + text
     if len(full) <= TITLE_LIMIT:
         return full
-    # The ellipsis takes one character of the limit. The kept text ends at the last space among
-    # the first TITLE_LIMIT characters (past the head), or else at index TITLE_LIMIT - 1.
-    space = full.rfind(" ", len(head), TITLE_LIMIT)
-    end = space if space >= 0 else TITLE_LIMIT - 1
-    return full[:end] + "…"
+    # The ellipsis takes one character of the limit. Cut only at a word boundary; when no text
+    # word fits, retain the header and mark that its text was omitted.
+    space = full.rfind(" ", 0, TITLE_LIMIT)
+    if space < len(head):
+        if len(head) < TITLE_LIMIT:
+            return head + "…"
+        space = head.rfind(" ", 0, TITLE_LIMIT)
+        if space <= 0:
+            return "…"
+    return full[:space] + "…"
 
 
 def body(item):
