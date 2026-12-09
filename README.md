@@ -10,11 +10,22 @@ This pre-1.0 CLI provides `init`, `lint`, `migrate`, `amend`, `reindex` and `for
 
 ## Quick start
 
-Prerequisites: a Rust toolchain with Cargo and a checkout of this repository.
+Prerequisites: macOS or Linux on arm64 or x86_64, a POSIX shell, `curl`, and `sha256sum` or `shasum`.
 
 ```sh
-cargo install --path crates/canon --locked
+curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
+sh install.sh vX.Y.Z
 ```
+
+The installer verifies the binary's SHA-256 and installs `canon` in `~/.local/bin`, or in `CANON_INSTALL_DIR`. Replace `vX.Y.Z` with the release tag.
+
+Or build it from source with a Rust toolchain and Cargo:
+
+```sh
+cargo install --git https://github.com/constellation-works/canon --locked canon
+```
+
+Contributors install from a checkout with `cargo install --path crates/canon --locked`.
 
 Start a canon, then check that it follows the format.
 

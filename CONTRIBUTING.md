@@ -25,6 +25,7 @@ make ci-fast          # formatting, structure and source style, docs and standar
 make ci-lint          # Clippy and cargo-deny
 make test             # nextest and doctests
 make goldens          # compare help and output from the built binary
+make installer-test   # install.sh against the built binary, offline
 make ci               # run all gates
 ```
 
