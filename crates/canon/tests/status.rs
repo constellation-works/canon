@@ -560,7 +560,7 @@ fn a_shallow_canon_reports_a_pin_its_graft_cuts_off_as_unknown() {
     assert_eq!(second["locked_commit"], later.as_str(), "{second}");
     assert_eq!(second["published"], true, "{second}");
     assert!(
-        !warnings.contains("not on the canon's origin"),
+        !warnings.contains("not reachable from the canon's local origin-tracking refs"),
         "{warnings}"
     );
     assert_eq!(named(&whole, "kept")["published"], true, "{whole}");
@@ -812,9 +812,65 @@ fn status_reports_an_adopter_whose_locked_commit_is_not_on_the_canons_origin() {
     assert_eq!(named(&read, "absent")["published"], Value::Null);
     assert!(
         warnings.contains(&format!(
-            "adopter second: canon.lock pins {local}, which is not on the canon's origin"
+            "adopter second: canon.lock pins {local}, which is not reachable from the canon's local origin-tracking refs"
         )),
         "{warnings}"
     );
     assert!(!warnings.contains("adopter kept: canon.lock"), "{warnings}");
+}
+
+#[test]
+fn tag_only_published_pin_is_reported_with_the_branch_audit_scope() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let source = fx.elsewhere("source.git");
+    fx.git(
+        &dir,
+        &["clone", "--bare", "-q", ".", &source.display().to_string()],
+    );
+    fx.git(
+        &dir,
+        &["remote", "add", "origin", &source.display().to_string()],
+    );
+    fx.git(&dir, &["fetch", "-q", "origin"]);
+    let why = dir.join("standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "# Why\n\nA tagged fix.\n").unwrap();
+    let tagged = commit(&fx, &dir, "tagged fix");
+    fx.git(&dir, &["tag", "-a", "release", "-m", "release"]);
+    fx.git(&dir, &["push", "-q", "origin", "refs/tags/release"]);
+    fx.git(&dir, &["tag", "-d", "release"]);
+    fx.git(&dir, &["fetch", "-q", "--tags", "origin"]);
+    let second = clones.join("second");
+    let config = second.join("canon.toml");
+    let content = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        content.replace(&dir.display().to_string(), &source.display().to_string()),
+    )
+    .unwrap();
+    let canon = dir.display().to_string();
+    let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+    cmd.current_dir(&second);
+    let synced = cmd.output().unwrap();
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    publish(&fx, &second, "sync tagged fix");
+
+    let out = fx.run(&[
+        "status",
+        &canon,
+        "--clones",
+        &clones.display().to_string(),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["locked_commit"], tagged);
+    assert_eq!(adopter["published"], false);
+    let warning = text(&out.stderr);
+    assert!(
+        warning.contains("not reachable from the canon's local origin-tracking refs"),
+        "{warning}"
+    );
+    assert!(!warning.contains("land the change"), "{warning}");
 }

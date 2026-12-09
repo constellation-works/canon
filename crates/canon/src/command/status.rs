@@ -128,7 +128,7 @@ fn output(outcome: Outcome) -> Output {
                 .filter(|adopter| adopter.published == Some(false))
                 .map(|adopter| {
                     format!(
-                        "adopter {}: canon.lock pins {}, which is not on the canon's origin; land the change in the canon, then sync the adopter again",
+                        "adopter {}: canon.lock pins {}, which is not reachable from the canon's local origin-tracking refs; fetch origin and check the source, including tags",
                         adopter.name,
                         adopter.locked_commit.as_deref().unwrap_or("-")
                     )

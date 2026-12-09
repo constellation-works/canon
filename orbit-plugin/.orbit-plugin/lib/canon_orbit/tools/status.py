@@ -2,8 +2,8 @@
 
 The adapter adds the bind reports each adopter's own canon.bind sweep leaves in plugin state, so
 one call says whether every workspace's binding routine is running, and lists each adopter whose
-canon.lock pins a commit that is not on the canon's origin (`unpublished`), the periodic audit of
-pins synced from a local clone of the canon.
+canon.lock pins a commit not reachable from the canon's locally stored origin-tracking refs
+(`unpublished`). This offline audit does not check tags or the current remote.
 """
 
 import json
@@ -25,7 +25,7 @@ def run(request, ctx):
 
 
 def unpublished(payload):
-    """Each read adopter whose locked commit `canon status` found is not on the canon's origin."""
+    """Each read adopter whose pin is not reachable from local origin-tracking refs."""
     adopters = payload.get("adopters") if isinstance(payload, dict) else None
     return [{"name": adopter.get("name"), "commit": adopter.get("locked_commit")}
             for adopter in adopters or []
