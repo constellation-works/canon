@@ -2,7 +2,9 @@
 //! paragraphs (`**Rn.** …`), maybe grouped under `##` cluster sections, and
 //! maybe followed by unindented `Changed in vN:` addenda.
 
-use super::{Clusters, block_end, cite, continued, insertion_point, numbers, section, trim_back};
+use super::{
+    Clusters, block_end, cite, continued, insertion_point, numbers, section, splice, trim_back,
+};
 use std::collections::BTreeSet;
 
 /// What the reason is written for.
@@ -47,7 +49,7 @@ pub(in crate::app::amend) fn write(
             if let Some(head) = new.first_mut() {
                 *head = format!("{lead} {head}");
             }
-            lines.splice(own.start..own.end, new);
+            splice(lines, own.start..own.end, new);
             return;
         }
         let end = own.end;
@@ -63,7 +65,7 @@ pub(in crate::app::amend) fn write(
         }) {
             new.push(String::new());
         }
-        lines.splice(end..end, new);
+        splice(lines, end..end, new);
         return;
     }
     let mut entry = body(why, bullet);
@@ -104,7 +106,7 @@ pub(in crate::app::amend) fn write(
         let at = insertion_point(&placed, number, &peers, first);
         if !entries.is_empty() && at == first && !bullet {
             entry.push(String::new());
-            lines.splice(at..at, entry);
+            splice(lines, at..at, entry);
             return;
         }
         at
@@ -112,7 +114,7 @@ pub(in crate::app::amend) fn write(
     if !bullet {
         entry.insert(0, String::new());
     }
-    lines.splice(at..at, entry);
+    splice(lines, at..at, entry);
 }
 
 /// Take out every entry that names rules of `numbers` only, each with its
@@ -205,7 +207,18 @@ pub(in crate::app::amend) fn cite_refs(lines: &mut [String], number: u32, refs: 
                 .rfind(|entry| entry.numbers.contains(&number))
         });
     if let Some(lead) = own.and_then(|entry| lines.get_mut(entry.start)) {
-        *lead = cite(lead, refs);
+        let crlf = lead.ends_with('\r');
+        let stem = lead
+            .as_str()
+            .strip_suffix('\r')
+            .unwrap_or(lead.as_str())
+            .to_owned();
+        let cited = cite(&stem, refs);
+        *lead = if crlf && !cited.ends_with('\r') {
+            format!("{cited}\r")
+        } else {
+            cited
+        };
     }
 }
 

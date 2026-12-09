@@ -1164,3 +1164,124 @@ fn transfer_portable_rule_copies_absent_accepts_identical_and_refuses_different_
         "{error}"
     );
 }
+
+#[test]
+fn crlf_add_preserves_crlf_in_companion_files() {
+    const EDITED: [&str; 6] = [
+        "STD-02-todo-comments/STD-02.md",
+        "STD-02-todo-comments/rust/rules.md",
+        "STD-02-todo-comments/rust/why.md",
+        "STD-02-todo-comments/rust/checks.md",
+        "STD-02-todo-comments/rust/exemplars.md",
+        "STD-02-todo-comments/CHANGELOG.md",
+    ];
+    fn to_crlf(dir: &Path, file: &str) {
+        let path = dir.join("standards").join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains('\r'), "{file} fixture is not LF");
+        std::fs::write(&path, text.replace('\n', "\r\n")).unwrap();
+    }
+    fn assert_crlf(text: &str, file: &str) {
+        assert!(
+            !text.replace("\r\n", "").contains('\n'),
+            "{file} holds a bare LF line ending"
+        );
+        assert!(text.contains("\r\n"), "{file} holds no CRLF line ending");
+    }
+    fn assert_lf(text: &str, file: &str) {
+        assert!(!text.contains('\r'), "{file} holds a CR line ending");
+    }
+    fn without_line_containing(text: &str, needle: &str) -> String {
+        let start = text
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle:?}"));
+        let line_start = text[..start].rfind("\r\n").map_or(0, |at| at + 2);
+        let tail = &text[start..];
+        let line_end = tail.find("\r\n").map_or(text.len(), |at| start + at + 2);
+        format!("{}{}", &text[..line_start], &text[line_end..])
+    }
+    fn add() -> Value {
+        json!({"op": "add", "standard": "STD-02", "expect_version": 2,
+        "subgroup": "rust", "realizes": ["R1"], "cluster": "Form",
+        "text": "A Rust TODO MUST name its item as `TODO(<id>)`.",
+        "why": "One spelling can be searched for.",
+        "check": "review-only", "kind": "review", "origin": "direction",
+        "exemplar": "`// TODO(item-99): drop this once done.`",
+        "changelog": "adds R4 for Rust."})
+    }
+
+    let canon = Canon::new(|dir| {
+        for file in EDITED {
+            to_crlf(dir, file);
+        }
+    });
+    let before: Vec<String> = EDITED.iter().map(|file| canon.read(file)).collect();
+    for (file, text) in EDITED.iter().zip(&before) {
+        assert_crlf(text, file);
+    }
+    let out = canon.amend(&add());
+    assert_eq!(out["rules"], json!(["R4"]));
+    assert_eq!(out["to_version"], 3);
+    let after: Vec<String> = EDITED.iter().map(|file| canon.read(file)).collect();
+    for (file, text) in EDITED.iter().zip(&after) {
+        assert_crlf(text, file);
+    }
+    let by_name = |file: &str| after[EDITED.iter().position(|name| *name == file).unwrap()].clone();
+    assert!(
+        by_name("STD-02-todo-comments/rust/why.md")
+            .contains("- **R4.** One spelling can be searched for.\r\n")
+    );
+    assert!(by_name("STD-02-todo-comments/rust/checks.md").contains("| R4 | review-only |\r\n"));
+    assert!(
+        by_name("STD-02-todo-comments/rust/exemplars.md")
+            .contains("- R4 — `// TODO(item-99): drop this once done.`\r\n")
+    );
+    assert!(by_name("STD-02-todo-comments/CHANGELOG.md").contains("adds R4 for Rust.\r\n"));
+    assert!(
+        by_name("STD-02-todo-comments/rust/rules.md")
+            .contains("- **R4.** A Rust TODO MUST name its item as `TODO(<id>)`.\r\n")
+    );
+    assert!(by_name("STD-02-todo-comments/STD-02.md").contains("version: 3\r\n"));
+    let pairs = [
+        (
+            "STD-02-todo-comments/rust/why.md",
+            "- **R4.** One spelling can be searched for.",
+        ),
+        (
+            "STD-02-todo-comments/rust/checks.md",
+            "| R4 | review-only |",
+        ),
+        (
+            "STD-02-todo-comments/rust/exemplars.md",
+            "- R4 — `// TODO(item-99): drop this once done.`",
+        ),
+        (
+            "STD-02-todo-comments/rust/rules.md",
+            "- **R4.** A Rust TODO MUST name its item as `TODO(<id>)`.",
+        ),
+        ("STD-02-todo-comments/CHANGELOG.md", "adds R4 for Rust."),
+    ];
+    for (file, needle) in pairs {
+        let at = EDITED.iter().position(|name| *name == file).unwrap();
+        assert_eq!(
+            without_line_containing(&after[at], needle),
+            before[at],
+            "{file} changed beyond its new line"
+        );
+    }
+
+    let plain = Canon::new(|_| {});
+    let mut bad = add();
+    bad.as_object_mut().unwrap().remove("origin");
+    plain.refused("origin_required", &bad);
+    let out = plain.amend(&add());
+    assert_eq!(out["rules"], json!(["R4"]));
+    for file in EDITED {
+        assert_lf(&plain.read(file), file);
+    }
+    assert!(
+        plain
+            .read("STD-02-todo-comments/rust/why.md")
+            .contains("- **R4.** One spelling can be searched for.\n")
+    );
+}

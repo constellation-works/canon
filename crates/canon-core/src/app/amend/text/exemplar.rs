@@ -1,7 +1,7 @@
 //! `exemplars.md`: one pointer line per example, `- Rn — <pointer>`,
 //! replacing a `None yet.` placeholder.
 
-use super::{continued, trim_back};
+use super::{continued, splice, trim_back};
 
 /// Add the pointer `exemplar` for rule `number` at the end of the file,
 /// in place of a closing `None yet.` or `None.`.
@@ -13,8 +13,8 @@ pub(in crate::app::amend) fn write(lines: &mut Vec<String>, number: u32, exempla
             .get(at - 1)
             .is_some_and(|line| matches!(line.trim(), "None yet." | "None."));
     if placeholder {
-        lines.splice(at - 1..at, new);
+        splice(lines, at - 1..at, new);
     } else {
-        lines.splice(at..at, new);
+        splice(lines, at..at, new);
     }
 }
