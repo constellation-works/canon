@@ -17,6 +17,50 @@ use std::path::PathBuf;
 /// The lock two setups of one data directory take in turn.
 const LOCK: &str = "setup";
 
+/// What the providers of one run came to: each one's report, the steps
+/// the successful ones leave, the first error and whether any succeeded.
+#[derive(Default)]
+struct Tally {
+    reports: Vec<ProviderReport>,
+    next: Vec<String>,
+    first_failure: Option<Error>,
+    succeeded: bool,
+}
+
+impl Tally {
+    /// Count one provider whose files and receipt are handled. On success
+    /// it is reported in `done` with its `steps`; on failure it is reported
+    /// skipped with the error and the files handled so far.
+    fn record(
+        &mut self,
+        provider: Provider,
+        root: PathBuf,
+        result: Result<(), Error>,
+        files: Vec<FileReport>,
+        (done, steps): (ProviderState, fn(Provider) -> Vec<String>),
+    ) {
+        match result {
+            Ok(()) => {
+                self.succeeded = true;
+                self.next.extend(steps(provider));
+                self.reports.push(ProviderReport {
+                    provider,
+                    root,
+                    state: done,
+                    reason: None,
+                    files,
+                });
+            }
+            Err(err) => {
+                let mut report = skipped(provider, root, failure(&err));
+                report.files = files;
+                self.reports.push(report);
+                self.first_failure.get_or_insert(err);
+            }
+        }
+    }
+}
+
 /// Install for `named`, or for each provider whose home exists. Each
 /// provider's receipt is committed once its files are handled, so a
 /// provider that fails leaves the others recorded; the failing one is
@@ -32,12 +76,12 @@ pub(super) fn install(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Erro
         named.to_vec()
     };
     let mut ready = Vec::new();
-    let mut reports = Vec::new();
+    let mut tally = Tally::default();
     let mut refusals = Vec::new();
     for provider in chosen {
         let Some(target) = provider::target(ctx.state().env(), provider) else {
             refusals.push(format!("{}: HOME is not set", provider.title()));
-            reports.push(skipped(
+            tally.reports.push(skipped(
                 provider,
                 PathBuf::new(),
                 "HOME is not set".to_owned(),
@@ -54,7 +98,9 @@ pub(super) fn install(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Erro
         match refusal {
             Some(reason) => {
                 refusals.push(format!("{}: {reason}", provider.title()));
-                reports.push(skipped(provider, target.root.clone(), reason));
+                tally
+                    .reports
+                    .push(skipped(provider, target.root.clone(), reason));
             }
             None => ready.push((target, recorded)),
         }
@@ -67,35 +113,25 @@ pub(super) fn install(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Erro
         });
     }
     let version = env!("CARGO_PKG_VERSION");
-    let mut next = Vec::new();
-    let mut first_failure = None;
-    let mut succeeded = false;
     for (target, recorded) in ready {
         let mut files = Vec::new();
         let mut rows = recorded.clone();
         let installed = install_files(&target, &recorded, version, &mut files, &mut rows);
         let committed = commit(ctx, target.provider, &root_text(&target.root), rows);
-        let result = installed.and(committed);
-        match result {
-            Ok(()) => {
-                succeeded = true;
-                next.extend(install_steps(target.provider));
-                reports.push(ProviderReport {
-                    provider: target.provider,
-                    root: target.root.clone(),
-                    state: ProviderState::Installed,
-                    reason: None,
-                    files,
-                });
-            }
-            Err(err) => {
-                let mut report = skipped(target.provider, target.root.clone(), failure(&err));
-                report.files = files;
-                reports.push(report);
-                first_failure.get_or_insert(err);
-            }
-        }
+        tally.record(
+            target.provider,
+            target.root.clone(),
+            installed.and(committed),
+            files,
+            (ProviderState::Installed, install_steps),
+        );
     }
+    let Tally {
+        mut reports,
+        next,
+        first_failure,
+        succeeded,
+    } = tally;
     if let Some(err) = first_failure.filter(|_| !succeeded) {
         return Err(err);
     }
@@ -127,11 +163,8 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
             roots.insert((provider, row.root.clone()));
         }
     }
-    let mut reports = Vec::new();
+    let mut tally = Tally::default();
     let mut refusals = Vec::new();
-    let mut next = Vec::new();
-    let mut first_failure = None;
-    let mut succeeded = false;
     let any = !roots.is_empty();
     for (provider, root) in roots {
         let root_path = PathBuf::from(&root);
@@ -143,7 +176,7 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
         }
         if let Some(reason) = guarded(&checked) {
             refusals.push(format!("{}: {reason}", provider.title()));
-            reports.push(skipped(provider, root_path, reason));
+            tally.reports.push(skipped(provider, root_path, reason));
             continue;
         }
         let recorded = recorded(&receipt, provider, &root);
@@ -152,27 +185,20 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
         let mut rows = recorded.clone();
         let removed = remove_files(&worktree, provider, &recorded, &mut files, &mut rows);
         let committed = commit(ctx, provider, &root, rows);
-        let result = removed.and(committed);
-        match result {
-            Ok(()) => {
-                succeeded = true;
-                next.extend(remove_steps(provider));
-                reports.push(ProviderReport {
-                    provider,
-                    root: root_path,
-                    state: ProviderState::Removed,
-                    reason: None,
-                    files,
-                });
-            }
-            Err(err) => {
-                let mut report = skipped(provider, root_path, failure(&err));
-                report.files = files;
-                reports.push(report);
-                first_failure.get_or_insert(err);
-            }
-        }
+        tally.record(
+            provider,
+            root_path,
+            removed.and(committed),
+            files,
+            (ProviderState::Removed, remove_steps),
+        );
     }
+    let Tally {
+        reports,
+        next,
+        first_failure,
+        succeeded,
+    } = tally;
     // As install: the command fails only when every provider it had to
     // handle was refused or failed.
     if any && !succeeded {
