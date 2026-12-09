@@ -243,6 +243,11 @@ impl Change {
             return self.check_create();
         }
         self.check_classic()?;
+        if op == Op::Editorial && (self.kind.is_some() || self.script.is_some()) {
+            return Err(invalid(
+                "editorial cannot change kind or script without a version bump; use op change for a versioned amend",
+            ));
+        }
         self.check_reach(op)?;
         let create_only = [
             ("slug", self.slug.is_some()),

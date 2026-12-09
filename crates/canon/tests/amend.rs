@@ -733,7 +733,7 @@ fn rule_table(toml: &str, rule: &str) -> String {
 }
 
 #[test]
-fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
+fn editorial_kind_and_script_require_a_versioned_amend() {
     let canon = Canon::new();
     let id = "STD-11";
     let cluster = canon.cluster_of(id, 1).unwrap();
@@ -757,22 +757,24 @@ fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
         "an omitted partial is kept"
     );
 
-    // An explicit incompatible field is refused, writing nothing.
+    // Editorial kind and script changes need a versioned amend.
     let error = canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
         "script": "checks/todo-item.sh", "changelog": "x."}),
     );
     assert!(
         error["error"]
             .as_str()
-            .is_some_and(|message| message.contains("only a portable rule names a script")),
+            .is_some_and(|message| message.contains("op change for a versioned amend")),
         "{error}"
     );
+
+    // A versioned change still reaches lint's kind/partial compatibility check.
     let error = canon.refused(
         "canon_invalid",
-        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
-        "partial": true, "changelog": "x."}),
+        json!({"op": "change", "standard": id, "rule": rule, "text": "A versioned change.",
+        "kind": "review", "partial": true, "changelog": "x."}),
     );
     assert!(
         error["error"]
@@ -781,17 +783,17 @@ fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
         "{error}"
     );
     canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule, "kind": "local",
         "script": "checks/todo-item.sh", "changelog": "x."}),
     );
     canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule,
         "script": "checks/todo-item.sh", "changelog": "x."}),
     );
     canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule, "kind": "portable",
         "script": "checks/todo-item.sh", "partial": true, "changelog": "x."}),
     );
