@@ -227,6 +227,7 @@ the kit does not take.
 ## Standard rules this template does not exercise
 
 **Recorded:** 2026-09
+**Audited:** 2026-12-08 against STD-03@3 and STD-05@1
 
 ### Context
 
@@ -237,40 +238,166 @@ grown from the template must not read their absence as a waiver.
 ### Decision
 
 These rules are met trivially today because the code does not do what they
-govern. Each binds as soon as it does, and this entry is edited then:
+govern. Each binds as soon as it does, and this entry is edited then. The rules
+the code does exercise are in [Exercised rules](#exercised-rules), with their
+call sites.
 
 - No destructive verb, prompt, removed flag or default filter: STD-01@4 §R5,
   §R27, §R35 (and §R33's default-filter clause).
 - No agent or script hand-off, no recovery path: STD-02@11 §R25, §R33.
-- No async code, channels or nested locks in the product: STD-03@2 §R1–§R3.
-  Tests use bounded channels and deadlines for thread and child waits (§R2,
-  §R17, §R22). The kit's supervisor is the exception: its two channels are
+- No async code, no channel and no nested lock in the product: STD-03@3 §R1
+  (the await clause), §R2 and §R3. Each operation holds one lock: `declare`
+  takes the worktree lock exclusively (`app/adopt/declare.rs:23`), `sync` takes
+  it exclusively, `check` takes it shared, and `setup` and `amend` each take one
+  store lock. The kit's supervisor is the exception to §R2: its two channels are
   unbounded, see [Supervisor channels are unbounded upstream](#supervisor-channels-are-unbounded-upstream).
-  One store file, so no multi-store commit or replay: §R8, §R9.
-- No spawned or detached processes in the product: STD-03@2 §R11–§R16 and
-  STD-05@1 §R10–§R12. Test fixtures that spawn the binary follow STD-03@2
-  §R17–§R20.
-- No installed defaults, long-lived processes, moving references,
-  integrity guards, deletion, remote calls or git automation: STD-03@2
-  §R25–§R32.
+- No detached process: STD-03@3 §R16. The product calls no `setsid`.
+- No listener: STD-05@1 §R16 to §R19. The product binds no socket. `canon mcp`
+  is a stdio server that a provider starts.
+- No authorization, escape hatch, consent, plugin registry or security token:
+  STD-05@1 §R3, §R4, §R21, §R22 and §R25. Staging names are not tokens
+  (`git/mirror.rs:451`).
 - No capability-dependent tests: every test runs on every CI runner, so
   there is nothing to skip (STD-04@2 §R8).
-- No authorization, plugins, credentials, listeners, consent or tokens:
-  STD-05@1 §R3, §R4, §R15–§R19, §R21, §R22, §R25. The binary makes no
-  network request at all (§R20). Its one identity is the audit line's
-  `actor`, which the kit reads from `USER`, else `USERNAME`: a claim, not an
-  identity the OS vouches for. §R1 and §R2 apply to it as a claim: it is
-  stored in its own field and never used as authority.
-- No persisted free text except content the caller asked to store, kept
-  verbatim, so there is no redaction layer (STD-05@1 §R13, §R14). The audit
-  log persists identifiers and stable codes only; the integration tests pin
-  its fields, and adding a free-text field to it brings §R13 into force.
+
+### Exercised rules
+
+These rules the code does exercise, so they are not on the list above. Each
+entry gives the call site and its status: met, a recorded deviation, a gap with
+its follow-up, or an open point with no decision and no follow-up.
+
+STD-03@3:
+
+- **§R1, slow-work clause: gap, FR-0216** (constellation inbox), which covers
+  both holds. `check` takes the shared worktree lock at
+  `app/check/run.rs:111` and runs `check.sh` under it (`Script::run` at :142),
+  so a subprocess runs under a lock. `sync` holds the exclusive worktree lock
+  from `app/sync/vendor.rs:158` to the end of the function, across the sealed
+  Git reads (:187) and the publication probe `git ls-remote`
+  (:316, `git/mirror.rs:316`). The exception for a lock whose only job is to
+  serialize that work is not claimed for either hold.
+- **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
+  child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
+  rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`
+  (`sh` for `check.sh`) and `script/call.rs:82` (the inbox and scribe programs).
+  Git calls use the kit's git runner (`cw-git`), which this pass did not trace.
+  A timed-out or interrupted child maps to its own end state and is never
+  reported as a clean exit (`match outcome.end` in `script/mod.rs`). The one
+  path that returns without reaping the child is an open point below.
+- **§R12, §R14: met, as read in the kit at rev 99619ff; the macOS build was not
+  read separately.** On a timeout or interrupt the supervisor sends SIGTERM and
+  SIGCONT to the group and waits the grace period for the leader
+  (`run/supervise.rs:100–101`). It then sends SIGKILL to the group whether or
+  not the leader exited (`run/group.rs:122–131`), so survival is not inferred
+  from the leader's exit. A failed probe leaves the group unswept, which is
+  reported as `swept: false`, never as a clean sweep. A signal goes only to a
+  group whose leader the kit spawned and has not reaped (`run/group.rs:106–113`).
+  The bare-PID clause of §R14 for canon's own lock holder is an open point below.
+- **§R15: met for the byte limits; open for the onward text.** Output is capped:
+  `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
+  and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is
+  an open point below.
+- **§R17 to §R20: met for the test fixtures.** Child waits take a 120-second
+  deadline (`crates/canon/tests/support/mod.rs:33`; `output_with_deadline` at
+  :197), and no test polls a child through a shell loop. `ChildGuard` kills and
+  reaps its child on drop (:294–297). The fixtures run `CARGO_BIN_EXE_canon`
+  (:36), and no product code re-execs itself (`current_exe` appears only in the
+  tests). The fixtures pass a child only `HOME`, `PATH`, `CANON_ROOT` and
+  `GIT_CEILING_DIRECTORIES` (:7). The wait polls `try_wait` in-process to the
+  deadline (`finish_with_timeout`, :269–277), which is the liveness check §R17
+  asks for.
+- **§R22: met for wall-clock deadlines; open for ceilings.** Every git call and
+  the `check.sh` run carry a deadline (`git/mirror.rs:316`,
+  `script/mod.rs:111`), inbox calls take `[inbox] timeout`
+  (`app/inbox/host.rs:39`), and CI jobs set `timeout-minutes`
+  (`.github/workflows/ci.yml:26`, :55).
+- **§R25 (SHOULD): met.** `setup` records the digest of what it wrote, and it
+  updates or removes a file only while its bytes still match
+  (`app/setup/rule.rs:51`, :65; recorded at `app/setup/flow.rs:267`).
+- **§R26 (SHOULD): recorded deviation.** `canon.toml` carries
+  `[[adopt.deviation]]` for `STD-03@3 §R26`, decided in
+  [A running canon MCP server is not marked as superseded](../0-canon/4_decisions.md#a-running-canon-mcp-server-is-not-marked-as-superseded).
+- **§R27 to §R30: met.** `sync` resolves the default ref once to a commit and
+  reads only that commit afterwards (`app/sync/vendor.rs:187–200`). `check`
+  compares the lock pins and the `canon.toml` bytes, and for a format-2 lock the
+  vendored `check.sh` and vocabulary (`app/check/run.rs:112–141`). `sync` removes
+  only files of the previous vendored tree (`app/sync/vendor.rs:565`, the `stale`
+  function; removals at :651), and `setup` removes only files whose bytes match
+  its digest (`app/setup/rule.rs:65`). A failed clone withdraws only the mirror,
+  a fetch cache that holds no operator work (`git/mirror.rs:484`). `sync`
+  refuses before it writes anything (`app/sync/vendor.rs:312–316`).
+- **§R31: gap, canon backlog *inbox backend outcome unknown*.** The inbox
+  backend call (`app/inbox/backend.rs:186–195`) reports a timeout as the code
+  `inbox_backend_timeout` (:151), which reads as a failure. No request id appears
+  in the inbox code, so a retry cannot be recognized as a repeat.
+- **§R32: gap for `status`; met for `fetch` and `sync`.** `fetch` runs
+  `git fetch --prune origin` (`git/mirror.rs:110–123`), and the publication probe
+  fetches each advertised tip's history before it judges containment
+  (`git/mirror.rs:357`). `canon status` judges a pin "published" or "behind" from
+  refs as of the last fetch, and it never fetches (`app/status/read.rs:418–427`;
+  `app/status/mod.rs:169`). Gap: canon backlog *status fetch before judging*. The
+  compare-and-set push clause is unexercised, since canon pushes nothing.
+
+STD-05@1:
+
+- **§R1, §R2: met.** The audit's actor is a claim. The kit stores the caller's
+  actor as `self_reported_actor` (`cw-app` `audit/itemized.rs:277`, rev 99619ff),
+  apart from the recorded identity, and no permission decision reads it.
+- **§R10, §R11: met.** The kit clears the child's environment
+  (`cw-supervise` `env/mod.rs:87`) and then applies an allowlist. `check.sh`
+  gets `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` (`script/mod.rs:39`, :110).
+  The inbox and scribe programs get `PATH`, `HOME` and the variables the
+  operator names (`script/call.rs:15`, :89; `app/inbox/host.rs:32`). Git gets
+  `FETCH_VARS` (`composition.rs:30–50`). No `CANON_*` variable is in any list.
+- **§R12: gap, FR-0219** (constellation inbox), *mirror URL credentials*; not a
+  recorded deviation. The clone (`git/mirror.rs:146–149`) and `ls-remote`
+  (:319–320) pass the mirror URL in argv, and `supported()` (:694–696) accepts an
+  `https://` URL with userinfo. Git also records the URL, userinfo included, as
+  the mirror's `remote.origin.url`, which `verify` compares (:197).
+- **§R13, §R14: gap, canon backlog *redaction at the durability boundary*.** The
+  inbox store keeps caller text verbatim as a `Line`
+  (`canon-store/src/contract/inbox.rs:221`, up to 500 characters, for example a
+  correction's source), and no redactor runs before the write. §R13 has no
+  exception for content the caller asked to store.
+- **§R15: met, except for the userinfo URL.** canon reads the operator's git
+  credentials where the operator keeps them, through named pass-through
+  variables (`SSH_AUTH_SOCK`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` in
+  `composition.rs:30`). It copies none of them into its own state, except that a
+  mirror URL with userinfo is stored as the mirror's `remote.origin.url`, which
+  `verify` compares (`git/mirror.rs:197`). That case breaches §R15 as well as
+  §R12, and the §R12 gap, FR-0219, covers it.
+- **§R20: met as operator-initiated.** The network is reached only by
+  `canon fetch` (`app/fetch/update.rs:24`) and by the publication probe in
+  `canon sync` (`app/sync/vendor.rs:316`). `canon check` makes no network request.
+
+### Open points
+
+Not decided here. No follow-up is named for these, and the owner must decide each.
+
+- STD-03@3 §R8, §R9: `setup` records each provider's files after writing them
+  (`app/setup/flow.rs`, the install step). canon writes one store, but whether
+  §R8 reaches files written outside a store is undecided.
+- STD-03@3 §R1 for store locks: `setup` (`app/setup/flow.rs:71`, :152) and
+  `amend` (`app/amend/canon.rs:378`) hold a store lock across file writes. Their
+  spans are not measured against the slow-work clause.
+- STD-03@3 §R14: the `Busy` error names the lock holder's bare PID
+  (`worktree/lock.rs:66–69`). The PID is diagnostic (§R7) and grants no authority,
+  but the start-identity clause is not met.
+- STD-03@3 §R15: `first_line` (`script/call.rs:168`) keeps the first stderr line
+  of `Why::Exited` (`script/call.rs:102`) with no truncation mark, and the full
+  text is not kept.
+- STD-03@3 §R22: the process-count and memory ceilings cannot be verified from
+  this repository.
+- STD-03@3 §R13: the kit's `reap` returns without reaping the leader when the
+  leader is still alive after the 2-second `REAP_WAIT` (`run/group.rs:21`,
+  `reap` at :122, rev 99619ff). The leader is SIGKILLed first, so this path is
+  reached only when it outlives SIGKILL past that wait. No follow-up is named.
 
 ### Consequences
 
 - A reviewer checks a new feature against this list first.
-- Cost: the list goes stale unless the change that starts doing one of
-  these things also edits it.
+- Cost: the list goes stale unless the change that starts doing one of these
+  things also edits it. The exercised rules go stale when their call sites move.
 
 ## Supervisor channels are unbounded upstream
 
