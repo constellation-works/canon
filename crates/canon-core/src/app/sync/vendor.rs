@@ -120,6 +120,9 @@ impl From<GitError> for Failure {
 enum Published {
     /// The source was read and does not have it.
     No,
+    /// The source was read, but the shallow clone holding the commit cannot
+    /// show that any of its branches or tags reaches it.
+    Shallow,
     /// The source could not be read, with why.
     Unknown(String),
 }
@@ -315,6 +318,10 @@ pub(super) fn vendor(
             url: adopt.canon.clone(),
             commit: read.commit.clone(),
         }),
+        Published::Shallow => refused(Refusal::Shallow {
+            url: adopt.canon.clone(),
+            commit: read.commit.clone(),
+        }),
         Published::Unknown(reason) => refused(Refusal::SourceUnreadable {
             url: adopt.canon.clone(),
             reason,
@@ -412,7 +419,8 @@ pub(super) fn vendor(
     })
 }
 
-/// Confirm `commit`, which `repository` holds, is on the source `url`.
+/// Confirm `commit`, which `repository` holds, is on the source `url`. A
+/// shallow `repository` that cannot show it is undecided, never `No`.
 fn published(
     state: &State,
     repository: &Repository,
@@ -420,8 +428,9 @@ fn published(
     commit: &str,
 ) -> Result<(), Published> {
     match crate::git::mirror::published(repository, url, commit, state.fetch_vars().to_vec()) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(Published::No),
+        Ok(Some(true)) => Ok(()),
+        Ok(Some(false)) => Err(Published::No),
+        Ok(None) => Err(Published::Shallow),
         Err(err) => Err(Published::Unknown(err.to_string())),
     }
 }

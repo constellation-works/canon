@@ -357,7 +357,9 @@ mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else 
 which `canon fetch` fills. `fetch` is the only command that fetches a canon. Before it writes,
 `sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
 pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
-(`canon_source_unreadable`): a lock never pins a commit that only a local clone has.
+(`canon_source_unreadable`): a lock never pins a commit that only a local clone has. A
+shallow clone whose history cannot show a branch or tag reaching the commit is refused as
+undecided (`shallow_clone`), never as unpublished.
 
 Three properties are part of the design:
 

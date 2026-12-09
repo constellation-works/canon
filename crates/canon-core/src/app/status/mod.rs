@@ -169,7 +169,8 @@ pub struct Vendored {
     /// the canon repository's `refs/remotes/origin/*`, as of its last fetch.
     /// `false` for a pin no published canon has, such as one synced from a
     /// local clone; `None` without a lock, when the canon repository has no
-    /// such ref, or when it cannot be asked.
+    /// such ref, when it cannot be asked, or when it is a shallow clone and
+    /// no such ref reaches the commit in the history it holds.
     pub published: Option<bool>,
     /// Each pin, in id order.
     pub pins: Vec<Pin>,

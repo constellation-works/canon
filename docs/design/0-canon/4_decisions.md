@@ -450,6 +450,10 @@ need a clone of the canon there, and the canon may be private.
   check needs no network and runs no git, so nothing in adopter CI clones or fetches.
 - `canon status` reports, per adopter, whether its locked commit is reachable from the
   canon's `origin` remote-tracking refs, offline, as of the canon's last fetch.
+- In a shallow clone a graft can cut off the ancestry that would reach the commit, so only
+  a positive is proven there: when no branch or tag reaches it, `sync` refuses with
+  `shallow_clone` instead of `canon_commit_unpublished`, and `status` reports `published`
+  unknown instead of `false`.
 - The managed block says: "If a vendored standards file is wrong, attach a patch for the
   canon to the task and stop; never sync from a local canon clone."
 

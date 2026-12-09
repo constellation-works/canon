@@ -86,8 +86,9 @@ pub(crate) struct StatusAdopter {
     pub(crate) locked_commit: Option<String>,
     /// Whether that commit is on the canon's origin, as of the canon
     /// repository's last fetch: `false` for a pin no published canon has;
-    /// `null` when unread, without a lock, or when the canon repository has
-    /// no `origin` ref to read.
+    /// `null` when unread, without a lock, when the canon repository has no
+    /// `origin` ref to read, or when it is a shallow clone whose history
+    /// cannot show a ref reaching the commit.
     pub(crate) published: Option<bool>,
     /// Each pin, in id order; empty when unread.
     pub(crate) pins: Vec<StatusPin>,

@@ -173,8 +173,10 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
   reachable from one of the canon repository's `refs/remotes/origin/*`,
   `false` when it is not, such as a pin synced from a commit that was never
   pushed, and `null` for an unread adopter, a copy with no `canon.lock`, a
-  pin `git` cannot check, or when the canon repository has no `origin`
-  remote-tracking ref. It reads the canon repository's refs as of its last fetch
+  pin `git` cannot check, when the canon repository has no `origin`
+  remote-tracking ref, or when it is a shallow clone and no such ref reaches
+  the commit in the history it holds (a graft may cut off the ancestry that
+  would; a pin a ref does reach is still `true`). It reads the canon repository's refs as of its last fetch
   and never uses the network, so fetch the canon repository first (`git
   fetch origin`) for a current audit: a commit pushed since reads `false`
   until then. Each adopter whose `published` is `false` is also a warning on
@@ -992,7 +994,13 @@ those refs' objects into that repository, writing no ref, tag or
 (`<helper>::`) never is. The check applies with `--canon` and `--to` too, so
 a commit made in a local clone of the canon and never pushed is refused,
 writing nothing (`canon_commit_unpublished`): the message names the commit
-and says to land the change in the canon, then run `canon sync` again. A URL
+and says to land the change in the canon, then run `canon sync` again. When
+the repository read is a shallow clone and no advertised branch or tag
+reaches the commit in the history it holds, a graft may have cut off the
+ancestry that would, so sync cannot tell: it refuses with `shallow_clone`
+instead, naming the commit and writing nothing; fetch the clone's whole
+history (`git fetch --unshallow`) or pass a full clone. A commit an
+advertised tip reaches is accepted from a shallow clone too. A URL
 that cannot be read (no network, no access, no repository there, a deadline
 passed, or a URL that is empty, starts with `-`, holds a control character or
 names a remote helper) is a separate refusal that also writes nothing and

@@ -490,6 +490,83 @@ fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
     assert_eq!(named(&read, "kept")["state"], "read");
 }
 
+#[test]
+fn a_shallow_canon_reports_a_pin_its_graft_cuts_off_as_unknown() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let head = fx
+        .command("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let first = text(&head.stdout).trim().to_owned();
+    // `old` keeps the commit both adopters were synced at; the default
+    // branch moves on, and `second` is synced at its tip.
+    fx.git(&dir, &["branch", "old", &first]);
+    let why = dir.join("standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "# Why\n\nLater.\n").unwrap();
+    let later = commit(&fx, &dir, "later");
+    let second = clones.join("second");
+    let canon = dir.display().to_string();
+    let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+    cmd.current_dir(&second);
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    publish(&fx, &second, "sync the later commit");
+    // A depth-one clone of every branch holds both commits, each cut off
+    // from its history; then its origin advertises only the later tip.
+    let shallow = fx.elsewhere("shallow");
+    let parent = shallow.parent().unwrap().to_path_buf();
+    fx.git(
+        &parent,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--no-single-branch",
+            &format!("file://{canon}"),
+            &shallow.display().to_string(),
+        ],
+    );
+    fx.git(&shallow, &["update-ref", "-d", "refs/remotes/origin/old"]);
+    // A full clone with the same remote-tracking refs proves the pin.
+    let full = fx.elsewhere("full");
+    fx.git(
+        &parent,
+        &["clone", "-q", &canon, &full.display().to_string()],
+    );
+    fx.git(&full, &["update-ref", "-d", "refs/remotes/origin/old"]);
+    let clones_arg = clones.display().to_string();
+
+    let out = fx.run(&[
+        "status",
+        &shallow.display().to_string(),
+        "--clones",
+        &clones_arg,
+        "--json",
+    ]);
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let warnings = text(&out.stderr);
+    let whole = status(&fx, &full, &clones);
+
+    assert_eq!(out.status.code(), Some(0), "{warnings}");
+    let kept = named(&read, "kept");
+    assert_eq!(kept["locked_commit"], first.as_str(), "{kept}");
+    assert_eq!(kept["published"], Value::Null, "{kept}");
+    let second = named(&read, "second");
+    assert_eq!(second["locked_commit"], later.as_str(), "{second}");
+    assert_eq!(second["published"], true, "{second}");
+    assert!(
+        !warnings.contains("not on the canon's origin"),
+        "{warnings}"
+    );
+    assert_eq!(named(&whole, "kept")["published"], true, "{whole}");
+    assert_eq!(named(&whole, "second")["published"], true, "{whole}");
+}
+
 /// Replace `canon.toml` or the lock in the clone `name` and publish it.
 fn republish(fx: &Fixture, clones: &Path, name: &str, file: &str, edit: impl Fn(&str) -> String) {
     let clone = clones.join(name);
