@@ -6,10 +6,9 @@
 
 use super::canon;
 use super::change::{Change, Seed};
-use super::create::{check_lint, free_id, slug_free, staged, write};
-use super::edit::budget;
+use super::create::{check_lint, created, free_id, slug_free, staged, write};
 use super::text::{self, template, why};
-use super::{Amended, Error, Op};
+use super::{Amended, Error};
 use crate::composition::Ctx;
 use crate::format::config;
 use crate::format::index::{self, Check, Dated, Origin, Stamp, State};
@@ -185,32 +184,11 @@ pub(super) fn seed(
     }
     let live = check_lint(&canon, &id, &name, &files, &[])?;
     write(&canon, &name, &files)?;
-    let directory = canon.at(&name);
-    Ok(Amended {
-        dir,
-        standard: id.clone(),
-        op: Op::Create,
-        rules: order.iter().map(|number| format!("R{number}")).collect(),
-        directory: directory.clone(),
-        from_version: 0,
-        to_version: 1,
-        pending: false,
-        files: files
-            .files
-            .keys()
-            .map(|file| format!("{directory}/{file}"))
-            .collect(),
-        warnings: budget(&canon, &id, live),
-        follow_up: vec![
-            format!(
-                "Show the diff of {directory}/ to the owner, then commit it as {id} v1; amend commits nothing."
-            ),
-            format!(
-                "Its rules are seeded from {reference}; an incident or a direction here replaces a rule's origin with amend."
-            ),
-        ],
-        others: Vec::new(),
-    })
+    let mut done = created(&canon, dir, &id, &name, &order, &files, live);
+    done.follow_up.push(format!(
+        "Its rules are seeded from {reference}; an incident or a direction here replaces a rule's origin with amend."
+    ));
+    Ok(done)
 }
 
 /// Run the original script unchanged, translating only stdout finding prefixes.

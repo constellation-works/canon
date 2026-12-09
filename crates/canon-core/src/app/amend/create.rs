@@ -83,10 +83,29 @@ pub(super) fn create(
     let files = staged(&files);
     let live = check_lint(&canon, &id, &name, &files, &verbatim)?;
     write(&canon, &name, &files)?;
-    let directory = canon.at(&name);
-    Ok(Amended {
+    let mut done = created(&canon, dir, &id, &name, &order, &files, live);
+    done.follow_up.push(format!(
+        "Adopters that want {id} add it to their declaration and pick it up with canon sync once the commit is on the canon's branch."
+    ));
+    Ok(done)
+}
+
+/// The result of a creation whose files `write` has just written: version 1,
+/// never pending, with the first follow-up line that creations share. The
+/// caller appends the second line, which says what the owner does next.
+pub(super) fn created(
+    canon: &Canon,
+    dir: PathBuf,
+    id: &str,
+    name: &str,
+    order: &[u32],
+    files: &Tree,
+    live: usize,
+) -> Amended {
+    let directory = canon.at(name);
+    Amended {
         dir,
-        standard: id.clone(),
+        standard: id.to_owned(),
         op: Op::Create,
         rules: order.iter().map(|number| format!("R{number}")).collect(),
         directory: directory.clone(),
@@ -98,17 +117,12 @@ pub(super) fn create(
             .keys()
             .map(|file| format!("{directory}/{file}"))
             .collect(),
-        warnings: budget(&canon, &id, live),
-        follow_up: vec![
-            format!(
-                "Show the diff of {directory}/ to the owner, then commit it as {id} v1; amend commits nothing."
-            ),
-            format!(
-                "Adopters that want {id} add it to their declaration and pick it up with canon sync once the commit is on the canon's branch."
-            ),
-        ],
+        warnings: budget(canon, id, live),
+        follow_up: vec![format!(
+            "Show the diff of {directory}/ to the owner, then commit it as {id} v1; amend commits nothing."
+        )],
         others: Vec::new(),
-    })
+    }
 }
 
 /// The id the new standard takes: the one asked for, unless retired or
