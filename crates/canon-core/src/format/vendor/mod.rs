@@ -363,12 +363,12 @@ pub(crate) fn generate(
             adopt.deviation.len()
         ));
     }
-    let script = if let Some(structure) = structure {
-        check::selected(adopt, &block, &scripts, &structure.profile)
-    } else {
-        check::script(&adopt.path, &adopt.instruction_file, &block)
-    };
     let lock = lock.text();
+    let script = if let Some(structure) = structure {
+        check::selected(adopt, &block, &lock, &scripts, &structure.profile)
+    } else {
+        check::script(&adopt.path, &adopt.instruction_file, &block, &lock)
+    };
     files
         .files
         .insert(README.to_owned(), regular(readme.into_bytes()));

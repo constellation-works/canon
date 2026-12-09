@@ -28,6 +28,27 @@
       "items": {
         "type": "object"
       }
+    },
+    "unpublished": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "commit"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
     }
   }
 }

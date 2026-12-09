@@ -15,7 +15,7 @@ To drop a standard, run `canon adopt --remove STD-nn`, then `canon sync`; the sy
 
 ## Moving the pins
 
-1. Run `canon fetch`, then `canon sync`. Use `canon sync --canon <a local clone> --to <rev>` to vendor a commit that is not the mirror's default.
+1. Run `canon fetch`, then `canon sync`. Use `canon sync --canon <a local clone> --to <rev>` to vendor a commit that is not the mirror's default; that commit must already be on the canon's URL, or the sync refuses it (`canon_commit_unpublished`). Never commit a fix in a local canon clone and sync from it: attach a patch for the canon to the task and stop.
 2. Read every warning the sync prints: each changelog entry between the old and new pin, each check script added or changed, and each `[[adopt.deviation]]` whose rule changed since its version.
 3. For each deviation the sync names, read the rule's new text and update the decision or drop the deviation.
 4. Read each added or changed check script before running `canon check`, since it runs with your access.

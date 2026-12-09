@@ -44,6 +44,7 @@ impl Repos {
         );
         std::fs::write(canon.join(STD).join("checks/rust.sh"), ": > ran-rust\n").unwrap();
         fx.git(&canon, &["init", "-q"]);
+        fx.serve("https://example.invalid/canon", &canon);
         let adopter = fx.elsewhere("clones/example-app");
         std::fs::create_dir_all(&adopter).unwrap();
         let profile = profile

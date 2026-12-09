@@ -111,9 +111,15 @@ fn two_commit_canon(temp: &TempRoot) -> (PathBuf, String, String) {
 
 /// Write the declaration and the instruction file of an adopter into `dir`.
 fn write_adopter(dir: &Path) {
+    // The declared source is the canon `two_commit_canon` makes beside the
+    // adopter, which sync asks whether the commit it pins is on it.
+    let source = dir.parent().unwrap().join("canon");
     std::fs::write(
         dir.join("canon.toml"),
-        "[adopt]\ncanon = \"https://example.invalid/example\"\nstandards = [\"STD-01\"]\n",
+        format!(
+            "[adopt]\ncanon = {:?}\nstandards = [\"STD-01\"]\n",
+            source.display().to_string()
+        ),
     )
     .unwrap();
     std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();

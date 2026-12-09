@@ -261,6 +261,7 @@ fn canon(fx: &Fixture) -> (PathBuf, String) {
     let dir = fx.canon("canon");
     fx.git(&dir, &["init", "-q"]);
     let commit = commit(fx, &dir, "canon v1");
+    fx.serve("https://example.invalid/canon", &dir);
     (dir, commit)
 }
 

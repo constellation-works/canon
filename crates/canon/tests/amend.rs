@@ -77,6 +77,7 @@ impl Canon {
         );
         copy_dir(Path::new(TEMPLATE), &standards.join("_template"));
         canon.fx.git(&canon.dir, &["init", "-q"]);
+        canon.fx.serve("https://example.invalid/canon", &canon.dir);
         canon.commit("canon");
         canon
     }

@@ -116,6 +116,14 @@ impl From<GitError> for Failure {
     }
 }
 
+/// Why a commit is not known to be on its source.
+enum Published {
+    /// The source was read and does not have it.
+    No,
+    /// The source could not be read, with why.
+    Unknown(String),
+}
+
 /// Vendor what `canon.toml` at `root` declares, at `to` or the default
 /// commit, from the local clone `canon` or the mirror.
 pub(super) fn vendor(
@@ -298,6 +306,20 @@ pub(super) fn vendor(
         }
     }
     let stale = stale(&old, &vendored, &read.selected, &shadowing, &on_disk);
+    // The last check before anything is written: a lock never pins a
+    // commit its declared source does not have, such as one made in a
+    // local clone and never pushed. The source is asked with the
+    // operator's credentials, and a source that cannot be asked refuses too.
+    published(ctx.state(), &repository, &adopt.canon, &read.commit).map_err(|err| match err {
+        Published::No => refused(Refusal::Unpublished {
+            url: adopt.canon.clone(),
+            commit: read.commit.clone(),
+        }),
+        Published::Unknown(reason) => refused(Refusal::SourceUnreadable {
+            url: adopt.canon.clone(),
+            reason,
+        }),
+    })?;
 
     // Written only while canon.toml still holds what was read, so a
     // concurrent edit of the declaration is refused, never vendored past.
@@ -388,6 +410,20 @@ pub(super) fn vendor(
         scripts,
         deviations,
     })
+}
+
+/// Confirm `commit`, which `repository` holds, is on the source `url`.
+fn published(
+    state: &State,
+    repository: &Repository,
+    url: &str,
+    commit: &str,
+) -> Result<(), Published> {
+    match crate::git::mirror::published(repository, url, commit, state.fetch_vars().to_vec()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Published::No),
+        Err(err) => Err(Published::Unknown(err.to_string())),
+    }
 }
 
 /// Read the canon at `rev`: its commit, its `[canon]` table, the files

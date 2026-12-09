@@ -81,6 +81,14 @@ pub(crate) struct StatusAdopter {
     pub(crate) detail: Option<String>,
     /// Whether the copy has a `canon.lock`; `null` when unread.
     pub(crate) lock: Option<bool>,
+    /// The canon commit `canon.lock` pins; `null` when unread or without a
+    /// lock.
+    pub(crate) locked_commit: Option<String>,
+    /// Whether that commit is on the canon's origin, as of the canon
+    /// repository's last fetch: `false` for a pin no published canon has;
+    /// `null` when unread, without a lock, or when the canon repository has
+    /// no `origin` ref to read.
+    pub(crate) published: Option<bool>,
     /// Each pin, in id order; empty when unread.
     pub(crate) pins: Vec<StatusPin>,
     /// Whether the copy is intact; `null` when unread.
@@ -167,8 +175,8 @@ pub(crate) struct StatusOldest {
 }
 
 /// One row per adopter and pin, `ADOPTER  STANDARD  PINNED  CANON
-/// DISTANCE  INTEGRITY  BLOCK`. An unread adopter, or one with no pin, is
-/// one row, with the reason in `DISTANCE` when unread.
+/// DISTANCE  INTEGRITY  BLOCK  PUBLISHED`. An unread adopter, or one with
+/// no pin, is one row, with the reason in `DISTANCE` when unread.
 pub(super) fn to_table(status: &StatusPayload) -> Table {
     let mut table = Table::new([
         Column::new("ADOPTER"),
@@ -178,6 +186,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
         Column::new("DISTANCE"),
         Column::new("INTEGRITY"),
         Column::new("BLOCK"),
+        Column::new("PUBLISHED"),
     ]);
     let dash = || Cell::new("-");
     for adopter in &status.adopters {
@@ -196,6 +205,13 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                 Cell::new("no").role(Role::Error)
             }
         });
+        let published = adopter.published.map_or_else(dash, |published| {
+            if published {
+                Cell::new("yes")
+            } else {
+                Cell::new("no").role(Role::Error)
+            }
+        });
         if adopter.pins.is_empty() {
             table.push([
                 Cell::new(adopter.name.clone()),
@@ -207,6 +223,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                     .map_or_else(dash, |reason| Cell::new(reason).role(Role::Warn)),
                 integrity,
                 block,
+                published,
             ]);
             continue;
         }
@@ -225,6 +242,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                 Cell::new(pin.distance).role(role),
                 integrity.clone(),
                 block.clone(),
+                published.clone(),
             ]);
         }
     }

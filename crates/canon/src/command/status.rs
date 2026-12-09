@@ -123,6 +123,17 @@ fn output(outcome: Outcome) -> Output {
                     })
                 })
                 .collect();
+            let unpublished: Vec<String> = adopters
+                .iter()
+                .filter(|adopter| adopter.published == Some(false))
+                .map(|adopter| {
+                    format!(
+                        "adopter {}: canon.lock pins {}, which is not on the canon's origin; land the change in the canon, then sync the adopter again",
+                        adopter.name,
+                        adopter.locked_commit.as_deref().unwrap_or("-")
+                    )
+                })
+                .collect();
             let shadowed = inbox
                 .as_ref()
                 .ok()
@@ -160,6 +171,7 @@ fn output(outcome: Outcome) -> Output {
             output.warnings.extend(decisions);
             output.warnings.extend(shadowed);
             output.warnings.extend(unsupported);
+            output.warnings.extend(unpublished);
             output.notice = Some(notice);
             output
         }
@@ -189,6 +201,8 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             error: reason.code(),
             detail: reason.detail().map(str::to_owned),
             lock: None,
+            locked_commit: None,
+            published: None,
             pins: Vec::new(),
             integrity: None,
             block: None,
@@ -215,6 +229,8 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                 error: None,
                 detail: None,
                 lock: Some(vendored.lock),
+                locked_commit: vendored.locked,
+                published: vendored.published,
                 pins: vendored
                     .pins
                     .into_iter()
