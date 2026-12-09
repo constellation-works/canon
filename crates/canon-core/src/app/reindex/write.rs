@@ -94,7 +94,20 @@ fn render(canon: &Canon, id: &str, directory: &str) -> Result<(Status, String), 
     let fresh = listing::render(id, &parts, &facts);
     let name = format!("{directory}/{}", listing::FILE);
     let status = match canon.tree.files.get(&name) {
-        None => Status::Written,
+        None => {
+            // A directory at the index path leaves no entry in the snapshot,
+            // whose keys are files: without this check the missing entry
+            // reads as a missing index and the later write fails with the
+            // underlying `path_not_regular` instead of the documented
+            // refusal.
+            if canon.worktree.is_dir(&canon.at(&name))? {
+                return Err(refused(
+                    "layout_invalid",
+                    format!("{id}: {} is not a regular file", listing::FILE),
+                ));
+            }
+            Status::Written
+        }
         Some(file) if file.kind == FileKind::Other => {
             return Err(refused(
                 "layout_invalid",
