@@ -1,4 +1,4 @@
-5e7028705b9a76f2d50a078ae84dd9b27174f29de323dc5c6cf2311850979bec  README.md
+ab0df15f38ad51233311def6a38b1646ea99fe602a61fc468839a79dcf969c13  README.md
 45f0674a3fc76b4d680f966e6e289b1c4b757c5995b2f8500708a7a3b779de11  STD-01-cli-surface/CHANGELOG.md
 cc13fd88fc9d1fe52632176c5af08093af7e9d75da5c8bd8718a8cb16fc3d60e  STD-01-cli-surface/INDEX.md
 371248788169ce2f2d66dc7005d5f5c025ad2c66aafc138a8ac7321c1d5582e5  STD-01-cli-surface/STD-01.md
@@ -39,7 +39,7 @@ cb53ce49adba8db9d93eb0b641dd3c2300258faeb67a30c729cec29ed5b950ce  STD-05-securit
 7b18722a0ef67e60198185c121d1dc06f125a4ef4e7e1c2520f484c06bb2c590  STD-05-security-boundaries/rules.toml
 a4a451ccf29229896144022fd56037e3ec17a87a4017109447f27031f39e7ef1  STD-05-security-boundaries/why.md
 456113a8fc1f7fabb27423e2e8b4f26fcfc81c5ee8720fb8fed54454c0ceae48  STD-06-design-docs-and-feature-tracking/CHANGELOG.md
-cd2c24391e2ef0cdc2e09aadd5f87dfd76e569275ee90cf54628ed6f82e23ffb  STD-06-design-docs-and-feature-tracking/INDEX.md
+fdbf9c32fa42df7cfc5743072cee75ae2a1978577f6974d0948a2dfe7a35fdda  STD-06-design-docs-and-feature-tracking/INDEX.md
 8f5fb1dab594f855e1aecb00bf4eebe629eb75e4adad562e48774c682c8fbacb  STD-06-design-docs-and-feature-tracking/STD-06.md
 3960233c878f9445ee6e0b598c2f6ca07fbd306638f5c995b12e24c72f893933  STD-06-design-docs-and-feature-tracking/checks.md
 ed66ae58cf424a164b7bd962bca58a77b7bbaf0f2fe30a5ae94b16bd6cffb47a  STD-06-design-docs-and-feature-tracking/exemplars.md
@@ -68,7 +68,7 @@ d8f7dc238b5fa8e9d0c5048f15f7cc62133c96d325ba839ca2c42f133bb8c99b  STD-11-agent-c
 466cda8406bae81d8d90fb442278fe8af2f8a261c1c510cfa0d9f14ded7b9c6e  STD-11-agent-context/rules.toml
 e291ecf4e6b3e88ff204b057f4d719a3678f8442a0653ef210d780fd0fbd474a  STD-11-agent-context/why.md
 248329824e34e3d3af1fb78a4013ad57ccae40cb1c96b959e9f458ee31d5fd4a  STD-12-source-style/CHANGELOG.md
-b9a79644e73cc8cf3db2735e5ec002be1354a330089ca3a30c0ed9cb4c78b932  STD-12-source-style/INDEX.md
+c55af92b4b5a22accdc01ac464989fe5d65d6443be7a589eb72e0a7792cd2140  STD-12-source-style/INDEX.md
 d0c3479b025fb6a1b9092c956c041031a89a27ecf6a99cf523bc367210a3cd38  STD-12-source-style/STD-12.md
 1f2a93909554e32b68d6583b00035f301b311238c2367fd62d8a7b2535e73005  STD-12-source-style/checks.md
 7874ade4777a2c1019e634644212b018be6fa54c8a19220aeb8034859df366ce  STD-12-source-style/exemplars.md
@@ -79,7 +79,7 @@ ec1d8aa21eb98862345a36d52b620463ed462f0fc452bdc66787fdd758e98fb1  STD-12-source-
 0fbded8b974956d20f9bfb980be7ef1924d50e9f5c38d605ea2d4777a2e5abcd  STD-12-source-style/rust/why.md
 13c072973499f39aab3a60e438d161801243988f08f2d4e6335410357303c589  STD-12-source-style/why.md
 7eb5bd3ec3cae330bbdd55489606201ca95d92447b6e3baedcb27f3bff929e25  canon.lock
-c65e8cede882c7bfbec8352651f80cf91624115cd983f5d4080dc5533149c185  check.sh
+33a0fe68f06bec0b791ed5c4e4360ec0e80d21d930097c9f255aee85ac53faa0  check.sh
 f7084b1c6c1893df41b4aef00ac1a997f5ecadc134a0a3945feda66f1513f834  principles/CHANGELOG.md
 526e987109300c88c9f805decc4af34e34290fb4576190cb31a0fdaa96870220  principles/principles.md
 906abcad40822fd7b49def7cf452117720405c118b6d6a9999196b9fe2ae1415  vocabulary.toml

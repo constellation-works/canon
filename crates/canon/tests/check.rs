@@ -36,7 +36,7 @@ const TRUE: &str = "/usr/bin/true";
 /// The utilities the vendored check calls besides its checksum tool, and the
 /// `sleep` a pausing shim polls with.
 const CHECK_TOOLS: &[&str] = &[
-    "sh", "dirname", "find", "sed", "awk", "sort", "grep", "sleep",
+    "sh", "dirname", "env", "find", "sed", "awk", "sort", "grep", "sleep",
 ];
 
 /// The checksum utilities the vendored check accepts: it prefers
@@ -648,6 +648,19 @@ fn the_script_gets_only_the_allow_listed_environment() {
     assert!(
         !payload["lines"].to_string().contains("leaked"),
         "{payload}"
+    );
+    let direct = fx
+        .command("sh")
+        .current_dir(&dir)
+        .arg("docs/standards/check.sh")
+        .env("CANON_TEST_PARENT", "set")
+        .output()
+        .unwrap();
+    assert_eq!(direct.status.code(), Some(0), "{}", text(&direct.stdout));
+    assert!(
+        !text(&direct.stdout).contains("leaked"),
+        "{}",
+        text(&direct.stdout)
     );
 }
 
