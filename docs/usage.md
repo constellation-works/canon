@@ -113,7 +113,7 @@ control character) is a `config_invalid` row. A `canon.toml` that is not UTF-8 i
 UTF-8 is a `utf8_invalid` row. The canon's `foresight.toml`, beside its standards, is linted
 too, under the standard `foresight.toml`: a malformed file is `foresight_invalid`, a `rule`
 answer naming a rule the canon lacks is `foresight_rule_unknown` and one naming a retired rule
-is `foresight_rule_retired` (format.md §6.1, §8). A stale `INDEX.md` is an `index_stale` row naming the first line that differs (its number, the line a fresh generation has and the line found) and `canon reindex`, which rewrites it. `lint` reads only.
+is `foresight_rule_retired` (format.md §6.1, §8). A stale `INDEX.md` is an `index_stale` row naming the first line that differs (its number, the line a fresh generation has and the line found; when the final newline is the only difference, the last line is named, with its line break marked as present or missing) and `canon reindex`, which rewrites it. `lint` reads only.
 As an MCP tool, `lint` reads the directory it is given, relative to the
 server's working directory, with the access of the user running it.
 
