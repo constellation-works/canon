@@ -45,8 +45,11 @@ if not sys.flags.dont_write_bytecode:
     problems.append("writes bytecode")
 if not (os.path.isfile("canon.toml") and os.path.isdir("docs/standards")):
     problems.append("not run from the repository root")
-# Python itself may add LC_CTYPE when it coerces the C locale.
-extra = sorted(set(os.environ) - {"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"})
+# Python itself may add LC_CTYPE when it coerces the C locale, and on macOS
+# CoreFoundation and Apple's python3 shim add their own (@OWN@ are the names
+# this interpreter shows under an empty environment).
+extra = sorted(set(os.environ) - {"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"}
+               - set("@OWN@".split()))
 if extra:
     problems.append("leaked " + ",".join(extra))
 for problem in problems:
@@ -1060,11 +1063,39 @@ fn python_canon(fx: &Fixture, script: &str) -> PathBuf {
     let (canon, _) = canon(fx);
     std::fs::write(
         canon.join("standards/STD-01-todo-comments/checks/probe.py"),
-        script,
+        script.replace("@OWN@", &interpreter_own_names(fx)),
     )
     .unwrap();
     commit(fx, &canon, "python check");
     canon
+}
+
+/// The variables the `python3` that check.sh finds shows under an empty
+/// environment. They come from the interpreter and the platform, not from the
+/// caller, so the probe does not count them as leaked.
+fn interpreter_own_names(fx: &Fixture) -> String {
+    let path = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap();
+    let mut assignment = std::ffi::OsString::from("PATH=");
+    assignment.push(path);
+    let out = fx
+        .command("env")
+        .arg("-i")
+        .arg(assignment)
+        .args([
+            "python3",
+            "-I",
+            "-c",
+            "import os; print(' '.join(os.environ))",
+        ])
+        .output()
+        .unwrap();
+    // Without a python3 the probe never runs, so no allowance is needed.
+    text(&out.stdout).trim().to_owned()
 }
 
 #[test]
