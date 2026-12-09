@@ -100,14 +100,14 @@ class Backend:
         found = self.orbit.call("orbit.search", query)
         items, bad, seen = [], [], set()
         for result in found.get("results") or ():
-            record = result.get("record") if isinstance(result, dict) else None
-            if not isinstance(record, dict) or MARKER not in (record.get("body") or ""):
+            record, text = hit(result)
+            if record is None or MARKER not in text:
                 continue
             friction_id = record.get("canonical_id") or record.get("id")
             if not friction_id or friction_id in seen:
                 continue
             seen.add(friction_id)
-            item = parse(record.get("body"))
+            item = parse(text)
             if item is None:
                 bad.append({"id": friction_id, "reason": "the friction's item block does not read"})
             else:
@@ -151,6 +151,19 @@ def _id(value):
     if not isinstance(value, str) or not re.match(r"^[A-Za-z0-9._:-]{1,64}$", value):
         raise ToolError("item_not_found", "no inbox item %r" % (value,))
     return value
+
+
+def hit(result):
+    """A search hit's record and body text, or (None, "").
+
+    Orbit answers flat hits that carry the friction's whole body in `snippet`; a hit with a
+    nested `record` is read the same way.
+    """
+    if not isinstance(result, dict):
+        return None, ""
+    record = result.get("record") if isinstance(result.get("record"), dict) else result
+    text = record.get("body") or record.get("snippet") or ""
+    return record, text if isinstance(text, str) else ""
 
 
 def title(item):

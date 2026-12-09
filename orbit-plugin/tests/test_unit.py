@@ -143,10 +143,24 @@ class Inbox(unittest.TestCase):
 
             def call(self, tool, payload):
                 if tool == "orbit.search":
-                    return {"results": [{"record": record} for record in frictions]}
+                    return {"results": [
+                        {"kind": "friction", "canonical_id": record["canonical_id"],
+                         "snippet": record["body"]} for record in frictions]}
                 self.updates.append(payload)
                 return {}
         return inbox_backend.Backend(Fake(), "workspace")
+
+    def test_flat_hits_and_nested_records_both_list(self):
+        body = inbox_backend.body(self.ITEM)
+        flat = {"kind": "friction", "id": "F1", "canonical_id": "FR-0001", "snippet": body,
+                "status": "open", "title": "t", "source": "lexical", "workspace": None}
+        nested = {"kind": "friction", "record": {"canonical_id": "FR-0002", "body": body}}
+
+        class Fake:
+            def call(self, tool, payload):
+                return {"results": [flat, nested, {"kind": "friction", "snippet": "other"}]}
+        items, bad = inbox_backend.Backend(Fake(), "workspace").list()
+        self.assertEqual(([item["id"] for item in items], bad), (["FR-0001", "FR-0002"], []))
 
     def test_a_draft_is_compared_before_it_is_written(self):
         record = {"canonical_id": "FR-0001", "body": inbox_backend.body(self.ITEM)}
