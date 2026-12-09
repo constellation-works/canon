@@ -11,7 +11,7 @@ This pre-1.0 CLI provides `init`, `lint`, `status`, `migrate`, `amend`, `reindex
 
 ## Quick start
 
-Prerequisites: macOS or Linux on arm64 or x86_64, a POSIX shell, `curl`, and `sha256sum` or `shasum`.
+Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, a POSIX shell, `curl`, and `sha256sum` or `shasum`.
 
 ```sh
 curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh

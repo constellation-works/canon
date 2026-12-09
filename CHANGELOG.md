@@ -27,6 +27,8 @@ vendors them into the repositories that adopt them.
   standard), specified in `docs/format.md`.
 - `canon lint` checks a canon, or an adopter's declaration, against its format
   from the working tree or from a commit (`--rev`), with stable problem codes.
+- `canon reindex` rewrites a canon's stale generated `INDEX.md` files, the
+  ones `canon lint` reports as `index_stale`, and commits nothing.
 - `canon status` reads each adopter's pins, distance from the canon, integrity
   and managed block from its clone, and can write per-standard and matrix
   report pages (`--report`).
@@ -67,8 +69,9 @@ vendors them into the repositories that adopt them.
 - An inbox can be kept by a command backend, so items live in another tracker.
 - `canon setup` installs the `canon` skill for Claude Code, Codex and
   Antigravity, or removes it.
-- `canon mcp` serves every command as an MCP tool on stdin and stdout, with
-  the same error codes and audited as the `mcp` surface.
+- `canon mcp` serves every command except `setup` and `mcp` itself as an MCP
+  tool on stdin and stdout, with the same error codes and audited as the `mcp`
+  surface.
 - The Orbit plugin `canon` adds `canon.status`, `.resolve`, `.amend`, `.sync`,
   `.drift`, `.bind`, `.misses`, `.gap` and `.intake` tools, and files canon's
   inbox as Orbit frictions.
@@ -76,3 +79,8 @@ vendors them into the repositories that adopt them.
   and one JSON document with `--json`; a failure carries a stable code and a
   hint. Changes are written to an audit log in the data directory (`--root`,
   `CANON_ROOT`, default `~/.canon`).
+
+### Known issues
+
+- On a musl Linux system such as Alpine, `install.sh` installs the GNU
+  binary, which cannot start there; build from source instead.
