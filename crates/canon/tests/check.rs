@@ -33,6 +33,27 @@ const WAIT: Duration = Duration::from_secs(30);
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
 
+/// A Python script that reports anything the contract forbids, one line per
+/// finding as `STD-01 §R1 <what>`: it must be isolated (`-I`), write no
+/// bytecode (`-B`), run from the repository root and see only the allowed
+/// environment.
+const PROBE: &str = r#"import os, sys
+problems = []
+if not sys.flags.isolated:
+    problems.append("not isolated")
+if not sys.flags.dont_write_bytecode:
+    problems.append("writes bytecode")
+if not (os.path.isfile("canon.toml") and os.path.isdir("docs/standards")):
+    problems.append("not run from the repository root")
+# Python itself may add LC_CTYPE when it coerces the C locale.
+extra = sorted(set(os.environ) - {"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"})
+if extra:
+    problems.append("leaked " + ",".join(extra))
+for problem in problems:
+    print("STD-01 §R1 canon.toml:1: " + problem)
+sys.exit(1 if problems else 0)
+"#;
+
 /// The utilities the vendored check calls besides its checksum tool, and the
 /// `sleep` a pausing shim polls with.
 const CHECK_TOOLS: &[&str] = &[
@@ -1032,4 +1053,91 @@ fn check_refuses_a_lock_of_a_later_format_and_a_missing_lock_is_another_result()
     assert!(payload.is_object(), "a missing lock still runs the script");
     assert_ne!(code, Some(0), "the missing lock fails the integrity check");
     assert_eq!(tree(&dir), missing);
+}
+
+/// The canon with `checks/probe.py` in its one standard.
+fn python_canon(fx: &Fixture, script: &str) -> PathBuf {
+    let (canon, _) = canon(fx);
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/checks/probe.py"),
+        script,
+    )
+    .unwrap();
+    commit(fx, &canon, "python check");
+    canon
+}
+
+#[test]
+fn a_python_script_runs_isolated_from_the_root_in_the_cleared_environment() {
+    let fx = Fixture::new();
+    let canon = python_canon(&fx, PROBE);
+    let dir = adopter(&fx, &canon);
+    let mut cmd = fx.command("sh");
+    cmd.current_dir(dir.join("docs"))
+        .arg("standards/check.sh")
+        .env("CANON_TEST_PARENT", "set")
+        .env("PYTHONPATH", "/nonexistent")
+        .env("PYTHONSTARTUP", "/nonexistent");
+    let out = cmd.output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("checks clean"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(
+        !dir.join("docs/standards/STD-01-todo-comments/checks/__pycache__")
+            .exists()
+    );
+}
+
+#[test]
+fn a_python_script_prints_findings_the_same_way_a_shell_script_does() {
+    let fx = Fixture::new();
+    let canon = python_canon(
+        &fx,
+        "print('STD-01 §R1 src/a.py:7: found')\nprint('STD-01 §R1 src/b.py: no line')\nraise SystemExit(1)\n",
+    );
+    let dir = adopter(&fx, &canon);
+    let (code, payload, error) = check(&fx, &dir, &[]);
+    let lines = payload["lines"].to_string();
+
+    assert_eq!(code, Some(1), "{payload} {error}");
+    assert!(lines.contains("STD-01 §R1 src/a.py:7: found"), "{lines}");
+    assert!(lines.contains("STD-01 §R1 src/b.py: no line"), "{lines}");
+}
+
+#[test]
+fn a_python_script_without_python3_is_a_check_that_cannot_run() {
+    use std::os::unix::fs::symlink;
+
+    let fx = Fixture::new();
+    let canon = python_canon(&fx, PROBE);
+    let dir = adopter(&fx, &canon);
+    let tools = fx
+        .elsewhere("no-python/placeholder")
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    for tool in CHECK_TOOLS {
+        let real = fx.command("which").arg(tool).output().unwrap();
+        assert!(real.status.success(), "which {tool} failed");
+        symlink(text(&real.stdout).trim(), tools.join(tool)).unwrap();
+    }
+    symlink(Checksum::Sha256sum.backing(&fx), tools.join("sha256sum")).unwrap();
+    let out = fx
+        .command(tools.join("sh"))
+        .current_dir(&dir)
+        .arg("docs/standards/check.sh")
+        .env("PATH", &tools)
+        .output()
+        .unwrap();
+    let stderr = text(&out.stderr);
+
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("checks/probe.py: python3 is not installed"),
+        "{stderr}"
+    );
 }

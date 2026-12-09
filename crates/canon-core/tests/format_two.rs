@@ -959,3 +959,38 @@ fn an_escaped_backtick_outside_code_leaves_a_later_span_whole() {
         "{text}"
     );
 }
+
+#[test]
+fn a_python_script_is_a_script_in_format_two_and_other_names_are_not() {
+    let (config, mut tree) = fixture();
+    let shell = format!("{STD02}/checks/todo-item.sh");
+    let file = tree.files.remove(&shell).unwrap();
+    tree.files
+        .insert(format!("{STD02}/checks/todo-item.py"), file);
+    edit(
+        &mut tree,
+        &facts(STD02),
+        "checks/todo-item.sh",
+        "checks/todo-item.py",
+    );
+    assert_eq!(lint::canon(&config, &tree).problems, Vec::new());
+
+    let mut missing = tree.clone();
+    missing
+        .files
+        .remove(&format!("{STD02}/checks/todo-item.py"));
+    let unused = tree
+        .clone()
+        .with(&format!("{STD02}/checks/spare.py"), b"x\n");
+    let other = tree.with(&format!("{STD02}/checks/spare.rb"), b"x\n");
+    let codes = |tree: &Tree| -> Vec<&'static str> {
+        lint::canon(&config, tree)
+            .problems
+            .iter()
+            .map(|problem| problem.code)
+            .collect()
+    };
+    assert!(codes(&missing).contains(&"script_missing"));
+    assert!(codes(&unused).contains(&"script_unused"));
+    assert!(codes(&other).contains(&"layout_extra"));
+}

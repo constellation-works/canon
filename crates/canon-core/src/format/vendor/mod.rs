@@ -434,9 +434,7 @@ fn index_and_checks(
                 && let Some(script) = &entry.script
             {
                 let path = format!("{dir}/{script}");
-                if !script
-                    .strip_prefix("checks/")
-                    .is_some_and(|name| !name.contains('/') && name.ends_with(".sh"))
+                if !super::index::is_script_path(script)
                     || !super::config::beneath(script)
                     || !files.files.contains_key(&path)
                 {

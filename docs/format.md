@@ -220,7 +220,7 @@ merged_into = "R12"
 | `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry |
 | `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it |
 | `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
-| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` |
+| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py` |
 | `kept` | `{ date, reason }` | no | The last upkeep pass kept it |
 
 | `origin` | Meaning | `refs` names |
@@ -255,17 +255,27 @@ so its first write reorders a hand-ordered file.
 
 ## 5. `checks/`
 
-A standard MAY hold `checks/`, holding only POSIX `sh` scripts named `<name>.sh`. Each script
-is named by the `script` of at least one rule. A script:
+A standard MAY hold `checks/`, holding only scripts in one of two languages: POSIX `sh`, named
+`<name>.sh`, and Python 3, named `<name>.py`. Any other name under `checks/` is `layout_extra`.
+Each script is named by the `script` of at least one rule. A script:
 
+- is one file and loads only its own language's standard library: `sh` and the utilities POSIX
+  names, or the Python standard library. `canon lint` cannot verify imports or the commands a
+  script calls, so a reviewer of a sync reads that one file for them;
 - runs with the adopter's repository root as its working directory, with no arguments;
 - reads only the working tree, and writes nothing;
-- prints one line per finding on stdout, as `STD-nn §Rn <path>: <what>`;
+- prints one line per finding on stdout, as `STD-nn §Rn <path>[:<line>]: <what>`, where `:<line>`
+  is the 1-based line, left out when the finding has none;
 - exits `0` when clean, `1` with findings and `2` when it cannot run.
 
-`check.sh` (7) runs the scripts of each adopted standard, and `canon check` runs `check.sh`
-with only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` in its environment and a
-600-second deadline, so a script relies on nothing else.
+`check.sh` runs a `.sh` script as `sh <script>` and a `.py` script as `python3 -I -B <script>`
+(`-I` isolates Python from `PYTHON*` variables, the user's site directory and the script's own
+directory; `-B` keeps it from writing bytecode beside a vendored file). A missing `python3` is
+a check that cannot run, exit 2, never findings.
+
+`check.sh` (7) runs the scripts of each adopted standard, each with only `PATH`, `HOME`, `LANG`,
+`LC_ALL` and `TMPDIR` in its environment, and `canon check` runs `check.sh` with a 600-second
+deadline, so a script relies on nothing else.
 
 When `amend create` seeds a standard, each portable script is wrapped with its original program
 unchanged and its executable bit preserved. The wrapper changes a source-ID `STD-nn §R<digits>`
@@ -273,7 +283,7 @@ prefix at the start of a stdout line to the new ID, leaving other output and std
 literals, including predicates, comments and dynamically constructed values, are not rewritten.
 Any stdout line beginning with that prefix is treated as a finding even if its author meant it as
 ordinary output; unconventional finding labels are not remapped and need author review. Scripts
-must emit newline-terminated text findings as above. Seeded rule references retain the source canon and commit.
+must emit newline-terminated text findings as above. A source script named `.py` is refused as `invalid_input`: the wrapper is `sh` and wraps `.sh` scripts only. Seeded rule references retain the source canon and commit.
 
 ## 6. Other files at the canon root
 
@@ -344,7 +354,7 @@ stays, and `check.sh` reports it as unlisted.
 | `check.sh` | Generated, POSIX `sh`: integrity, then the portable checks |
 | `SHA256SUMS` | A `sha256sum` line, `<hex>  <path>`, for every other file in the directory, sorted by path bytes |
 
-`check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and can be run from anywhere. It
+`check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and `python3` when an adopted standard holds a `.py` script; it can be run from anywhere. It
 checks integrity first: every vendored file matches its digest in the working tree's
 `SHA256SUMS` manifest, no file is unlisted (`.DS_Store` aside, which a sync never vendors),
 `canon.lock` is present and is the lock the script was generated with (its SHA-256 is embedded
@@ -354,7 +364,7 @@ copy, whose SHA-256 is embedded in `check.sh`. It uses no network and runs no `g
 adopter's CI needs no access to the canon: whether the locked commit is on the canon's URL is
 decided by `canon sync`, which refuses to write a lock that pins one it is not, and audited by
 `canon status` (usage.md §Fetch and sync, §Status). A script generated before the lock binding
-has no `canon-lock-sha256` line and checks the lock only against `SHA256SUMS`. After those checks pass, format 1 runs every adopted `checks/*.sh` from the repository root.
+has no `canon-lock-sha256` line and checks the lock only against `SHA256SUMS`. After those checks pass, format 1 runs every adopted `checks/*.sh` and `checks/*.py` from the repository root.
 Format 2 runs the scripts selected under section 9.10. This is a consistency check against a local manifest,
 not provenance verification: if an inner script and its manifest entry are changed together,
 that script can pass the check and run. `canon check` runs the working-tree `check.sh` without

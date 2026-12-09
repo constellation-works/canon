@@ -2390,3 +2390,26 @@ fn create_from_keeps_a_wrapped_script_that_fits_usable_by_lint_and_sync() {
         .unwrap();
     assert!(sync.status.success(), "{}", text(&sync.stderr));
 }
+
+#[test]
+fn create_from_refuses_a_python_script_the_sh_wrapper_cannot_carry() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let std01 = source.join("standards/STD-01-todo-comments");
+    std::fs::rename(
+        std01.join("checks/todo-item.sh"),
+        std01.join("checks/todo-item.py"),
+    )
+    .unwrap();
+    let rules = std::fs::read_to_string(std01.join("rules.toml")).unwrap();
+    std::fs::write(
+        std01.join("rules.toml"),
+        rules.replace("checks/todo-item.sh", "checks/todo-item.py"),
+    )
+    .unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "python script"]);
+    let error = canon.refused("invalid_input", seeded(&source, "HEAD"));
+    assert!(error.to_string().contains("checks/todo-item.py"), "{error}");
+    canon.assert_lints();
+}

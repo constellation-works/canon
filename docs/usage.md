@@ -333,6 +333,8 @@ The fields:
   stdout line to the new ID, so predicates and other script literals remain
   unchanged. Such a line is treated as a finding even if it was ordinary output;
   unconventional finding labels are not remapped and require author review.
+  A source script named `<name>.py` is refused as `invalid_input`, since the
+  wrapper is `sh` and wraps `.sh` scripts only.
   Only that
   standard's directory is read, so the read caps apply to it alone. A rule retired there is copied retired, its bullet and
   `checks.md` row stamped `v1`, keeping its number and `merged_into`. `slug` (default: the source's), `title` and `summary`
@@ -1052,7 +1054,11 @@ script with the server's access, so the same trust applies.
 The check needs no network and no `git`, so it runs in an adopter's CI
 without access to the canon, which may be private: `sh <path>/check.sh`
 (or `canon check` with no mirror and no `--canon`) uses only POSIX `sh`,
-`sha256sum` or `shasum`, and the usual text tools. Each generated `check.sh`
+`sha256sum` or `shasum`, and the usual text tools. An adopter of a standard
+that holds a Python script (`checks/<name>.py`) also needs `python3` on the
+`PATH` where `check.sh` runs: it runs the script as `python3 -I -B <script>`,
+and a missing `python3` is a check that cannot run, exit 2, never findings.
+Each generated `check.sh`
 embeds the SHA-256 of the `canon.lock` the same sync wrote, in its
 `# canon-lock-sha256:` line, and fails offline, exit 1, when `canon.lock` is
 missing or differs from it (`<path>/canon.lock differs from the lock this
