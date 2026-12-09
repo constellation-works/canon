@@ -4,7 +4,7 @@
 //! `canon.toml` and gives the text to write, or the reason it cannot.
 
 use super::config::{self, Canon, Renumbering, Retired};
-use super::rule;
+use super::{rule, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -214,23 +214,6 @@ fn numbered<'keys>(keys: impl Iterator<Item = &'keys String>) -> Vec<&'keys Stri
         rule_number.or(principle).unwrap_or((2, 0))
     });
     sorted
-}
-
-/// `text` as a TOML basic string.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            control if control.is_control() => {
-                out.push_str(&format!("\\u{:04X}", u32::from(control)));
-            }
-            plain => out.push(plain),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// A multi-line parser message as one line.

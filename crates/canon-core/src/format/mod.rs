@@ -127,5 +127,25 @@ pub(crate) fn standard_id(directory: &str) -> Option<String> {
     valid.then(|| format!("STD-{digits}"))
 }
 
+/// `text` as a TOML basic string: quoted, with each quote and backslash
+/// escaped, each control character as `\uXXXX` in uppercase hex, and every
+/// other character unchanged.
+pub(crate) fn toml_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            control if control.is_control() => {
+                out.push_str(&format!("\\u{:04X}", u32::from(control)));
+            }
+            plain => out.push(plain),
+        }
+    }
+    out.push('"');
+    out
+}
+
 #[cfg(test)]
 mod tests;
