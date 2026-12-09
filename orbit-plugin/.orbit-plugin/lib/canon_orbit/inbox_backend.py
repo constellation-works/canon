@@ -32,7 +32,10 @@ FALLBACK_TAG = "docs"
 SEARCH_LIMIT = 1000
 STATUS = {"open": "open", "drafted": "triaged", "applied": "resolved", "rejected": "resolved",
           "covered": "resolved"}
-_BLOCK = re.compile(r"^" + re.escape(MARKER) + r"\n```json\n(.*?)\n```\s*$", re.S | re.M)
+# The authoritative block ends the body, and `body` writes it after the text, which may quote a
+# marker-like fence. So a match may not have a later marker block after it.
+_BLOCK = re.compile(r"^" + re.escape(MARKER) + r"\n```json\n(?!.*^" + re.escape(MARKER)
+                    + r"\n```json\n)(.*)\n```\s*\Z", re.S | re.M)
 
 
 def main():
@@ -215,7 +218,7 @@ def body(item):
 
 
 def parse(text):
-    """The item in a friction body, or None."""
+    """The item in a friction body's final block, or None when that block does not read."""
     match = _BLOCK.search(text or "")
     if not match:
         return None

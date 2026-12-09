@@ -221,6 +221,26 @@ class Inbox(unittest.TestCase):
         self.assertEqual(([item["id"] for item in items], [entry["id"] for entry in bad]),
                          (["FR-1"], ["FR-2"]))
 
+    def test_a_quoted_block_in_the_text_does_not_stand_in_for_the_item(self):
+        quoted = dict(self.ITEM, text="Example:\n\ncanoninbox v1\n```json\n"
+                                      "{\"id\": \"FAKE\"}\n```\n")
+        stored = inbox_backend.body(quoted)
+        self.assertEqual(inbox_backend.parse(stored), quoted)
+        backend = self.backend([{"canonical_id": "FR-3", "body": stored}])
+        items, bad = backend.list()
+        self.assertEqual(([item["id"] for item in items], bad), (["FR-3"], []))
+        self.assertEqual(backend.show("FR-3")["text"], quoted["text"])
+
+    def test_an_unreadable_final_block_is_bad_after_a_readable_quoted_one(self):
+        stored = inbox_backend.body(dict(self.ITEM, text="Example:\n\ncanoninbox v1\n```json\n"
+                                                         "{\"id\": \"FAKE\"}\n```\n"))
+        head = stored[:stored.rindex(inbox_backend.MARKER)]
+        broken = head + inbox_backend.MARKER + "\n```json\n{\"kind\": \n```\n"
+        self.assertIsNone(inbox_backend.parse(broken))
+        items, bad = self.backend([{"canonical_id": "FR-4", "body": broken}]).list()
+        self.assertEqual(([item["id"] for item in items], [entry["id"] for entry in bad]),
+                         ([], ["FR-4"]))
+
 
 class SyncWriteBack(unittest.TestCase):
 
