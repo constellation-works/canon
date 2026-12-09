@@ -14,7 +14,8 @@ use std::path::PathBuf;
 /// the canon whose root is `dir`. A format 1 canon has no generated index,
 /// so nothing is written for it. A canon whose files would then fail the
 /// lint with an error it did not have is refused before a byte is written;
-/// an index another generator number wrote is left alone.
+/// an index a newer generator number wrote is left alone, and one an older
+/// number wrote is rewritten.
 pub(super) fn write(ctx: &Ctx<'_>, dir: PathBuf, only: Option<&str>) -> Result<Outcome, Error> {
     let canon = canon::open_for(ctx, dir.clone(), None)?;
     let (directories, _) = canon.directories();
@@ -103,7 +104,7 @@ fn render(canon: &Canon, id: &str, directory: &str) -> Result<(Status, String), 
         Some(file) => {
             let current = String::from_utf8_lossy(&file.bytes);
             match listing::generator(&current) {
-                Some(number) if number != listing::GENERATOR => Status::Left,
+                Some(number) if number > listing::GENERATOR => Status::Left,
                 _ if current == fresh => Status::Current,
                 _ => Status::Written,
             }

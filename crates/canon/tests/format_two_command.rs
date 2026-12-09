@@ -176,7 +176,7 @@ fn generator_only_changes_keep_tree_ids_and_drift_compares_both_versions() {
     let status = repos.status();
     let pin = status["standards"][1]["tree"].clone();
     assert_eq!(status["adopters"][0]["principles_distance"], "current");
-    edit(&standard.join("INDEX.md"), "generator 1:", "generator 2:");
+    edit(&standard.join("INDEX.md"), "generator 2:", "generator 3:");
     repos.commit(&repos.canon);
     assert_eq!(repos.status()["standards"][1]["tree"], pin);
     assert_eq!(repos.check()["standards"][0]["distance"], "current");

@@ -13,8 +13,13 @@ use std::fmt::Write as _;
 pub const FILE: &str = "INDEX.md";
 
 /// The number of this generator, recorded on the first line. A copy written
-/// by another generator is not compared.
-pub const GENERATOR: u32 = 1;
+/// by another generator is not compared. Any change to the bytes the
+/// generator writes for the same rules takes a new number, so an index
+/// written by an older binary is not read as stale after an upgrade.
+///
+/// Generator 2 keeps a literal `*` inside a code span in a summary, which
+/// generator 1 dropped.
+pub const GENERATOR: u32 = 2;
 
 /// What the first line opens with, before the generator's number.
 const HEAD: &str = "<!-- canon index generator ";

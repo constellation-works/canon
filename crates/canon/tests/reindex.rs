@@ -110,7 +110,7 @@ fn the_lint_names_the_first_differing_line_when_the_generator_header_is_missing(
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("at line 1:"), "{problems:?}");
     assert!(
-        problems[0].contains("expected \"<!-- canon index generator 1:"),
+        problems[0].contains("expected \"<!-- canon index generator 2:"),
         "{problems:?}"
     );
     assert!(
@@ -196,7 +196,7 @@ fn reindex_refuses_an_unknown_standard_and_leaves_another_generators_index() {
     let path = canon.index("STD-02");
     let newer = std::fs::read_to_string(&path)
         .unwrap()
-        .replacen("generator 1:", "generator 2:", 1);
+        .replacen("generator 2:", "generator 3:", 1);
     std::fs::write(&path, &newer).unwrap();
     let out = canon.run(&["reindex", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -210,4 +210,29 @@ fn reindex_refuses_an_unknown_standard_and_leaves_another_generators_index() {
         "{printed}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+}
+
+#[test]
+fn reindex_rewrites_an_index_an_older_generator_wrote() {
+    let canon = Canon::new();
+    let path = canon.index("STD-02");
+    let current = std::fs::read_to_string(&path).unwrap();
+    let older = current.replacen("generator 2:", "generator 1:", 1);
+    assert_ne!(older, current);
+    std::fs::write(&path, &older).unwrap();
+    assert!(canon.stale_problems().is_empty());
+
+    let out = canon.run(&["reindex", "--json"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        printed["standards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|standard| standard["id"] == "STD-02" && standard["status"] == "written"),
+        "{printed}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), current);
 }
