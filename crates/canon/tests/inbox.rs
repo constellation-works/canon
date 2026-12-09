@@ -462,6 +462,51 @@ fn an_adopter_files_for_the_canon_its_lock_names_and_the_repo_defaults_to_its_na
     assert_eq!(value["code"], "lock_invalid");
 }
 
+#[test]
+fn inbox_list_uses_a_format_two_lock_name_and_reports_unsupported_lock_formats() {
+    let fx = Fixture::new();
+    let adopter = fx.elsewhere("adopter");
+    std::fs::create_dir_all(adopter.join("docs/standards")).unwrap();
+    std::fs::write(
+        adopter.join("canon.toml"),
+        "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    let lock = adopter.join("docs/standards/canon.lock");
+    let lock_text = |format| {
+        format!(
+            "format = {format}\ntool = \"canon\"\n\n[canon]\nurl = \"https://example.invalid/canon\"\n\
+             name = \"house\"\ncommit = \"0000000000000000000000000000000000000000\"\n"
+        )
+    };
+    std::fs::write(&lock, lock_text(2)).unwrap();
+
+    let work = fx.elsewhere("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (code, filed) = json(
+        &fx,
+        &work,
+        &["gap", "--canon", "house", "--rule", "new", "--text", "x"],
+    );
+    assert_eq!(code, 0, "{filed}");
+
+    let adopter_arg = adopter.to_str().unwrap();
+    let (code, listed) = json(&fx, &work, &["inbox", "list", adopter_arg]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["canon"], "house", "{listed}");
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+
+    std::fs::write(&lock, lock_text(3)).unwrap();
+    let (code, error) = json(&fx, &work, &["inbox", "list", adopter_arg]);
+    assert_eq!(code, 1, "{error}");
+    assert_eq!(error["code"], "format_unsupported", "{error}");
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains("format 3 is not supported") && message.contains("reads formats 1 and 2"),
+        "{message}"
+    );
+}
+
 /// `gap` and `inbox list` refuse a declaration that is not UTF-8 by the
 /// declaration's own code, as `lint` does, and file or list nothing.
 #[test]

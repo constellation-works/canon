@@ -6,7 +6,7 @@ use super::rule::{self, Named, NewItem};
 use super::{Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::config;
-use crate::format::config::FORMAT;
+use crate::format::config::{FORMAT, LATEST};
 use crate::format::vendor::LOCK;
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::git::Repository;
@@ -89,7 +89,7 @@ pub(super) fn canon_of(dir: &Path) -> Result<Option<String>, Error> {
                 Unreadable::FormatUnsupported(found) => Error::Declaration {
                     code: "format_unsupported",
                     message: format!(
-                        "{path}/{LOCK}: format {found} is not supported; this tool needs format {FORMAT}"
+                        "{path}/{LOCK}: format {found} is not supported; this tool reads formats {FORMAT} and {LATEST}"
                     ),
                 },
                 Unreadable::Invalid(reason) => Error::Declaration {
