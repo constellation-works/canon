@@ -23,6 +23,7 @@ mod support;
 
 use cw_testkit::Goldens;
 use serde_json::Value;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use support::{Fixture, text};
@@ -1062,10 +1063,6 @@ fn a_relay_pickup_that_cannot_be_queued_is_warned_and_retried_by_each_import() {
 /// CAP_DAC_OVERRIDE) writes anyway, so a test needing a refusal skips
 /// visibly, naming the capability (STD-04 R8). CI runs as an ordinary user,
 /// where a skip is a failure.
-#[expect(
-    clippy::print_stderr,
-    reason = "a missing test capability must be visible"
-)]
 fn directory_mode_binds(dir: &Path) -> bool {
     let probe = dir.join("probe");
     if std::fs::write(&probe, "").is_err() {
@@ -1077,7 +1074,9 @@ fn directory_mode_binds(dir: &Path) -> bool {
         "(needs a caller without CAP_DAC_OVERRIDE)",
     );
     assert!(std::env::var_os("CI").is_none(), "{reason}");
-    eprintln!("{reason}");
+    // Bypass libtest's per-test output capture so the successful early return
+    // remains visible even without `-- --nocapture`.
+    writeln!(std::io::stderr().lock(), "{reason}").unwrap();
     false
 }
 
