@@ -188,8 +188,9 @@ pub struct Filed {
     pub entry: String,
     /// The item filed.
     pub item: Item,
-    /// Why its pickup could not be noted, when it could not: the next run
-    /// notes it without filing it again.
+    /// Why its pickup could not be noted or queued, when it could not: a
+    /// later run retries it, without filing it again, while the entry stays
+    /// active and unpicked up.
     pub unnoted: Option<String>,
 }
 
@@ -200,7 +201,7 @@ pub struct Linked {
     pub entry: String,
     /// The item filed from it.
     pub id: ItemId,
-    /// Why its pickup could not be noted, when it could not.
+    /// Why its pickup could not be noted or queued, when it could not.
     pub unnoted: Option<String>,
 }
 
