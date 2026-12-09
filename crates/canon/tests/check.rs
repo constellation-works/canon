@@ -1254,6 +1254,27 @@ fn a_baseline_line_the_script_cannot_read_is_a_check_that_cannot_run() {
 }
 
 #[test]
+fn a_crlf_baseline_line_is_a_check_that_cannot_run_with_or_without_findings() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\r\nSTD-01 §R1\t1\tsrc/b.rs\r\n",
+    )
+    .unwrap();
+    let (with, stdout, stderr) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/a.rs"), "// done\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+    let (without, clean_stdout, clean_stderr) = run_script(&fx, &dir);
+
+    assert_eq!(with, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains("canon.baseline line 1: not"), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 2: not"), "{stderr}");
+    assert_eq!(without, Some(2), "{clean_stdout}{clean_stderr}");
+    assert!(!clean_stdout.contains("checks clean"), "{clean_stdout}");
+}
+
+#[test]
 fn an_unreadable_baseline_is_a_check_that_cannot_run_with_or_without_findings() {
     let fx = Fixture::new();
     let dir = adopter_with_todos(&fx);

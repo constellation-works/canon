@@ -424,9 +424,11 @@ STD-12 §R13<TAB>4<TAB>crates/app/src/note/list.rs
 | Count | A positive integer with no leading zero: how many findings of that rule the path may keep |
 | Path | The path as the check prints it, relative to the repository root, with no `:<line>` |
 
-A line has exactly three fields and no blank line is allowed. A rule and path pair MUST appear
-once. An entry is only for a rule that has an `[[adopt.deviation]]` in `canon.toml`: the
-deviation says why and until when, the baseline where and how much.
+A line has exactly three fields and no blank line is allowed. A line ends at a line feed: a
+carriage return before it is part of the path, so a CRLF line is malformed, and `lint` and
+`check.sh` both refuse it. A rule and path pair MUST appear once. An entry is only for a rule
+that has an `[[adopt.deviation]]` in `canon.toml`: the deviation says why and until when, the
+baseline where and how much.
 
 `check.sh` (section 7) reads the file after the scripts have run. It counts the stdout lines
 that begin `STD-nn §Rn ` by rule and path, taking the path as the text up to the first `: `
@@ -434,11 +436,11 @@ without a trailing `:<line>`. A path with more findings than its entry, or a fin
 entry, fails (exit 1) and is printed; one with fewer, or an entry whose path has none, passes
 with a notice that the baseline can be lowered. Without the file any finding fails. A script
 that exits 1 and prints no finding line fails whatever the baseline holds. A baseline line
-`check.sh` cannot read, or a repeated key, is a check that cannot run (exit 2), as is a
-`canon.baseline` that is not a regular file or that cannot be opened or read, with or without
-findings. The comparison is `sh` and `awk` in the generated
-script; it needs no canon binary. Counts are per file: a change that fixes one finding and adds
-another in the same file passes.
+`check.sh` cannot read (a CRLF line is one), or a repeated key, is a check that cannot run
+(exit 2), as is a `canon.baseline` that is not a regular file or that cannot be opened or read,
+with or without findings. The comparison is `sh` and `awk` in the generated script; it needs no
+canon binary. Counts are per file: a change that fixes one finding and adds another in the same
+file passes.
 
 For a format 2 record `canon lint` reads the file, from the working tree or the commit `--rev`
 names, and reports under the standard `adopt`: `baseline_malformed` for a line that is not as

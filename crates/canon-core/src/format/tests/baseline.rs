@@ -47,6 +47,30 @@ fn a_line_that_is_not_three_fields_with_a_positive_count_is_malformed() {
 }
 
 #[test]
+fn a_carriage_return_is_not_a_line_ending_so_a_crlf_line_is_malformed() {
+    let (entries, faults) = parse("STD-12 §R1\t1\tsrc/a.rs\r\nSTD-12 §R2\t1\tsrc/b.rs\n");
+
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].line, 2);
+    assert_eq!(entries[0].path, "src/b.rs");
+    assert!(
+        matches!(faults.as_slice(), [Fault::Malformed { line: 1, .. }]),
+        "{faults:?}"
+    );
+}
+
+#[test]
+fn a_final_line_ending_in_a_carriage_return_without_a_newline_is_malformed() {
+    let (entries, faults) = parse("STD-12 §R1\t1\tsrc/a.rs\r");
+
+    assert!(entries.is_empty(), "{entries:?}");
+    assert!(
+        matches!(faults.as_slice(), [Fault::Malformed { line: 1, .. }]),
+        "{faults:?}"
+    );
+}
+
+#[test]
 fn a_repeated_rule_and_path_is_a_duplicate_that_keeps_the_first() {
     let (entries, faults) = parse("STD-12 §R1\t1\ta\nSTD-12 §R1\t2\tb\nSTD-12 §R1\t3\ta\n");
 
