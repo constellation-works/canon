@@ -1,7 +1,7 @@
 //! `checks.md`: the `| Rule | Gate |` table, two columns or more, one row
 //! per rule or per span of rules.
 
-use super::{Clusters, insertion_point, numbers};
+use super::{Clusters, insertion_point, numbers, splice};
 use std::collections::BTreeSet;
 
 /// `gate` as one table cell: each unescaped `|` escaped.
@@ -77,7 +77,7 @@ pub(in crate::app::amend) fn write(
             .collect();
         insertion_point(&items, number, &peers, header + 2)
     });
-    lines.insert(at.min(lines.len()), row);
+    splice(lines, at.min(lines.len())..at.min(lines.len()), vec![row]);
     Ok(())
 }
 
