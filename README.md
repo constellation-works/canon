@@ -7,7 +7,7 @@
 </div>
 
 A git-only CLI that keeps a canon of versioned engineering rules, each with its reason, origin and check, vendors pinned copies into the repositories that adopt them, and reports whether each rule is checked, used and still worth keeping.
-This pre-1.0 CLI provides `init`, `lint`, `migrate`, `amend`, `reindex` and `foresight` for managing a canon, plus `adopt`, `fetch`, `sync`, `check` and `resolve` for repositories that adopt one; `help` prints command help, `setup` installs the agent skill, `mcp` serves the commands as MCP tools, and the [user guide](docs/usage.md) explains command usage.
+This pre-1.0 CLI provides `init`, `lint`, `status`, `migrate`, `amend`, `reindex`, `foresight`, `upkeep` and `health` for managing a canon, `gap` and `inbox` for its inbox of gaps, misses and corrections, plus `adopt`, `fetch`, `sync`, `check` and `resolve` for repositories that adopt one; `help` prints command help, `setup` installs the agent skill, `mcp` serves the commands as MCP tools, and the [user guide](docs/usage.md) explains command usage.
 
 ## Quick start
 

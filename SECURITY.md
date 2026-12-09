@@ -50,7 +50,7 @@ A change that knowingly leaves a limit lists it here in the same change.
 - **Check runs the checkout's script.** `canon check` (and the MCP `check`
   tool, with the server's access) runs `sh ./<path>/check.sh` from the
   repository's root without verifying it is the copy `sync` generated: it
-  refuses only a script reached through a link, then runs whatever is
+  refuses a script that is missing or reached through a link, then runs whatever is
   there. The deadline, output cap and allow-listed environment bound that
   child without authenticating it. Only run `check` in a checkout whose
   script you trust, and review each sync's diff like a dependency bump.
