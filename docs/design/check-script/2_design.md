@@ -7,14 +7,16 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; the cleared environment and Python check scripts are built: what existed for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; this design covers the script contract, trust and containment, portability, lint gates, migration and the parked ledger draft."
 ---
 
 # Design: check script
 
 The owner approved this design on 2026-12-08. Built: the cleared environment, which shipped in
-`cd31031` (section 3), and the Python script contract (section 2), which shipped in `b5f4d21`.
-Not built: the count comparison, `canon audit`, the baseline and the rest of the build order in
+`cd31031` (section 3), the Python script contract (section 2), which shipped in `b5f4d21`,
+and the count comparison against the baseline (section 5), which shipped in `7a7abc9`.
+Not built: `canon audit`, the `canon baseline` writer and the ratchet check in `canon check`,
+and the rest of the build order in
 [1_overview.md section 5](1_overview.md#5-build-order). Command names, flags, file names and
 error codes are settled by the build with goldens. Section 1 says what existed and where it
 was read; section 11 lists what was measured and what was not.
