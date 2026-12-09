@@ -88,9 +88,11 @@ owner can run native `canon sync` to apply the declaration and managed files tog
 The adapter's canon data directory, under plugin state, names `bin/canon-orbit inbox-backend` as
 its inbox command ([A command backend](../docs/usage.md#a-command-backend)), so every item canon
 files is an Orbit friction. Each friction's title is `[canon] <kind> <rule>: <text>`, at most 120
-characters (Orbit's limit): a longer one is cut on a word and ends in `…`. Its body is a readable
-account of the whole text, then the marker line `canoninbox v1` and the item as JSON. The
-friction's id (`FR-nnnn`) is the item's id. A draft or resolve compares the item's state and
+characters (Orbit's limit): a longer one is cut on a word and ends in `…`. A header that is longer
+than the limit by itself (a long rule reference) is cut the same way, so the title may lose all or
+part of the rule reference. Its body is a readable account of the whole text and the whole rule
+reference, then the marker line `canoninbox v1` and the item as JSON. The friction's id
+(`FR-nnnn`) is the item's id. A draft or resolve compares the item's state and
 `updated` before it writes, under a lock on this host.
 
 ## Routines

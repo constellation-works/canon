@@ -170,8 +170,11 @@ def title(item):
     """`[canon] gap STD-01@1 §R2: <text>`, at most TITLE_LIMIT characters.
 
     A longer title is cut on the last word that fits and ends in an ellipsis. If the first text
-    word does not fit, the title keeps its header and marks the omitted text. The body keeps the
-    whole text.
+    word does not fit, the title keeps its header and marks the omitted text. A header that is
+    longer than the limit by itself (a long rule reference) is cut the same way, inside the
+    header: the title keeps the header's words that fit, such as `[canon] gap…`, so it may lose
+    all or part of the rule reference, and it never carries the text. The body keeps the whole
+    rule reference and the whole text.
     """
     text = " ".join(str(item.get("text") or "").split())
     head = "[canon] %s %s: " % (item.get("kind"), item.get("rule"))
