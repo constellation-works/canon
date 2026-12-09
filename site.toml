@@ -1,0 +1,9 @@
+domain = "canon.constellation-works.com"
+logo = "docs/assets/logo.svg"
+accent = { dark = "#FCA311", light = "#8F5600" }
+
+[[page]]
+source = "docs/usage.md"
+
+[[page]]
+source = "docs/format.md"
