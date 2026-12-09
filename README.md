@@ -44,10 +44,6 @@ canon setup
 
 [Agent plugin](docs/usage.md#agent-plugin) also covers installing the plugin from this checkout.
 
-## Starting point
-Generated from the constellation Rust CLI template, version 43, kind `cli`; [`template.toml`](template.toml) records both.
-Its template baseline and kind are recorded in [`template.toml`](template.toml).
-
 ## Learn more
 
 - [Documentation index](docs/INDEX.md) for the documentation home.
