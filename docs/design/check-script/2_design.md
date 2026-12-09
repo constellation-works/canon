@@ -7,7 +7,7 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; the cleared environment, Python check scripts and the baseline count comparison are built: what existed for check scripts, the contract changes (Python, a cleared environment, one finding format), trust and containment, `canon audit`, the baseline and its ratchet, how a rule becomes portable, lint gates, the migration order, and what it makes of the parked ledger draft."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; this design covers the script contract, trust and containment, portability, lint gates, migration and the parked ledger draft."
 ---
 
 # Design: check script

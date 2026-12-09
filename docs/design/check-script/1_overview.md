@@ -9,7 +9,7 @@ type: design
 doc_role: overview
 stage: building
 next: "Build step 2: canon audit, then canon baseline and the ratchet check in canon check."
-summary: "Approved; the cleared environment, Python check scripts and the baseline count comparison are built: the canon ships the script that checks each mechanical rule, in POSIX sh or Python, run by the vendored check.sh in a cleared environment, with an audit that counts findings per rule and a baseline of recorded debt that only goes down."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; the canon's vendored `check.sh` runs mechanical rule scripts in a cleared environment."
 ---
 
 # Overview: check script
