@@ -6,7 +6,7 @@
 //! answer on stdout, exit 0. canon owns every rule; the command only
 //! stores. A write carries the state canon read (`expect_state`), so a
 //! command shared by several hosts refuses a write another host overtook
-//! (`item_changed`). docs/usage.md documents the protocol.
+//! (`item_changed`). docs/reference.md documents the protocol.
 
 use super::Error;
 use super::host::{self, Backend};
