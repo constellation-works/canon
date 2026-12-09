@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-03
+updated_date: 2026-12-08
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -20,7 +20,8 @@ Record a deviation here when the code or the gate script that carries it ships
 in more than one kind of copy. A decision about the crates sits in a crates
 region, which the `workspace` kind drops; the other decisions reach every kind.
 A deviation that only the example carries stays in the example's decisions.
-`scripts/check-template.py` holds each title below to the kinds that carry it.
+The template's `scripts/check-template.py`, which this repository does not
+carry, holds each title below to the kinds that carry it.
 See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for
 the admission rule and the required `Cost:` line.
 
@@ -43,9 +44,10 @@ supply-chain check is skipped, and without `cargo-nextest` the tests run
 under `cargo test`, each with a warning naming the install command. Under
 `CI=true` (set by GitHub Actions) either missing tool fails the gate, and CI
 installs both at pinned versions. `ci-fast` runs formatting, the structure
-checks, `standards-check` and the documentation checks. Two checks stay out of
-it under STD-04@2 §R12 because they need a build: the help and output goldens
-(`make goldens`) and Cargo.lock freshness (`--locked` on every cargo build).
+checks, `standards-check`, the documentation checks and the plugin checks.
+Checks that need a build stay out of it under STD-04@2 §R12, among them the
+help and output goldens (`make goldens`) and Cargo.lock freshness (`--locked`
+on every cargo build). `make ci-lint` and `make test` also run outside it.
 
 ### Consequences
 
