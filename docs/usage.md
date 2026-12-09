@@ -179,7 +179,9 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
   would; a pin a ref does reach is still `true`). It reads the canon repository's refs as of its last fetch
   and never uses the network, so fetch the canon repository first (`git
   fetch origin`) for a current audit: a commit pushed since reads `false`
-  until then. Each adopter whose `published` is `false` is also a warning on
+  until then. The audit does not check tags: a commit published only by a tag
+  also reads `false`. Check the source, including tags, before concluding a
+  pin is unpublished. Each adopter whose `published` is `false` is also a warning on
   stderr naming the commit, and its `PUBLISHED` cell is `no`; the Orbit
   plugin's `canon.status` lists them as `unpublished`. A `canon.toml` in
   DIR itself with an `[adopt] format` this tool does not read fails the
