@@ -661,11 +661,13 @@ impl<'canon> Context<'canon> {
             let current = text(listing::FILE);
             match listing::generator(&current) {
                 Some(listing::GENERATOR) => {
-                    if current != listing::render(id, &parts, facts) {
+                    let fresh = listing::render(id, &parts, facts);
+                    if let Some(difference) = listing::first_difference(&current, &fresh) {
                         findings.error(
                             "index_stale",
                             format!(
-                                "{id}: INDEX.md differs from a fresh generation; regenerate it"
+                                "{id}: INDEX.md differs from a fresh generation at {}; run 'canon reindex' to rewrite it",
+                                difference.describe()
                             ),
                         );
                     }
@@ -673,7 +675,9 @@ impl<'canon> Context<'canon> {
                 Some(_) => {}
                 None => findings.error(
                     "index_stale",
-                    format!("{id}: INDEX.md does not open with the generator line canon writes"),
+                    format!(
+                        "{id}: INDEX.md does not open with the generator line canon writes; run 'canon reindex' to rewrite it"
+                    ),
                 ),
             }
         }

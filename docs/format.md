@@ -2,7 +2,7 @@
 type: reference
 summary: "The canon format, versions 1 and 2: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract, format 2's subgroups, vocabulary and principles, and the codes lint reports."
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 ---
 
 # The canon format, versions 1 and 2
@@ -569,7 +569,8 @@ characters. A subgroup rule that realizes a live common rule is listed once, nes
 first one, with its key; a part with nothing left to list has no section. The file ends with
 `## Retired`, one line per retired number and where it went: `merged into`, `moved to`,
 `gave way to`, `relocated` or `retired`. `lint` regenerates the file and reports a copy that
-differs (`index_stale`); a copy written by another generator number is not compared.
+differs (`index_stale`), naming the first line that differs; `canon reindex` rewrites it with no
+version bump and no changelog entry. A copy written by another generator number is not compared.
 
 ### 9.6 `[canon]`
 
@@ -659,7 +660,7 @@ their own names.
 | `renumbering_invalid` | error | `lint` | `[canon.renumbering]` has a `date` that is not `YYYY-MM-DD`, a `map` entry that does not move one standard id to another or gives one number to two standards, or a `retired` entry has `until` for a number the map gives to no standard |
 | `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
-| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation, or does not open with the generator line |
+| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; `canon reindex` rewrites it |
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
 | `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
 | `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |

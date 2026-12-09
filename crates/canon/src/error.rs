@@ -140,6 +140,11 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "canon_invalid",
         "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
     ),
+    (
+        "reindex",
+        "canon_invalid",
+        "fix the lint error the message names in the standard's rules or rules.toml, then run 'canon reindex' again",
+    ),
 ];
 
 /// The surface's own failures.

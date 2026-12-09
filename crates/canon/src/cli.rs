@@ -39,6 +39,7 @@ const GROUPS: &[Group<'_>] = &[
             "status",
             "migrate",
             "amend",
+            "reindex",
             "foresight",
             "upkeep",
             "health",

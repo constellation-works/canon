@@ -360,7 +360,7 @@ pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
 }
 
 /// Open a canon and check an optional inbox destination against its declaration.
-pub(super) fn open_for(
+pub(crate) fn open_for(
     ctx: &Ctx<'_>,
     dir: PathBuf,
     expected: Option<&str>,
