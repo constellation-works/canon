@@ -56,7 +56,8 @@ if [ "$asset" != "$gnu_asset" ]; then
     cp "$fixture/assets/$asset" "$fixture/assets/$gnu_asset"
     cp "$fixture/assets/$asset.sha256" "$fixture/assets/$gnu_asset.sha256"
 fi
-version=${2:-"v$("$binary" --version | sed 's/^canon //')"}
+# `canon <semver>`, then the build's commit in parentheses when it has one.
+version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
 
 cat > "$fixture/bin/curl" <<'FETCH'
 #!/bin/sh
@@ -116,13 +117,13 @@ fail() {
 # An install writes the verified binary, version-pinned.
 FAKE_LDD=glibc sh install.sh "$version"
 installed="$CANON_INSTALL_DIR/canon"
-test "$("$installed" --version)" = "canon ${version#v}"
+test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
 cmp "$binary" "$installed"
 
 # Exercise Linux libc detection even when this fixture runs on macOS.
 export EXPECTED_ASSET="$gnu_asset"
 FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc sh install.sh "$version"
-test "$("$installed" --version)" = "canon ${version#v}"
+test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
 cmp "$binary" "$installed"
 
 # A malformed tag fails before any download.

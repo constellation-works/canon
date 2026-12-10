@@ -46,7 +46,7 @@ git push origin vX.Y.Z
 ```
 
 The tag push runs the [release workflow](.github/workflows/release.yml). It
-fails when the tag does not match `canon --version`. Wait for all four native
+fails when the tag does not match the version `canon --version` prints (its second word; the commit follows in parentheses). Wait for all four native
 builds and installer smoke tests: `aarch64-apple-darwin`,
 `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu` and
 `x86_64-unknown-linux-gnu`. The workflow then creates a GitHub **draft**
