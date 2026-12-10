@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from unittest import mock
 
 import support
 from canon_orbit import canon_cli, inbox_backend
@@ -432,22 +433,27 @@ class Adapter(support.Sandbox):
         self.assertEqual(listed["bad"], [])
 
     def test_the_fake_orbit_refuses_a_friction_title_past_the_limit(self):
+        # The parent carries a Python startup override that would break the fake's interpreter if a
+        # child inherited it, so both calls run with the fixture environment and a finite deadline.
+        startup = {"PYTHONHOME": os.path.join(self.tmp, "no-python-home")}
         request = os.path.join(self.tmp, "friction.json")
         with open(request, "w", encoding="utf-8") as handle:
             json.dump({"action": "add", "title": "t" * 120, "body": "b", "tags": []}, handle)
-        accepted = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
-                                   "--input-file", request], capture_output=True, text=True,
-                                  check=False)
+        with mock.patch.dict(os.environ, startup):
+            accepted = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
+                                       "--input-file", request], capture_output=True, text=True,
+                                      check=False, env=self.env(), timeout=support.CHILD_TIMEOUT)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         [friction] = self.load_db()["frictions"]
         self.assertEqual(len(friction["title"]), 120)
 
         with open(request, "w", encoding="utf-8") as handle:
             json.dump({"action": "add", "title": "t" * 121, "body": "b", "tags": []}, handle)
-        done = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
-                               "--input-file", request], capture_output=True, text=True,
-                              check=False)
-        self.assertEqual(done.returncode, 1)
+        with mock.patch.dict(os.environ, startup):
+            done = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
+                                   "--input-file", request], capture_output=True, text=True,
+                                  check=False, env=self.env(), timeout=support.CHILD_TIMEOUT)
+        self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("must be at most 120 characters, got 121", done.stderr)
         self.assertEqual(self.load_db()["frictions"], [friction])
 
