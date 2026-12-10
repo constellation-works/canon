@@ -223,6 +223,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
   config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   baseline.rs        canon.baseline: its entries, malformed lines and repeated keys
+  ledger.rs          canon.certified/STD-nn.tsv: its rows, and the faults of a header, a row, an order and a repeat
   cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, a standard id alone, and CP-n
   frontmatter.rs     a rules file's frontmatter fields, lists and binds
   rule.rs            the rule and principle bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name; a rule's summary

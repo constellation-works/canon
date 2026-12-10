@@ -454,6 +454,56 @@ names, and reports under the standard `adopt`: `baseline_malformed` for a line t
 above, `baseline_duplicate` for a rule and path that appear twice, and `baseline_no_deviation`
 for a rule with entries and no deviation in the record (once per rule, at its first entry).
 
+### 7.2 `canon.certified/`
+
+An adopter that has a reader check the rules no script checks records what was read in a
+certification ledger: one text file per standard, `canon.certified/STD-nn.tsv`, in a directory
+beside `canon.toml` at the repository root. The directory and its files are optional, and the
+adopter owns them: a sync does not write them and `check.sh` does not read them. The design is
+[`docs/design/certification-ledger/2_design.md`](design/certification-ledger/2_design.md)
+section 2; no command writes or uses a ledger yet, so a file is made by hand until one does.
+
+The first line is `# canon certified 1 STD-nn`, with the id of the standard the file is named
+for. Every other line is a row of six fields separated by one tab, sorted by the bytes of the
+path, with one row per path:
+
+```
+# canon certified 1 STD-12
+crates/app/src/note/list.rs<TAB>3b18e512dba79e4c8300dd08aeb37f8e728b8dad<TAB>9<TAB>clean<TAB>2026-12-09<TAB>claude-fable-5-2
+crates/app/src/note/mod.rs<TAB>9d1dcfdaf1a6857c5f83dc27019c7600e1ffaff8<TAB>7<TAB>open:R24,R25<TAB>2026-12-02<TAB>codex
+```
+
+| Field | Content |
+|---|---|
+| Path | A tracked regular file, relative to the repository root: `/`-separated plain segments, none empty, `.`, `..` or `.git` in any case, and no backslash |
+| Content id | The git blob id of the file as it was read: 40 lowercase hexadecimal digits, or 64 for a repository that uses SHA-256 |
+| Version | The standard's pinned version when it was read: a positive integer with no leading zero |
+| Result | `clean`, or `open:` and the rules found broken and left, as `Rn` (a positive integer with no leading zero after `R`), separated by commas |
+| Date | The day of the read, UTC, as `YYYY-MM-DD`; shown to people, and no rule reads it |
+| Reader | The label the caller gave: a model, a crew or a person; not empty, with no control character |
+
+A row says that this reader read this content against every rule in the file's rule set as of
+this version, and found no breach, or the breaches of the rules named. The file holds the
+present state only: a row replaces the earlier row for its path, and git's history of the file
+is the log. A conflict in a ledger file is settled by taking either side, since a lost row only
+makes one file due again.
+
+A line ends at a line feed: a carriage return before it is part of the line, so a CRLF line is
+malformed. A row has exactly six fields, and no blank line is allowed after the first line.
+
+For a format 2 record `canon lint` reads each file directly in `canon.certified/` named
+`STD-nn.tsv` (two or more digits), from the working tree or the commit `--rev` names, and
+reports under the standard `adopt`, naming the file and the line: `ledger_header` for a first
+line that is not the format line or that names another standard than the file (an empty file
+included), `ledger_malformed` for a line that is not six fields as above, `ledger_unordered`
+for a row whose path sorts before the path of the row above it, and `ledger_duplicate` for a
+path that appears in an earlier row (reported in place of `ledger_unordered`). A repository
+with no `canon.certified/` has no problem, as has one whose directory is a link or holds only
+other names, nested files or entries that are not regular files: those are not read.
+The lint checks the shape of a row and the order of the file. It does not check that the path
+names a tracked file, that the content id is the file's, that the version is not above the
+pinned one, that the rules exist, that the date is a real day, or that the standard is adopted.
+
 ## 8. Lint codes
 
 `canon lint` reports each problem as one line with a stable code, an error, a warning or a
@@ -743,6 +793,7 @@ their own names.
 | `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision`, a `kind` other than waiver or debt, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
 | `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
 | `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
+| `ledger_header`, `ledger_malformed`, `ledger_unordered`, `ledger_duplicate` | error | `lint` | A `canon.certified/STD-nn.tsv` first line is not `# canon certified 1 STD-nn` for its own standard; a row is not six tab-separated well-formed fields; a row's path sorts before the path above it; a path appears twice (section 7.2) |
 | `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
 | `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |
