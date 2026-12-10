@@ -42,7 +42,12 @@ case "$(uname -s)" in
         # block names the Free Software Foundation and glibc ldd's authors.
         ldd_version=
         if command -v ldd >/dev/null 2>&1; then
-            ldd_version=$(ldd --version 2>&1 || true)
+            # glibc's ldd is a bash script that translates its report through
+            # the libc message catalog, so probe it in the C locale: a vendor
+            # banner (Gentoo, Buildroot, Yocto) is otherwise refused under a
+            # non-English LANG/LC_ALL/LANGUAGE. LANGUAGE takes precedence over
+            # LC_ALL in GNU gettext, so pin both.
+            ldd_version=$(LC_ALL=C LANGUAGE=C ldd --version 2>&1 || true)
         fi
         if printf '%s\n' "$ldd_version" | grep -qi musl; then
             fail "the Linux release binaries need glibc and this system uses musl; build canon from source"
