@@ -15,6 +15,8 @@ mod adopt;
 
 mod amend;
 
+mod audit;
+
 mod certify;
 
 mod check;
@@ -51,6 +53,7 @@ mod sync;
 
 pub(crate) use adopt::AdoptPayload;
 pub(crate) use amend::AmendPayload;
+pub(crate) use audit::{AuditFinding, AuditPayload, AuditRule};
 pub(crate) use certify::{CertifyPayload, CertifyRow};
 pub(crate) use check::{CheckCanon, CheckPayload, CheckStandard};
 pub(crate) use common::error::{fail, finish_parse_error};

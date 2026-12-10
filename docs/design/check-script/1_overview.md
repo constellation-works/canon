@@ -2,14 +2,14 @@
 title: "Overview: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 status: Accepted
 feature: check-script
 type: design
 doc_role: overview
 stage: building
-next: "Build step 2: canon audit, then canon baseline and the ratchet check in canon check."
-summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; the canon's vendored `check.sh` runs mechanical rule scripts in a cleared environment."
+next: "Build step 3: canon baseline, and the ratchet check in canon check."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison and `canon audit` are built, while the baseline writer and ratchet remain planned; the canon's vendored `check.sh` runs mechanical rule scripts in a cleared environment."
 ---
 
 # Overview: check script
@@ -17,8 +17,8 @@ summary: "Approved; the cleared environment, Python check scripts and baseline c
 The owner approved this design on 2026-12-08 with its six recommendations as written
 ([section 4](#4-decided-at-approval)). Built so far: the cleared environment, which shipped in
 `cd31031` ([section 3](#3-at-a-glance)), Python check scripts with the optional `:<line>`
-finding line, which shipped in `b5f4d21` ([section 2](2_design.md#2-the-script-contract)), and the count comparison against the baseline, which shipped in `7a7abc9` ([section 5](2_design.md#5-the-baseline)). Not
-built: `canon audit`, the `canon baseline` writer and its ratchet in `canon check`,
+finding line, which shipped in `b5f4d21` ([section 2](2_design.md#2-the-script-contract)), and the count comparison against the baseline, which shipped in `7a7abc9` ([section 5](2_design.md#5-the-baseline)), and `canon audit` ([section 4](2_design.md#4-audit)). Not
+built: the `canon baseline` writer and its ratchet in `canon check`,
 and the rest of the [build order](#5-build-order).
 
 The owner asked that each rule of a standard be able to carry a script that checks and audits
@@ -91,7 +91,7 @@ are in [4_decisions.md](4_decisions.md).
 
 1. `check.sh`: Python scripts, shipped in `b5f4d21`, the cleared environment, shipped in
    `cd31031`, and the count comparison against the baseline, shipped in `7a7abc9`.
-2. `canon audit`.
+2. `canon audit`, built.
 3. `canon baseline`, and the ratchet check in `canon check`.
 4. Sync names the scripts whose bytes change.
 5. The migration, in the order of [design §9](2_design.md#9-migration-order).

@@ -604,6 +604,33 @@
   },
   {
     "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Count the repository's findings per rule",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "standard": {
+          "default": [],
+          "description": "Only these standards, as STD-nn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one\nstandard [default: every adopted standard]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "audit"
+  },
+  {
+    "annotations": {
       "readOnlyHint": true
     },
     "description": "List the files a reader still owes, with each standard's totals",

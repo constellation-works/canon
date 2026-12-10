@@ -42,7 +42,7 @@ const NOT_TOOLS: [&str; 1] = ["setup"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 24] = [
+const ANSWERS: [(&str, Setup, Args); 25] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -160,6 +160,12 @@ const ANSWERS: [(&str, Setup, Args); 24] = [
             words(&["check", "--canon", ready.other(), "--dir", ready.dir()]),
         )
     }),
+    ("audit", synced, |ready| {
+        (
+            json!({"standard": ["STD-01"], "dir": ready.dir()}),
+            words(&["audit", "--standard", "STD-01", "--dir", ready.dir()]),
+        )
+    }),
     ("resolve", synced, |ready| {
         (
             json!({"standard": "STD-01", "dir": ready.dir()}),
@@ -255,7 +261,7 @@ const ANSWERS: [(&str, Setup, Args); 24] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 24] = [
+const REFUSALS: [(&str, Setup, Args, &str); 25] = [
     (
         "init",
         nothing,
@@ -400,6 +406,18 @@ const REFUSALS: [(&str, Setup, Args, &str); 24] = [
             )
         },
         "adopt_not_declared",
+    ),
+    // The fixture adopts STD-01 alone.
+    (
+        "audit",
+        synced,
+        |ready| {
+            (
+                json!({"standard": ["STD-07"], "dir": ready.dir()}),
+                words(&["audit", "--standard", "STD-07", "--dir", ready.dir()]),
+            )
+        },
+        "standard_not_adopted",
     ),
     (
         "resolve",
