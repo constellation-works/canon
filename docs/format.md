@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # The canon format, versions 1 and 2
@@ -770,7 +770,7 @@ format 2 with `[canon] format = 2`, and an adopter with `[adopt] format = 2`.
 
 ### 9.1 Who reads format 2
 
-The `lint`, `resolve`, `sync`, `fetch`, `check` and `status` commands read formats 1 and 2.
+The `lint`, `resolve`, `sync`, `fetch`, `check`, `status` and `certify` commands read formats 1 and 2.
 
 `amend` edits a canon of either format, with the operations [reference.md](reference.md) lists
 under *Amend* for each. Its `create`, and `upkeep` and `adopt`, still write format 1 only.
