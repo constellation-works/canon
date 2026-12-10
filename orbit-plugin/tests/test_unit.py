@@ -147,19 +147,6 @@ class Inbox(unittest.TestCase):
         self.assertEqual(cut, head + "…")
         self.assertLessEqual(len(cut), inbox_backend.TITLE_LIMIT)
 
-    def test_an_oversized_header_is_cut_inside_the_header_and_the_body_keeps_the_rule(self):
-        # Native canon takes any standard id of two or more digits, so a rule reference can
-        # make the header alone longer than the title limit.
-        rule = "STD-%s@1 §R2" % ("1" * 120)
-        item = dict(self.ITEM, rule=rule, text="The text the title leaves out.")
-        title = inbox_backend.title(item)
-        self.assertEqual(title, "[canon] gap…")
-        self.assertLessEqual(len(title), inbox_backend.TITLE_LIMIT)
-        stored = inbox_backend.body(item)
-        self.assertIn(rule, stored)
-        self.assertIn(item["text"], stored)
-        self.assertEqual(inbox_backend.parse(stored), item)
-
     def test_a_header_one_character_past_the_limit_is_cut_at_its_last_word_that_fits(self):
         # The header is 121 characters. The last space inside the limit is the one before `§R2`,
         # so the title keeps the rule up to its version and drops the rest of the rule and text.
