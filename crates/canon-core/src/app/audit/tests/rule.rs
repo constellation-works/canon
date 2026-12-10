@@ -1,0 +1,200 @@
+//! The finding line's grammar, the counts per rule and the bounded list.
+
+use crate::app::audit::rule::{bounded, finding, findings, tally};
+use crate::app::audit::{Finding, Rule};
+use crate::format::baseline::Entry;
+use std::collections::BTreeSet;
+
+/// A finding of `STD-12 §R<rule>` in `path`.
+fn found(rule: u32, path: &str) -> Finding {
+    Finding {
+        standard: "STD-12".to_owned(),
+        rule,
+        path: path.to_owned(),
+        line: None,
+        message: "long".to_owned(),
+    }
+}
+
+/// A baseline entry.
+fn entry(rule: &str, count: &str, path: &str) -> Entry {
+    Entry {
+        line: 1,
+        rule: rule.to_owned(),
+        count: count.to_owned(),
+        path: path.to_owned(),
+    }
+}
+
+#[test]
+fn a_finding_line_has_a_rule_a_path_an_optional_line_and_a_message() {
+    assert_eq!(
+        finding("STD-12 §R13 crates/a/src/b.rs:42: name is too long"),
+        Some(Finding {
+            standard: "STD-12".to_owned(),
+            rule: 13,
+            path: "crates/a/src/b.rs".to_owned(),
+            line: Some(42),
+            message: "name is too long".to_owned(),
+        })
+    );
+    let bare = finding("STD-11 §R4 AGENTS.md: missing").expect("a finding without a line");
+    assert_eq!((bare.path.as_str(), bare.line), ("AGENTS.md", None));
+    let silent = finding("STD-11 §R4 AGENTS.md").expect("a finding without a reason");
+    assert_eq!(
+        (silent.path.as_str(), silent.message.as_str()),
+        ("AGENTS.md", "")
+    );
+}
+
+#[test]
+fn a_path_with_a_colon_keeps_it_unless_digits_follow() {
+    let kept = finding("STD-12 §R1 a:b/c.rs: x").expect("a finding");
+    assert_eq!((kept.path.as_str(), kept.line), ("a:b/c.rs", None));
+    let split = finding("STD-12 §R1 a:b/c.rs:7: x").expect("a finding");
+    assert_eq!((split.path.as_str(), split.line), ("a:b/c.rs", Some(7)));
+}
+
+#[test]
+fn a_line_that_is_not_a_finding_is_not_read_as_one() {
+    for line in [
+        "",
+        "canon check: FAIL: STD-12 §R13 a.rs: 2 findings, canon.baseline allows 1",
+        "canon check: OK (docs/standards intact, block present, checks clean)",
+        "STD-12 §R0 a.rs: x",
+        "STD-12 §R01 a.rs: x",
+        "STD-1 §R1 a.rs: x",
+        "STD-12@3 §R1 a.rs: x",
+        "STD-12 §Rx a.rs: x",
+        "STD-12 §R13",
+        " STD-12 §R13 a.rs: x",
+    ] {
+        assert_eq!(finding(line), None, "{line:?}");
+    }
+}
+
+#[test]
+fn findings_come_back_in_rule_path_and_line_order() {
+    let lines: Vec<String> = [
+        "STD-12 §R13 b.rs:2: x",
+        "STD-12 §R13 a.rs:9: x",
+        "STD-12 §R13 a.rs:10: x",
+        "STD-02 §R5 z.rs: x",
+        "STD-100 §R1 z.rs: x",
+        "note",
+    ]
+    .map(ToOwned::to_owned)
+    .into();
+    let order: Vec<(String, u32, String, Option<u32>)> = findings(&lines)
+        .into_iter()
+        .map(|one| (one.standard, one.rule, one.path, one.line))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("STD-02".to_owned(), 5, "z.rs".to_owned(), None),
+            ("STD-12".to_owned(), 13, "a.rs".to_owned(), Some(9)),
+            ("STD-12".to_owned(), 13, "a.rs".to_owned(), Some(10)),
+            ("STD-12".to_owned(), 13, "b.rs".to_owned(), Some(2)),
+            ("STD-100".to_owned(), 1, "z.rs".to_owned(), None),
+        ]
+    );
+}
+
+#[test]
+fn a_rule_with_a_script_and_no_finding_is_a_row_of_zero() {
+    let scripted = [("STD-12".to_owned(), vec![1, 13])];
+    let rows = tally(&[found(13, "a.rs")], &scripted, &[], &BTreeSet::new());
+    assert_eq!(
+        rows,
+        [
+            Rule {
+                standard: "STD-12".to_owned(),
+                number: 1,
+                findings: 0,
+                files: 0,
+                baseline: 0
+            },
+            Rule {
+                standard: "STD-12".to_owned(),
+                number: 13,
+                findings: 1,
+                files: 1,
+                baseline: 0
+            },
+        ]
+    );
+}
+
+#[test]
+fn findings_and_files_count_apart_and_the_baseline_sums_over_paths() {
+    let baseline = [
+        entry("STD-12 §R13", "4", "a.rs"),
+        entry("STD-12 §R13", "2", "b.rs"),
+        entry("STD-12 §R1", "9", "c.rs"),
+    ];
+    let found = [found(13, "a.rs"), found(13, "a.rs"), found(13, "b.rs")];
+    let rows = tally(&found, &[], &baseline, &BTreeSet::new());
+    assert_eq!(
+        rows,
+        [Rule {
+            standard: "STD-12".to_owned(),
+            number: 13,
+            findings: 3,
+            files: 2,
+            baseline: 6
+        }]
+    );
+}
+
+#[test]
+fn a_rule_without_a_script_or_a_finding_is_not_a_row_even_with_a_baseline() {
+    let baseline = [entry("STD-12 §R1", "9", "c.rs")];
+    assert_eq!(tally(&[], &[], &baseline, &BTreeSet::new()), []);
+}
+
+#[test]
+fn a_baseline_count_past_the_integers_saturates() {
+    let baseline = [
+        entry("STD-12 §R13", "99999999999999999999999", "a.rs"),
+        entry("STD-12 §R13", "5", "b.rs"),
+    ];
+    let scripted = [("STD-12".to_owned(), vec![13])];
+    let rows = tally(&[], &scripted, &baseline, &BTreeSet::new());
+    assert_eq!(rows.first().map(|row| row.baseline), Some(u64::MAX));
+}
+
+#[test]
+fn standards_narrow_the_rows() {
+    let mut other = found(5, "a.rs");
+    other.standard = "STD-02".to_owned();
+    let scripted = [
+        ("STD-02".to_owned(), vec![5]),
+        ("STD-12".to_owned(), vec![13]),
+    ];
+    let wanted = BTreeSet::from(["STD-02".to_owned()]);
+    let rows = tally(&[found(13, "a.rs"), other], &scripted, &[], &wanted);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows.first().map(|row| row.standard.as_str()),
+        Some("STD-02")
+    );
+}
+
+#[test]
+fn the_list_is_cut_at_the_bound_and_says_so() {
+    let all: Vec<Finding> = (1..=5).map(|rule| found(rule, "a.rs")).collect();
+    let (listed, total, cut) = bounded(all.clone(), &BTreeSet::new(), 3);
+    assert_eq!((listed.len(), total, cut), (3, 5, true));
+    let (listed, total, cut) = bounded(all, &BTreeSet::new(), 5);
+    assert_eq!((listed.len(), total, cut), (5, 5, false));
+}
+
+#[test]
+fn the_list_holds_only_the_standards_asked_for() {
+    let mut other = found(5, "a.rs");
+    other.standard = "STD-02".to_owned();
+    let wanted = BTreeSet::from(["STD-02".to_owned()]);
+    let (listed, total, cut) = bounded(vec![found(13, "a.rs"), other], &wanted, 10);
+    assert_eq!((listed.len(), total, cut), (1, 1, false));
+}

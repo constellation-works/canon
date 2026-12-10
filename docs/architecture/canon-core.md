@@ -34,6 +34,11 @@ For the template's own example, start with
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `adopt` edits the standards an adopter declares in `canon.toml` under an
   advisory lock on the repository directory;
+  `audit` counts a repository's findings per rule: it runs the generated
+  `check.sh` through `check`'s run (`check::execute`: the same guards,
+  stamps and containment), reads the finding lines the scripts print and
+  `canon.baseline`, and takes the rules with a script from `resolve`'s
+  `RuleSets`; it writes and stores nothing;
   `check` runs an adopter's `check.sh` without a lock, between two stamps of
   the vendor generation taken under a shared advisory lock on the repository
   directory, so checks overlap, a sync may write meanwhile, and a run whose
@@ -152,8 +157,12 @@ app/                 Defines one app per subject; imports composition, format, g
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
+  audit/
+    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; AuditApp (nothing audited); the bound on the listed findings
+    read.rs          one flow: the standards asked for, the declaration and vendored copy, check.sh run as check runs it, its finding lines and the baseline read, then the counts
+    rule.rs          pure: the finding line's grammar, the counts per rule with the baseline's total, the bounded list
   check/
-    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited)
+    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); execute, the run audit shares
     run.rs           one flow: declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked, then the stamp again under the lock (refused as concurrent_edit if changed)
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
@@ -208,7 +217,7 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written; locate, head and generation, shared with check
   resolve/
-    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due
+    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due, and the rules a portable script enforces, for audit
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of; the loaded reading a rule set is asked of
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering, a path inside the vendored directory
   certify/

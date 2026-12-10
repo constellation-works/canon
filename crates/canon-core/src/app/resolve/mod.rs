@@ -322,6 +322,13 @@ impl RuleSets {
         self.loaded.problem(id)
     }
 
+    /// The live rules of the standard `id` a portable script enforces in
+    /// this repository, by number; none when the copy does not hold the
+    /// standard or the profile does not apply it.
+    pub(crate) fn scripted(&self, id: &str) -> Vec<u32> {
+        self.loaded.scripted(id)
+    }
+
     /// The rule set of the file `path` for the standard `id`, or `None` when
     /// the standard does not bind the path.
     pub(crate) fn of(&self, path: &str, id: &str) -> Option<RuleSet> {

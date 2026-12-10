@@ -1,0 +1,147 @@
+//! The pure part of `audit` (docs/design/check-script/2_design.md §4): the
+//! finding line's grammar, the counts per rule and the bounded list.
+
+use super::{Finding, Rule};
+use crate::format::adopt::parse_citation;
+use crate::format::baseline::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The rows being counted, by standard (in [`order`]) and rule.
+type Rows = BTreeMap<((usize, String), u32), Row>;
+
+/// What one rule's findings amount to while they are counted.
+#[derive(Default)]
+struct Row {
+    findings: usize,
+    paths: BTreeSet<String>,
+}
+
+/// The finding `line` prints, when it is one: `STD-nn §Rn <path>[:<line>]:
+/// <what>` (docs/format.md §5), the grammar the generated `check.sh`
+/// counts. Any other line, such as its own `canon check:` notices, is not.
+pub(super) fn finding(line: &str) -> Option<Finding> {
+    let (standard, after) = line.split_once(" §R")?;
+    let digits = after
+        .find(|char: char| !char.is_ascii_digit())
+        .unwrap_or(after.len());
+    let (number, rest) = after.split_at(digits);
+    let place = rest.strip_prefix(' ')?;
+    let cited = parse_citation(&format!("{standard} §R{number}"))?;
+    if cited.version.is_some() {
+        return None;
+    }
+    let (place, message) = place.split_once(": ").unwrap_or((place, ""));
+    let (path, at) = match place.rsplit_once(':') {
+        Some((path, tail))
+            if !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            (path, tail.parse().ok())
+        }
+        _ => (place, None),
+    };
+    Some(Finding {
+        standard: cited.id,
+        rule: cited.rule,
+        path: path.to_owned(),
+        line: at,
+        message: message.to_owned(),
+    })
+}
+
+/// Every finding in the script's `lines`, by standard, rule, path, line and
+/// message.
+pub(super) fn findings(lines: &[String]) -> Vec<Finding> {
+    let mut found: Vec<Finding> = lines.iter().filter_map(|line| finding(line)).collect();
+    found.sort_by(|left, right| {
+        (
+            order(&left.standard),
+            left.rule,
+            &left.path,
+            left.line,
+            &left.message,
+        )
+            .cmp(&(
+                order(&right.standard),
+                right.rule,
+                &right.path,
+                right.line,
+                &right.message,
+            ))
+    });
+    found
+}
+
+/// A standard id as a sort key: `STD-9` before `STD-10`.
+fn order(id: &str) -> (usize, &str) {
+    (id.len(), id)
+}
+
+/// The counts of the rules in `scope`: each rule of `scripted` (the rules
+/// with a script, by standard) and each rule with a finding, with the
+/// baseline's total for it. `wanted` narrows the rows to those standards
+/// when it is not empty.
+pub(super) fn tally(
+    found: &[Finding],
+    scripted: &[(String, Vec<u32>)],
+    baseline: &[Entry],
+    wanted: &BTreeSet<String>,
+) -> Vec<Rule> {
+    let kept = |standard: &str| wanted.is_empty() || wanted.contains(standard);
+    let mut rows: Rows = BTreeMap::new();
+    for (standard, numbers) in scripted.iter().filter(|(standard, _)| kept(standard)) {
+        for number in numbers {
+            row(&mut rows, standard, *number);
+        }
+    }
+    for one in found.iter().filter(|one| kept(&one.standard)) {
+        let counted = row(&mut rows, &one.standard, one.rule);
+        counted.findings += 1;
+        counted.paths.insert(one.path.clone());
+    }
+    let mut totals: BTreeMap<(String, u32), u64> = BTreeMap::new();
+    for entry in baseline {
+        if let Some(cited) = parse_citation(&entry.rule) {
+            let count = entry.count.parse::<u64>().unwrap_or(u64::MAX);
+            let total = totals.entry((cited.id, cited.rule)).or_default();
+            *total = total.saturating_add(count);
+        }
+    }
+    rows.into_iter()
+        .map(|(((_, standard), number), counted)| {
+            let baseline = totals
+                .get(&(standard.clone(), number))
+                .copied()
+                .unwrap_or_default();
+            Rule {
+                standard,
+                number,
+                findings: counted.findings,
+                files: counted.paths.len(),
+                baseline,
+            }
+        })
+        .collect()
+}
+
+/// The row of `standard`'s rule `number`, added empty when it is new.
+fn row<'rows>(rows: &'rows mut Rows, standard: &str, number: u32) -> &'rows mut Row {
+    rows.entry(((standard.len(), standard.to_owned()), number))
+        .or_default()
+}
+
+/// The findings of the standards in `wanted` (all when it is empty), at
+/// most `limit` of them, with how many there are and whether the list is
+/// cut.
+pub(super) fn bounded(
+    found: Vec<Finding>,
+    wanted: &BTreeSet<String>,
+    limit: usize,
+) -> (Vec<Finding>, usize, bool) {
+    let mut found: Vec<Finding> = found
+        .into_iter()
+        .filter(|one| wanted.is_empty() || wanted.contains(&one.standard))
+        .collect();
+    let total = found.len();
+    found.truncate(limit);
+    (found, total, total > limit)
+}

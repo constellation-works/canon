@@ -1162,6 +1162,69 @@ exit on its own, `canon` is `{"url", "commit"}` or `null`, and each standard
 is `{"id", "pinned", "current", "distance"}`. A check writes nothing and is
 not audited.
 
+## Audit
+
+```sh
+canon audit
+canon audit --standard STD-01 --json
+```
+
+`audit` counts the findings a repository has, per rule. It runs the
+repository's generated `check.sh`, and so each portable script selected for
+it, exactly as [`check`](#check) runs it (the same refusals, the same
+stamps of the vendor generation, and the same process group, 600-second
+deadline, 1 MiB output cap and allow-listed environment), and reads the
+finding lines the scripts print, `STD-nn §Rn <path>[:<line>]: <what>`. Lines
+that are not of that form, such as `check.sh`'s own notices, are not
+findings. It does not run a script on its own: the integrity stage runs
+first, so a vendored file changed by hand stops it. It never fetches and
+never reads the canon.
+
+For each rule it prints, one row per rule that has a script or a finding:
+
+| Column | Meaning |
+|---|---|
+| `RULE` | `STD-nn §Rn` |
+| `FINDINGS` | the finding lines printed for the rule |
+| `FILES` | the distinct paths among them, a trailing `:<line>` dropped |
+| `BASELINE` | the sum of the counts `canon.baseline` holds for the rule, over every path; 0 with no entry or no file |
+
+A rule has a script when it is live, `check = "portable"` with a `script`
+in the vendored `rules.toml`, and the profile in effect applies its part,
+as a sync selects the scripts `check.sh` runs. A rule with a script and no
+finding is a row of zeros. A rule that has a finding but no such script (a
+script printing a rule it does not enforce) is a row too. A rule with
+baseline entries but neither is not shown. The text view is the rows, one
+per line, with no header when piped. `--standard STD-nn` (repeatable, or
+comma-separated) keeps the rows and findings of those standards, which must
+be adopted (`standard_not_adopted`) and spelled as an id
+(`standard_id_invalid`); every script still runs, so it narrows the output,
+not the work. `--dir` names the repository's root.
+
+With `--json` the result is `{"root", "path", "rules", "findings",
+"total", "limit", "cut", "output_cut"}`: `rules` is a list of `{"rule",
+"findings", "files", "baseline"}`; `findings` lists `{"rule", "path",
+"line", "message"}` by standard, rule, path and line, at most `limit` (200)
+of them; `total` counts every finding of the rows, listed or not; `cut` is
+true when `total` is above `limit`, and a notice on stderr says so;
+`output_cut` is true when the scripts printed past the output cap or ended
+with a pipe still open, so each count is a lower bound, and a warning says
+so. The MCP tool always returns that JSON.
+
+Findings never fail it: it exits 0 whatever the scripts found, a finding
+over the baseline included. It fails only when the scripts did not run to a
+count: `check.sh` missing or not generated for this declaration, a lock of
+a format this tool does not read, or a write to the vendored files while it
+ran (the refusals of `check`, with its codes); a script or `check.sh` that
+could not run, exit 2, a signal or the deadline (`check_cannot_run`, exit
+2); or `check.sh` exiting 1 with no finding line, which is a vendored file
+changed by hand or a missing managed block (`check_failed`, exit 1). An
+unreadable declaration or vendored copy is refused as `resolve` refuses it,
+before any script runs. A script that exits 1 without a finding line among
+others that print some is not seen. It writes nothing, stores nothing and is
+not in the audit log. Like `check`, the MCP `audit` tool is annotated as one
+that may write, because it runs code the client cannot see.
+
 ## Resolve
 
 ```sh
@@ -1777,7 +1840,7 @@ through a tool is audited with the surface `mcp` and the client's name as
 the actor.
 
 Each tool is annotated as reading (`readOnlyHint: true`) or as one that
-may write; a tool that runs a program, as `check` runs the vendored
+may write; a tool that runs a program, as `check` and `audit` run the vendored
 `check.sh` and `inbox_import` runs scribe, counts as one that may write.
 The `status` tool writes files only when its `report` argument is supplied.
 The tools, in the order `tools/list` gives them:
@@ -1802,6 +1865,7 @@ The tools, in the order `tools/list` gives them:
 | `check` | `canon check` | writes |
 | `resolve` | `canon resolve` | reads |
 | `certify` | `canon certify` | writes |
+| `audit` | `canon audit` | writes |
 | `due` | `canon due` | reads |
 | `gap` | `canon gap` | writes |
 | `inbox_list` | `canon inbox list` | reads |

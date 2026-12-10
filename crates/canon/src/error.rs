@@ -157,6 +157,16 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
     ),
     (
+        "audit",
+        "check_cannot_run",
+        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum, and python3 for a Python script), then run 'canon audit' again",
+    ),
+    (
+        "audit",
+        "check_failed",
+        "run 'canon sync' to restore a vendored file changed by hand, then run 'canon audit' again",
+    ),
+    (
         "reindex",
         "canon_invalid",
         "fix the lint error the message names in the standard's rules or rules.toml, then run 'canon reindex' again",

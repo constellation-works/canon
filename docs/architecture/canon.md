@@ -80,6 +80,7 @@ output/              Renders payloads and command views through the kit; imports
     error.rs         error and usage-error rendering
   adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs migrate.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   resolve.rs         the resolve payload and its text view
+  audit.rs           the audit payload: the counts per rule and the bounded findings; its table
   certify.rs         the certify payload: each row written and the rows dropped; its table
   due.rs             the due payload: each standard's totals and rule set, the batch's files and what each owes; its text view
   inbox.rs           an inbox item and its detail text; a listing, its bad rows and its table (gap and inbox share them)

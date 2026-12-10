@@ -267,9 +267,9 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
     and its entries would be filed as the owner's words.
   - `inbox_import` uses the server's local scribe. The CLI's `--scribe-source` selects
     the relay only when the operator supplies its spool root.
-- `check` is annotated as one that may write although it writes nothing: it runs the
-  adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would promise
-  more than canon can keep.
+- `check` and `audit` are annotated as ones that may write although they write nothing: each
+  runs the adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would
+  promise more than canon can keep.
 - No destructive, idempotent or open-world hint is set. The kit offers only the read-only
   one, and the kit is not changed for one tool (see "A repository's files are read and
   written in the core").

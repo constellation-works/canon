@@ -2,7 +2,7 @@
 type: guide
 summary: How canon is used day to day — what to ask your agents for, the few commands worth running yourself, and where each decision comes back to you.
 created_date: 2026-11-22
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # Using canon
@@ -20,6 +20,7 @@ This page covers the practical side. Every command, flag, refusal code and outpu
 | To know which rules apply to a change | Nothing: agents look this up before they edit | `canon resolve --paths <files>` |
 | A rule that is missing or wrong recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
 | Which repositories are behind | "canon status" | `canon status --clones <dir>` |
+| How many findings a repository has, per rule | "audit orbit" | `canon audit` |
 | Whether the canon still earns its keep | "canon health and upkeep" | `canon health`, `canon upkeep` |
 
 ## Where decisions come back to you
@@ -41,11 +42,13 @@ Then `canon upkeep keep '<rule>' --reason '<why>'`, or a retirement through `can
 ```sh
 canon status --clones ..
 canon health
+canon audit
 canon inbox list --all
 ```
 
 - `status` shows each adopting repository: which standards it pins, at which version, and whether it is behind. It fetches nothing and asks no URL: it reads your local clones as of their last fetch, and `--json` gives each adopter's `ref` and `fetched`, the time the clone last moved that ref by a fetch (`null` when unknown).
 - `health` shows whether the canon is governing: each standard's rule count against its budget, how many rules a script checks, and the inbox and adopter readings.
+- `audit` runs the repository's checks and counts the findings per rule: how many, in how many files, and how many the baseline tolerates. Findings never make it fail; `--json` lists them.
 - `inbox list` shows the gaps, misses and corrections waiting to become changes.
 
 Add `--json` to any of them for a script, or to paste into an agent.
