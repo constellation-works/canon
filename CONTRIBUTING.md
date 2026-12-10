@@ -17,8 +17,10 @@ pin and pins the cargo-deny and cargo-nextest versions.
 
 ## Required checks
 
-A pull request targets `agent-main` and must pass `make ci` on Linux and
-macOS in CI. Before handing a change over, run at least:
+A pull request targets `agent-main`. Linux CI runs `make ci`; the macOS job
+also runs `make ci`, except that it is skipped for a pull request changing
+only Markdown files at the repository root or under `docs/`. Before handing a
+change over, run at least:
 
 ```sh
 make ci-fast          # formatting, structure and source style, docs and standards
