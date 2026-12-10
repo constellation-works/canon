@@ -301,7 +301,7 @@ pub(crate) fn locate(
         Err(err) => return located(None, Err(err.into())),
     };
     // An audit, not a gate: a time the clone cannot give is unknown.
-    let fetched = repository.fetched(&reference).ok().flatten();
+    let fetched = repository.fetched(&reference, &commit).ok().flatten();
     let found = match adopt_at(&repository, &commit, newest) {
         Ok(Ok(Some(adopt))) => Ok((repository, adopt)),
         Ok(Ok(None)) => Err(Unread::NotAdopting),

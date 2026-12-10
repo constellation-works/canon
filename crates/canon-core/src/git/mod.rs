@@ -484,17 +484,20 @@ impl Repository {
 
     /// When the remote-tracking ref `reference` (`origin/main`, or
     /// `origin/HEAD`, which is followed to the branch it names) was last
-    /// set by a fetch or clone: its newest reflog entry, in seconds since
-    /// the Unix epoch. `None` when the ref keeps no reflog entry (a clone
-    /// whose ref was never moved, a reflog that expired or was disabled).
-    /// A fetch that found the ref already current writes no entry, so the
-    /// time is when the ref last moved, and the clone may have been
-    /// fetched since. Reads nothing over the network.
+    /// set by a fetch or clone: the time of its newest reflog entry, in
+    /// seconds since the Unix epoch (when the ref was updated, not the
+    /// committer date of the commit it names). `None` when the ref keeps no
+    /// reflog entry (a clone whose ref was never moved, a reflog that
+    /// expired or was disabled), or when that entry set the ref to a commit
+    /// other than `commit`, the one the caller read, so the time is never
+    /// another commit's. A fetch that found the ref already current writes
+    /// no entry, so the time is when the ref last moved, and the clone may
+    /// have been fetched since. Reads nothing over the network.
     ///
     /// # Errors
     ///
     /// [`Error`] when `reference` names no ref or `git` fails.
-    pub fn fetched(&self, reference: &str) -> Result<Option<i64>, Error> {
+    pub fn fetched(&self, reference: &str, commit: &str) -> Result<Option<i64>, Error> {
         const CALL: &str = "reflog";
         let git = self.git(CALL)?;
         let mut full = format!("refs/remotes/{reference}");
@@ -522,19 +525,30 @@ impl Repository {
             .run(
                 &Call::new(CALL)
                     .flag("show")
-                    .flag("--format=%ct")
+                    .flag("--format=%H %gd")
+                    .flag("--date=unix")
                     .flag("-1")
                     .rev(&rev),
             )
             .map_err(|err| translate(err, ""))?;
         let text = String::from_utf8(reply.stdout).map_err(|_| Error::Unreadable { call: CALL })?;
-        match text.trim() {
-            "" => Ok(None),
-            seconds => seconds
-                .parse()
-                .map(Some)
-                .map_err(|_| Error::Unreadable { call: CALL }),
+        let line = text.trim();
+        if line.is_empty() {
+            return Ok(None);
         }
+        // `<commit> <ref>@{<seconds>}`: the commit the entry set, and when.
+        let (set, selector) = line
+            .split_once(' ')
+            .ok_or(Error::Unreadable { call: CALL })?;
+        if set != commit {
+            return Ok(None);
+        }
+        selector
+            .rsplit_once("@{")
+            .and_then(|(_, tail)| tail.strip_suffix('}'))
+            .and_then(|seconds| seconds.parse().ok())
+            .map(Some)
+            .ok_or(Error::Unreadable { call: CALL })
     }
 
     /// The repository's physical root, for a `git` that runs `call` there:
