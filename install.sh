@@ -34,11 +34,17 @@ case "$(uname -s)" in
     Darwin) target="$arch-apple-darwin" ;;
     Linux)
         # The Linux release binaries are GNU builds, which cannot start on musl.
-        # A musl loader may also be installed on a glibc host, so use ldd's
-        # userspace report instead of treating that loader's presence as proof.
-        if ldd --version 2>&1 | grep -qi musl; then
+        # A musl loader may also be installed on a glibc host, so require a
+        # positive glibc report instead of treating that loader's presence as proof.
+        ldd_version=
+        if command -v ldd >/dev/null 2>&1; then
+            ldd_version=$(ldd --version 2>&1 || true)
+        fi
+        if printf '%s\n' "$ldd_version" | grep -qi musl; then
             fail "the Linux release binaries need glibc and this system uses musl; build canon from source"
         fi
+        printf '%s\n' "$ldd_version" | grep -qiE 'glibc|gnu libc' ||
+            fail "could not confirm glibc from ldd; GNU Linux binaries require glibc, so install a working glibc ldd or build canon from source"
         target="$arch-unknown-linux-gnu"
         ;;
     *) fail "supported systems are macOS and Linux" ;;
