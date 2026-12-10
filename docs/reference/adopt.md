@@ -157,7 +157,7 @@ With a format 2 canon, `sync` also:
 - Names the effective profile and links to the principles in the managed block.
 - Removes any retired standard from `[adopt] standards` — including a reissued number when your pin is at or below its `until` version — and reports each rule's destination in `retirements`.
 
-Treat a sync diff like a dependency bump. `sync` prints warnings for each changelog entry between the old and new pins, each added or changed check script, each `[[adopt.deviation]]` whose rule changed after the version it cites, and each removed retired standard.
+A script's bytes can change with no version change, and an adopter approves canon code by merging a sync, so the warnings name each script that differs. Treat a sync diff like a dependency bump. `sync` prints warnings for each changelog entry between the old and new pins, each added, changed or removed check script, each `[[adopt.deviation]]` whose rule changed after the version it cites, and each removed retired standard.
 
 After reviewing the diff, run `sh docs/standards/check.sh` (or your configured `<path>/check.sh`); [format.md §7](../format.md#7-an-adopters-vendored-copy) describes what it checks and how it exits.
 
@@ -178,7 +178,7 @@ With `--json`, `sync` returns one object:
 | `removed` | Paths removed relative to root |
 | `written` | Count of files written |
 | `changelog` | Array of `{"id", "version", "text"}` entries between old and new pins |
-| `scripts` | Array of `{"path", "change"}` (`"added"` or `"changed"`) |
+| `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`), one per file under a standard's `checks/` whose bytes differ between the old pin and the new; the array is empty, and no warning prints, when no script differs |
 | `deviations` | Array of `{"rule", "decision", "version"}` needing re-review |
 
 ## Publication check and worktree locking

@@ -1,0 +1,3 @@
+warning: adopter kept: 3 check script(s) differ from the canon's: STD-01-todo-comments/checks/extra.py (added), STD-01-todo-comments/checks/retired.sh (removed), STD-01-todo-comments/checks/todo-item.sh (changed)
+warning: adopter kept: canon.baseline records STD-01 §R1 5, STD-01 §R2 4, STD-01 §R10 1
+warning: adopter second: 2 check script(s) differ from the canon's: STD-01-todo-comments/checks/extra.py (added), STD-01-todo-comments/checks/todo-item.sh (changed)

@@ -327,6 +327,96 @@ fn the_table_has_a_row_per_pin_and_the_notice_counts_the_adopters() {
 }
 
 #[test]
+fn status_names_the_scripts_that_differ_and_totals_each_adopters_baseline_without_running_any() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let same = status(&fx, &dir, &clones);
+    for name in ["kept", "second"] {
+        let adopter = named(&same, name);
+        assert_eq!(adopter["scripts"], serde_json::json!([]), "{adopter}");
+        assert_eq!(adopter["baseline"], serde_json::json!([]), "no baseline");
+        assert!(adopter.get("baseline_error").is_none(), "{adopter}");
+    }
+
+    // The canon changes one script, adds one and removes none the copy
+    // holds; `kept` has a baseline, `second` has none.
+    let checks = dir.join("standards/STD-01-todo-comments/checks");
+    std::fs::write(
+        checks.join("todo-item.sh"),
+        "#!/bin/sh\n: > ran-by-status\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::write(checks.join("extra.py"), "print('x')\n").unwrap();
+    commit(&fx, &dir, "script changes");
+    let kept = clones.join("kept");
+    std::fs::write(
+        kept.join("docs/standards/STD-01-todo-comments/checks/retired.sh"),
+        "#!/bin/sh\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        kept.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t3\tsrc/b.rs\nSTD-01 §R10\t1\tsrc/a.rs\n\
+         STD-01 §R2\t4\tsrc/a.rs\n",
+    )
+    .unwrap();
+    publish(&fx, &kept, "baseline and a script");
+    let (canon_before, clones_before) = (tree(&dir), tree(&clones));
+
+    let read = status(&fx, &dir, &clones);
+
+    let scripts = serde_json::json!([
+        {"path": "STD-01-todo-comments/checks/extra.py", "change": "added"},
+        {"path": "STD-01-todo-comments/checks/retired.sh", "change": "removed"},
+        {"path": "STD-01-todo-comments/checks/todo-item.sh", "change": "changed"},
+    ]);
+    let kept = named(&read, "kept");
+    assert_eq!(kept["scripts"], scripts, "{kept}");
+    assert_eq!(
+        kept["baseline"],
+        serde_json::json!([
+            {"rule": "STD-01 §R1", "count": 5},
+            {"rule": "STD-01 §R2", "count": 4},
+            {"rule": "STD-01 §R10", "count": 1},
+        ]),
+        "{kept}"
+    );
+    let second = named(&read, "second");
+    assert_eq!(
+        second["scripts"],
+        scripts
+            .as_array()
+            .map(|all| serde_json::json!([all[0], all[2]]))
+            .unwrap()
+    );
+    assert_eq!(second["baseline"], serde_json::json!([]), "no baseline");
+    for adopter in ["absent", "plain"] {
+        let unread = named(&read, adopter);
+        assert_eq!(unread["scripts"], serde_json::json!([]), "{unread}");
+        assert_eq!(unread["baseline"], serde_json::json!([]), "{unread}");
+    }
+    assert_eq!(
+        (tree(&dir), tree(&clones)),
+        (canon_before, clones_before),
+        "a reading writes nothing"
+    );
+    assert!(
+        !clones.join("kept/ran-by-status").exists() && !dir.join("ran-by-status").exists(),
+        "nothing was executed"
+    );
+
+    let (dir_arg, clones_arg) = (dir.display().to_string(), clones.display().to_string());
+    let out = fx.run(&["status", &dir_arg, "--clones", &clones_arg]);
+    let stderr = text(&out.stderr);
+    let lines: String = stderr
+        .lines()
+        .filter(|line| line.contains("adopter kept") || line.contains("adopter second"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    goldens().assert("output/status-clones.txt", &lines);
+}
+
+#[test]
 fn a_standard_whose_version_cannot_be_read_is_unreadable() {
     let fx = Fixture::new();
     let (dir, clones) = canon(&fx);

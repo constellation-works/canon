@@ -1,8 +1,10 @@
 use crate::format::Tree;
 use crate::format::config::Deviation;
 use crate::format::vendor::Standard;
-use crate::format::vendor::report::{Changed, Script, changelog, deviations, pins, scripts};
-use std::collections::BTreeMap;
+use crate::format::vendor::report::{
+    Change, Changed, Script, changelog, deviations, drift, pins, scripts,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn standard(version: u32) -> Standard {
     Standard {
@@ -70,10 +72,11 @@ fn the_changelog_between_pins_is_listed_in_version_order() {
 }
 
 #[test]
-fn added_and_changed_check_scripts_are_listed() {
+fn added_changed_and_removed_check_scripts_are_listed() {
     let old = Tree::default()
         .with("STD-01-x/checks/a.sh", b"a")
-        .with("STD-01-x/checks/b.sh", b"b");
+        .with("STD-01-x/checks/b.sh", b"b")
+        .with("STD-01-x/checks/gone.py", b"g");
     let new = Tree::default()
         .with("STD-01-x/checks/a.sh", b"a")
         .with("STD-01-x/checks/b.sh", b"B")
@@ -85,11 +88,41 @@ fn added_and_changed_check_scripts_are_listed() {
         [
             Script {
                 path: "STD-01-x/checks/b.sh".to_owned(),
-                added: false
+                change: Change::Changed
             },
             Script {
                 path: "STD-01-x/checks/c.sh".to_owned(),
-                added: true
+                change: Change::Added
+            },
+            Script {
+                path: "STD-01-x/checks/gone.py".to_owned(),
+                change: Change::Removed
+            },
+        ]
+    );
+    assert!(scripts(&old, &old).is_empty(), "no change says nothing");
+}
+
+#[test]
+fn drift_compares_only_the_standards_the_adopter_pins() {
+    let adopter = Tree::default()
+        .with("STD-01-x/checks/a.sh", b"a")
+        .with("STD-01-x/checks/old.sh", b"o");
+    let canon = Tree::default()
+        .with("STD-01-x/checks/a.sh", b"A")
+        .with("STD-02-y/checks/other.sh", b"o");
+    let ids = BTreeSet::from(["STD-01".to_owned()]);
+
+    assert_eq!(
+        drift(&adopter, &canon, &ids),
+        [
+            Script {
+                path: "STD-01-x/checks/a.sh".to_owned(),
+                change: Change::Changed
+            },
+            Script {
+                path: "STD-01-x/checks/old.sh".to_owned(),
+                change: Change::Removed
             },
         ]
     );

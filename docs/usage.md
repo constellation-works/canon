@@ -90,12 +90,14 @@ canon inbox list --all
 
 | Command | What it shows |
 | --- | --- |
-| `status` | Each adopter's pinned standards, versions, and drift. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
+| `status` | Each adopter's pinned standards, versions, and drift, the check scripts that differ from the canon's, and the total its `canon.baseline` records per rule. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
 | `health` | Each standard's rule count against its budget, how many rules a script checks, inbox readings, and (with `--clones`) adopter gate coverage. |
 | `audit` | Runs the repository's checks, like `check`, and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
 | `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
 
 `canon baseline` writes `canon.baseline` and is audited. It runs the checks as `audit` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
+
+`canon sync` warns of each check script it adds, changes or removes, because a script's bytes can change with no version change and the adopter approves that code by merging the sync; a sync that changes no script says nothing about scripts. `status --clones` shows the same difference for each adopter as it stands, without running anything.
 
 Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.
 

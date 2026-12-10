@@ -1,6 +1,7 @@
 {
   "adopters": [
     {
+      "baseline": [],
       "block": true,
       "clone": "<clones>/kept",
       "commit": "<commit>",
@@ -27,9 +28,11 @@
       "published": null,
       "reason": null,
       "ref": "origin/main",
+      "scripts": [],
       "state": "read"
     },
     {
+      "baseline": [],
       "block": true,
       "clone": "<clones>/second",
       "commit": "<commit>",
@@ -56,9 +59,11 @@
       "published": null,
       "reason": null,
       "ref": "origin/main",
+      "scripts": [],
       "state": "read"
     },
     {
+      "baseline": [],
       "block": null,
       "clone": "<clones>/absent",
       "commit": null,
@@ -73,9 +78,11 @@
       "published": null,
       "reason": "not_cloned",
       "ref": "origin/HEAD",
+      "scripts": [],
       "state": "unread"
     },
     {
+      "baseline": [],
       "block": null,
       "clone": "<clones>/plain",
       "commit": null,
@@ -90,6 +97,7 @@
       "published": null,
       "reason": "ref_unavailable",
       "ref": "origin/dev",
+      "scripts": [],
       "state": "unread"
     }
   ],

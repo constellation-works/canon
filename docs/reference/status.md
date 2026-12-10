@@ -17,6 +17,7 @@ Run `canon status` in a canon repository to read the canon at one commit and aud
 - [Writing Markdown reports](#writing-markdown-reports)
 - [Pin distances and format 2 reviews](#pin-distances-and-format-2-reviews)
 - [Auditing unpublished pins](#auditing-unpublished-pins)
+- [Check scripts and baselines](#check-scripts-and-baselines)
 - [Offline integrity and managed-block checks](#offline-integrity-and-managed-block-checks)
 - [Upkeep cadence and inbox counts](#upkeep-cadence-and-inbox-counts)
 - [Output, unread reasons and refusal codes](#output-unread-reasons-and-refusal-codes)
@@ -88,6 +89,15 @@ Because this audit reads local refs as of the canon repository's last fetch and 
 
 Each adopter with `published: false` prints a stderr warning naming the commit and shows `no` in the `PUBLISHED` column. The Orbit plugin's `canon.status` lists these adopters under `unpublished`.
 
+## Check scripts and baselines
+
+For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running anything:
+
+- `scripts` lists each file under `checks/` of a standard the adopter pins that differs between its vendored copy and the canon at `--rev`, as `{"path", "change"}`: `added` (the canon has it, the copy does not), `changed` (other bytes) or `removed` (the copy has it, the canon does not). A script can change with no version change, so a pin that reads `current` can still list one. A standard the canon does not hold is not compared.
+- `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}` in the file's order, summed over every path. An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
+
+Both lists are empty for an unread adopter. In table and auto modes they print as warnings on stderr, one line per adopter for each list, cut at 20 entries; `--json` has them whole.
+
 ## Offline integrity and managed-block checks
 
 `integrity` judges what the adopter's `check.sh` would say directly from git objects, returning `{"state", "paths", "paths_omitted"}` with at most the first 20 failing paths in `paths`:
@@ -141,6 +151,9 @@ Each entry in `adopters` contains:
 | `lock`, `locked_commit`, `published` | Whether `canon.lock` exists, its pinned commit, and origin-reachability audit (`null` when unread) |
 | `pins` | Array of `{"id", "pinned", "current", "behind", "distance"}` (empty when unread) |
 | `integrity`, `block` | Integrity object and managed-block boolean (`null` when unread) |
+| `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`) for check scripts that differ from the canon's; empty when none or unread |
+| `baseline` | Array of `{"rule", "count"}`, the total `canon.baseline` records per rule; empty without one or when unread |
+| `baseline_error` | Reader error code when `canon.baseline` could not be read; omitted otherwise |
 | `findings` | Format 2 review findings (`decline_due`, `debt_due`, etc.); omitted when empty |
 | `principles_distance` | Format 2 active principles distance (`"current"` or `"behind"`); omitted when none |
 

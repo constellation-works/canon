@@ -14,10 +14,12 @@ pub(crate) mod rule;
 
 use crate::app::inbox::Unresolved;
 use crate::composition::{Ctx, Runtime, State};
+use crate::format::baseline::Total;
 use crate::format::config;
 use crate::format::lint::Report;
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::integrity::Integrity;
+use crate::format::vendor::report::Script;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
@@ -178,6 +180,13 @@ pub struct Vendored {
     pub integrity: Integrity,
     /// Whether the instruction file holds the managed block.
     pub block: bool,
+    /// The check scripts of its pinned standards that differ from the
+    /// canon's, by path; none when they are the same.
+    pub scripts: Vec<Script>,
+    /// The total its `canon.baseline` at the ref records for each rule,
+    /// in the file's order; none without the file. The error code when the
+    /// file could not be read.
+    pub baseline: Result<Vec<Total>, &'static str>,
 }
 
 /// What reading an adopter gave.

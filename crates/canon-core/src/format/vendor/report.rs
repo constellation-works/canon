@@ -1,7 +1,9 @@
 //! What a sync changed, for the reader of its PR (design §5.2 and §6.2):
 //! the pins it had before, the changelog entries between the old pin and
-//! the new one, the check scripts added or changed, and the deviations
-//! whose rule changed since the version they were decided against.
+//! the new one, the check scripts added, changed or removed, and the
+//! deviations whose rule changed since the version they were decided
+//! against. The same comparison tells `status` where an adopter's scripts
+//! differ from the canon's.
 
 use super::lock::{Lock, Unreadable};
 use super::{LOCK, Standard};
@@ -9,7 +11,7 @@ use crate::format::adopt::parse_citation;
 use crate::format::config::Deviation;
 use crate::format::index::{self, Stamp};
 use crate::format::{Tree, frontmatter, rule, standard_id};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One changelog entry between the pins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,13 +24,36 @@ pub struct Entry {
     pub text: String,
 }
 
-/// A check script a sync adds or changes.
+/// How a check script differs between two trees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// The new tree holds it and the old one does not.
+    Added,
+    /// Both hold it, with other bytes.
+    Changed,
+    /// The old tree holds it and the new one does not.
+    Removed,
+}
+
+impl Change {
+    /// Its stable name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Changed => "changed",
+            Self::Removed => "removed",
+        }
+    }
+}
+
+/// A check script that differs between two trees.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Script {
     /// Its path under the vendored directory.
     pub path: String,
-    /// Whether it is new; otherwise its bytes changed.
-    pub added: bool,
+    /// How it differs.
+    pub change: Change,
 }
 
 /// A deviation whose rule changed since it was decided.
@@ -117,22 +142,44 @@ pub fn changelog(before: &BTreeMap<String, u32>, standards: &[Standard], new: &T
     entries
 }
 
-/// The check scripts in `new` that `old` lacks or holds other bytes for.
+/// The check scripts that differ between `old` and `new`: those `new` adds,
+/// those whose bytes changed and those it no longer holds, by path.
 #[must_use]
 pub fn scripts(old: &Tree, new: &Tree) -> Vec<Script> {
-    new.files
-        .iter()
-        .filter(|(path, _)| is_script(path))
-        .filter_map(|(path, file)| match old.files.get(path) {
-            None => Some(Script {
+    differ(old, new, |_| true)
+}
+
+/// The check scripts of the standards in `ids` that differ between an
+/// adopter's vendored copy `adopter` and the canon's tree `canon`, by path:
+/// a standard the adopter does not pin is not compared.
+#[must_use]
+pub fn drift(adopter: &Tree, canon: &Tree, ids: &BTreeSet<String>) -> Vec<Script> {
+    differ(adopter, canon, |path| {
+        path.split('/')
+            .next()
+            .and_then(standard_id)
+            .is_some_and(|id| ids.contains(&id))
+    })
+}
+
+/// The scripts at the paths `keep` accepts that differ between `old` and
+/// `new`, in path order.
+fn differ(old: &Tree, new: &Tree, keep: impl Fn(&str) -> bool) -> Vec<Script> {
+    let paths: BTreeSet<&String> = old.files.keys().chain(new.files.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|path| is_script(path) && keep(path))
+        .filter_map(|path| {
+            let change = match (old.files.get(path), new.files.get(path)) {
+                (None, Some(_)) => Change::Added,
+                (Some(_), None) => Change::Removed,
+                (Some(before), Some(after)) if before.bytes != after.bytes => Change::Changed,
+                (Some(_) | None, Some(_) | None) => return None,
+            };
+            Some(Script {
                 path: path.clone(),
-                added: true,
-            }),
-            Some(before) if before.bytes != file.bytes => Some(Script {
-                path: path.clone(),
-                added: false,
-            }),
-            Some(_) => None,
+                change,
+            })
         })
         .collect()
 }
