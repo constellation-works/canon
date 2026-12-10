@@ -80,6 +80,7 @@ output/              Renders payloads and command views through the kit; imports
     error.rs         error and usage-error rendering
   adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs migrate.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   resolve.rs         the resolve payload and its text view
+  certify.rs         the certify payload: each row written and the rows dropped; its table
   inbox.rs           an inbox item and its detail text; a listing, its bad rows and its table (gap and inbox share them)
   upkeep.rs          the upkeep payloads: a pass's candidates, a kept rule, a closed pass; their text views
   health.rs          the health payload: each reading, available with its values or unavailable with its reason; its text view

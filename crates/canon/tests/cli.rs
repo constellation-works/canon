@@ -500,6 +500,12 @@ fn documented_examples_run_through_the_binary() {
     ] {
         fx.legacy(legacy);
     }
+    // The certify examples read source files STD-01 binds (`src/**`),
+    // tracked in the working directory once the adopt and sync examples
+    // have made it an adopter.
+    std::fs::create_dir_all(work.join("src")).unwrap();
+    std::fs::write(work.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(work.join("src/cli.rs"), "pub fn run() {}\n").unwrap();
     fx.git(&work, &["init", "-q"]);
     fx.git(&work, &["add", "-A"]);
     fx.git(&work, &["commit", "-q", "-m", "canon"]);

@@ -1,0 +1,35 @@
+Record in the ledger that a reader read files against a standard
+
+Usage: canon certify [OPTIONS] --standard <STD-nn> --by <READER> <PATH>...
+
+Arguments:
+  <PATH>...  The files read, from the repository's root; all get a row or none does
+
+Options:
+      --standard <STD-nn>  The standard the files were read against, as STD-nn; std-2 reads as STD-02 [default: none; required]
+      --by <READER>        The reader's label: a model, a crew or a person; not empty, with no control character [default: none; required]
+      --open <RULES>       The rules found broken and left, as Rn; on the command line a comma separates them, and in an MCP tool's array each element is one rule [default: none; the result is clean]
+      --dir <DIR>          The repository's root, where canon.toml is [default: .]
+  -h, --help               Print help
+  -V, --version            Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon certify --standard STD-01 --by <reader> src/main.rs src/cli.rs
+  canon certify --standard STD-01 --by <reader> --open R2 src/main.rs
+  canon certify --standard STD-01 --by <reader> src/main.rs --json
+
+It writes canon.certified/STD-nn.tsv beside canon.toml: one row per file
+with the git blob id of the file in the working tree, the standard's pinned
+version, today's date (UTC), the result and the reader, replacing an earlier
+row for the path, and drops the rows of paths no longer tracked or bound.
+A row is the reader's claim that it read the file against its rule set:
+the rules of the standard, as 'canon resolve --paths <file>' indexes them,
+that are review-checked or partial. Each file must be tracked by git, be
+bound by the standard and lie outside the vendored directory, and each
+--open rule must be in its rule set; otherwise nothing is written.
+It commits nothing.

@@ -1,0 +1,22 @@
+{
+  "date": "<today>",
+  "dropped": [
+    "README.md"
+  ],
+  "file": "canon.certified/STD-01.tsv",
+  "reader": "a-reader",
+  "result": "open:R2",
+  "root": ".",
+  "rows": [
+    {
+      "blob": "1dfa6338e3e9f7ff9b22688c0746fcce1511ff40",
+      "path": "src/cli.rs"
+    },
+    {
+      "blob": "f328e4d9d04c31d0d70d16d21a07d1613be9d577",
+      "path": "src/main.rs"
+    }
+  ],
+  "standard": "STD-01",
+  "version": 1
+}

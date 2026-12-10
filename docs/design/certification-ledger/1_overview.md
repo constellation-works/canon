@@ -8,7 +8,7 @@ feature: certification-ledger
 type: design
 doc_role: overview
 stage: building
-next: "Build step 1, second half: canon certify, which writes a ledger file."
+next: "Build step 2: canon due, with its totals. Step 1, the ledger format and canon certify, is built."
 summary: "A record in the adopter's repository of which files a reader has checked against which standard version, a command that lists the files still due, coldest first, and a command that writes a row, so a periodic sweep of the rules no machine checks converges."
 ---
 

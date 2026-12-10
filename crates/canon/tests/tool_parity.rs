@@ -42,7 +42,7 @@ const NOT_TOOLS: [&str; 1] = ["setup"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 22] = [
+const ANSWERS: [(&str, Setup, Args); 23] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -166,6 +166,26 @@ const ANSWERS: [(&str, Setup, Args); 22] = [
             words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
         )
     }),
+    ("certify", certifiable, |ready| {
+        (
+            json!({
+                "paths": ["src/a.rs"], "standard": "STD-01", "by": "a-reader",
+                "open": ["R2"], "dir": ready.dir()
+            }),
+            words(&[
+                "certify",
+                "--standard",
+                "STD-01",
+                "--by",
+                "a-reader",
+                "--open",
+                "R2",
+                "--dir",
+                ready.dir(),
+                "src/a.rs",
+            ]),
+        )
+    }),
     (
         "gap",
         |fx| Ready::at(canon(fx)),
@@ -214,7 +234,7 @@ const ANSWERS: [(&str, Setup, Args); 22] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 22] = [
+const REFUSALS: [(&str, Setup, Args, &str); 23] = [
     (
         "init",
         nothing,
@@ -370,6 +390,30 @@ const REFUSALS: [(&str, Setup, Args, &str); 22] = [
             )
         },
         "adopt_not_declared",
+    ),
+    // AGENTS.md is tracked, and STD-01 binds only src/**.
+    (
+        "certify",
+        certifiable,
+        |ready| {
+            (
+                json!({
+                    "paths": ["AGENTS.md"], "standard": "STD-01", "by": "a-reader",
+                    "dir": ready.dir()
+                }),
+                words(&[
+                    "certify",
+                    "--standard",
+                    "STD-01",
+                    "--by",
+                    "a-reader",
+                    "--dir",
+                    ready.dir(),
+                    "AGENTS.md",
+                ]),
+            )
+        },
+        "path_not_bound",
     ),
     (
         "gap",
@@ -778,6 +822,17 @@ fn synced(fx: &Fixture) -> Ready {
         .output_with_deadline()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    ready
+}
+
+/// [`synced`], with `src/a.rs` beside it, all committed to a repository.
+fn certifiable(fx: &Fixture) -> Ready {
+    let ready = synced(fx);
+    std::fs::create_dir_all(ready.dir.join("src")).unwrap();
+    std::fs::write(ready.dir.join("src/a.rs"), "fn main() {}\n").unwrap();
+    git(fx, &ready.dir, &["init", "-q", "-b", "main"]);
+    git(fx, &ready.dir, &["add", "-A"]);
+    git(fx, &ready.dir, &["commit", "-q", "-m", "adopt"]);
     ready
 }
 

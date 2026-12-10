@@ -19,6 +19,7 @@ Adopter:
   sync       Vendor the declared standards at one canon commit
   check      Run the vendored check.sh and say how far each pin is from the canon
   resolve    Say which adopted standards bind a change, with their rule indexes
+  certify    Record in the ledger that a reader read files against a standard
 
 Inbox:
   gap        File an inbox item: a gap, a miss or a correction

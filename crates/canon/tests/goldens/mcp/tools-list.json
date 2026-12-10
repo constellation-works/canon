@@ -558,6 +558,54 @@
     "annotations": {
       "readOnlyHint": false
     },
+    "description": "Record in the ledger that a reader read files against a standard",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "description": "The reader's label: a model, a crew or a person; not empty, with no\ncontrol character [default: none; required]",
+          "type": "string"
+        },
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "open": {
+          "default": [],
+          "description": "The rules found broken and left, as Rn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one rule\n[default: none; the result is clean]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "paths": {
+          "description": "The files read, from the repository's root; all get a row or none\ndoes",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "standard": {
+          "description": "The standard the files were read against, as STD-nn; std-2 reads as\nSTD-02 [default: none; required]",
+          "type": "string"
+        }
+      },
+      "required": [
+        "paths",
+        "standard",
+        "by"
+      ],
+      "type": "object"
+    },
+    "name": "certify"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
     "description": "File an inbox item: a gap, a miss or a correction",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

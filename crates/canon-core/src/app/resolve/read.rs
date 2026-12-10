@@ -5,12 +5,13 @@
 use super::rule::{self, INDEX_RULE_LIMIT, Selector};
 use super::{
     Bound, Citation, Cluster, Error, GlobSource, Heading, Index, Line, Outcome, Problem, Reason,
-    Refusal, Resolved, Size,
+    Refusal, Resolved, RuleSet, Size,
 };
 use crate::app::fetch::declared;
 use crate::format::cite;
+use crate::format::config::Adopt;
 use crate::format::frontmatter::{self, Binds};
-use crate::format::index::{self, Index as Facts, State};
+use crate::format::index::{self, Check, Index as Facts, State};
 use crate::format::lint::adopter;
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
 use crate::format::vendor::lock::{Lock, Unreadable};
@@ -21,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// One adopted standard as vendored.
+#[derive(Clone)]
 struct Vendored {
     /// The version its frontmatter gives.
     version: u32,
@@ -55,25 +57,139 @@ pub(super) struct Words<'words> {
     pub(super) as_of: Option<&'words str>,
 }
 
+/// One question: the change's paths, tags and words, and what it narrows
+/// the answer to.
+pub(super) struct Ask<'ask> {
+    /// The paths the change touches, as `--paths` gives them.
+    pub(super) paths: &'ask [String],
+    /// The change's tags.
+    pub(super) tags: &'ask [String],
+    /// The change's words and the date they are read at.
+    pub(super) words: Words<'ask>,
+    /// Only this standard, as given.
+    pub(super) standard: Option<&'ask str>,
+    /// Only parts tagged with this topic.
+    pub(super) topic: Option<&'ask str>,
+}
+
+/// The declaration and the vendored copies, read once, so any number of
+/// questions can be answered from one read.
+pub(super) struct Loaded {
+    /// The adopter's working tree.
+    worktree: Worktree,
+    /// Its `[adopt]`, with format 2's parts in canonical form.
+    adopt: Adopt,
+    /// The vendored directory.
+    tree: Tree,
+    /// The adopted ids, by number, once each.
+    ids: Vec<String>,
+    /// The vendored `canon.lock`, when it parses.
+    lock: Option<Lock>,
+    /// Whether the copy is format 2.
+    second: bool,
+    /// The profile keys in effect.
+    profile: BTreeSet<String>,
+    /// Each adopted standard the copy holds and the profile applies.
+    vendored: BTreeMap<String, Vendored>,
+    /// What the read met but could still answer past.
+    problems: Vec<Problem>,
+}
+
+impl Loaded {
+    /// The adopted ids, by number, once each.
+    pub(super) fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
+    /// The declared vendored directory, relative to the root.
+    pub(super) fn path(&self) -> &str {
+        &self.adopt.path
+    }
+
+    /// The first problem the read met with the standard `id`.
+    pub(super) fn problem(&self, id: &str) -> Option<&Problem> {
+        self.problems
+            .iter()
+            .find(|problem| problem.standard.as_deref() == Some(id))
+    }
+
+    /// The live rules a reader checks in the file `path` for the standard
+    /// `id`, with its vendored version: the rules marked `check = "review"`
+    /// or `partial = true` in the index `canon resolve --paths <path>` gives
+    /// it. `None` when that resolution does not bind `id`.
+    pub(super) fn rule_set(&self, path: &str, id: &str) -> Option<RuleSet> {
+        let vendored = self
+            .vendored
+            .get(id)
+            .map(|standard| (id.to_owned(), standard.clone()))
+            .into_iter()
+            .collect();
+        let paths = [format!("file:{path}")];
+        let ask = Ask {
+            paths: &paths,
+            tags: &[],
+            words: Words {
+                text: "",
+                as_of: None,
+            },
+            standard: None,
+            topic: None,
+        };
+        let Outcome::Resolved(resolved) = answer(self, vendored, &ask, Reduce::Never);
+        let bound = resolved
+            .standards
+            .into_iter()
+            .find(|bound| bound.id == id)?;
+        let rules = match bound.index {
+            Index::Full(clusters) => clusters
+                .iter()
+                .flat_map(|cluster| &cluster.rules)
+                .filter(|line| line.check == Some(Check::Review) || line.partial)
+                .map(|line| line.number)
+                .collect(),
+            // `Reduce::Never` lists every index whole.
+            Index::Headings(_) => Vec::new(),
+        };
+        Some(RuleSet {
+            version: bound.version,
+            rules,
+        })
+    }
+}
+
+/// Whether an index past the limit is reduced to its headings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reduce {
+    /// Over [`INDEX_RULE_LIMIT`] rules, unless one standard is asked for.
+    OverLimit,
+    /// Never: every index whole.
+    Never,
+}
+
 /// Resolve the change against the adopter at `root`.
-pub(super) fn resolve(
-    root: &Path,
-    paths: &[String],
-    tags: &[String],
-    words: &Words<'_>,
-    wanted: Option<&str>,
-    topic: Option<&str>,
-) -> Result<Outcome, Error> {
+pub(super) fn resolve(root: &Path, ask: &Ask<'_>) -> Result<Outcome, Error> {
+    if let Some(given) = ask
+        .words
+        .as_of
+        .filter(|given| !crate::format::date::is_date(given))
+    {
+        return Err(Error::Refused {
+            root: root.to_path_buf(),
+            refusal: Refusal::AsOf(given.to_owned()),
+        });
+    }
+    let mut loaded = load(root)?;
+    let vendored = std::mem::take(&mut loaded.vendored);
+    Ok(answer(&loaded, vendored, ask, Reduce::OverLimit))
+}
+
+/// Read the declaration at `root` and each adopted standard's vendored
+/// copy, with the problems that leave the rest still answerable.
+pub(super) fn load(root: &Path) -> Result<Loaded, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
         refusal,
     };
-    if let Some(given) = words
-        .as_of
-        .filter(|given| !crate::format::date::is_date(given))
-    {
-        return Err(refused(Refusal::AsOf(given.to_owned())));
-    }
     let worktree = Worktree::new(root.to_path_buf());
     let adopt = declared(&worktree)?
         .map_err(|refusal| refused(Refusal::Declaration(refusal)))?
@@ -140,10 +256,52 @@ pub(super) fn resolve(
             Err(problem) => problems.push(problem),
         }
     }
+    Ok(Loaded {
+        worktree,
+        adopt,
+        tree,
+        ids,
+        lock,
+        second,
+        profile,
+        vendored,
+        problems,
+    })
+}
+
+/// Answer `ask` from what [`load`] read, with `vendored` the copies a
+/// question may bind, which it changes as it binds their parts.
+fn answer(
+    loaded: &Loaded,
+    mut vendored: BTreeMap<String, Vendored>,
+    ask: &Ask<'_>,
+    reduce: Reduce,
+) -> Outcome {
+    let Loaded {
+        worktree,
+        adopt,
+        tree,
+        ids,
+        lock,
+        second,
+        profile,
+        vendored: _,
+        problems: loaded_problems,
+    } = loaded;
+    let second = *second;
+    let Ask {
+        paths,
+        tags,
+        words,
+        standard: wanted,
+        topic,
+    } = ask;
+    let (wanted, topic) = (*wanted, *topic);
+    let mut problems = loaded_problems.clone();
     let tags: BTreeMap<String, &String> =
         tags.iter().map(|tag| (tag.to_lowercase(), tag)).collect();
     let mut selectors: Vec<Selector> = Vec::with_capacity(paths.len());
-    for path in paths {
+    for path in *paths {
         match rule::selector(path, |absolute| worktree.relative(Path::new(absolute))) {
             Ok(selector) => selectors.push(selector),
             Err(message) => problems.push(Problem {
@@ -222,7 +380,7 @@ pub(super) fn resolve(
                 .parts
                 .iter()
                 .skip(1)
-                .filter(|part| part::applies(part, id, &adopt, &profile))
+                .filter(|part| part::applies(part, id, adopt, profile))
             {
                 if topic.is_some_and(|key| {
                     !frontmatter::items(&part.text, "tags")
@@ -286,7 +444,7 @@ pub(super) fn resolve(
     let mut citations = Vec::new();
     problems.extend(reading.malformed.iter().map(malformed_range));
     for (id, digits) in cited {
-        match cite(&vendored, &ids, &id, &digits) {
+        match cite(&vendored, ids, &id, &digits) {
             Ok(citation) => citations.push(citation),
             Err(Some(mut problem)) => {
                 if second && problem.code == "standard_not_adopted" {
@@ -327,7 +485,7 @@ pub(super) fn resolve(
     }
     let mut order: Vec<String> = reasons.keys().cloned().collect();
     order.sort_by_key(|id| number(id));
-    let deviations = deviations(&adopt, lock.as_ref());
+    let deviations = deviations(adopt, lock.as_ref());
     let clusters: BTreeMap<&String, Vec<Cluster>> = order
         .iter()
         .filter_map(|id| Some((id, clusters(id, vendored.get(id)?, &deviations))))
@@ -337,7 +495,8 @@ pub(super) fn resolve(
         .flatten()
         .map(|cluster| cluster.rules.len())
         .sum();
-    let reduced = wanted.is_none() && total > INDEX_RULE_LIMIT;
+    let reduced =
+        matches!(reduce, Reduce::OverLimit) && wanted.is_none() && total > INDEX_RULE_LIMIT;
     let standards = order
         .iter()
         .filter_map(|id| {
@@ -356,7 +515,7 @@ pub(super) fn resolve(
             })
         })
         .collect();
-    Ok(Outcome::Resolved(Resolved {
+    Outcome::Resolved(Resolved {
         standards,
         citations,
         forwarded,
@@ -367,7 +526,7 @@ pub(super) fn resolve(
             rules: total,
             reduced,
         },
-    }))
+    })
 }
 
 /// Index deviations by the live id they excuse at this pin.
@@ -712,6 +871,11 @@ fn clusters(
                 .as_ref()
                 .and_then(|facts| facts.get(&bullet.number))
                 .map(|entry| entry.check),
+            partial: standard
+                .facts
+                .as_ref()
+                .and_then(|facts| facts.get(&bullet.number))
+                .is_some_and(|entry| entry.partial),
         };
         let subgroup = standard.rule_parts.get(&bullet.number).cloned();
         match found.last_mut() {

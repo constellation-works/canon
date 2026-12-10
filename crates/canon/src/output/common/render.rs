@@ -6,6 +6,7 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
+use crate::output::certify;
 use crate::output::check;
 use crate::output::fetch;
 use crate::output::foresight;
@@ -87,6 +88,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Foresight(listed) => sink.emit(&json, |_| foresight::to_table(listed)),
         Payload::Check(checked) => sink.emit_text(&json, |_| check::to_text(checked)),
         Payload::Resolve(resolved) => sink.emit_text(&json, |_| resolve::to_text(resolved)),
+        Payload::Certify(certified) => sink.emit(&json, |_| certify::to_table(certified)),
         Payload::Status(read) => sink.emit(&json, |_| status::to_table(read)),
         Payload::Item(item) => sink.emit_text(&json, |_| inbox::to_text(item)),
         Payload::Inbox(list) => sink.emit(&json, |_| inbox::to_table(list)),

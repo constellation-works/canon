@@ -190,6 +190,9 @@ pub struct Line {
     pub summary: String,
     /// What enforces it, when the vendored copy has a `rules.toml`.
     pub check: Option<Check>,
+    /// Whether its local gate covers only part of it, so a reader checks
+    /// the rest; `false` without a `rules.toml`.
+    pub partial: bool,
 }
 
 /// One cluster of a reduced index.
@@ -248,6 +251,62 @@ pub struct Size {
     pub rules: usize,
     /// Whether the indexes are reduced to headings.
     pub reduced: bool,
+}
+
+/// The rules a reader checks in one file for one standard
+/// (docs/design/certification-ledger/2_design.md §1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RuleSet {
+    /// The standard's vendored version.
+    pub(crate) version: u32,
+    /// The live rules with `check = "review"` or `partial = true`, by
+    /// number, in file order.
+    pub(crate) rules: Vec<u32>,
+}
+
+/// One read of an adopter's declaration and vendored copy, from which each
+/// file's [`RuleSet`] is resolved as `resolve --paths <file>` resolves it,
+/// so a change and a sweep are pointed at the same rules.
+pub(crate) struct RuleSets {
+    loaded: read::Loaded,
+}
+
+impl RuleSets {
+    /// Read the declaration and the vendored copy at `root`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] as `resolve` refuses: no declaration, nothing vendored, a
+    /// lock in a format this tool does not read, or a working tree that
+    /// cannot be read.
+    pub(crate) fn load(root: &std::path::Path) -> Result<Self, Error> {
+        Ok(Self {
+            loaded: read::load(root)?,
+        })
+    }
+
+    /// The adopted standard ids.
+    pub(crate) fn adopted(&self) -> &[String] {
+        self.loaded.ids()
+    }
+
+    /// The declared vendored directory, relative to the root.
+    pub(crate) fn vendored_path(&self) -> &str {
+        self.loaded.path()
+    }
+
+    /// Why the standard `id`'s vendored copy cannot be read whole, when it
+    /// cannot: not vendored, ambiguous, invalid, or its `binds` or
+    /// `rules.toml` unreadable.
+    pub(crate) fn problem(&self, id: &str) -> Option<&Problem> {
+        self.loaded.problem(id)
+    }
+
+    /// The rule set of the file `path` for the standard `id`, or `None` when
+    /// the standard does not bind the path.
+    pub(crate) fn of(&self, path: &str, id: &str) -> Option<RuleSet> {
+        self.loaded.rule_set(path, id)
+    }
 }
 
 /// Why the change cannot be resolved.
@@ -382,14 +441,16 @@ impl App for ResolveApp {
                 as_of,
             } => read::resolve(
                 &root,
-                &paths,
-                &tags,
-                &read::Words {
-                    text: &text,
-                    as_of: as_of.as_deref(),
+                &read::Ask {
+                    paths: &paths,
+                    tags: &tags,
+                    words: read::Words {
+                        text: &text,
+                        as_of: as_of.as_deref(),
+                    },
+                    standard: standard.as_deref(),
+                    topic: topic.as_deref(),
                 },
-                standard.as_deref(),
-                topic.as_deref(),
             ),
         }
     }

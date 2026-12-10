@@ -647,7 +647,8 @@ beside `canon.toml` at the repository root.
 The directory and its files are optional, and the adopter owns them: a sync does not write them
 and `check.sh` does not read them. The design is
 [`docs/design/certification-ledger/2_design.md`](design/certification-ledger/2_design.md)
-section 2. No command writes or uses a ledger yet, so a file is made by hand until one does.
+section 2. `canon certify` writes the rows ([reference.md](reference.md#certify)), and
+`canon lint` checks the file as below.
 
 The first line is `# canon certified 1 STD-nn`, with the id of the standard the file is named
 for. Every other line is a row of six fields separated by one tab. Rows are sorted by the bytes
