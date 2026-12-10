@@ -1078,6 +1078,13 @@ fn create_writes_a_standard_from_the_template_under_the_next_free_id() {
         (json!(0), json!(1))
     );
     assert_eq!(out["files"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        out["follow_up"],
+        json!([
+            "Show the diff of docs/standards/STD-13-new-rule-set/ to the owner, then commit it as STD-13 v1; amend commits nothing.",
+            "Adopters that want STD-13 add it to their declaration and pick it up with canon sync once the commit is on the canon's branch.",
+        ])
+    );
     let main = canon.read("STD-13", "main");
     assert_eq!(field(&main, "id"), "STD-13-new-rule-set");
     assert_eq!(field(&main, "created_date"), today());
@@ -2085,6 +2092,17 @@ fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
     assert_eq!(out["op"], "create");
     assert_eq!(out["to_version"], 1);
     assert_eq!(out["rules"], json!(["R1", "R2"]));
+    assert_eq!(
+        out["follow_up"],
+        json!([
+            format!(
+                "Show the diff of docs/standards/{id}-todo-comments/ to the owner, then commit it as {id} v1; amend commits nothing."
+            ),
+            format!(
+                "Its rules are seeded from {reference}; an incident or a direction here replaces a rule's origin with amend."
+            ),
+        ])
+    );
     assert!(
         out["directory"]
             .as_str()
