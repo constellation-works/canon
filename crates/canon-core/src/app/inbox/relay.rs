@@ -107,13 +107,18 @@ impl Relay {
         }
         let pulled = OffsetDateTime::parse(&snapshot.pulled_at, &Rfc3339)
             .map_err(|_| invalid_list("pulled_at must be an RFC 3339 timestamp"))?;
+        if snapshot
+            .answer
+            .entries
+            .iter()
+            .any(|entry| entry.status.is_none())
+        {
+            return Err(invalid_list("an entry has no status"));
+        }
         if now - pulled > MAX_AGE {
             return Err(RelayError::Stale { age: now - pulled });
         }
         let mut listing = snapshot.answer;
-        if listing.entries.iter().any(|entry| entry.status.is_none()) {
-            return Err(invalid_list("an entry has no status"));
-        }
         listing.entries.retain(|entry| {
             entry.status.as_deref() == Some("active") && !picked_up.contains(&entry.id)
         });
