@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import support
 from canon_orbit import cli, context, inbox_backend, orbit_cli, process, schema
@@ -443,6 +444,8 @@ class NativeChild(unittest.TestCase):
                            grace=2, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             deadline = time.monotonic() + 30
             while not os.path.exists(pid_file):
+                self.assertIsNone(child.process.poll(),
+                                  "the stand-in exited before its backend started")
                 self.assertLess(time.monotonic(), deadline, "the backend never started")
                 time.sleep(0.02)
             with open(pid_file, encoding="utf-8") as handle:
@@ -479,6 +482,10 @@ class NativeChild(unittest.TestCase):
                                timeout=0.5, grace=2)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(support.descendants(os.getpid()), [])
+
+    def test_a_probe_that_cannot_answer_counts_as_survival(self):
+        with mock.patch.object(support, "_process_table", side_effect=OSError("no ps")):
+            self.assertTrue(support.alive(os.getpid()))
 
 
 class Envelope(support.Sandbox):

@@ -37,11 +37,16 @@ def canon_program():
 
 
 def _process_table():
-    """`{pid: (ppid, state)}` for every process, from ps (Linux and macOS)."""
+    """`{pid: (ppid, state)}` for every process, from ps (Linux and macOS).
+
+    Raises OSError when ps cannot answer, so a failed probe is never read as an empty table.
+    """
     # ps runs as a child of this process; Popen gives its pid, so the table can leave it out.
     with subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat="], stdout=subprocess.PIPE,
                           text=True) as listing:
         out = listing.communicate()[0]
+    if listing.returncode != 0:
+        raise OSError("ps exited with status %s" % listing.returncode)
     table = {}
     for line in out.splitlines():
         fields = line.split()
@@ -65,9 +70,23 @@ def descendants(pid):
 
 
 def alive(pid):
-    """Whether `pid` is a running process; a zombie waiting to be reaped is not."""
-    state = _process_table().get(pid)
+    """Whether `pid` is a running process; a zombie waiting to be reaped is not.
+
+    A probe that cannot answer counts as survival (STD-03 R12).
+    """
+    try:
+        state = _process_table().get(pid)
+    except OSError:
+        return True
     return state is not None and not state[1].startswith("Z")
+
+
+def _known_descendants(pid):
+    """The descendants of `pid`, or none when ps cannot answer; the group sweep runs either way."""
+    try:
+        return descendants(pid)
+    except OSError:
+        return []
 
 
 def _signal(pid, number, group=False):
@@ -109,8 +128,8 @@ class Child:
     def stop(self):
         """Stop the child and everything under it, and reap the child."""
         pid = self.process.pid
-        members = descendants(pid)
-        _signal(pid, signal.SIGTERM)
+        members = _known_descendants(pid)
+        # The child leads its group, so the group signal reaches the child too.
         _signal(pid, signal.SIGTERM, group=True)
         deadline = time.monotonic() + self.grace
         while time.monotonic() < deadline:
@@ -118,7 +137,7 @@ class Child:
                 break
             time.sleep(0.05)
         # The group is probed, not the lead child's exit: a member that ignored SIGTERM is swept.
-        members += [member for member in descendants(pid) if member not in members]
+        members += [member for member in _known_descendants(pid) if member not in members]
         _signal(pid, signal.SIGKILL, group=True)
         for member in members:
             _signal(member, signal.SIGKILL)
