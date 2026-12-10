@@ -1,12 +1,12 @@
 <div align="center">
-  <img src="docs/assets/logo.svg" alt="canon logo" width="96" height="96">
+  <a href="https://canon.constellation-works.com"><img src="docs/assets/logo.svg" alt="canon" width="96" height="96"></a>
   <h1>canon</h1>
   <p>Versioned engineering rules for the repositories agents work in.</p>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.1.0-blue" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"></a>
 </div>
 
-Canon keeps your engineering standards in one place and gives every repository a pinned copy, with a check that enforces them. Your agents adopt, sync and check the rules; you decide what the rules say.
+Canon keeps your engineering standards in one git repository and gives each adopting repository a pinned copy with checks that enforce them. Your agents adopt, sync, and check the rules; you decide what the rules say.
 
 **Status:** pre-1.0; commands and file formats may change.
 
@@ -20,9 +20,9 @@ sh install.sh vX.Y.Z
 canon setup
 ```
 
-1. `install.sh` verifies the binary and installs `canon` in `~/.local/bin`. Replace `vX.Y.Z` with the release tag.
-2. `canon setup` installs the skill for Claude Code, Codex and Antigravity. For Claude Code and Codex it prints the command that registers the MCP server; for Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart.
-3. Open a new chat and ask an agent to adopt a standard in your repository, or try a canon of your own:
+1. Replace `vX.Y.Z` with a release tag. `install.sh` verifies the SHA-256 checksum and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
+2. `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart; for Antigravity it writes the plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart.
+3. Open a new chat and ask an agent to adopt a standard in your repository, or create a canon of your own to get a first result:
 
 ```sh
 canon init my-rules our-canon
@@ -32,26 +32,28 @@ canon lint our-canon
 <details>
 <summary>Build from source</summary>
 
-With a Rust toolchain and Cargo: `cargo install --git https://github.com/constellation-works/canon --locked canon`. Contributors install from a checkout with `cargo install --path crates/canon --locked`.
+With a Rust toolchain and Cargo, run `cargo install --git https://github.com/constellation-works/canon --locked canon`. Contributors install from a local checkout with `cargo install --path crates/canon --locked`.
 </details>
 
 ## How it works
 
-Your standards live in one repository, as numbered standards (`STD-12`) of numbered rules (`§R12`), each with its reason and its check. A repository adopts the standards it needs, and an agent syncs pinned copies into its `docs/standards/`. From then on the repository's CI runs the checks. When an agent finds a rule missing or wrong, it files a gap. A standard you state in a session is filed the same way. Each one comes back to you as a decision. The approved change becomes a new version, and each repository moves to it when an agent syncs.
+Your standards live in one git repository as numbered standards (such as `STD-12`) of numbered rules (`§R12`), each with its reason and its check. An adopting repository declares the standards it needs, and an agent syncs pinned copies into its `docs/standards/` so CI enforces them.
+
+When an agent finds a rule missing or wrong, it files a gap. A standard you state in a session is filed the same way, and each item comes back to you as a decision. Approved changes become a new version that repositories pick up when an agent syncs.
 
 ## Learn more
 
-- [Documentation](docs/README.md): start here for setup, adopting a canon, checking a repository and writing rules.
-- [Guide](docs/usage.md): what to ask your agents for, the commands worth running yourself and where decisions come back to you.
-- [Command reference](docs/reference/README.md): every command, flag, output field and refusal code, and the [configuration](docs/reference/settings.md#configuration) variables.
+- [Documentation](docs/README.md): start here for setup, adopting a canon, checking a repository, and writing rules.
+- [Guide](docs/usage.md): what to ask your agents for, the commands worth running yourself, and where decisions come back to you.
+- [Command reference](docs/reference/README.md): every command, flag, output field, refusal code, and [configuration](docs/reference/settings.md#configuration) variable.
 - [Format](docs/format.md): how a canon and an adopting repository lay out their files.
 - [Orbit adapter](orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
-- [Documentation index](docs/INDEX.md), the [architecture](ARCHITECTURE.md) and the [feature board](docs/design/FEATURES.md).
+- [Documentation index](docs/INDEX.md), [architecture](ARCHITECTURE.md), and the [feature board](docs/design/FEATURES.md).
 - [Changelog](CHANGELOG.md): release history.
 
 ## Contributing
 
-See the [contributing guide](CONTRIBUTING.md) for the development gates, and [SECURITY.md](SECURITY.md) to report a security problem.
+See the [contributing guide](CONTRIBUTING.md) for local setup and development gates, and [SECURITY.md](SECURITY.md) to report a security problem.
 
 ## Licence
 

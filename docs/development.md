@@ -1,36 +1,137 @@
 ---
 type: guide
 summary: "The code and test rules a change to canon follows beyond the adopted standards: layers, the kit, lints, boundaries, commands and MCP tools, auditing, output, environment, errors, contracts, store writes and tests."
+reader: "A contributor or coding agent changing Rust code or tests under crates/"
+question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
 updated_date: 2026-12-10
 ---
 
 # Development rules
 
-Read this before changing anything under `crates/`. The [agent guide](../AGENTS.md) holds the
-repository's standing rules and gates; this page holds the rules for code and tests.
+Changes under `crates/` keep canon's three-crate layering (`canon -> canon-core -> canon-store`) over `cw-kit`, pass workspace lints and boundary checks, route commands and Model Context Protocol (MCP) tools through one chokepoint, persist through `Store`, and test behavior in isolated temp roots.
+
+Read this page before changing anything under `crates/`. The [agent guide](../AGENTS.md) holds the repository's standing rules and gates. For the layer map see [`ARCHITECTURE.md`](../ARCHITECTURE.md); for design and decisions see [`docs/design/0-canon/`](design/0-canon/); new features follow the [design conventions](design/CONVENTIONS.md).
+
+## Contents
+
+- [Code](#code)
+- [Crates and the cw-kit](#crates-and-the-cw-kit)
+- [Commands, MCP tools, and output](#commands-mcp-tools-and-output)
+- [Errors, contracts, and the store](#errors-contracts-and-the-store)
+- [Tests](#tests)
 
 ## Code
 
-- Layers: [`ARCHITECTURE.md`](../ARCHITECTURE.md). New features follow the [design conventions](design/CONVENTIONS.md).
-- Design and decisions: [`docs/design/0-canon/`](design/0-canon/).
-- Lints come from `[workspace.lints]`: no `unwrap`/`expect` in production code (STD-02 R13), no `print!` (use `tracing`; STD-02 R15), no lock guard across `.await` (STD-03 R1), no wildcard arm on an enum (STD-02 R27), no narrowing `as` (STD-02 R28), no `#[allow]` where an `#[expect(..., reason)]` would do and no `deny(warnings)` in source (STD-02 R35), at most one bool parameter (R36), no by-value parameter that is only read (R38), no one-letter binding, no glob import and no undocumented public item (STD-12 R14, R15, R18). CI runs clippy with `-D warnings`.
-- Boundaries have one mechanism each ([`ARCHITECTURE.md`](../ARCHITECTURE.md), Module rules): crate edges come from Cargo's package graph and module rules from grep, both in `scripts/check-dependency-direction.sh`; file access, the process environment and spawning a process are refused by clippy through `clippy.toml` (`disallowed_methods`, `disallowed_types`, denied). An exemption is a module-level `#![expect(..., reason = "...")]`, never an `allow`.
-- Default to `pub(crate)`; workspace dependencies via `.workspace = true` (STD-02 R8, R9).
-- Unit tests live in a sibling tests directory mirroring source file names, declared in its `mod.rs`; the crate-root tests directory is integration only (STD-02 R19, R20).
-- Never put internal task, friction or record ids in help, examples or messages; use placeholders such as `<id>` (STD-01 R23).
-- Three crates: `canon -> canon-core -> canon-store`, over the cw-kit from `constellation-works/satellites`, a git dependency pinned to one commit in the root `Cargo.toml`: `cw-base` (the one error type; the store and the core name it), `cw-fs` (file access; only the store names it), `cw-sqlite` (the database; only the store names it, and `rusqlite` only through its re-export) `cw-app` (the chokepoint, the captured environment and the audit log; only the core names it and re-exports what a surface needs) and `cw-cli` (the command line's mechanism: the terminal decision, the output sink, error rendering with the exit code, logging and grouped help; only the CLI crate names it) and `cw-mcp` (the MCP server; only the CLI crate names it). `main` reads the arguments and captures the environment once through the core's `capture_env()` (`Env::capture()` in `crates/canon-core/src/environment.rs`; STD-02 R7 keeps every read of the environment out of the CLI crate); clippy refuses every other read of the process. A command handler maps arguments to the app's `Command`, calls `app::<app>::exec` (one line forwarding to `cw_app::exec`), turns the `Outcome` into a payload, has it rendered and then settles the audit record; nothing else. The core holds the apps ([`crates/canon-core/src/app/`](../crates/canon-core/src/app/)), each implementing `cw_app::App`, and `composition.rs`, which builds the runtime from the captured `Env`. A flow loads from one store read, decides with the app's pure `rule`, and commits in one store write. No crate calls `std::fs` outside the core's `worktree/` module (STD-02 R47), the one place a repository's working tree is read or written. In the store, `driver/sqlite/` sets the database up (its file and lock wait in `mod.rs`; in `schema/`, one module per table and the one ordered step list) and returns the `cw_sqlite::Db`; each repository (one per record) holds that record's SQL and row mapping; `contract/` holds record shapes; none holds an app's rule. The core reaches a record only through `snapshot.<record>()` and `tx.<record>()`.
-- A noun's flags and handlers live in one module under [`crates/canon/src/command/`](../crates/canon/src/command/); a large noun becomes a directory there with one file per verb.
-- Every command is also an MCP tool (`crates/canon/src/mcp/`): its clap `Args` struct derives `Deserialize` and `JsonSchema` as the tool's input, and one line in `tools()` maps it to the CLI's `Command`, so the tool calls the same handler. A command with subcommands that also runs on its own (`upkeep`) is a tool for its own arguments, beside one tool per subcommand. A new command gets its tool in the same change (a test fails otherwise); a tool never holds a rule, a store call or file access, and nothing in `mcp/` writes to stdout. The one exemption is `setup`: it writes what an agent harness loads, so a tool would let an agent change its own configuration (STD-05); `NOT_TOOLS` in `crates/canon/tests/tool_parity.rs` names it, and a new exemption needs a decision in [The MCP surface](design/0-canon/4_decisions.md#the-mcp-surface).
-- Every mutating command is audited: declare it in the app's `Command::audit` (the match is exhaustive, so a new command must decide). Read-only commands return `None`; they never write (STD-01 R31). Audit lines carry ids and error codes, never argument values or messages. The audit log and its line format are the kit's (`cw_app::AuditLog`); the template writes no audit file of its own.
-- Only `crates/canon/src/output/` touches stdout, stderr, TTY state or color/format env vars (STD-02 R15), and only through `cw-cli`: `lib.rs` probes the streams once, the kit's `Terminal::decide` decides, and every byte goes through `cw_cli::Sink`. `output/` holds the payloads and each command's view (a `cw_cli::Table`, or a detail text), never a terminal check, colour decision, table layout or logging setup of its own. stdout is payload only (STD-01 R12).
-- An environment variable is declared once, as a `canon_core::EnvVar`: the kit's in `cw_app::env` (listed in its `KIT_VARS`), or the CLI's own, declared in the module that reads it and passed to `env_table()` in `crates/canon/src/lib.rs`. It is read through that declaration; no other source file spells its name as a string. `docs/reference/settings.md`'s variables table is rendered from the declarations: after adding one, run `make goldens UPDATE=1`, or `make ci` fails (STD-01 R25).
-- Errors: each unit keeps a typed `thiserror` enum and translates it into `cw_base::Error` in one `From` impl beside the enum, stating its `Kind` and stable code (STD-02 R10 to R12). `exec` returns that one type; nothing converts an error at a call site. Errors reach stderr and the exit code only through `cw_cli::Sink::report` (STD-01 R19, R20); the surface supplies the remedy (`error.rs`, `hint`) and maps no kind to a code.
-- `--json` field names and the store's persisted shape are contracts (STD-01 R10, STD-02 R16): add fields, never rename or retype them. A schema change adds a named step to its table's module under [`crates/canon-store/src/driver/sqlite/schema/`](../crates/canon-store/src/driver/sqlite/schema/) and appends it to `MIGRATIONS` in `schema/mod.rs`, never renumbering a shipped step; only `schema/` holds a statement that changes the schema (STD-03 R23).
-- Store writes go through `Store::write`, one `IMMEDIATE` transaction through `cw_sqlite::Db::write` (the audit log is the kit's, appended under its own lock) (STD-03 R5, R6). Never rewrite a durable file in place. Reads go through one read-only `cw_sqlite` reader and take no lock. Store state is owner-only and checked on every read and write.
+### Workspace lints
+
+Lints come from `[workspace.lints]` in `Cargo.toml` and `clippy.toml`. CI runs Clippy with `-D warnings`.
+
+| Rule | Standard |
+| --- | --- |
+| No `unwrap` or `expect` in production code | STD-02 R13 |
+| No `print!` or `eprint!` (use `tracing`) and no `dbg!` | STD-02 R15 |
+| No lock guard held across `.await` | STD-03 R1 |
+| No wildcard arm on an enum match | STD-02 R27 |
+| No narrowing `as` casts (truncation, sign loss, or wrap) | STD-02 R28 |
+| Use `#[expect(..., reason = "...")]` over `#[allow]`; no `deny(warnings)` in source | STD-02 R35 |
+| At most one `bool` parameter and at most seven parameters per function | STD-02 R36, R51 |
+| Explicit `Rc`/`Arc` clones, no `Rc<String>`, and no read-only by-value parameter | STD-02 R38 |
+| No one-letter binding, no glob import, and no undocumented public item | STD-12 R14, R15, R18 |
+| Ordered top-level items and struct literal fields in declaration order | STD-12 R20, R23 |
+
+### Boundaries and general source rules
+
+Boundaries have one enforcement mechanism each ([`ARCHITECTURE.md`](../ARCHITECTURE.md#module-rules)):
+
+- **Crate and module edges:** `scripts/check-dependency-direction.sh` checks crate edges from Cargo's package graph (`cargo metadata`) and module rules via grep and cycle checks.
+- **File, environment, and process bans:** Clippy denies `disallowed_methods` and `disallowed_types` configured in `clippy.toml`.
+- **Exemptions:** Any exemption is a module-level `#![expect(..., reason = "...")]`, never an `allow`.
+- **Visibility and dependencies:** Default to `pub(crate)`, and pull workspace dependencies via `.workspace = true` (STD-02 R8, R9).
+- **Test placement:** Unit tests live in a sibling `tests/` directory mirroring source file names and declared in its `mod.rs`; the crate-root `tests/` directory is integration only (STD-02 R19, R20).
+- **Public text:** Never put internal task, friction, or record ids in help, examples, or messages; use placeholders such as `<id>` (STD-01 R23).
+
+## Crates and the cw-kit
+
+The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, pinned to one git commit in the root `Cargo.toml`.
+
+| Kit crate | Allowed in | Role |
+| --- | --- | --- |
+| `cw-base` | `canon-store`, `canon-core` | The one error type and clock (`canon-core` re-exports what a surface needs) |
+| `cw-fs` | `canon-store` (normal) | Data-directory file access |
+| `cw-sqlite` | `canon-store` only | SQLite database (`rusqlite` is reached only through its re-export) |
+| `cw-app` | `canon-core` only | Chokepoint, captured environment, and audit log (`canon-core` re-exports surface types) |
+| `cw-git` | `canon-core` only | Bounded `git` execution and commit/tree/blob reads |
+| `cw-supervise` | `canon-core` only | Bounded child-process runner (named only in `script/`) |
+| `cw-cli` | `canon` only | Terminal decision, output sink, error rendering, exit code, logging, and grouped help |
+| `cw-mcp` | `canon` only | Stdio MCP server over typed tools |
+| `cw-testkit` | Dev-dependency only | Private temp roots, isolated child runner, and goldens |
+
+### Invocation and layer responsibilities
+
+- **Entry (`main`):** Reads arguments once and captures the environment once through `canon_core::capture_env()` (`Env::capture()` in `crates/canon-core/src/environment.rs`; STD-02 R7 keeps every environment read out of `canon`). Clippy refuses every other read of the process.
+- **Command handlers:** Map parsed arguments to the app's `Command`, call `app::<app>::exec` (one line forwarding to `cw_app::exec`), convert `Outcome` to a payload, render it, and settle the audit record; nothing else.
+- **Core (`canon-core`):** Holds the apps ([`crates/canon-core/src/app/`](../crates/canon-core/src/app/)), each implementing `cw_app::App`, plus `composition.rs`, which builds the runtime from the captured `Env`. A store-backed flow loads from one store read, decides with the app's pure `rule`, and commits in one store write.
+- **Working-tree I/O:** No crate calls `std::fs` outside `canon-core`'s `worktree/` module (STD-02 R47), the one place a repository's working tree is read or written.
+- **Store (`canon-store`):** `driver/sqlite/` configures the database (file and lock wait in `mod.rs`; `schema/` holds one module per table and the ordered step list) and returns `cw_sqlite::Db`. Each repository (one per record) holds SQL and row mapping; `contract/` holds record shapes; none holds an app's rule.
+- **Record access:** `canon-core` reaches stored records only through `snapshot.<record>()` and `tx.<record>()`.
+
+## Commands, MCP tools, and output
+
+### Commands and MCP parity
+
+A noun's flags and handlers live in one module under [`crates/canon/src/command/`](../crates/canon/src/command/). A large noun becomes a directory there with one file per verb.
+
+Every command is also an MCP tool in `crates/canon/src/mcp/`:
+
+- **Shared declaration:** A command's clap `Args` struct derives `Deserialize` and `JsonSchema` as the tool's input, and one line in `tools()` maps it to the CLI's `Command` so the tool calls the same handler.
+- **Commands with subcommands:** A command that also runs on its own (such as `upkeep`) gets a tool for its own arguments alongside one tool per subcommand.
+- **Parity and boundaries:** Add the MCP tool in the same change as a new command (a parity test fails otherwise). A tool never holds a rule, store call, or file access, and nothing in `mcp/` writes to stdout outside the stdio protocol.
+- **Exemptions:** `setup` is the one exempted command (it writes files loaded by an agent harness, so a tool would let an agent edit its own configuration, STD-05). `NOT_TOOLS` in `crates/canon/tests/tool_parity.rs` names it; any new exemption needs a decision in [The MCP surface](design/0-canon/4_decisions.md#the-mcp-surface).
+
+### Auditing
+
+- **Exhaustive declaration:** Every mutating command is audited by declaring it in the app's `Command::audit` (the match is exhaustive, so every new command must decide).
+- **Read-only commands:** Return `None` from `Command::audit` and never write (STD-01 R31).
+- **Log contents and ownership:** Audit lines carry ids and error codes, never argument values or messages. The log and its line format belong to `cw_app::AuditLog`; canon writes no audit file of its own.
+
+### Output and terminal ownership
+
+Only `crates/canon/src/output/` touches stdout, stderr, TTY state, or color/format environment variables (STD-02 R15), and only through `cw-cli`.
+
+- `lib.rs` probes streams once, `Terminal::decide` decides mode and color, and every byte goes through `cw_cli::Sink`.
+- `output/` holds payloads and each command's view (`cw_cli::Table` or detail text), never its own terminal check, color decision, table layout, or logging setup.
+- stdout carries payload only (STD-01 R12).
+
+### Environment variables
+
+Every environment variable is declared once as a `canon_core::EnvVar`: either in `cw_app::env` (listed in `KIT_VARS`), or in the module that reads it (such as `canon_core::app::setup::VARS` in `crates/canon-core/src/app/setup/provider.rs`) and passed to `canon_core::env::table` inside `env_table()` in `crates/canon/src/lib.rs`.
+
+Read each variable only through its declaration; no other source file spells its name as a string. `docs/reference/settings.md`'s variables table is generated from the declarations: after adding one, run `make goldens UPDATE=1`, or `make ci` fails (STD-01 R25).
+
+## Errors, contracts, and the store
+
+### Errors
+
+- **Typed translation:** Each unit keeps a typed `thiserror` enum and translates it into `cw_base::Error` in one `From` impl beside the enum, stating its `Kind` and stable code (STD-02 R10 to R12).
+- **No call-site conversion:** `exec` returns that one error type; nothing converts an error at a call site.
+- **Rendering and remedies:** Errors reach stderr and the exit code only through `cw_cli::Sink::report` (STD-01 R19, R20). The surface supplies the remedy (`error.rs`, `hint`) and maps no kind to a code.
+
+### Contracts and schema migrations
+
+`--json` field names and the store's persisted shape are contracts (STD-01 R10, STD-02 R16): add fields, never rename or retype them.
+
+A schema change adds a named step to its table's module under [`crates/canon-store/src/driver/sqlite/schema/`](../crates/canon-store/src/driver/sqlite/schema/) and appends it to `MIGRATIONS` in `schema/mod.rs`, never renumbering a shipped step. Only `schema/` holds a statement that changes the schema (STD-03 R23).
+
+### Store reads and writes
+
+- **Writes:** Go through `Store::write`, one `IMMEDIATE` transaction via `cw_sqlite::Db::write` (the audit log is `cw-app`'s, appended under its own lock) (STD-03 R5, R6). Never rewrite a durable file in place.
+- **Reads:** Observations go through `Store::read`, one strict read-only `cw_sqlite` reader taking no lock and creating or changing no file (pre-write checks in mutating flows may use `Store::read_before_write`).
+- **Permissions:** Store state is owner-only and checked on every read and write.
 
 ## Tests
 
-- Use integration tests or goldens first (STD-04 R23). Every test must exercise behavior (STD-02 R21). No text-matching tests (`include_str!` plus `contains()` over source or copy).
-- A fix comes with a regression test through the real entry point (the built binary or the public API), seen failing before the fix (STD-04 R1, R2).
-- Tests never touch real host state: a private temp root is `cw_testkit::TempRoot`; every child runs through `TempRoot::command` (its environment cleared to `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES`), with only named variables added, including the script-specific integration tests under `crates/canon/tests/`; goldens compare through `cw_testkit::Goldens` ([test support](../crates/canon/tests/support/mod.rs); STD-03 R20). `cw-testkit` is a dev-dependency only.
+- **Behavior first:** Prefer integration tests or goldens first (STD-04 R23). Every test must exercise behavior (STD-02 R21); never write text-matching tests (`include_str!` plus `contains()` over source or copy).
+- **Regression tests:** Every fix includes a regression test through the real entry point (the built binary or public API), seen failing before the fix (STD-04 R1, R2).
+- **Isolated temp roots:** Tests never touch real host state. Use `cw_testkit::TempRoot` for private roots, and run every child through `TempRoot::command` (environment cleared to `HOME`, `PATH`, `CANON_ROOT`, and `GIT_CEILING_DIRECTORIES`, with only named variables added, including the script-specific integration tests under `crates/canon/tests/`; STD-03 R20).
+- **Goldens and testkit scope:** Compare goldens through `cw_testkit::Goldens` ([test support](../crates/canon/tests/support/mod.rs)). Keep `cw-testkit` as a dev-dependency only.

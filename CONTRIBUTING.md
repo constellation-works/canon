@@ -1,55 +1,53 @@
 ---
 type: guide
 summary: How to set up a checkout of canon, the checks a change must pass, and how agents may work on it.
+reader: "A contributor or coding agent setting up a checkout and preparing a pull request"
+question: "How do you set up a checkout of canon, which checks must a change pass, and how may coding agents contribute?"
 created_date: 2026-11-22
 updated_date: 2026-12-10
 ---
 
 # Contributing
 
+Install Rust through rustup along with Git, Make, Python 3, and `jq`, target `agent-main` after passing the `make` gates below, and follow [AGENTS.md](AGENTS.md) when working with a coding agent.
+
+For the codebase map and coding rules, see [canon documentation](docs/README.md), [ARCHITECTURE.md](ARCHITECTURE.md), and the [development rules](docs/development.md). When a new feature needs a design, copy the appropriate scaffold from [design conventions](docs/design/CONVENTIONS.md).
+
 ## Setup
 
-Install Rust through rustup, Git, Make, Python 3 and `jq` (the
-dependency-direction gate reads `cargo metadata` with it). Rustup installs
-the toolchain that [`rust-toolchain.toml`](rust-toolchain.toml) pins, with
-rustfmt and Clippy. The [CI workflow](.github/workflows/ci.yml) reads that
-pin and pins the cargo-deny and cargo-nextest versions.
+Install these tools before building or running the gates:
+
+- **Rust (via rustup):** Rustup reads [`rust-toolchain.toml`](rust-toolchain.toml) and installs the pinned toolchain with `rustfmt` and Clippy.
+- **Git, Make, Python 3, and `jq`:** `jq` is required by `scripts/check-dependency-direction.sh` to inspect `cargo metadata`.
+
+Both [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) read [`rust-toolchain.toml`](rust-toolchain.toml) and pin the `cargo-deny` and `cargo-nextest` versions. Locally, the Makefile warns if `cargo-deny` or `cargo-nextest` is missing and falls back to plain `cargo test` when nextest is unavailable; CI requires both tools.
 
 ## Required checks
 
-A pull request targets `agent-main`. Linux CI runs `make ci`; the macOS job
-also runs `make ci`, except that it is skipped for a pull request changing
-only Markdown files at the repository root or under `docs/`. Before handing a
-change over, run at least:
+Pull requests target `agent-main`. [Linux CI](.github/workflows/ci.yml) runs `make ci` and `make msrv`. [macOS CI](.github/workflows/ci-macos.yml) runs `make ci`, except that it is skipped on pull requests changing only Markdown files at the repository root or under `docs/`.
 
-```sh
-make ci-fast          # formatting, structure and source style, docs and standards
-make ci-lint          # Clippy and cargo-deny
-make test             # nextest and doctests
-make goldens          # compare help and output from the built binary
-make installer-test   # install.sh against the built binary, offline
-make ci               # run all gates
-```
+Before handing a change over, run the relevant gates:
 
-After an intended help or output change, run `make goldens UPDATE=1`
-and review the diff. After a design stage or next step changes, run
-`make feature-board` and include the updated board. After adding,
-removing or re-summarizing a document, run `make doc-index` and include
-the updated [index](docs/INDEX.md).
+| Command | What it checks |
+| --- | --- |
+| `make ci-fast` | Formatting, structure, source style, docs, standards, plugin mirror, and Orbit plugin unit tests (no compile) |
+| `make ci-lint` | Clippy (`-D warnings`) and `cargo-deny` |
+| `make test` | `cargo-nextest` (or plain Cargo tests locally) and doctests |
+| `make goldens` | `--help`, version, MCP tool list, and environment table goldens against the built binary |
+| `make orbit-plugin-test` | Orbit adapter integration tests against the built binary |
+| `make installer-test` | Offline `install.sh` smoke test against the built binary |
+| `make ci` | All six gates above |
 
-The [architecture](ARCHITECTURE.md) describes the layers. Copy the
-appropriate design scaffold from [the design conventions](docs/design/CONVENTIONS.md)
-when a new feature needs a design.
+When your change updates generated files, regenerate and commit them in the same pull request:
 
-Locally, the Makefile warns about missing cargo-deny and cargo-nextest and
-uses plain Cargo tests when nextest is unavailable. CI requires both tools.
+| When you change | Run | What to commit |
+| --- | --- | --- |
+| Help text, CLI output, or environment variables | `make goldens UPDATE=1` | Review and commit the updated goldens as a contract change |
+| A feature's design stage or next step | `make feature-board` | Commit the updated [feature board](docs/design/FEATURES.md) |
+| Adding, removing, or re-summarizing a document | `make doc-index` | Commit the updated [documentation index](docs/INDEX.md) |
 
 ## Using agents
 
-Coding agents may write and review changes here. The
-[agent guide](AGENTS.md) (also `CLAUDE.md`) is their brief: the rules a
-change follows, the branch rules, and the gates. A change made with an
-agent meets the same checks and review as any other, and a person decides
-what merges: neither an implementation request nor a passing PR authorizes
-an agent to merge. Agents never put an internal task or record id in help,
-messages or a public document.
+Coding agents may write and review changes in this repository. The [agent guide](AGENTS.md) (also symlinked as `CLAUDE.md`) is their brief: standing rules, branch rules, and gates.
+
+An agent-authored change meets the same checks and review as any other, and a person decides what merges. Neither an implementation request nor a passing pull request authorizes an agent to merge. Agents never put an internal task or record id in help, messages, or a public document.
