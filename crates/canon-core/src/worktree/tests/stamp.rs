@@ -40,6 +40,37 @@ fn a_stamp_is_equal_until_something_is_written() {
 }
 
 #[test]
+fn a_captured_stamp_detects_directory_entry_changes() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree.stamp(&PATHS).unwrap();
+    assert_eq!(worktree.changed_since(&before).unwrap(), None);
+
+    let scratch = worktree.root().join("docs/standards/.scratch");
+    std::fs::write(&scratch, "x").unwrap();
+    std::fs::remove_file(&scratch).unwrap();
+
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some("docs/standards".to_owned())
+    );
+}
+
+#[test]
+fn a_captured_stamp_detects_a_rewritten_nested_file() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree.stamp(&PATHS).unwrap();
+    let path = "docs/standards/STD-01/STD-01.md";
+    worktree.write(path, b"two\n", Mode::Plain).unwrap();
+
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some(path.to_owned())
+    );
+}
+
+#[test]
 fn a_rewrite_with_the_same_bytes_still_changes_the_stamp() {
     let temp = TempRoot::new("CANON").unwrap();
     let worktree = fixture(&temp);

@@ -48,7 +48,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 |---|---|---|
 | `adopt` | yes | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
 | `amend` | yes | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
-| `certify` | yes | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole under `sync`'s worktree lock |
+| `certify` | yes | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked between generation stamps, and `sync`'s worktree lock is held only to compare them and write |
 | `check` | no | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance |
 | `due` | no | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
 | `fetch` | yes | Clones or updates the declared canon's mirror, and owns the declaration reader shared with `sync` |
@@ -168,7 +168,7 @@ app/                 Defines one app per subject; imports composition, format, g
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering, a path inside the vendored directory
   certify/
     mod.rs           Command, Outcome, Refusal, Error, exec, as for init; CertifyApp (audited)
-    write.rs         one flow: under the worktree lock, the declaration, the vendored copy, git's index and each file's blob id, then the ledger read, merged and written whole only while unchanged
+    write.rs         one flow: the declaration, the vendored copy, git's index, each file's blob id and the ledger read and stamped without a lock, then under the worktree lock the stamps compared and the ledger merged and written whole only while unchanged
     rule.rs          pure: the reader label, the --open rules, a row's path, and the merge of earlier and written rows
   due/
     mod.rs           Command, Outcome, Refusal, Error, exec, as for init; DueApp (nothing audited); the default bounds

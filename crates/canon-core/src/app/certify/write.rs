@@ -1,16 +1,18 @@
-//! `certify`: under the worktree lock, read the declaration, the vendored
-//! copy, the index and the ledger, check every file, then write the ledger
-//! whole or not at all.
+//! `certify`: stamp what it reads, read the declaration, the vendored copy,
+//! the index, each file and the ledger without the lock, check every file,
+//! then take the worktree lock only to compare the stamps and write the
+//! ledger whole or not at all.
 
 use super::rule;
 use super::{Certified, Error, Outcome, Refusal};
+use crate::app::fetch::declared;
 use crate::app::resolve::{RuleSet, RuleSets};
 use crate::composition::Ctx;
 use crate::format::ledger::{self, Row};
 use crate::format::lint::adopter;
-use crate::format::{FileKind, cite};
+use crate::format::{FileKind, cite, config};
 use crate::git::Repository;
-use crate::worktree::{Error as WorktreeError, Mode, Worktree};
+use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -32,14 +34,18 @@ struct Read {
     path: String,
     blob: String,
     set: RuleSet,
+    /// The file's stamp from before it was read.
+    seen: Stamp,
 }
 
 /// Write a row for each file `claim` names into the ledger of its standard
 /// at `root`, replacing a row for the same path and dropping the rows of
 /// paths no longer tracked or bound. Every file is checked before anything
-/// is written; the worktree lock `sync` takes covers the reads and the
-/// write, and the ledger is replaced only while it still holds what was
-/// read.
+/// is written. The reads and the `git` calls run without the worktree lock
+/// (STD-03@3 §R1): what they read is stamped first, and the lock `sync`
+/// takes is held only to compare the stamps again and write, so a change
+/// in between is refused as `concurrent_edit`, and the ledger is replaced
+/// only while it still holds what was read (§R6).
 pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result<Outcome, Error> {
     let refused = |refusal| Error::Refused {
         root: root.clone(),
@@ -70,13 +76,19 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
                 .ok_or_else(|| refused(Refusal::PathInvalid(given.clone())))
         })
         .collect::<Result<BTreeSet<String>, Error>>()?;
-    let _hold = worktree.hold_root().map_err(|err| {
-        if let WorktreeError::Busy { holder, .. } = &err {
-            refused(Refusal::Busy { holder: *holder })
-        } else {
-            Error::Worktree(err)
-        }
-    })?;
+    // The declaration is stamped before it is read, and the vendored
+    // directory it names before that is read, so a write after either
+    // stamp shows when they are compared again under the lock. A
+    // declaration that cannot be read is left for the load to refuse.
+    let declaration = worktree.stamp(&[config::FILE])?;
+    let vendored_at = match declared(&worktree)? {
+        Ok(declared) => Some(declared.adopt.path),
+        Err(_) => None,
+    };
+    let vendored = match &vendored_at {
+        Some(path) => worktree.stamp(&[path.as_str()])?,
+        None => Stamp::default(),
+    };
     let sets = RuleSets::load(&root)?;
     if !sets.adopted().contains(&standard) {
         return Err(refused(Refusal::NotAdopted(standard)));
@@ -100,10 +112,17 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
                 rules: set.rules,
             }));
         }
+        let seen = worktree.stamp(&[path.as_str()])?;
         let blob = repository.blob_id(worktree.read(&path)?)?;
-        read.push(Read { path, blob, set });
+        read.push(Read {
+            path,
+            blob,
+            set,
+            seen,
+        });
     }
     let file = format!("{}/{standard}{}", ledger::DIRECTORY, ledger::EXTENSION);
+    let ledger_seen = worktree.stamp(&[file.as_str()])?;
     let earlier = match worktree.read(&file) {
         Ok(bytes) => Some(bytes),
         Err(WorktreeError::NotFound { .. }) => None,
@@ -142,6 +161,23 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
         ) && sets.of(path, &standard).is_some()
     });
     let text = ledger::render(&standard, &rows);
+    // Held until this function returns, and only for the comparison and
+    // the write: every read and every `git` call is behind us.
+    let _hold = worktree.hold_root().map_err(|err| {
+        if let WorktreeError::Busy { holder, .. } = &err {
+            refused(Refusal::Busy { holder: *holder })
+        } else {
+            Error::Worktree(err)
+        }
+    })?;
+    unchanged(&worktree, &declaration)?;
+    if vendored_at.is_some() {
+        unchanged(&worktree, &vendored)?;
+    }
+    for one in &read {
+        unchanged(&worktree, &one.seen)?;
+    }
+    unchanged(&worktree, &ledger_seen)?;
     store(&worktree, &file, earlier.as_deref(), text.as_bytes())?;
     Ok(Outcome::Certified {
         root,
@@ -160,6 +196,14 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
             .collect(),
         dropped,
     })
+}
+
+/// Refuse with [`WorktreeError::Changed`] when any captured entry has changed.
+fn unchanged(worktree: &Worktree, seen: &Stamp) -> Result<(), Error> {
+    if let Some(path) = worktree.changed_since(seen)? {
+        return Err(WorktreeError::Changed { path }.into());
+    }
+    Ok(())
 }
 
 /// The rule set of `path` for `standard`, or why it gets no row: it is in
