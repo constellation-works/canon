@@ -129,26 +129,32 @@ pub fn parse(standard: &str, text: &str) -> (Vec<Row>, Vec<Fault>) {
                 continue;
             }
         };
-        if let Some(first) = seen.get(&found.path) {
+        let duplicate = seen.get(&found.path).copied();
+        if let Some(first) = duplicate {
             faults.push(Fault::Duplicate {
                 line: number,
-                first: *first,
-                path: found.path,
+                first,
+                path: found.path.clone(),
             });
-            continue;
+        } else {
+            seen.insert(found.path.clone(), number);
         }
-        seen.insert(found.path.clone(), number);
-        match &last {
-            Some(above) if found.path.as_bytes() < above.as_bytes() => {
-                faults.push(Fault::Unordered {
-                    line: number,
-                    path: found.path.clone(),
-                    after: above.clone(),
-                });
+        if duplicate.is_none() {
+            match &last {
+                Some(above) if found.path.as_bytes() < above.as_bytes() => {
+                    faults.push(Fault::Unordered {
+                        line: number,
+                        path: found.path.clone(),
+                        after: above.clone(),
+                    });
+                }
+                _ => {}
             }
-            _ => last = Some(found.path.clone()),
         }
-        rows.push(found);
+        last = Some(found.path.clone());
+        if duplicate.is_none() {
+            rows.push(found);
+        }
     }
     (rows, faults)
 }
