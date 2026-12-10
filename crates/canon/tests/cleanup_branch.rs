@@ -1,0 +1,527 @@
+//! Integration coverage for `scripts/cleanup-branches.sh` and its Makefile target.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![cfg(unix)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test sets up fixture files and runs the script in a temp root"
+)]
+
+mod support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use support::CommandDeadline;
+use support::script::{copy_script, repo_root};
+
+struct RepoFixture {
+    temp: cw_testkit::TempRoot,
+    script: PathBuf,
+    tmpdir: PathBuf,
+    primary: PathBuf,
+    wt_invoking: PathBuf,
+    wt_agent: PathBuf,
+    wt_dirty: PathBuf,
+    wt_merged: PathBuf,
+    wt_detached: PathBuf,
+    dirty_base_rev: String,
+}
+
+fn git_in(temp: &cw_testkit::TempRoot, dir: &Path, args: &[&str]) -> Output {
+    let output = temp
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .expect("run fixture git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn commit_file(temp: &cw_testkit::TempRoot, dir: &Path, name: &str, body: &str, message: &str) {
+    fs::write(dir.join(name), body).unwrap();
+    git_in(temp, dir, &["add", name]);
+    git_in(temp, dir, &["commit", "-q", "-m", message]);
+}
+
+fn setup_repo_fixture() -> RepoFixture {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = copy_script("cleanup-branches.sh", root);
+    let tmpdir = temp.elsewhere("tmp");
+    fs::create_dir_all(&tmpdir).unwrap();
+    let primary = temp.elsewhere("repo");
+    fs::create_dir_all(&primary).unwrap();
+
+    git_in(&temp, &primary, &["init", "-q", "-b", "main"]);
+    commit_file(&temp, &primary, "README.md", "base\n", "initial");
+
+    // Create agent-main ahead of main by one commit.
+    git_in(&temp, &primary, &["checkout", "-q", "-b", "agent-main"]);
+    commit_file(&temp, &primary, "agent.txt", "agent\n", "agent commit");
+    git_in(&temp, &primary, &["checkout", "-q", "main"]);
+
+    // Merged branch (at agent-main) and unmerged local branch (no worktree).
+    git_in(&temp, &primary, &["branch", "merged-topic", "agent-main"]);
+    git_in(
+        &temp,
+        &primary,
+        &["branch", "orbit/branch-only", "agent-main"],
+    );
+    git_in(
+        &temp,
+        &primary,
+        &["checkout", "-q", "-b", "unmerged-local", "agent-main"],
+    );
+    commit_file(&temp, &primary, "local.txt", "local\n", "unmerged local");
+    git_in(&temp, &primary, &["checkout", "-q", "main"]);
+
+    // Linked worktree from which we invoke the script (must be kept along with its branch).
+    let wt_invoking = temp.elsewhere("wt-invoking");
+    git_in(
+        &temp,
+        &primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "invoking-branch",
+            wt_invoking.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+
+    // Linked worktree on agent-main (must be kept).
+    let wt_agent = temp.elsewhere("wt-agent");
+    git_in(
+        &temp,
+        &primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt_agent.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+
+    // Dirty unmerged Orbit worktree (must be marked DIRTY, UNMERGED, ORBIT and patch-backed-up).
+    let wt_dirty = temp.elsewhere("wt-dirty");
+    git_in(
+        &temp,
+        &primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "orbit/task-1",
+            wt_dirty.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    commit_file(&temp, &wt_dirty, "tracked.txt", "v1\n", "orbit work");
+    let dirty_base_rev = String::from_utf8(git_in(&temp, &wt_dirty, &["rev-parse", "HEAD"]).stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    fs::write(wt_dirty.join("tracked.txt"), "v2 uncommitted\n").unwrap();
+    fs::write(wt_dirty.join("untracked.txt"), "brand new file\n").unwrap();
+
+    // Clean merged worktree.
+    let wt_merged = temp.elsewhere("wt-merged");
+    git_in(
+        &temp,
+        &primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt_merged.to_str().unwrap(),
+            "merged-topic",
+        ],
+    );
+
+    // Detached unmerged worktree.
+    let wt_detached = temp.elsewhere("wt-detached");
+    git_in(
+        &temp,
+        &primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_detached.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    commit_file(&temp, &wt_detached, "detach.txt", "d\n", "detached commit");
+
+    // Add tags matching protected branch names to verify %(refname:lstrip=2).
+    git_in(&temp, &primary, &["tag", "main"]);
+    git_in(&temp, &primary, &["tag", "agent-main"]);
+
+    RepoFixture {
+        temp,
+        script,
+        tmpdir,
+        primary,
+        wt_invoking,
+        wt_agent,
+        wt_dirty,
+        wt_merged,
+        wt_detached,
+        dirty_base_rev,
+    }
+}
+
+fn list_branches(temp: &cw_testkit::TempRoot, dir: &Path) -> Vec<String> {
+    let out = git_in(
+        temp,
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)",
+            "refs/heads/",
+        ],
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn list_worktree_paths(temp: &cw_testkit::TempRoot, dir: &Path) -> Vec<PathBuf> {
+    let out = git_in(temp, dir, &["worktree", "list", "--porcelain"]);
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree ").map(PathBuf::from))
+        .collect()
+}
+
+fn run_cleanup(fixture: &RepoFixture, cwd: &Path, args: &[&str]) -> Output {
+    fixture
+        .temp
+        .command(&fixture.script)
+        .args(args)
+        .current_dir(cwd)
+        .env("TMPDIR", &fixture.tmpdir)
+        .stdin(Stdio::null())
+        .output_with_deadline()
+        .unwrap()
+}
+
+#[test]
+fn dry_run_reports_marks_and_changes_no_worktree_or_branch() {
+    let fixture = setup_repo_fixture();
+    let branches_before = list_branches(&fixture.temp, &fixture.primary);
+    let worktrees_before = list_worktree_paths(&fixture.temp, &fixture.primary);
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let dirty_line = stdout
+        .lines()
+        .find(|line| line.contains("wt-dirty"))
+        .unwrap_or_else(|| panic!("missing wt-dirty line in:\n{stdout}"));
+    assert!(dirty_line.contains("orbit/task-1"), "{dirty_line}");
+    assert!(dirty_line.contains("DIRTY"), "{dirty_line}");
+    assert!(dirty_line.contains("UNMERGED"), "{dirty_line}");
+    assert!(dirty_line.contains("ORBIT"), "{dirty_line}");
+
+    let merged_line = stdout
+        .lines()
+        .find(|line| line.contains("wt-merged"))
+        .unwrap_or_else(|| panic!("missing wt-merged line in:\n{stdout}"));
+    assert!(merged_line.contains("merged-topic"), "{merged_line}");
+    assert!(merged_line.contains("clean"), "{merged_line}");
+
+    let detached_line = stdout
+        .lines()
+        .find(|line| line.contains("wt-detached"))
+        .unwrap_or_else(|| panic!("missing wt-detached line in:\n{stdout}"));
+    assert!(detached_line.contains("detached"), "{detached_line}");
+    assert!(detached_line.contains("UNMERGED"), "{detached_line}");
+
+    // Protected worktrees and branches must not appear in removal lines.
+    assert!(!stdout.contains("wt-invoking"), "{stdout}");
+    assert!(!stdout.contains("wt-agent"), "{stdout}");
+    assert!(!stdout.contains("invoking-branch"), "{stdout}");
+    assert!(
+        !stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with("main ")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with("agent-main ")),
+        "{stdout}"
+    );
+
+    // Selected local branches must appear with expected marks.
+    let unmerged_branch_line = stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with("unmerged-local "))
+        .unwrap_or_else(|| panic!("missing unmerged-local line in:\n{stdout}"));
+    assert!(
+        unmerged_branch_line.contains("UNMERGED"),
+        "{unmerged_branch_line}"
+    );
+    let orbit_branch_line = stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with("orbit/branch-only "))
+        .unwrap_or_else(|| panic!("missing orbit/branch-only line in:\n{stdout}"));
+    assert!(orbit_branch_line.contains("ORBIT"), "{orbit_branch_line}");
+
+    // Nothing was mutated.
+    assert_eq!(
+        branches_before,
+        list_branches(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(
+        worktrees_before,
+        list_worktree_paths(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.wt_dirty.join("tracked.txt")).unwrap(),
+        "v2 uncommitted\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.wt_dirty.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
+    assert_eq!(fs::read_dir(&fixture.tmpdir).unwrap().count(), 0);
+}
+
+#[test]
+fn confirm_saves_dirty_worktree_patches_and_removes_selected_items() {
+    let fixture = setup_repo_fixture();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let patch_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Dirty worktree patches saved in: "))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing reported patch dir in:\n{stdout}"));
+    assert!(
+        patch_dir.starts_with(&fixture.tmpdir),
+        "patch dir {patch_dir:?} outside tmpdir"
+    );
+    assert!(
+        patch_dir.is_dir(),
+        "reported patch dir was deleted: {patch_dir:?}"
+    );
+
+    let patch_path = stdout
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("Saved dirty worktree patch: ")
+                .and_then(|rest| rest.split(" (worktree:").next())
+        })
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing saved patch path in:\n{stdout}"));
+    assert!(
+        patch_path.is_file(),
+        "saved patch file missing: {patch_path:?}"
+    );
+
+    // Selected worktrees and branches are gone.
+    assert!(!fixture.wt_dirty.exists());
+    assert!(!fixture.wt_merged.exists());
+    assert!(!fixture.wt_detached.exists());
+
+    // Primary, invoking, agent-main worktrees and protected branches remain.
+    assert!(fixture.primary.exists());
+    assert!(fixture.wt_invoking.exists());
+    assert!(fixture.wt_agent.exists());
+    let branches_after = list_branches(&fixture.temp, &fixture.primary);
+    assert_eq!(
+        branches_after,
+        vec![
+            "agent-main".to_string(),
+            "invoking-branch".to_string(),
+            "main".to_string(),
+        ]
+    );
+
+    // Verify the saved patch restores both tracked and untracked changes on top of the base commit.
+    let verify_wt = fixture.temp.elsewhere("verify-patch");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &fixture.dirty_base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", patch_path.to_str().unwrap()],
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
+        "v2 uncommitted\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
+}
+
+#[test]
+fn rejects_unknown_flags_and_alternate_confirm_spellings() {
+    let fixture = setup_repo_fixture();
+    let branches_before = list_branches(&fixture.temp, &fixture.primary);
+    let worktrees_before = list_worktree_paths(&fixture.temp, &fixture.primary);
+
+    for bad_arg in ["--yes", "--force", "-y", "confirm"] {
+        let out = run_cleanup(&fixture, &fixture.wt_invoking, &[bad_arg]);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected usage error exit 2 for {bad_arg}, got {:?}, stderr: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(bad_arg), "{stderr}");
+        assert!(stderr.contains("--confirm"), "{stderr}");
+    }
+
+    assert_eq!(
+        branches_before,
+        list_branches(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(
+        worktrees_before,
+        list_worktree_paths(&fixture.temp, &fixture.primary)
+    );
+}
+
+#[test]
+fn makefile_wires_cleanup_branches_safely() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    fs::copy(repo_root().join("Makefile"), root.join("Makefile")).unwrap();
+    copy_script("cleanup-branches.sh", root);
+
+    let makefile = fs::read_to_string(root.join("Makefile")).unwrap();
+    let phony_line = makefile
+        .lines()
+        .find(|line| line.starts_with(".PHONY:"))
+        .expect("Makefile has .PHONY");
+    assert!(
+        phony_line
+            .split_whitespace()
+            .any(|tok| tok == "cleanup-branches"),
+        "cleanup-branches missing from .PHONY: {phony_line}"
+    );
+
+    let help_out = temp
+        .command("make")
+        .arg("help")
+        .current_dir(root)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(help_out.status.code(), Some(0));
+    let help_stdout = String::from_utf8_lossy(&help_out.stdout);
+    let help_line = help_stdout
+        .lines()
+        .find(|line| line.contains("make cleanup-branches"))
+        .unwrap_or_else(|| panic!("missing help line in:\n{help_stdout}"));
+    assert!(help_line.ends_with("(DESTRUCTIVE)"), "{help_line}");
+    assert!(help_line.contains("CONFIRM=1"), "{help_line}");
+    assert!(
+        help_line.to_lowercase().contains("orbit drain"),
+        "{help_line}"
+    );
+
+    for non_confirm in [
+        vec!["-n", "cleanup-branches"],
+        vec!["-n", "cleanup-branches", "CONFIRM=0"],
+        vec!["-n", "cleanup-branches", "CONFIRM=yes"],
+    ] {
+        let out = temp
+            .command("make")
+            .args(&non_confirm)
+            .current_dir(root)
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        let recipe = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(recipe.trim(), "./scripts/cleanup-branches.sh");
+    }
+
+    let confirm_out = temp
+        .command("make")
+        .args(["-n", "cleanup-branches", "CONFIRM=1"])
+        .current_dir(root)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(confirm_out.status.code(), Some(0));
+    let confirm_recipe = String::from_utf8_lossy(&confirm_out.stdout);
+    assert_eq!(
+        confirm_recipe.trim(),
+        "./scripts/cleanup-branches.sh --confirm"
+    );
+}
+
+#[test]
+fn unreadable_worktree_is_marked_in_dry_run_and_kept_on_confirm() {
+    let fixture = setup_repo_fixture();
+    // Corrupt wt-dirty's .git pointer so status cannot be read.
+    fs::write(fixture.wt_dirty.join(".git"), "gitdir: /nonexistent\n").unwrap();
+
+    let dry_out = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    assert_eq!(dry_out.status.code(), Some(0));
+    let dry_stdout = String::from_utf8_lossy(&dry_out.stdout);
+    let dirty_line = dry_stdout
+        .lines()
+        .find(|line| line.contains("wt-dirty"))
+        .unwrap_or_else(|| panic!("missing wt-dirty line in:\n{dry_stdout}"));
+    assert!(dirty_line.contains("UNREADABLE"), "{dirty_line}");
+
+    let confirm_out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    assert_eq!(confirm_out.status.code(), Some(1));
+    let confirm_stderr = String::from_utf8_lossy(&confirm_out.stderr);
+    assert!(confirm_stderr.contains("wt-dirty"), "{confirm_stderr}");
+    // Unreadable worktree must NOT be deleted (STD-03 R29).
+    assert!(fixture.wt_dirty.exists());
+    // Other valid removable worktrees were still removed.
+    assert!(!fixture.wt_merged.exists());
+    assert!(!fixture.wt_detached.exists());
+}

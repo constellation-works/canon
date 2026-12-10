@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -13,6 +13,9 @@ STANDARDS_STRICT ?=
 # GitHub Actions sets CI=true. There a missing gate tool fails the gate;
 # locally it warns and skips or falls back (STD-04 R10).
 CI ?=
+# `make cleanup-branches CONFIRM=1` passes `--confirm` to remove selected
+# worktrees and branches; default is a dry run.
+CONFIRM ?=
 # Whether this workspace has no packages yet (from Cargo, not a path glob).
 # Only a successful `cargo metadata` with an empty `packages` array skips
 # Cargo targets; a broken manifest or missing cargo falls through and fails.
@@ -58,6 +61,7 @@ help:
 	@echo "                       skipped for a missing tool"
 	@echo "  make msrv             Check every target with the oldest supported Rust (CI's msrv job)"
 	@echo "  make build | fmt | install | clean"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 
 # ---------------------------------------------------------------------------
 # Cargo targets: skipped while the workspace has no crate
@@ -257,3 +261,11 @@ ci:
 	else \
 		echo "ci: passed; no gate skipped for a missing tool" >&2; \
 	fi
+
+# Destructive with CONFIRM=1: discards in-progress task branches and worktrees (uncommitted work is saved as patches first).
+cleanup-branches:
+ifeq ($(CONFIRM),1)
+	./scripts/cleanup-branches.sh --confirm
+else
+	./scripts/cleanup-branches.sh
+endif
