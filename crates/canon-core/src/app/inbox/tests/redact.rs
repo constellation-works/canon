@@ -263,7 +263,8 @@ fn drafting_stores_no_secret_in_the_change() {
     assert_database_clean(&temp);
 }
 
-/// A correction that quoted [`VALUE`], as stored: the quote masked.
+/// A correction, as its owner files it, whose quote holds [`VALUE`]: filing
+/// masks the quote, so the stored item holds `see ***`.
 fn redacted_correction() -> NewItem {
     let mut item = new(Kind::Correction);
     item.quote = Some(format!("see {VALUE}"));
