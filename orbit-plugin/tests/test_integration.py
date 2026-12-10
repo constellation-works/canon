@@ -293,6 +293,50 @@ class Adapter(support.Sandbox):
         self.assertIn(text, friction["body"])
         self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["text"], text)
 
+    def file_gap(self, text):
+        """`canon gap` through the adapter's data directory; the finished process."""
+        data = os.path.join(self.state, "data")
+        canon_cli.prepare_data_root(data)
+        return subprocess.run([CANON, "--root", data, "--json", "gap", self.app,
+                               "--rule=new", "--text=" + text], capture_output=True, text=True,
+                              check=False, env=self.env(), cwd=self.app,
+                              timeout=support.CHILD_TIMEOUT)
+
+    def test_a_retried_add_after_a_lost_reply_returns_the_first_friction(self):
+        # Orbit stores the friction, then the first reply is lost: canon cannot tell, and files
+        # the same gap again with the same add key.
+        self.load_db()["lose_friction_replies"] = 1
+        self.save_db()
+        first = self.file_gap("Nothing covers FIXME.")
+        self.assertNotEqual(first.returncode, 0, first.stdout)
+        [stored] = self.load_db()["frictions"]
+        retry = self.file_gap("Nothing covers FIXME.")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(json.loads(retry.stdout)["id"], stored["canonical_id"])
+        self.assertEqual(self.load_db()["frictions"], [stored])
+        self.assertEqual([item["id"] for item in self.canon_inbox("list")["items"]],
+                         [stored["canonical_id"]])
+        # A different gap is a different key and is filed beside it.
+        other = self.file_gap("Nothing covers TODO.")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertEqual(len(self.load_db()["frictions"]), 2)
+
+    def test_a_request_without_a_key_files_each_time_and_an_unkeyed_friction_reads(self):
+        item = {"canon": "example", "kind": "gap", "rule": "new", "repo": "app", "at": "T-1",
+                "text": "Unkeyed.", "state": "open", "updated": "t1", "filed": "t0"}
+        for _ in range(2):
+            self.assertIn("item", self.backend_call({"protocol": 1, "op": "add", "item": item}))
+        listed = self.backend_call({"protocol": 1, "op": "list"})
+        self.assertEqual([entry["id"] for entry in listed["items"]], ["FR-0001", "FR-0002"])
+        self.assertNotIn("Add key:", self.load_db()["frictions"][0]["body"])
+
+    def backend_call(self, request):
+        done = subprocess.run([support.BACKEND, "inbox-backend"], input=json.dumps(request),
+                              capture_output=True, text=True, env=self.env(), cwd=self.app,
+                              timeout=support.CHILD_TIMEOUT, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
     def test_a_quoted_block_in_the_text_round_trips_through_list_and_show(self):
         text = ("A quoted example of an inbox record:\n\n"
                 "canoninbox v1\n```json\n{\"id\": \"FR-9999\", \"kind\": \"gap\"}\n```\n\n"

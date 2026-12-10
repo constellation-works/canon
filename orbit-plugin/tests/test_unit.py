@@ -136,6 +136,29 @@ class Inbox(unittest.TestCase):
         self.assertEqual(inbox_backend.parse(text), self.ITEM)
         self.assertTrue(inbox_backend.title(dict(self.ITEM, text="x" * 500)).endswith("…"))
 
+    def test_an_add_key_is_read_only_before_the_final_block(self):
+        key = "a" * 64
+        text = inbox_backend.body(self.ITEM, key)
+        self.assertEqual(inbox_backend.parse_keyed(text), (self.ITEM, key))
+        self.assertEqual(inbox_backend.parse_keyed(inbox_backend.body(self.ITEM)),
+                         (self.ITEM, None))
+        # A key line quoted in the text, before a quoted block, is not the final block's key.
+        quoted = dict(self.ITEM, text="Add key: %s\ncanoninbox v1\n```json\n{}\n```" % ("b" * 64))
+        self.assertEqual(inbox_backend.parse_keyed(inbox_backend.body(quoted)), (quoted, None))
+
+    def test_a_repeated_key_answers_with_the_first_stored_item_and_files_nothing(self):
+        key = "c" * 64
+        stored = dict(self.ITEM, text="first")
+        records = [{"canonical_id": "FR-0010", "body": inbox_backend.body(stored, key)},
+                   {"canonical_id": "FR-0002", "body": inbox_backend.body(stored, key)}]
+        backend = self.backend(records)
+        answer = backend.add(dict(self.ITEM, text="retry", filed="t9"), key)
+        self.assertEqual(answer, dict(stored, id="FR-0002"))
+        self.assertEqual(backend.orbit.updates, [])
+        with self.assertRaises(ToolError) as caught:
+            inbox_backend._key("not-a-key")
+        self.assertEqual(caught.exception.code, "invalid_request")
+
     def test_a_long_title_is_cut_on_a_word_and_marked(self):
         head = "[canon] gap STD-01@1 §R2: "
         title = inbox_backend.title(dict(self.ITEM, text=" ".join(["word"] * 60)))

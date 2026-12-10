@@ -4,6 +4,9 @@
 It keeps its tasks, frictions and artifacts in `db.json` beside itself, so the inbox backend
 (whose environment canon narrows to the listed names) reaches the same store through ORBIT_BIN.
 Every call is appended to `calls.jsonl` there. It answers only what the adapter calls.
+
+`db["lose_friction_replies"]`, a count, makes that many friction adds store their friction and
+then fail with no answer, as a call whose reply is lost after Orbit wrote does.
 """
 
 import json
@@ -144,7 +147,13 @@ def main(argv):
         fail("tool %s is not granted" % tool)
     db = load()
     result = TOOLS[tool](db, request)
+    lost = tool == "orbit.friction" and request.get("action") == "add" \
+        and db.get("lose_friction_replies", 0) > 0
+    if lost:
+        db["lose_friction_replies"] -= 1
     save(db)
+    if lost:
+        fail("the reply to friction add was lost after the friction was stored")
     json.dump(result, sys.stdout)
     return 0
 

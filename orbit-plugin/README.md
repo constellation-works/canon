@@ -96,7 +96,11 @@ than the limit by itself (a long rule reference) is cut the same way, so the tit
 part of the rule reference. Its body is a readable account of the whole text and the whole rule
 reference, then the marker line `canoninbox v1` and the item as JSON, which ends the body. A marker
 line quoted in the text is read as text, so only the final block is the item. The friction's id
-(`FR-nnnn`) is the item's id. A draft or resolve compares the item's state and
+(`FR-nnnn`) is the item's id. An `add` carries canon's idempotency `key`; Orbit's friction tool has
+no such field, so the adapter writes `Add key: <key>` on the line before the marker, and an `add`
+with a key first looks for a friction holding it, under the same lock on this host, and answers
+with the lowest-numbered one instead of filing another. A request without a key files every time,
+and a friction stored without a key still reads. A draft or resolve compares the item's state and
 `updated` before it writes, under a lock on this host.
 
 ## Routines
@@ -117,7 +121,9 @@ it imports or files anything.
   `origin/<branch>`. `canon.drift` and `canon.status` read each adopter's clone at its remote
   branch through `canon status --clones`.
 - The inbox's compare-and-write is atomic on one host only. Two hosts drafting the same item at
-  once can both write, and the later write wins.
+  once can both write, and the later write wins. The same holds for a keyed `add`: two hosts
+  filing one key at once can both file, and the lookup reads the same search results as `list`
+  (at most 1000 frictions, in the workspace or the shared scope).
 - The tests run the inbox command through canon with a fake `orbit`. Whether Orbit's callback
   descriptor reaches the inbox command through canon is first exercised by an installed adapter.
 - The umbrella owns the scribe relay job and its other intakes, including `work-intake`.
