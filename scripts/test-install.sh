@@ -125,7 +125,8 @@ if [ "${FAKE_LDD:-}" = glibc-vendor-translated ]; then
     printf 'Copyright (C) 2024 Free Software Foundation, Inc.\n'
     printf 'This is free software; see the source for copying conditions.  There is NO\n'
     printf 'warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n'
-    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+    # GNU gettext honors LANGUAGE ahead of LC_ALL, so model that override too.
+    case "${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in
         C | POSIX) printf 'Written by Roland McGrath and Ulrich Drepper.\n' ;;
         *) printf 'Geschrieben von Roland McGrath und Ulrich Drepper.\n' ;;
     esac
@@ -186,9 +187,12 @@ cmp "$binary" "$installed"
 # is translated outside the C locale and English inside it.
 FAKE_LDD=glibc-vendor-translated \
     LANGUAGE=de LC_ALL=de_DE.UTF-8 ldd --version | grep -Fq 'Geschrieben von'
-FAKE_LDD=glibc-vendor-translated \
-    LC_ALL=C ldd --version | grep -Fq 'Written by Roland McGrath and Ulrich Drepper'
-for caller_locale in 'LANGUAGE=de LC_ALL=de_DE.UTF-8' 'LC_ALL=de_DE.UTF-8' 'LANG=de_DE.UTF-8'; do
+env -u LANGUAGE LC_ALL=C FAKE_LDD=glibc-vendor-translated ldd --version |
+    grep -Fq 'Written by Roland McGrath and Ulrich Drepper'
+FAKE_LDD=glibc-vendor-translated LANGUAGE=de LC_ALL=C ldd --version |
+    grep -Fq 'Geschrieben von'
+for caller_locale in 'LANGUAGE=de LC_ALL=de_DE.UTF-8' 'LANGUAGE=de LC_ALL=C' \
+    'LANGUAGE=de' 'LC_ALL=de_DE.UTF-8' 'LANG=de_DE.UTF-8'; do
     # shellcheck disable=SC2086
     env -u LC_ALL -u LC_MESSAGES -u LANGUAGE -u LANG $caller_locale \
         FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc-vendor-translated \
