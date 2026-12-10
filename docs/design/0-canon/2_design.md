@@ -799,6 +799,10 @@ UTF-8 or does not parse.
   there, or that cannot be read is `unread`, with that reason, and never fails the command.
   Where the clones are is a flag, not a `canon.toml` key: a path in the file would break when
   the canon moves and would put one machine's layout in a public file;
+  `status` fetches nothing: each adopter states the `ref` it compared and `fetched`, when the
+  clone last set that ref by a fetch or clone (the ref's newest reflog entry; `null` when
+  unknown), so a reading is as of that time (decision: "Status reads each clone as of its last
+  fetch and says when that was");
 - the inbox: the canon's unresolved (open and drafted) items by kind, the oldest, and the
   store's bad rows; a store that cannot be read is reported by its code and never fails the
   command;

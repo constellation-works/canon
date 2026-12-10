@@ -139,11 +139,16 @@ fn output(outcome: Outcome) -> Output {
                 .ok()
                 .and_then(|unresolved| super::inbox::shadowed_warning(unresolved.shadowed));
             let notice = format!(
-                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}",
+                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}{}",
                 linted_phrase(&lint),
                 adopters.len() - read,
                 upkeep_phrase(&upkeep),
-                inbox_phrase(&inbox)
+                inbox_phrase(&inbox),
+                if read == 0 {
+                    ""
+                } else {
+                    "; adopters as of their clones' last fetch (nothing fetched; see `fetched`)"
+                }
             );
             let payload = StatusPayload {
                 dir,
@@ -185,6 +190,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
         clone,
         reference,
         commit,
+        fetched,
         reading,
     } = adopter;
     let clone = clone.map(|clone| clone.display().to_string());
@@ -196,6 +202,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             clone,
             reference,
             commit,
+            fetched,
             state: "unread",
             reason: Some(reason.as_str()),
             error: reason.code(),
@@ -224,6 +231,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                 clone,
                 reference,
                 commit,
+                fetched,
                 state: "read",
                 reason: None,
                 error: None,

@@ -201,6 +201,10 @@ pub struct Adopter {
     pub reference: String,
     /// The commit at the ref, when there is one.
     pub commit: Option<String>,
+    /// When the clone last fetched the ref, RFC 3339 UTC (the ref's
+    /// newest reflog entry); `None` when unknown. The reading fetches
+    /// nothing, so it is as of this time.
+    pub fetched: Option<String>,
     /// What reading it gave.
     pub reading: Reading,
 }
