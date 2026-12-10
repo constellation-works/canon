@@ -239,13 +239,27 @@ class Child:
         """Sweep the group while the child is unreaped, then reap it and end its readers.
 
         A leader that the caller already reaped through `process.poll()` or `wait()` is neither
-        swept nor signalled, since its pid may be reused (STD-03 R14); only its readers end.
+        swept nor signalled, since its pid may be reused (STD-03 R14). Report known survivors
+        or readers that cannot finish instead of silently claiming cleanup succeeded.
         """
         if self._reaped:
             return
         if self.process.returncode is not None:
             self._reaped, self.returncode = True, self.process.returncode
             self._close_readers()
+            left = []
+            if self._known:
+                try:
+                    table = _process_table()
+                except OSError:
+                    left = None
+                else:
+                    seeds = {pid for pid, start in self._known.items()
+                             if pid in table and table[pid][3] == start}
+                    left = sorted(pid for pid in _closure(table, seeds) if _live(table[pid]))
+            if left != [] or any(reader.is_alive() for reader in self._readers):
+                raise SweepError("could not prove the group of %s gone; left: %s" %
+                                 (self.pid, left))
             return
         left = self._sweep()
         try:
