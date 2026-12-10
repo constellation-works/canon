@@ -91,17 +91,31 @@ FAKE
 chmod +x "$fixture/bin/uname"
 
 # `ldd --version` answers as musl's ldd when FAKE_LDD is musl, and as glibc's
-# otherwise, so the host's own libc never decides the test. The installer
-# determines libc from this output and does not inspect host loader paths.
+# when FAKE_LDD is glibc, so the host's own libc never decides the test. A
+# fixture marker represents an installed musl loader alongside glibc's report.
 cat > "$fixture/bin/ldd" <<'LDD'
 #!/bin/sh
+if [ -n "${FAKE_MUSL_LOADER_PATH:-}" ] && [ ! -f "$FAKE_MUSL_LOADER_PATH" ]; then
+    printf 'test-install: expected simulated musl loader is missing\n' >&2
+    exit 2
+fi
 if [ "${FAKE_LDD:-}" = musl ]; then
     printf 'musl libc (x86_64)\nVersion 1.2.5\n' >&2
     exit 1
 fi
-printf 'ldd (GNU libc) 2.39\n'
+if [ "${FAKE_LDD:-}" = glibc ]; then
+    printf 'ldd (GNU libc) 2.39\n'
+    exit 0
+fi
+printf 'ldd: unrecognized libc report\n' >&2
+exit 1
 LDD
 chmod +x "$fixture/bin/ldd"
+
+# Model a musl loader being present even when ldd is absent or reports glibc.
+mkdir "$fixture/lib"
+musl_loader="$fixture/lib/ld-musl-$test_arch.so.1"
+: > "$musl_loader"
 
 export PATH="$fixture/bin:$PATH"
 export EXPECTED_TAG="$version" EXPECTED_ASSET="$asset" FIXTURE_ASSETS="$fixture/assets"
@@ -115,15 +129,50 @@ fail() {
 }
 
 # An install writes the verified binary, version-pinned.
-FAKE_LDD=glibc sh install.sh "$version"
+FAKE_LDD=glibc FAKE_MUSL_LOADER_PATH="$musl_loader" sh install.sh "$version"
 installed="$CANON_INSTALL_DIR/canon"
 test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
 cmp "$binary" "$installed"
 
 # Exercise Linux libc detection even when this fixture runs on macOS.
 export EXPECTED_ASSET="$gnu_asset"
-FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc sh install.sh "$version"
+FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc \
+    FAKE_MUSL_LOADER_PATH="$musl_loader" sh install.sh "$version"
 test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
+cmp "$binary" "$installed"
+
+# A Linux host with a musl loader but no ldd must be refused before download.
+# Keep only the commands needed to get as far as the fake download, with no
+# ldd on PATH, so the old fallback would try the GNU checksum URL.
+mkdir "$fixture/no-ldd-bin"
+for command in grep sha256sum mktemp rm cp cat mkdir install mv; do
+    ln -s "$(command -v "$command")" "$fixture/no-ldd-bin/$command"
+done
+ln -s "$fixture/bin/uname" "$fixture/no-ldd-bin/uname"
+ln -s "$fixture/bin/curl" "$fixture/no-ldd-bin/curl"
+[ -f "$musl_loader" ] || fail "no simulated musl loader for the missing-ldd case"
+if PATH="$fixture/no-ldd-bin" /bin/sh -c 'command -v ldd >/dev/null 2>&1'; then
+    fail "missing-ldd fixture unexpectedly has ldd on PATH"
+fi
+: > "$FIXTURE_LOG"
+if PATH="$fixture/no-ldd-bin" FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" \
+    /bin/sh install.sh "$version" > "$fixture/error" 2>&1; then
+    fail "installer accepted Linux with a musl loader and no ldd"
+fi
+grep -F 'could not confirm glibc from ldd' "$fixture/error" > /dev/null ||
+    fail "no actionable error when ldd is absent"
+[ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded without an ldd report"
+cmp "$binary" "$installed"
+
+# An installed but unusable ldd report is also insufficient evidence for GNU.
+: > "$FIXTURE_LOG"
+if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=unknown \
+    sh install.sh "$version" > "$fixture/error" 2>&1; then
+    fail "installer accepted an unrecognized libc report"
+fi
+grep -F 'could not confirm glibc from ldd' "$fixture/error" > /dev/null ||
+    fail "no actionable error for an unrecognized libc report"
+[ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded with an unrecognized libc report"
 cmp "$binary" "$installed"
 
 # A malformed tag fails before any download.
