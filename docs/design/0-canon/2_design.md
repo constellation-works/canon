@@ -334,7 +334,8 @@ checks its integrity against `SHA256SUMS`, and `canon check` runs it.
 
 `canon sync [--to <commit>]` makes the vendored directory equal to the declaration at one
 canon commit. It reads the canon from git objects, never from a working tree, so a vendored
-copy always corresponds to a commit.
+copy always corresponds to a commit. Before it writes, it also asks the declared URL whether
+that commit is published (below).
 
 | Written under `path` | Content |
 |---|---|
@@ -354,7 +355,8 @@ accepts today's `constellation-standards` markers and replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
 mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
-which `canon fetch` fills. `fetch` is the only command that fills or updates a mirror. Before it
+which `canon fetch` fills. `fetch` is the only command that moves a mirror's refs; a sync's
+publication check may add objects to the mirror or the `--canon` clone, never a ref. Before it
 writes to the adopter, `sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
 pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
 (`canon_source_unreadable`): a lock never pins a commit that only a local clone has. That
@@ -402,12 +404,15 @@ As built, settled by formation-0-capt:
   Transport failures still fail the fetch.
   `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
-- **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
-  `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
+- **Transports.** A canon URL that `fetch`, or a sync without `--canon`, reads must be
+  `https://`, `ssh://`, `git://` or the ssh form `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
   `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
   `--canon <dir>`, which `fetch` never touches; the provenance check below may still add objects
-  to that clone.
+  to that clone. With `--canon`, the declared URL's form is not checked: sync asks it with
+  `ls-remote` like any other, so a local path is read, and a URL that is empty, starts with `-`,
+  holds a control character, names a remote helper or cannot be read is
+  `canon_source_unreadable`.
 - **Names.** A canon file name holding a control character is refused, as one that leaves the
   root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
 - **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
@@ -437,7 +442,8 @@ As built, settled by formation-0-capt:
 Four choices set new surface; the owner settled them in formation request
 req-g-11-9b22c144 (option a). The default commit is the mirror's
 `origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
-(`canon_not_fetched`): a sync never fills or updates a mirror. A fetch's `git`, and the `git` of
+(`canon_not_fetched`): a sync never fills a mirror or moves its refs; its provenance check may
+add objects to one. A fetch's `git`, and the `git` of
 a sync's provenance check (which may fetch advertised objects into the mirror or `--canon`
 clone, never a ref), run in the operator's profile
 with an allow-listed environment (`PATH`, `HOME`, `USER`, `LOGNAME`, the ssh agent and
@@ -807,7 +813,8 @@ UTF-8 or does not parse.
   there, or that cannot be read is `unread`, with that reason, and never fails the command.
   Where the clones are is a flag, not a `canon.toml` key: a path in the file would break when
   the canon moves and would put one machine's layout in a public file;
-  `status` fetches nothing: each adopter states the `ref` it compared and `fetched`, when the
+  `status` fetches nothing and asks no URL: each adopter states the `ref` it compared and
+  `fetched`, when the
   clone last set that ref by a fetch or clone (the ref's newest reflog entry; `null` when
   unknown), so a reading is as of that time (decision: "Status reads each clone as of its last
   fetch and says when that was");

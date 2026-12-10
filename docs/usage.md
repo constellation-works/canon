@@ -44,7 +44,7 @@ canon health
 canon inbox list --all
 ```
 
-- `status` shows each adopting repository: which standards it pins, at which version, and whether it is behind. It fetches nothing: it reads your local clones as of their last fetch, and `--json` gives each adopter's `ref` and `fetched`, the time the clone last moved that ref by a fetch (`null` when unknown).
+- `status` shows each adopting repository: which standards it pins, at which version, and whether it is behind. It fetches nothing and asks no URL: it reads your local clones as of their last fetch, and `--json` gives each adopter's `ref` and `fetched`, the time the clone last moved that ref by a fetch (`null` when unknown).
 - `health` shows whether the canon is governing: each standard's rule count against its budget, how many rules a script checks, and the inbox and adopter readings.
 - `inbox list` shows the gaps, misses and corrections waiting to become changes.
 
@@ -66,7 +66,8 @@ Download `install.sh` from a [GitHub release](https://github.com/constellation-w
 | You see | What to do |
 | --- | --- |
 | `canon check` fails in a repository | The repository breaks a rule it adopted. Have the agent fix the code, or record a deviation if the rule doesn't fit |
-| A sync changes nothing you expected | `canon sync` reads the fetched mirror's `origin/HEAD` by default; only `canon fetch` fills or updates the mirror. Its provenance check may still fetch advertised objects into the mirror or the `--canon` clone, without changing refs, tags or `FETCH_HEAD`; a refusal leaves adopter files unchanged. Run `canon fetch`; to target another branch or commit, pass `--to <rev>` |
+| A sync changes nothing you expected | `canon sync` pins the fetched mirror's `origin/HEAD` by default (`HEAD` with `--canon`), and only `canon fetch` moves the mirror's refs. Run `canon fetch` to bring the mirror up to date; to target another branch or commit, pass `--to <rev>` |
+| `canon sync` refuses with `canon_commit_unpublished` or `canon_source_unreadable` | Before it writes, sync asks the canon's URL, with your git credentials, whether a branch or tag there reaches the pinned commit. For `canon_commit_unpublished`, land the change in the canon; for `canon_source_unreadable`, restore read access to the URL, which sync needs even with `--canon`. The adopter is unchanged either way. The check may add objects to the mirror or `--canon` clone, never a ref, tag or `FETCH_HEAD`; then run `canon sync` again |
 | `status` says a repository is current, but it isn't | Its clone hasn't fetched since the remote moved. `status` fetches nothing; check the adopter's `fetched` time in `canon status --json`, then run `git fetch` in that clone |
 | A permission refusal on a file | Follow the remedy in the error. canon keeps its own files owner-only |
 | The skill or MCP tools don't show up | Run `canon setup` again and open a new chat |
