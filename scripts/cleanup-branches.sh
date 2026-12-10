@@ -8,7 +8,11 @@
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
 # (not deleted), then force-removes the selected worktrees and force-deletes
-# the selected local branches. The patch directory is created under TMPDIR,
+# the selected local branches. Before a worktree or branch whose tip is not
+# merged into main or agent-main is removed, its tip is pinned under
+# refs/cleanup-backups/<run>/ in the repository and reported with its SHA; when
+# the ref cannot be created the worktree or branch is kept. Each saved patch
+# reports the base commit it applies to. The patch directory is created under TMPDIR,
 # /tmp or /var/tmp, whichever is the first whose canonical path lies outside
 # every selected worktree; when none does, the dirty worktree is kept and the
 # failure is reported.
@@ -30,9 +34,12 @@ checkouts, main, agent-main and their checked-out branches.
   (no flags)  Dry run: print worktrees and branches that would be removed,
               marking DIRTY, UNMERGED, and ORBIT items; change nothing.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
-              working-tree) as patch files in a reported directory, then
-              force-remove selected worktrees and force-delete selected
-              local branches (DESTRUCTIVE).
+              working-tree) as patch files in a reported directory, pin the
+              tip of every unmerged worktree and branch under
+              refs/cleanup-backups/<run>/ (restore with
+              `git branch <name> <ref>`), then force-remove selected
+              worktrees and force-delete selected local branches
+              (DESTRUCTIVE).
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -172,6 +179,43 @@ save_worktree_patch() {
     done <"$untracked_list"
 
     [[ -s "$staged_patch_file" || -s "$patch_file" ]]
+}
+
+# Pin $2 (a commit) under the recovery namespace as $1 so the tip outlives the
+# removal of every ref and checkout that reached it. An existing ref that
+# already holds the same commit is reused. Fails unless the ref ends up on $2.
+pin_tip() {
+    local ref=$1
+    local sha=$2
+    local held
+    if held=$(git rev-parse --verify -q "$ref^{commit}" </dev/null 2>/dev/null) && [[ "$held" == "$sha" ]]; then
+        return 0
+    fi
+    git update-ref "$ref" "$sha" </dev/null || return 1
+    held=$(git rev-parse --verify -q "$ref^{commit}" </dev/null 2>/dev/null) || return 1
+    [[ "$held" == "$sha" ]]
+}
+
+# Pin the unmerged tip $2 under $1 (a path below the run's namespace) and report
+# how to restore it. Merged tips stay reachable from main or agent-main and
+# need no pin. Returns 1, after reporting, when the pin cannot be made.
+preserve_unmerged_tip() {
+    local name=$1
+    local sha=$2
+    local what=$3
+    local ref="$recovery_ns/$name"
+    if is_merged_commit "$sha"; then
+        return 0
+    fi
+    if ! pin_tip "$ref" "$sha"; then
+        echo "cleanup-branches: failed to pin unmerged tip $sha as $ref; keeping $what" >&2
+        return 1
+    fi
+    if [[ -z "${pinned_refs[*]-}" || " ${pinned_refs[*]} " != *" $ref "* ]]; then
+        pinned_refs+=("$ref")
+        echo "Preserved unmerged tip: $ref $sha ($what)"
+    fi
+    return 0
 }
 
 # True when the canonical path $1 is the canonical path $2 or lies below it.
@@ -416,6 +460,9 @@ echo "Removing worktrees..."
 
 failures=0
 failed_items=()
+recovery_ns="refs/cleanup-backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+pinned_refs=()
+detached_idx=0
 patch_dir=""
 patch_idx=0
 saved_patches=0
@@ -448,6 +495,32 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
     status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
     if [[ "$status_rc" -ne 0 ]]; then
         echo "cleanup-branches: failed to read worktree status; keeping: $wt_path" >&2
+        failed_items+=("worktree: $wt_path")
+        failures=$((failures + 1))
+        continue
+    fi
+
+    # Pin the checkout's tip before anything is removed. A dirty patch applies
+    # against this commit, so it is pinned even when the checkout is clean.
+    wt_base=""
+    if wt_base=$(git -C "$wt_path" rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null); then
+        if [[ -n "$branch" ]]; then
+            pin_name="heads/$branch"
+            pin_what="branch: $branch, worktree: $wt_path"
+        else
+            detached_idx=$((detached_idx + 1))
+            pin_name="detached/$(printf '%03d' "$detached_idx")"
+            pin_what="detached HEAD, worktree: $wt_path"
+        fi
+        if ! preserve_unmerged_tip "$pin_name" "$wt_base" "$pin_what"; then
+            failed_items+=("worktree: $wt_path")
+            failures=$((failures + 1))
+            continue
+        fi
+    elif git -C "$wt_path" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+        wt_base="" # unborn branch: no commit to lose
+    else
+        echo "cleanup-branches: failed to read worktree HEAD; keeping: $wt_path" >&2
         failed_items+=("worktree: $wt_path")
         failures=$((failures + 1))
         continue
@@ -488,13 +561,13 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         fi
         if [[ -s "$staged_patch_file" ]]; then
             saved_patches=$((saved_patches + 1))
-            echo "Saved dirty worktree staged patch: $staged_patch_file (worktree: $wt_path, branch: $label)"
+            echo "Saved dirty worktree staged patch: $staged_patch_file (worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
         else
             rm -f "$staged_patch_file"
         fi
         if [[ -s "$patch_file" ]]; then
             saved_patches=$((saved_patches + 1))
-            echo "Saved dirty worktree patch: $patch_file (worktree: $wt_path, branch: $label)"
+            echo "Saved dirty worktree patch: $patch_file (worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
         else
             rm -f "$patch_file"
         fi
@@ -510,6 +583,17 @@ done
 
 echo "Removing branches..."
 for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
+    if ! branch_tip=$(git rev-parse --verify -q "refs/heads/$branch^{commit}" </dev/null 2>/dev/null); then
+        echo "cleanup-branches: failed to read branch tip; keeping: $branch" >&2
+        failed_items+=("branch: $branch")
+        failures=$((failures + 1))
+        continue
+    fi
+    if ! preserve_unmerged_tip "heads/$branch" "$branch_tip" "branch: $branch"; then
+        failed_items+=("branch: $branch")
+        failures=$((failures + 1))
+        continue
+    fi
     echo "Deleting branch: $branch"
     if ! git branch -D "$branch" </dev/null; then
         echo "cleanup-branches: failed to delete branch: $branch" >&2
@@ -521,6 +605,9 @@ done
 if [[ -n "$scratch_dir" ]]; then
     rm -rf "$scratch_dir"
     scratch_dir=""
+fi
+if [[ "${#pinned_refs[@]}" -gt 0 ]]; then
+    echo "Unmerged tips preserved under: $recovery_ns/ (restore with: git branch <name> <ref>)"
 fi
 if [[ "$saved_patches" -gt 0 ]]; then
     echo "Dirty worktree patches saved in: $patch_dir"
