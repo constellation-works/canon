@@ -117,11 +117,12 @@ if [ "${FAKE_LDD:-}" = glibc-vendor ]; then
     printf 'Written by Roland McGrath and Ulrich Drepper.\n'
     exit 0
 fi
-# A banner of glibc's shape from a tool that is not glibc: the banner alone
-# must not select the GNU asset.
+# A banner of glibc's shape and generic FSF notice from a tool that is not
+# glibc: the banner and notice alone must not select the GNU asset.
 if [ "${FAKE_LDD:-}" = vendor-other ]; then
     printf 'ldd (Acme Tools 1.0) 1.0\n'
-    printf 'Copyright (C) 2024 Example Corp.\n'
+    printf 'Copyright (C) 2024 Free Software Foundation, Inc.\n'
+    printf 'Written by the Acme Tools maintainers.\n'
     exit 0
 fi
 printf 'ldd: unrecognized libc report\n' >&2
