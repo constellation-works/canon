@@ -180,6 +180,13 @@ fn the_binary_serves_until_its_input_closes() {
     let line = child.read_line();
     let reply: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(reply["result"]["serverInfo"]["name"], "canon", "{reply}");
+    // The server names the build as `canon --version` does.
+    let printed = support::text(&fx.ok(&["--version"]).stdout);
+    assert_eq!(
+        printed.trim_end().strip_prefix("canon "),
+        reply["result"]["serverInfo"]["version"].as_str(),
+        "{reply}"
+    );
     drop(stdin);
     let out = child.finish();
     assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));

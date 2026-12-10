@@ -32,6 +32,9 @@ For the template's own example, start with
 
 - [main.rs](../../crates/canon/src/main.rs): reads the arguments, has
   the core capture the environment, calls `run`.
+- [build.rs](../../crates/canon/build.rs): names the source commit in the
+  version the command line and the MCP server report (`0.1.0 (a3f8e3f)`,
+  `-dirty` for a modified tree, the version alone without git metadata).
 - [lib.rs](../../crates/canon/src/lib.rs): `run`, the wiring from the
   arguments to the rendered result.
 - [cli.rs](../../crates/canon/src/cli.rs): the root command, the global

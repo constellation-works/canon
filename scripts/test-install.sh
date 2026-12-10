@@ -46,7 +46,8 @@ else
         shasum -a 256 < "$binary" | cut -d ' ' -f 1 > "$fixture/assets/$asset.sha256"
     fi
 fi
-version=${2:-"v$("$binary" --version | sed 's/^canon //')"}
+# `canon <semver>`, then the build's commit in parentheses when it has one.
+version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
 
 cat > "$fixture/bin/curl" <<'FETCH'
 #!/bin/sh
@@ -105,7 +106,7 @@ fail() {
 # An install writes the verified binary, version-pinned.
 sh install.sh "$version"
 installed="$CANON_INSTALL_DIR/canon"
-test "$("$installed" --version)" = "canon ${version#v}"
+test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
 cmp "$binary" "$installed"
 
 # A malformed tag fails before any download.

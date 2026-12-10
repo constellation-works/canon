@@ -40,6 +40,39 @@ fn broken(fx: &Fixture) -> String {
 }
 
 #[test]
+fn version_is_one_line_naming_the_semver_and_the_build_commit() {
+    let fx = Fixture::new();
+    let out = fx.ok(&["--version"]);
+    assert!(out.stderr.is_empty());
+    let printed = support::text(&out.stdout);
+    let line = printed
+        .strip_suffix('\n')
+        .expect("one newline-terminated line");
+    assert!(!line.contains('\n'), "{printed}");
+    let rest = line
+        .strip_prefix("canon ")
+        .expect("the program's name first");
+    let (version, commit) = match rest.split_once(' ') {
+        Some((version, commit)) => (version, Some(commit)),
+        None => (rest, None),
+    };
+    assert_eq!(version, env!("CARGO_PKG_VERSION"), "{printed}");
+    // A checkout names its commit; a build without git metadata does not.
+    if let Some(commit) = commit {
+        let hash = commit
+            .strip_prefix('(')
+            .and_then(|inner| inner.strip_suffix(')'))
+            .expect("the commit in parentheses");
+        let hash = hash.strip_suffix("-dirty").unwrap_or(hash);
+        assert!(
+            hash.len() >= 7 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{printed}"
+        );
+    }
+    assert_eq!(out.stdout, fx.ok(&["-V"]).stdout);
+}
+
+#[test]
 fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     let fx = Fixture::new();
     let wide = fx.ok(&["--help"]);
