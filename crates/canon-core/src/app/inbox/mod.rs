@@ -21,6 +21,8 @@ mod import;
 
 mod read;
 
+mod redact;
+
 mod relay;
 
 mod resolve;
@@ -528,7 +530,8 @@ pub(crate) fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_ba
 /// the transition before it is created (STD-02 R34), refusing a missing,
 /// bad or resolved item, then decides it again against the row the write
 /// sees, in the same transaction as the `put`. `apply` runs on each read,
-/// so it carries the action's own rule and error.
+/// so it carries the action's own rule and error. The changed item passes
+/// the redactor before it is sent or stored (STD-05 R13).
 ///
 /// The changed item and where it lives, for the caller's trace.
 fn transition(
@@ -537,6 +540,8 @@ fn transition(
     send: fn(&Call, &Item, &backend::Expect) -> Result<Item, Error>,
     apply: impl Fn(Item) -> Result<Item, Error>,
 ) -> Result<(Item, PathBuf), Error> {
+    let redactor = redact::Redactor::from_env(ctx.state().env());
+    let apply = |item| apply(item).and_then(|changed| redactor.item(changed));
     let inbox = backend::Inbox::open(ctx.state())?;
     if let Some(call) = inbox.command() {
         let (item, expect) = backend::for_write(call, id, inbox.path())?;

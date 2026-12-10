@@ -10,6 +10,8 @@ mod import;
 
 mod read;
 
+mod redact;
+
 mod resolve;
 
 mod rule;

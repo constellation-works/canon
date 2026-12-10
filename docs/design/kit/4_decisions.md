@@ -361,11 +361,23 @@ STD-05@1:
   (:319–320) pass the mirror URL in argv, and `supported()` (:694–696) accepts an
   `https://` URL with userinfo. Git also records the URL, userinfo included, as
   the mirror's `remote.origin.url`, which `verify` compares (:197).
-- **§R13, §R14: gap, canon backlog *redaction at the durability boundary*.** The
-  inbox store keeps caller text verbatim as a `Line`
-  (`canon-store/src/contract/inbox.rs:221`, up to 500 characters, for example a
-  correction's source), and no redactor runs before the write. §R13 has no
-  exception for content the caller asked to store.
+- **§R13, §R14: met for the inbox, the one store that holds free text.** Every
+  inbox writer passes its free text through one redactor before it is stored or
+  sent to a command backend: `file` (and the scribe import, which files through
+  it), `draft` and `resolve` (`app/inbox/redact.rs`, called from `file.rs`,
+  `transition` in `app/inbox/mod.rs` and `write.rs`). `write` also redacts a
+  stored draft before `amend` persists it, so an older row cannot reintroduce a
+  secret. The redactor
+  masks the live values of the variables in `SECRET_VARS` (read from the
+  captured `Env`, 8 characters or more, except common words such as
+  `credential`, and never inside a longer word), `Bearer` tokens and provider
+  key shapes (`sk-`, `ghp_`, `github_pat_`, `AKIA`, `xoxb-` and the like), in the
+  item's text, quote, source, canon, repository and place, a rejection's reason
+  and every string of a draft. The inventory is `inbox::tests::redact`: an
+  exhaustive `match` on `Command` names each writer, and a real-entry-point test
+  per writer checks its durable output. A secret under a variable name outside
+  `SECRET_VARS` is caught only when it has a known shape. The audit log and the
+  logs are the kit's, and canon gives them no item text.
 - **§R15: met, except for the userinfo URL.** canon reads the operator's git
   credentials where the operator keeps them, through named pass-through
   variables (`SSH_AUTH_SOCK`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` in

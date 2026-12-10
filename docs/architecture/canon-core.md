@@ -186,6 +186,7 @@ app/                 Defines one app per subject; imports composition, format, g
     draft.rs         one flow: the change checked by amend's own checks, the item's transition checked, then stored
     resolve.rs       one flow: the transition checked before the store is created, then decided again inside the write
     write.rs         one flow: a drafted item's change handed to amend; the item does not change
+    redact.rs        pure: the one redactor every inbox write and inbox-to-amend draft passes through: live secret values, bearer tokens and provider key shapes masked in free text (STD-05 R13, R14)
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (a plain read not audited, a report write audited)

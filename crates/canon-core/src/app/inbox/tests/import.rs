@@ -572,3 +572,20 @@ fn an_approved_assistant_claim_is_skipped_not_filed_as_the_owners_words() {
         "a skipped entry is not picked up"
     );
 }
+
+#[test]
+fn an_imported_entry_is_stored_without_a_credential_it_carried() {
+    let fake = Fake::new();
+    let key = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    let mut leaking = entry("standard-1", "user", false);
+    leaking["content"] = serde_json::json!(format!("use {key} here"));
+    leaking["said"] = serde_json::json!(format!("#scribe standard: {key}"));
+    fake.list(&[leaking]);
+
+    let imported = fake.import().unwrap();
+
+    let item = &imported.filed[0].item;
+    let said = item.said.as_ref().unwrap();
+    assert_eq!(item.text.as_str(), "use *** here");
+    assert!(!said.quote.as_str().contains(key));
+}

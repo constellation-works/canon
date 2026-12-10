@@ -1297,6 +1297,18 @@ supplies the name directly and skips declaration and lock lookup. The
 built-in store assigns decimal ids in order and never reuses them; a command
 backend assigns its own ids, which may be decimal or tokens.
 
+Before an item is stored or sent to a command backend, every free-text
+field of it (text, quote, source, repository, place, a rejection's reason
+and a draft's strings) passes one redactor. `inbox write` redacts a stored
+draft again before `amend` writes it into the canon. It replaces with `***`
+the live values of the credential variables in the environment (such as
+`GITHUB_TOKEN`, `GH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and the
+AWS credentials; a value under 8 characters, a common word such as
+`credential`, or inside a longer word is left), `Bearer` tokens and provider
+key shapes (`ghp_`, `github_pat_`, `sk-ant-`, `AKIA` and the like). A secret
+under another variable name is masked only when it has such a shape, so do
+not file one.
+
 `inbox list [DIR]` lists the open and drafted items of the canon DIR names,
 or of every canon when it names none; `--canon`, `--kind`, `--state` and
 `--all` (resolved items too) select. `inbox show <ID>` shows one. `inbox
