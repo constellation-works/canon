@@ -20,6 +20,33 @@ pub(crate) struct CheckPayload {
     pub(crate) canon: Option<CheckCanon>,
     /// Each pin, measured; empty without a canon.
     pub(crate) standards: Vec<CheckStandard>,
+    /// The baseline compared with the base commit's; `null` without
+    /// `--base`.
+    pub(crate) base: Option<CheckBase>,
+}
+
+/// The baseline compared with the base commit's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CheckBase {
+    /// The base, as given.
+    pub(crate) rev: String,
+    /// The full commit id it names.
+    pub(crate) commit: String,
+    /// Each entry new or higher than at the base that a moved pin admits.
+    pub(crate) admitted: Vec<CheckRaised>,
+}
+
+/// A baseline entry new or higher than at the base commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CheckRaised {
+    /// `STD-nn §Rn`.
+    pub(crate) rule: String,
+    /// The path, relative to the root.
+    pub(crate) path: String,
+    /// Its count in the working tree.
+    pub(crate) count: u64,
+    /// Its count at the base; `null` when it had no entry.
+    pub(crate) was: Option<u64>,
 }
 
 /// The canon commit measured against.
@@ -45,7 +72,8 @@ pub(crate) struct CheckStandard {
 }
 
 /// The script's lines, then, with a canon, one line per pin:
-/// `STD-nn  v<pinned>  v<current>  <distance>`.
+/// `STD-nn  v<pinned>  v<current>  <distance>`, then, with a base, one line
+/// for the comparison and one per entry a moved pin admitted.
 pub(super) fn to_text(check: &CheckPayload) -> String {
     let mut text = check.lines.join("\n");
     if let Some(canon) = &check.canon {
@@ -58,6 +86,23 @@ pub(super) fn to_text(check: &CheckPayload) -> String {
                 text,
                 "\n  {}  v{}  {current}  {}",
                 standard.id, standard.pinned, standard.distance
+            );
+        }
+    }
+    if let Some(base) = &check.base {
+        let _ = write!(
+            text,
+            "\n\ncanon.baseline against {} at {}: not raised",
+            base.rev, base.commit
+        );
+        for entry in &base.admitted {
+            let was = entry
+                .was
+                .map_or_else(|| "new".to_owned(), |was| format!("was {was}"));
+            let _ = write!(
+                text,
+                "\n  admitted  {}  {}  {} ({was})",
+                entry.rule, entry.path, entry.count
             );
         }
     }

@@ -1,4 +1,5 @@
 {
+  "base": null,
   "canon": {
     "commit": "<commit>",
     "url": "https://example.invalid/canon"

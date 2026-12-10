@@ -1,0 +1,30 @@
+Lower canon.baseline to current findings, or record one rule's counts
+
+Usage: canon baseline [OPTIONS]
+
+Options:
+      --admit <RULE>  Record the current counts of this rule, as 'STD-nn §Rn'; it needs an [[adopt.deviation]] in canon.toml [default: none; only lower]
+      --dir <DIR>     The repository's root, where canon.toml is [default: .]
+  -h, --help          Print help
+  -V, --version       Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon baseline
+  canon baseline --json
+
+It runs the repository's generated check.sh as 'canon audit' does, counts
+the findings the scripts print by rule and path, and rewrites
+canon.baseline beside canon.toml: each entry becomes the lower of its count
+and the current one, and an entry at zero is removed, so it never adds or
+raises an entry. --admit 'STD-nn §Rn' records one rule's current counts:
+its entries become what the scripts print now, a path with findings and no
+entry included. The rule must have an [[adopt.deviation]] in canon.toml.
+The file is written whole, sorted by standard, rule number and path, and
+removed when no entry is left. It refuses a canon.baseline it cannot read
+and a run whose output was cut, and writes nothing then. It commits
+nothing.

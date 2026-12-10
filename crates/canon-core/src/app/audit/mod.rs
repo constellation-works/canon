@@ -9,11 +9,14 @@
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `read.rs`; the pure part, `rule.rs`. Running the
-//! script, with the integrity and freshness guards, is the `check` app's.
+//! script, with the integrity and freshness guards, is the `check` app's;
+//! reading its findings (`scan`) is shared with `baseline`.
 
 mod read;
 
 mod rule;
+
+pub(crate) use read::scan;
 
 use crate::app::check::Error as CheckError;
 use crate::composition::{Ctx, Runtime, State};

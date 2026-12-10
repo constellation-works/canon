@@ -9,7 +9,7 @@ updated_date: 2026-12-10
 
 # canon-core
 
-The `canon-core` library holds all 18 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
+The `canon-core` library holds all 20 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
 
 The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-core-library). For design intent, see the [feature board](../design/FEATURES.md) or the scaffold [design](../design/_archived/scaffold/2_design.md).
 
@@ -34,7 +34,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 | Module | Role |
 |---|---|
-| [app/](../../crates/canon-core/src/app/) | One directory per domain app (19 apps, listed below) |
+| [app/](../../crates/canon-core/src/app/) | One directory per domain app (20 apps, listed below) |
 | [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links, and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, index, blob ids, history walks) plus `mirror::Mirror` (operator-profile canon clones under the data dir) |
@@ -49,8 +49,9 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | `adopt` | yes | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
 | `amend` | yes | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
 | `audit` | no | Runs the generated `check.sh` through `check`'s run (same guards, stamps and containment), reads the finding lines and `canon.baseline`, and counts findings, files and the baseline's total per rule; writes and stores nothing |
+| `baseline` | yes | Runs the scripts through `audit`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
 | `certify` | yes | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked between generation stamps, and `sync`'s worktree lock is held only to compare them and write |
-| `check` | no | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance |
+| `check` | no | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance; with a base commit, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged |
 | `due` | no | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
 | `fetch` | yes | Clones or updates the declared canon's mirror, and owns the declaration reader shared with `sync` |
 | `foresight` | no | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
@@ -106,10 +107,16 @@ app/                 Defines one app per subject; imports composition, format, g
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
   audit/
     mod.rs           Command, Outcome, Refusal, Error, exec, as for init; AuditApp (nothing audited); the bound on the listed findings
-    read.rs          one flow: the standards asked for, the declaration and vendored copy, check.sh run as check runs it, its finding lines and the baseline read, then the counts
+    read.rs          one flow: the standards asked for, the declaration and vendored copy, check.sh run as check runs it, its finding lines (scan, shared with baseline) and the baseline read, then the counts
     rule.rs          pure: the finding line's grammar, the counts per rule with the baseline's total, the bounded list
+  baseline/
+    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; BaselineApp (audited)
+    write.rs         one flow: --admit and its deviation checked, the declaration, baseline and vendored copy stamped and read, the scripts run through audit's scan without a lock, then under the worktree lock the stamps compared and the file written whole, or removed when empty
+    rule.rs          pure: the admitted rule, whether a deviation allows it, the counts by rule and path, the rewrite that only lowers but for the admitted rule
   check/
     mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); execute, the run audit shares
+    base.rs          with --base: the baseline and the lock's pinned trees at the base commit, read from git objects, then compared with the working tree's under the shared lock
+    rule.rs          pure: the ratchet, each entry new or higher than at the base, refused or admitted by a moved pin
     run.rs           one flow: declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked, then the stamp again under the lock (refused as concurrent_edit if changed)
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading

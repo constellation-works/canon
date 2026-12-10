@@ -3,7 +3,7 @@
 //! printed and the repository's baseline, and count them per rule. It
 //! writes nothing.
 
-use super::{Audit, Error, FINDINGS, Outcome, Refusal, rule};
+use super::{Audit, Error, FINDINGS, Finding, Outcome, Refusal, rule};
 use crate::app::check::execute;
 use crate::app::resolve::RuleSets;
 use crate::composition::Ctx;
@@ -12,7 +12,20 @@ use crate::format::cite;
 use crate::script::{DEADLINE, Ended};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// What one run of `check.sh` printed, read as findings.
+pub(crate) struct Scanned {
+    /// The vendored directory, relative to the root.
+    pub(crate) path: String,
+    /// Every finding line, by standard, rule, path, line and message.
+    pub(crate) findings: Vec<Finding>,
+    /// The output was cut or its tail may be missing, so the findings may
+    /// be fewer than the scripts printed.
+    pub(crate) output_cut: bool,
+    /// Something a script started may have outlived it.
+    pub(crate) unswept: bool,
+}
 
 /// Count the findings of the adopter at `root`, for `standards` or, when
 /// none is named, for every adopted one.
@@ -33,7 +46,41 @@ pub(super) fn audit(ctx: &Ctx<'_>, root: PathBuf, standards: &[String]) -> Resul
             return Err(refused(Refusal::NotAdopted(id.clone())));
         }
     }
-    let executed = execute(ctx, &root)?;
+    let scanned = scan(ctx, &root)?;
+    let scripted: Vec<(String, Vec<u32>)> = sets
+        .adopted()
+        .iter()
+        .map(|id| (id.clone(), sets.scripted(id)))
+        .collect();
+    let rules = rule::tally(&scanned.findings, &scripted, &entries(&root)?, &wanted);
+    let (findings, total, cut) = rule::bounded(scanned.findings, &wanted, FINDINGS);
+    Ok(Outcome::Audited(Audit {
+        root,
+        path: scanned.path,
+        rules,
+        findings,
+        total,
+        cut,
+        output_cut: scanned.output_cut,
+        unswept: scanned.unswept,
+    }))
+}
+
+/// Run the generated `check.sh` of the adopter at `root` as `check` runs it
+/// and read the finding lines it printed, sorted; `baseline` shares it.
+///
+/// # Errors
+///
+/// [`Error::Check`] when `check` refuses the run, and [`Refusal::CannotRun`]
+/// or [`Refusal::Failed`] when the scripts did not run to a count: a
+/// `canon check: cannot run` line, an exit other than 0 or 1, or an exit 1
+/// with no finding and a `canon check: FAIL:` line.
+pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path) -> Result<Scanned, Error> {
+    let refused = |refusal| Error::Refused {
+        root: root.to_path_buf(),
+        refusal,
+    };
+    let executed = execute(ctx, root)?;
     let (path, ran) = (executed.path, executed.ran);
     let found = rule::findings(&ran.lines);
     // check.sh exits 1 when a script found something even if another could
@@ -57,29 +104,18 @@ pub(super) fn audit(ctx: &Ctx<'_>, root: PathBuf, standards: &[String]) -> Resul
             }));
         }
     }
-    let scripted: Vec<(String, Vec<u32>)> = sets
-        .adopted()
-        .iter()
-        .map(|id| (id.clone(), sets.scripted(id)))
-        .collect();
-    let rules = rule::tally(&found, &scripted, &entries(&root)?, &wanted);
-    let (findings, total, cut) = rule::bounded(found, &wanted, FINDINGS);
-    Ok(Outcome::Audited(Audit {
-        root,
+    Ok(Scanned {
         path,
-        rules,
-        findings,
-        total,
-        cut,
+        findings: found,
         output_cut: ran.truncated || ran.incomplete,
         unswept: ran.unswept,
-    }))
+    })
 }
 
 /// The entries of the `canon.baseline` beside `canon.toml`; none when there
 /// is no file. A faulty line gives no entry: the script's own comparison
 /// has already refused a baseline it cannot read.
-fn entries(root: &std::path::Path) -> Result<Vec<Entry>, WorktreeError> {
+fn entries(root: &Path) -> Result<Vec<Entry>, WorktreeError> {
     let worktree = Worktree::new(root.to_path_buf());
     match worktree.read(baseline::FILE) {
         Ok(bytes) => Ok(baseline::parse(&String::from_utf8_lossy(&bytes)).0),

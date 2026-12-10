@@ -6,7 +6,7 @@
 //! commit is refused before anything runs; it is read from git objects and
 //! never fetched.
 
-use super::{Canon, Error, Outcome, Refusal, Standard};
+use super::{Canon, Error, Outcome, Refusal, Standard, base};
 use crate::app::fetch::{Declared, declared};
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
 use crate::composition::Ctx;
@@ -66,15 +66,23 @@ pub(crate) struct Executed {
     pub(crate) ran: Ran,
 }
 
+/// What a check measures and compares against.
+pub(super) struct Against<'given> {
+    /// The canon commit to measure the pins against.
+    pub(super) to: Option<&'given str>,
+    /// A local clone of the canon to read instead of the mirror.
+    pub(super) canon: Option<&'given Path>,
+    /// The repository's commit whose baseline may not be exceeded.
+    pub(super) base: Option<&'given str>,
+}
+
 /// Run the `check.sh` that `canon.toml` at `root` places, measuring the
 /// pins against `to` or the default commit of the local clone `canon` or
-/// the mirror.
-pub(super) fn check(
-    ctx: &Ctx<'_>,
-    root: &Path,
-    to: Option<&str>,
-    canon: Option<&Path>,
-) -> Result<Outcome, Error> {
+/// the mirror. With `base`, the baseline is first compared with that
+/// commit's: one raised while its pin is unchanged is refused before the
+/// script runs.
+pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result<Outcome, Error> {
+    let (to, canon) = (against.to, against.canon);
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
         refusal,
@@ -96,6 +104,10 @@ pub(super) fn check(
             (None, Some(format!("canon.lock could not be read: {err}")))
         }
         Err(err) => return Err(err.into()),
+    };
+    let side = match against.base {
+        Some(rev) => Some((rev, base::read(ctx, root, rev, &adopt.path)?)),
+        None => None,
     };
     let names = file_names(&worktree, adopt, pins.as_ref())?;
     let explicit = to.is_some() || canon.is_some();
@@ -125,6 +137,10 @@ pub(super) fn check(
         (_, Err(err)) => return Err(err.into()),
     }
     fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
+    let base = match side {
+        Some((rev, side)) => Some(base::compare(&worktree, root, rev, side, pins.as_ref())?),
+        None => None,
+    };
     let observed = generation(&worktree, adopt)?;
     drop(hold);
     let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
@@ -143,6 +159,7 @@ pub(super) fn check(
             (Some(reason), None) | (None, Some(reason)) => Some(reason),
             (None, None) => None,
         },
+        base,
     })
 }
 

@@ -462,6 +462,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "default": null,
+          "description": "A commit of this repository whose canon.baseline may not be raised\nwhile a pin is unchanged [default: none; nothing is compared]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "canon": {
           "default": null,
           "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
@@ -628,6 +636,33 @@
       "type": "object"
     },
     "name": "audit"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Lower canon.baseline to current findings, or record one rule's counts",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "admit": {
+          "default": null,
+          "description": "Record the current counts of this rule, as 'STD-nn §Rn'; it needs an\n[[adopt.deviation]] in canon.toml [default: none; only lower]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "baseline"
   },
   {
     "annotations": {

@@ -25,11 +25,11 @@
 
 use crate::cli::Cli;
 use crate::command::{
-    self, AdoptArgs, AmendArgs, AuditArgs, CertifyArgs, CheckArgs, CloseArgs, Command, DueArgs,
-    FetchArgs, ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand, InboxDraftArgs,
-    InboxImportArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs, KeepArgs, LintArgs,
-    MigrateArgs, PassArgs, ReindexArgs, ResolveArgs, StatusArgs, SyncArgs, UpkeepAction,
-    UpkeepArgs,
+    self, AdoptArgs, AmendArgs, AuditArgs, BaselineArgs, CertifyArgs, CheckArgs, CloseArgs,
+    Command, DueArgs, FetchArgs, ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand,
+    InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs,
+    KeepArgs, LintArgs, MigrateArgs, PassArgs, ReindexArgs, ResolveArgs, StatusArgs, SyncArgs,
+    UpkeepAction, UpkeepArgs,
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -83,6 +83,7 @@ fn tools() -> Vec<Tool<State>> {
         tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
         tool::<CertifyArgs>(&["certify"], Access::Mutating, Command::Certify),
         tool::<AuditArgs>(&["audit"], Access::Mutating, Command::Audit),
+        tool::<BaselineArgs>(&["baseline"], Access::Mutating, Command::Baseline),
         tool::<DueArgs>(&["due"], Access::ReadOnly, Command::Due),
         tool::<GapArgs>(&["gap"], Access::Mutating, Command::Gap),
         tool::<InboxListArgs>(&["inbox", "list"], Access::ReadOnly, |args| {
