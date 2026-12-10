@@ -872,3 +872,66 @@ fn saved_patches_stay_applicable_under_color_and_textconv_config() {
         "worktree text\n"
     );
 }
+
+#[test]
+fn untracked_only_worktree_is_dirty_and_recoverable_when_untracked_status_is_hidden() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    // A user config that hides untracked files from `git status`. The worktree
+    // then holds only the nonignored untracked file that setup wrote.
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["config", "status.showUntrackedFiles", "no"],
+    );
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    assert!(
+        git_in(&fixture.temp, wt, &["status", "--porcelain"])
+            .stdout
+            .is_empty(),
+        "status must look clean for this regression to mean anything"
+    );
+    assert!(wt.join("untracked.txt").is_file());
+
+    let dry_out = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    assert_eq!(dry_out.status.code(), Some(0));
+    let dry_stdout = String::from_utf8_lossy(&dry_out.stdout);
+    let dirty_line = dry_stdout
+        .lines()
+        .find(|line| line.contains("wt-dirty"))
+        .unwrap_or_else(|| panic!("missing wt-dirty line in:\n{dry_stdout}"));
+    assert!(dirty_line.contains("DIRTY"), "{dirty_line}");
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let patch_path = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    assert!(patch_path.is_file(), "{patch_path:?}");
+
+    let verify_wt = fixture.temp.elsewhere("verify-untracked-only");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &fixture.dirty_base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", patch_path.to_str().unwrap()],
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
+}

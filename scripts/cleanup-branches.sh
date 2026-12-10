@@ -101,6 +101,14 @@ is_merged_commit() {
     return 1
 }
 
+# Porcelain status of a worktree, used as its dirty marker. Untracked files are
+# always listed: `--untracked-files=all` overrides a user's
+# status.showUntrackedFiles=no, which would otherwise hide them from the gates.
+worktree_status() {
+    local wt_path=$1
+    git -C "$wt_path" status --porcelain --untracked-files=all </dev/null
+}
+
 save_worktree_patch() {
     local wt_path=$1
     local patch_file=$2
@@ -254,7 +262,7 @@ if [[ "$confirm" -eq 0 ]]; then
                 fi
             else
                 status_rc=0
-                status_out=$(git -C "$wt_path" status --porcelain </dev/null 2>/dev/null) || status_rc=$?
+                status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
                 if [[ "$status_rc" -ne 0 ]]; then
                     marks+=("UNREADABLE")
                 elif [[ -n "$status_out" ]]; then
@@ -367,7 +375,7 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
     fi
 
     status_rc=0
-    status_out=$(git -C "$wt_path" status --porcelain </dev/null 2>/dev/null) || status_rc=$?
+    status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
     if [[ "$status_rc" -ne 0 ]]; then
         echo "cleanup-branches: failed to read worktree status; keeping: $wt_path" >&2
         failed_items+=("worktree: $wt_path")
