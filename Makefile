@@ -50,7 +50,7 @@ help:
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
-	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, no compile)"
+	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
 	@echo "  make installer-test   Run install.sh against the built canon with a fake download (no network)"
 	@echo "  make orbit-plugin-conformance  orbit plugin validate and test (needs orbit; local)"
@@ -222,8 +222,9 @@ plugin-check:
 plugin-sync:
 	python3 -I scripts/sync-plugin.py
 
-# The Orbit adapter (orbit-plugin/, its README): the unit tests need only
-# python3; orbit-plugin-test runs every tool against fixture repositories with
+# The Orbit adapter (orbit-plugin/, its README): the unit tests need python3,
+# git and a compatible system ps for the native-child fixtures (README, Tests);
+# orbit-plugin-test runs every tool against fixture repositories with
 # the built canon and a fake orbit. The conformance goldens need an installed
 # orbit, which CI does not have, so orbit-plugin-conformance stays local.
 ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s orbit-plugin/tests
