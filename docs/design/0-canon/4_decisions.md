@@ -622,3 +622,50 @@ lock's job is to keep a check or a second sync from seeing half of a sync's writ
 - On a platform without inode numbers the stamp falls back to size and modification time.
 - A sync's profile detection reads the repository's file names without the lock, as nothing
   locks those files against other writers anyway.
+
+## The build script's index fix has no committed regression test
+
+**Recorded:** 2026-12-10 · found by a delivery review of PR #327 · the owner chose this exception
+over a fixture-repository test
+
+**Code anchors:** `crates/canon/build.rs` (`commit`, `watch`),
+`crates/canon/tests/cli.rs` (`version_is_one_line_naming_the_semver_and_the_build_commit`),
+`crates/canon/tests/golden.rs` (`version_matches_a_golden`)
+
+### Context
+
+`canon --version` and the MCP server's version name the build commit, with `-dirty` when the
+tree has changes. The build script read that state with a plain `git status --porcelain`. A
+plain status refreshes the index and rewrites `.git/index`, taking `index.lock`, so a build
+started in the background (rust-analyzer, `cargo watch`) could rewrite the index or fail a
+concurrent `git add` or `git commit` on the held lock. git documents `--no-optional-locks` for
+exactly this background case.
+
+STD-04@3 §R1 asks for a regression test through the production entry point, and §R2 asks for
+it to be seen failing before the fix. The build script runs only inside `cargo build`, and the
+test harness cannot reach it: a test of it has to run a nested `cargo build` of `canon`.
+
+### Decision
+
+- The build script's status call runs as `git --no-optional-locks status --porcelain`. The fix
+  ships with no committed regression test. For this script only, that is a deviation from
+  STD-04@3 §R1 and §R2.
+- The evidence that stands in for the test was taken on Linux only. A scratch clone of `HEAD`
+  with the fixed script committed, whose `.git/index` was set to an old mtime and whose tracked
+  files were touched so the index's stat cache was stale, was built with `cargo build -p canon
+  --locked`. The fixed script left the index mtime unchanged on a clean tree and on a dirty one.
+  The pre-fix script, run under the same conditions, rewrote it. The clean clone reported
+  `canon 0.1.0 (<hash>)` and, after a tracked source edit, `canon 0.1.0 (<hash>-dirty)`.
+- Rejected: a committed test that runs a nested `cargo build` of `canon` against a fixture git
+  checkout with a stale index. It reaches the script through its real entry point, but it adds
+  a crate build to each test run and runs cargo inside a test.
+- The existing version tests in `crates/canon/tests/cli.rs` and `golden.rs` check the shape of
+  the version line. They do not observe whether git writes the index.
+
+### Consequences
+
+- A change that puts a plain `git status` back into the build script passes the test suite.
+  Review is the only guard against that regression.
+- The index behavior is not verified on macOS or Windows; the evidence above is Linux only.
+- Revisit this when the build script becomes reachable from the test harness, or when another
+  git call is added to it.

@@ -13,3 +13,11 @@ decision = "docs/design/0-canon/4_decisions.md#a-running-canon-mcp-server-is-not
 [[adopt.deviation]]
 rule = "STD-03@3 §R32"
 decision = "docs/design/0-canon/4_decisions.md#status-reads-each-clone-as-of-its-last-fetch-and-says-when-that-was"
+
+[[adopt.deviation]]
+rule = "STD-04@3 §R1"
+decision = "docs/design/0-canon/4_decisions.md#the-build-scripts-index-fix-has-no-committed-regression-test"
+
+[[adopt.deviation]]
+rule = "STD-04@3 §R2"
+decision = "docs/design/0-canon/4_decisions.md#the-build-scripts-index-fix-has-no-committed-regression-test"
