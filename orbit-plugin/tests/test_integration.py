@@ -330,10 +330,12 @@ class Adapter(support.Sandbox):
         rule = "STD-%s@1 §R2" % ("1" * 120)
         data = os.path.join(self.state, "data")
         canon_cli.prepare_data_root(data)
+        # The child runs under the fixture's timeout, so a stalled canon fails this test instead of
+        # holding the suite until the job timeout.
         done = subprocess.run([CANON, "--root", data, "--json", "gap", self.app,
                                "--rule=" + rule, "--text=Nothing covers this rule."],
                               capture_output=True, text=True, check=False, env=self.env(),
-                              cwd=self.app)
+                              cwd=self.app, timeout=support.CHILD_TIMEOUT)
         self.assertEqual(done.returncode, 0, done.stderr)
         [friction] = self.load_db()["frictions"]
         self.assertEqual(friction["title"], "[canon] gap…")
