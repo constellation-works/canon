@@ -40,8 +40,8 @@ sh install.sh vX.Y.Z
 ```
 
 It supports macOS, and Linux with glibc, on arm64 and x86_64. The Linux
-binaries are GNU builds: they do not run on a musl system such as Alpine, and the
-installer cannot tell, so build from source there. It downloads that release's
+binaries are GNU builds: they do not run on a musl system such as Alpine, so the
+installer refuses one; build from source there. It downloads that release's
 `canon-<target>` binary and its `.sha256`, refuses a binary whose SHA-256 does
 not match, and installs `canon` in `$CANON_INSTALL_DIR`, default
 `~/.local/bin`; put that directory on `PATH`. It never runs a downloaded

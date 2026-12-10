@@ -79,6 +79,18 @@ exec "$real_uname" "\$@"
 FAKE
 chmod +x "$fixture/bin/uname"
 
+# `ldd --version` answers as musl's ldd when FAKE_LDD is musl, and as glibc's
+# otherwise, so the host's own libc never decides the test.
+cat > "$fixture/bin/ldd" <<'LDD'
+#!/bin/sh
+if [ "${FAKE_LDD:-}" = musl ]; then
+    printf 'musl libc (x86_64)\nVersion 1.2.5\n' >&2
+    exit 1
+fi
+printf 'ldd (GNU libc) 2.39\n'
+LDD
+chmod +x "$fixture/bin/ldd"
+
 export PATH="$fixture/bin:$PATH"
 export EXPECTED_TAG="$version" EXPECTED_ASSET="$asset" FIXTURE_ASSETS="$fixture/assets"
 export FIXTURE_LOG="$fixture/downloads"
@@ -115,6 +127,10 @@ if FAKE_UNAME_M=riscv64 sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an unsupported CPU"
 fi
 grep -F 'unsupported CPU architecture' "$fixture/error" > /dev/null || fail "no CPU error"
+if FAKE_UNAME_S=Linux FAKE_LDD=musl sh install.sh "$version" > "$fixture/error" 2>&1; then
+    fail "installer accepted a musl Linux system"
+fi
+grep -F 'need glibc and this system uses musl' "$fixture/error" > /dev/null || fail "no musl error"
 [ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded on an unsupported platform"
 cmp "$binary" "$installed"
 

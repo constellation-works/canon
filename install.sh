@@ -32,7 +32,13 @@ case "$(uname -m)" in
 esac
 case "$(uname -s)" in
     Darwin) target="$arch-apple-darwin" ;;
-    Linux) target="$arch-unknown-linux-gnu" ;;
+    Linux)
+        # The Linux release binaries are GNU builds, which cannot start on musl.
+        if ldd --version 2>&1 | grep -qi musl || [ -e "/lib/ld-musl-$arch.so.1" ]; then
+            fail "the Linux release binaries need glibc and this system uses musl; build canon from source"
+        fi
+        target="$arch-unknown-linux-gnu"
+        ;;
     *) fail "supported systems are macOS and Linux" ;;
 esac
 
