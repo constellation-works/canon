@@ -37,6 +37,10 @@ const HINTS: &[(&str, &str)] = &[
         "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
     ),
     (
+        "canon_commit_unpublished",
+        "land the change in the canon's repository (push it, or attach a patch for the canon and stop), then run 'canon sync' again at a commit the canon has",
+    ),
+    (
         "canon_exists",
         "pass another directory, or move the entry it names out of the way",
     ),
@@ -53,6 +57,10 @@ const HINTS: &[(&str, &str)] = &[
         "pass the directory that holds canon.toml",
     ),
     (
+        "canon_source_unreadable",
+        "make the canon's URL in [adopt] canon readable by git with your credentials ('git ls-remote <url>' must list it), then run 'canon sync' again",
+    ),
+    (
         "canon_url_invalid",
         "set [adopt] canon in canon.toml to the canon's repository URL",
     ),
@@ -62,7 +70,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "check_cannot_run",
-        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum), then run 'canon check' again",
+        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum, and python3 for a Python script), then run 'canon check' again",
     ),
     (
         "check_failed",
@@ -91,6 +99,10 @@ const HINTS: &[(&str, &str)] = &[
     (
         "rev_unknown",
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
+    ),
+    (
+        "scribe_relay_stale",
+        "wait for the relay to pull a fresh list (its host may be off), then run the import again",
     ),
     (
         "scribe_relay_unavailable",
@@ -139,6 +151,11 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "amend",
         "canon_invalid",
         "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
+    ),
+    (
+        "reindex",
+        "canon_invalid",
+        "fix the lint error the message names in the standard's rules or rules.toml, then run 'canon reindex' again",
     ),
 ];
 

@@ -113,8 +113,9 @@ fn a_second_amend_while_one_holds_the_lock_is_refused_and_writes_nothing() {
     // The lock belongs to the thread that took it, as a running amend's
     // does, so another thread holds it until told to let go.
     let name = amend::lock_name(&dir).unwrap();
-    let (taken_tx, taken) = std::sync::mpsc::channel();
-    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    // Each channel carries one unit, so capacity 1 never blocks its sender.
+    let (taken_tx, taken) = std::sync::mpsc::sync_channel(1);
+    let (release, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let holder = {
         let store = store.clone();
         std::thread::spawn(move || {

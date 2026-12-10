@@ -4,6 +4,7 @@
 //! function is pure; a caller reads the files and the canon.
 
 use super::{Problem, Severity, View};
+use crate::format::baseline::{self, Fault};
 use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::date;
@@ -365,6 +366,58 @@ pub fn against_canon(adopt: &Adopt, view: &View, profile: &BTreeSet<String>) -> 
                 format!(
                     "canon.toml: [[adopt.deviation]] {} names a retired rule with no single successor rule; it excuses nothing until it is removed or recorded again",
                     deviation.rule
+                ),
+            ));
+        }
+    }
+    problems
+}
+
+/// The problems of `canon.baseline`'s `text` (docs/format.md §7.1): each
+/// malformed line (`baseline_malformed`), each repeated rule and path
+/// (`baseline_duplicate`) and each rule that has entries but no
+/// `[[adopt.deviation]]` in the record (`baseline_no_deviation`, once per
+/// rule, at its first entry).
+#[must_use]
+pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
+    let file = baseline::FILE;
+    let (entries, faults) = baseline::parse(text);
+    let mut problems: Vec<Problem> = faults
+        .into_iter()
+        .map(|fault| match fault {
+            Fault::Malformed { line, why } => problem(
+                "baseline_malformed",
+                Severity::Error,
+                format!("{file}: line {line}: {why}"),
+            ),
+            Fault::Duplicate {
+                line,
+                first,
+                rule,
+                path,
+            } => problem(
+                "baseline_duplicate",
+                Severity::Error,
+                format!("{file}: line {line}: {rule} for {path} repeats line {first}"),
+            ),
+        })
+        .collect();
+    let deviated: BTreeSet<String> = adopt
+        .deviation
+        .iter()
+        .filter_map(|deviation| crate::format::adopt::parse_citation(&deviation.rule))
+        .map(|cited| format!("{} §R{}", cited.id, cited.rule))
+        .collect();
+    let mut reported = BTreeSet::new();
+    for entry in &entries {
+        if !deviated.contains(&entry.rule) && reported.insert(entry.rule.clone()) {
+            problems.push(problem(
+                "baseline_no_deviation",
+                Severity::Error,
+                format!(
+                    "{file}: line {}: {} has an entry for {} and canon.toml has no \
+                    [[adopt.deviation]] on that rule",
+                    entry.line, entry.rule, entry.path
                 ),
             ));
         }

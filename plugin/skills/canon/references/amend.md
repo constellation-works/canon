@@ -5,7 +5,7 @@ Run every command from the root of the canon's git checkout, the directory holdi
 ## Writing a change
 
 1. Read the standard's `STD-nn.md` and `rules.toml` at `HEAD`, and take its `version` as `expect_version` (`create` takes none or `0`; `renumber` takes none; `principle` uses `principles/principles.md` at `HEAD`, or `0` when absent).
-2. Write the change as one JSON object with one `op`. `canon amend --help` summarizes the command, and `docs/usage.md` (under *Amend*, and *In a format 2 canon*) lists every `op`'s input fields and contract.
+2. Write the change as one JSON object with one `op`. `canon amend --help` summarizes the command, and `docs/reference.md` (under *Amend*, and *In a format 2 canon*) lists every `op`'s input fields and contract.
 
    Both formats support these rule operations (in format 2, `add` and `retire` also take subgroup/principle fields and `add`, `change`, `retire` accept `principle` for a standard's own principles):
 
@@ -15,7 +15,8 @@ Run every command from the root of the canon's git checkout, the directory holdi
    | A rule's normative text (or a standard's own principle in format 2) | `change` |
    | Drops a rule; its number is never reused | `retire` |
    | One rule takes over others | `merge` |
-   | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts, with no change to what a rule requires | `editorial` |
+   | Wording, reasons, gates, exemplars, `binds` or `rules.toml` facts other than `kind` and `script`, with no change to what a rule requires | `editorial` |
+   | A rule's `kind` or `script`, which `editorial` refuses | `change` |
 
    Format 1 only (`format = 1`; refused as `format_unsupported` in format 2):
 
@@ -47,6 +48,10 @@ Run every command from the root of the canon's git checkout, the directory holdi
 1. `canon inbox show <ID>` and check that its draft is still what the owner approved.
 2. `canon amend --item <ID>` writes the draft; the item stays `drafted`.
 3. After the owner commits, run `canon inbox resolve <ID> --applied STD-nn@<new version>`.
+
+## A stale index
+
+In a format 2 canon, `canon lint` reports `index_stale` when a standard's generated `INDEX.md` differs from a fresh generation, naming the first differing line. Do not edit the file by hand and do not `amend` for it: run `canon reindex` (`--standard STD-nn` for one standard). It bumps no version and writes no changelog entry. Show the owner `git diff` and commit only when they approve.
 
 ## Refusals
 

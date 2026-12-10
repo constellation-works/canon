@@ -2,17 +2,18 @@
 title: "Vision: certification ledger"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
-status: Draft
+updated_date: 2026-12-10
+status: Accepted
 feature: certification-ledger
 type: design
 doc_role: vision
-summary: "Draft: every file a standard binds has been read once against the rules no machine checks, a change to a rule or a file costs one small read, and the owner can see how far each repository is."
+summary: "Every file a standard binds has been read once against the rules no machine checks, a change to a rule or a file costs one small read, and the owner can see how far each repository is."
 ---
 
 # Vision: certification ledger
 
-Draft, not accepted. A direction, not a plan; the owner has not approved it.
+A direction, not a plan. The owner approved the design on 2026-12-10; the questions below are
+open.
 
 ## 1. Outcome
 

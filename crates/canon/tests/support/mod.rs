@@ -21,6 +21,9 @@
 
 pub(crate) mod mcp;
 
+#[cfg(unix)]
+pub(crate) mod pause;
+
 pub(crate) mod script;
 
 use cw_testkit::TempRoot;
@@ -165,6 +168,20 @@ impl Fixture {
             .output_with_deadline()
             .expect("run git");
         assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    /// Point `url` at the local repository `dir` in the fixture home's git
+    /// configuration (`url.<dir>.insteadOf`), so a sync that confirms its
+    /// commit is on the declared source reads `dir` there, without a
+    /// network.
+    pub fn serve(&self, url: &str, dir: &Path) {
+        let config = self.home().join(".gitconfig");
+        let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+        text.push_str(&format!(
+            "[url \"{}\"]\n\tinsteadOf = {url}\n",
+            dir.display()
+        ));
+        std::fs::write(&config, text).expect("write the fixture's git configuration");
     }
 
     /// Run and require exit 0.

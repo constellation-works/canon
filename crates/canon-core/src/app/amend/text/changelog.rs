@@ -2,7 +2,7 @@
 //! oldest first, in the style the file already uses; editorial entries
 //! beside them.
 
-use super::{block_end, continued, trim_back};
+use super::{block_end, continued, splice, trim_back};
 use crate::format::rule;
 
 /// What the entry records.
@@ -38,7 +38,7 @@ pub(in crate::app::amend) fn write(lines: &mut Vec<String>, entry: Entry, text: 
             .rfind(|bullet| bullet.version == Some(version))
     {
         let at = open.end;
-        lines.splice(at..at, continued(&format!("  - {text}")));
+        splice(lines, at..at, continued(&format!("  - {text}")));
         return;
     }
     let line = match entry {
@@ -65,7 +65,7 @@ pub(in crate::app::amend) fn write(lines: &mut Vec<String>, entry: Entry, text: 
         }
         at
     };
-    lines.splice(at..at, new);
+    splice(lines, at..at, new);
 }
 
 /// Each top-level bullet, in file order.

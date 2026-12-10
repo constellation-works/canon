@@ -6,7 +6,7 @@ use super::change::{input, written};
 use crate::error::usage_error;
 use crate::output::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
-    InboxListPayload, InboxSkipped, Output, Payload,
+    InboxListPayload, InboxSkipped, InboxUnnoted, Output, Payload,
 };
 use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
 use canon_core::contract::{ItemId, Kind, StateName};
@@ -402,7 +402,7 @@ pub(super) fn shadowed_warning(shadowed: usize) -> Option<String> {
     })
 }
 
-/// An import's payload, a warning per pickup not noted, and a notice of
+/// An import's payload, a warning per unconfirmed pickup, and a notice of
 /// what it did.
 fn import_output(imported: Imported) -> Output {
     let Imported {
@@ -416,26 +416,26 @@ fn import_output(imported: Imported) -> Output {
     let payload = InboxImportPayload {
         canon,
         filed: filed
-            .iter()
+            .into_iter()
             .map(|filed| InboxImported {
-                entry: filed.entry.clone(),
+                entry: filed.entry,
                 item: InboxItem::from(&filed.item),
-                unnoted: filed.unnoted.clone(),
+                unnoted: filed.unnoted.map(InboxUnnoted::from),
             })
             .collect(),
         already: already
-            .iter()
+            .into_iter()
             .map(|linked| InboxLinked {
-                entry: linked.entry.clone(),
+                entry: linked.entry,
                 id: linked.id.to_string(),
-                unnoted: linked.unnoted.clone(),
+                unnoted: linked.unnoted.map(InboxUnnoted::from),
             })
             .collect(),
         skipped: skipped
-            .iter()
+            .into_iter()
             .map(|skipped| InboxSkipped {
-                entry: skipped.entry.clone(),
-                reason: skipped.reason.clone(),
+                entry: skipped.entry,
+                reason: skipped.reason,
             })
             .collect(),
         deferred: deferred
@@ -457,10 +457,14 @@ fn import_output(imported: Imported) -> Output {
                 .map(|linked| (&linked.entry, &linked.unnoted)),
         );
     let warnings = unnoted
-        .filter_map(|(entry, why)| {
-            why.as_ref().map(|why| {
-                format!("scribe entry {entry}: pickup not noted, the next import notes it: {why}")
-            })
+        .filter_map(|(entry, issue)| match issue {
+            None => None,
+            Some(InboxUnnoted::NotNoted(why)) => Some(format!(
+                "scribe entry {entry}: pickup not noted or queued, a later import retries it while the entry is active and not yet picked up: {why}"
+            )),
+            Some(InboxUnnoted::OutcomeUnknown(why)) => {
+                Some(format!("scribe entry {entry}: {why}"))
+            }
         })
         .collect();
     let notice = format!(

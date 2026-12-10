@@ -518,7 +518,7 @@ fn documented_examples_run_through_the_binary() {
             sources.push((path, examples.to_owned()));
         }
     }
-    for name in ["README.md", "docs/usage.md"] {
+    for name in ["README.md", "docs/reference.md", "docs/usage.md"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(name);

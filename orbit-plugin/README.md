@@ -16,7 +16,7 @@ the adapter and the binary it was tested with.
 
 | Tool | Kind | Does |
 |---|---|---|
-| `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus each adopter's last `canon.bind` report |
+| `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus each adopter's last `canon.bind` report and `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
 | `canon.resolve` | read-only | `canon resolve` in the workspace: which adopted standards bind the given tags, paths and text. A path outside the workspace is refused with `path_outside_workspace` |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |
 | `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check` |
@@ -28,7 +28,7 @@ the adapter and the binary it was tested with.
 
 Each tool's input and output are in `.orbit-plugin/schemas/`. A refusal keeps canon's own code
 (`adopt_not_declared`, `format_unsupported`, `concurrent_edit` and the rest of
-[the user guide](../docs/usage.md)); the adapter's own codes are `not_configured`,
+[the user guide](../docs/reference.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`,
 `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`, `bind_incomplete`,
@@ -56,7 +56,13 @@ Canon reads its `relay.json` and `lists/standard.json`, skips entries whose pick
 in the list, `outbox/` or `sent/`, and publishes new pickup notes atomically in `outbox/`.
 The relay forwards those notes to scribe. Relay mode requires a configured root. A
 configured source that fails to provide a readable, complete list stops intake with an
-error. Relay lists older than ten minutes also stop intake.
+error. A relay list whose `pulled_at` is more than ten minutes before this host's clock is stale:
+the relay has published no fresh list in that time. A powered-off relay is one possible cause,
+expected when its owner is away. A live relay whose list publishing has stalled gives the same
+result, and canon reads only the timestamp, so it cannot tell the two apart. Staleness is checked
+last: a missing, unreadable, malformed or truncated list still fails, even when it is also old.
+For a stale list, `canon.intake` then succeeds with a one-line `skipped` naming the list's age,
+imports and files nothing, and does not count as a failure of the routine.
 
 ## Grants
 
@@ -86,11 +92,19 @@ owner can run native `canon sync` to apply the declaration and managed files tog
 ## The inbox
 
 The adapter's canon data directory, under plugin state, names `bin/canon-orbit inbox-backend` as
-its inbox command ([A command backend](../docs/usage.md#a-command-backend)), so every item canon
-files is an Orbit friction. Each friction's title is `[canon] <kind> <rule>: <text>`. Its body is a
-readable account, then the marker line `canoninbox v1` and the item as JSON. The friction's id
-(`FR-nnnn`) is the item's id. A draft or resolve compares the item's state and `updated` before it
-writes, under a lock on this host.
+its inbox command ([A command backend](../docs/reference.md#a-command-backend)), so every item canon
+files is an Orbit friction. Each friction's title is `[canon] <kind> <rule>: <text>`, at most 120
+characters (Orbit's limit): a longer one is cut on a word and ends in `…`. A header that is longer
+than the limit by itself (a long rule reference) is cut the same way, so the title may lose all or
+part of the rule reference. Its body is a readable account of the whole text and the whole rule
+reference, then the marker line `canoninbox v1` and the item as JSON, which ends the body. A marker
+line quoted in the text is read as text, so only the final block is the item. The friction's id
+(`FR-nnnn`) is the item's id. An `add` carries canon's idempotency `key`; Orbit's friction tool has
+no such field, so the adapter writes `Add key: <key>` on the line before the marker, and an `add`
+with a key first looks for a friction holding it, under the same lock on this host, and answers
+with the lowest-numbered one instead of filing another. A request without a key files every time,
+and a friction stored without a key still reads. A draft or resolve compares the item's state and
+`updated` before it writes, under a lock on this host.
 
 ## Routines
 
@@ -99,9 +113,10 @@ Routine names are unique on a host, so the routines in `.orbit-plugin/definition
 templates. To use one, copy it into an adopting workspace's `.orbit/routines/` as
 `canon-<job>-<workspace>.yaml`, set `name` to match, and enable it there. `intake` is the
 exception: copy it as `canon-intake.yaml` into the canon's own workspace (the checkout
-`canon_root` names), not an adopter. Its amend task runs `canon.amend` in the workspace it is
-filed in, which canon amends only in a canon checkout, so `canon.intake` refuses any other
-workspace with `workspace_not_canon` before it imports or files anything.
+`canon_root` names), not an adopter. Its amend task runs the `canon amend` command in the
+workspace it is filed in, as ordinary agent work that requires no plugin tool. canon amends only
+a canon checkout, so `canon.intake` refuses any other workspace with `workspace_not_canon` before
+it imports or files anything.
 
 ## Limits
 
@@ -109,7 +124,9 @@ workspace with `workspace_not_canon` before it imports or files anything.
   `origin/<branch>`. `canon.drift` and `canon.status` read each adopter's clone at its remote
   branch through `canon status --clones`.
 - The inbox's compare-and-write is atomic on one host only. Two hosts drafting the same item at
-  once can both write, and the later write wins.
+  once can both write, and the later write wins. The same holds for a keyed `add`: two hosts
+  filing one key at once can both file, and the lookup reads the same search results as `list`
+  (at most 1000 frictions, in the workspace or the shared scope).
 - The tests run the inbox command through canon with a fake `orbit`. Whether Orbit's callback
   descriptor reaches the inbox command through canon is first exercised by an installed adapter.
 - The umbrella owns the scribe relay job and its other intakes, including `work-intake`.
@@ -117,8 +134,14 @@ workspace with `workspace_not_canon` before it imports or files anything.
 ## Tests
 
 - `make orbit-plugin-check` runs the unit tests: schemas, config, scope checks, the note, the
-  friction form, the envelope and the export. It needs only `python3` and `git` and runs in
-  `make ci-fast`.
+  friction form, the envelope and the export. It needs `python3`, `git` and a compatible system
+  `ps` (procps on Linux, BSD `ps` on macOS) in `/usr/bin` or `/bin`, the directories its process
+  probe searches. It runs in `make ci-fast`.
+- The `ps` requirement belongs to the test fixtures, not to the shipped adapter. The native-child
+  tests (`NativeChild` in `tests/test_unit.py`) start real child processes and read the process
+  table through `tests/support.py`, which runs `ps -A -o pid=,ppid=,pgid=,stat=,lstart=`. Without a
+  compatible `ps` the tests that read the process table fail; none of them skips. The shipped adapter in `.orbit-plugin/`
+  runs on Python 3.9 or later and starts only `canon` and `orbit`, so it needs no `ps`.
 - `make orbit-plugin-test` builds canon and runs every tool against fixture repositories, with a
   fake `orbit` that keeps tasks, frictions and artifacts in a file. It runs in `make ci`.
 - `make orbit-plugin-conformance` runs `orbit plugin validate` and `orbit plugin test` on the

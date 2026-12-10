@@ -5,7 +5,7 @@
   "properties": {
     "change": {
       "type": "object",
-      "description": "canon's amend input: op, standard, expect_version and the op's fields (docs/usage.md, Amend)."
+      "description": "canon's amend input: op, standard, expect_version and the op's fields (docs/reference.md, Amend)."
     },
     "item": {
       "type": "string",

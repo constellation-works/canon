@@ -1,5 +1,5 @@
 //! The change `amend` is asked to write, as its input file spells it
-//! (docs/usage.md), and the checks of its shape made before anything is
+//! (docs/reference.md), and the checks of its shape made before anything is
 //! read.
 
 use super::Error;
@@ -128,7 +128,7 @@ pub struct Change {
     pub check: Option<String>,
     /// What enforces it, for `rules.toml`.
     pub kind: Option<Check>,
-    /// A portable rule's script, `checks/<name>.sh`.
+    /// A portable rule's script, `checks/<name>.sh` or `checks/<name>.py`.
     pub script: Option<String>,
     /// A local gate covers only part of the rule.
     pub partial: Option<bool>,
@@ -243,6 +243,11 @@ impl Change {
             return self.check_create();
         }
         self.check_classic()?;
+        if op == Op::Editorial && (self.kind.is_some() || self.script.is_some()) {
+            return Err(invalid(
+                "editorial cannot change kind or script without a version bump; use op change for a versioned amend",
+            ));
+        }
         self.check_reach(op)?;
         let create_only = [
             ("slug", self.slug.is_some()),
@@ -371,7 +376,7 @@ impl Change {
         ];
         match structural.iter().find(|(_, given)| *given) {
             Some((key, _)) => Err(invalid(&format!(
-                "{key} does not apply to this op; docs/usage.md lists each op's fields"
+                "{key} does not apply to this op; docs/reference.md lists each op's fields"
             ))),
             None => Ok(()),
         }

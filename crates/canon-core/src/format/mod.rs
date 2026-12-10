@@ -2,7 +2,8 @@
 //!
 //! The canon format, versions 1 and 2 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
-//! ([`adopt`]), the `YYYY-MM-DD` form ([`date`]), the owner's answers to
+//! ([`adopt`]), an adopter's recorded debt ([`baseline`]), the `YYYY-MM-DD`
+//! form ([`date`]), the owner's answers to
 //! the foresight questions ([`foresight`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
@@ -17,6 +18,8 @@
 //! commit are linted the same way.
 
 pub mod adopt;
+
+pub mod baseline;
 
 pub mod cite;
 
@@ -122,6 +125,26 @@ pub(crate) fn standard_id(directory: &str) -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
     valid.then(|| format!("STD-{digits}"))
+}
+
+/// `text` as a TOML basic string: quoted, with each quote and backslash
+/// escaped, each control character as `\uXXXX` in uppercase hex, and every
+/// other character unchanged.
+pub(crate) fn toml_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            control if control.is_control() => {
+                out.push_str(&format!("\\u{:04X}", u32::from(control)));
+            }
+            plain => out.push(plain),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(test)]

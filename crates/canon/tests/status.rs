@@ -161,6 +161,11 @@ fn status_reads_each_adopter_at_its_ref_and_says_why_one_is_unread() {
     ] {
         shown = shown.replace(commit, "<commit>");
     }
+    for adopter in read["adopters"].as_array().unwrap() {
+        if let Some(stamp) = adopter["fetched"].as_str() {
+            shown = shown.replace(stamp, "<fetched>");
+        }
+    }
     goldens().assert("output/status.json", &format!("{shown}\n"));
     let states: Vec<(&str, &str)> = read["adopters"]
         .as_array()
@@ -490,6 +495,83 @@ fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
     assert_eq!(named(&read, "kept")["state"], "read");
 }
 
+#[test]
+fn a_shallow_canon_reports_a_pin_its_graft_cuts_off_as_unknown() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let head = fx
+        .command("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let first = text(&head.stdout).trim().to_owned();
+    // `old` keeps the commit both adopters were synced at; the default
+    // branch moves on, and `second` is synced at its tip.
+    fx.git(&dir, &["branch", "old", &first]);
+    let why = dir.join("standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "# Why\n\nLater.\n").unwrap();
+    let later = commit(&fx, &dir, "later");
+    let second = clones.join("second");
+    let canon = dir.display().to_string();
+    let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+    cmd.current_dir(&second);
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    publish(&fx, &second, "sync the later commit");
+    // A depth-one clone of every branch holds both commits, each cut off
+    // from its history; then its origin advertises only the later tip.
+    let shallow = fx.elsewhere("shallow");
+    let parent = shallow.parent().unwrap().to_path_buf();
+    fx.git(
+        &parent,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--no-single-branch",
+            &format!("file://{canon}"),
+            &shallow.display().to_string(),
+        ],
+    );
+    fx.git(&shallow, &["update-ref", "-d", "refs/remotes/origin/old"]);
+    // A full clone with the same remote-tracking refs proves the pin.
+    let full = fx.elsewhere("full");
+    fx.git(
+        &parent,
+        &["clone", "-q", &canon, &full.display().to_string()],
+    );
+    fx.git(&full, &["update-ref", "-d", "refs/remotes/origin/old"]);
+    let clones_arg = clones.display().to_string();
+
+    let out = fx.run(&[
+        "status",
+        &shallow.display().to_string(),
+        "--clones",
+        &clones_arg,
+        "--json",
+    ]);
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let warnings = text(&out.stderr);
+    let whole = status(&fx, &full, &clones);
+
+    assert_eq!(out.status.code(), Some(0), "{warnings}");
+    let kept = named(&read, "kept");
+    assert_eq!(kept["locked_commit"], first.as_str(), "{kept}");
+    assert_eq!(kept["published"], Value::Null, "{kept}");
+    let second = named(&read, "second");
+    assert_eq!(second["locked_commit"], later.as_str(), "{second}");
+    assert_eq!(second["published"], true, "{second}");
+    assert!(
+        !warnings.contains("not reachable from the canon's local origin-tracking refs"),
+        "{warnings}"
+    );
+    assert_eq!(named(&whole, "kept")["published"], true, "{whole}");
+    assert_eq!(named(&whole, "second")["published"], true, "{whole}");
+}
+
 /// Replace `canon.toml` or the lock in the clone `name` and publish it.
 fn republish(fx: &Fixture, clones: &Path, name: &str, file: &str, edit: impl Fn(&str) -> String) {
     let clone = clones.join(name);
@@ -698,4 +780,347 @@ fn reports_share_the_status_snapshot_and_refuse_standard_directories() {
     assert_eq!(refused.status.code(), Some(1));
     assert!(text(&refused.stderr).contains("report_inside_standard"));
     assert!(!standard.join("missing").exists());
+}
+
+#[test]
+fn status_reports_an_adopter_whose_locked_commit_is_not_on_the_canons_origin() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // The canon's origin has the commit both adopters were synced at.
+    fx.git(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // A fix committed in the canon repository and never pushed, which
+    // `second` is then synced at.
+    let why = dir.join("standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "# Why\n\nAn unpushed fix.\n").unwrap();
+    let local = commit(&fx, &dir, "unpushed fix");
+    let second = clones.join("second");
+    let canon = dir.display().to_string();
+    let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+    cmd.current_dir(&second);
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    publish(&fx, &second, "sync the unpushed fix");
+
+    let dir_arg = dir.display().to_string();
+    let clones_arg = clones.display().to_string();
+    let out = fx.run(&["status", &dir_arg, "--clones", &clones_arg, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let warnings = text(&out.stderr);
+
+    let kept = named(&read, "kept");
+    let second = named(&read, "second");
+    assert_ne!(kept["locked_commit"], second["locked_commit"]);
+    assert_eq!(second["locked_commit"], local.as_str());
+    assert_eq!(kept["published"], true, "{kept}");
+    assert_eq!(second["published"], false, "{second}");
+    assert_eq!(named(&read, "absent")["published"], Value::Null);
+    assert!(
+        warnings.contains(&format!(
+            "adopter second: canon.lock pins {local}, which is not reachable from the canon's local origin-tracking refs"
+        )),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("adopter kept: canon.lock"), "{warnings}");
+}
+
+#[test]
+fn tag_only_published_pin_is_reported_with_the_branch_audit_scope() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let source = fx.elsewhere("source.git");
+    fx.git(
+        &dir,
+        &["clone", "--bare", "-q", ".", &source.display().to_string()],
+    );
+    fx.git(
+        &dir,
+        &["remote", "add", "origin", &source.display().to_string()],
+    );
+    fx.git(&dir, &["fetch", "-q", "origin"]);
+    let why = dir.join("standards/STD-01-todo-comments/why.md");
+    std::fs::write(&why, "# Why\n\nA tagged fix.\n").unwrap();
+    let tagged = commit(&fx, &dir, "tagged fix");
+    fx.git(&dir, &["tag", "-a", "release", "-m", "release"]);
+    fx.git(&dir, &["push", "-q", "origin", "refs/tags/release"]);
+    fx.git(&dir, &["tag", "-d", "release"]);
+    fx.git(&dir, &["fetch", "-q", "--tags", "origin"]);
+    let second = clones.join("second");
+    let config = second.join("canon.toml");
+    let content = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        content.replace(&dir.display().to_string(), &source.display().to_string()),
+    )
+    .unwrap();
+    let canon = dir.display().to_string();
+    let mut cmd = fx.cmd(&["sync", "--canon", &canon]);
+    cmd.current_dir(&second);
+    let synced = cmd.output().unwrap();
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    publish(&fx, &second, "sync tagged fix");
+
+    let out = fx.run(&[
+        "status",
+        &canon,
+        "--clones",
+        &clones.display().to_string(),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["locked_commit"], tagged);
+    assert_eq!(adopter["published"], false);
+    let warning = text(&out.stderr);
+    assert!(
+        warning.contains("not reachable from the canon's local origin-tracking refs"),
+        "{warning}"
+    );
+    assert!(!warning.contains("land the change"), "{warning}");
+}
+
+#[test]
+fn a_clone_whose_origin_moved_reads_at_its_last_fetch_and_says_when_that_was() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let kept = clones.join("kept");
+    let remote = fx.elsewhere("remote");
+    fx.git(
+        &clones,
+        &[
+            "clone",
+            "-q",
+            &kept.display().to_string(),
+            &remote.display().to_string(),
+        ],
+    );
+    fx.git(
+        &kept,
+        &["remote", "add", "origin", &remote.display().to_string()],
+    );
+    fx.git(&kept, &["fetch", "-q", "origin"]);
+    let fetched = commit_of(&fx, &kept, "refs/remotes/origin/main");
+    // The remote moves; the clone has not fetched since.
+    std::fs::write(remote.join("moved.txt"), "moved\n").unwrap();
+    let moved = commit(&fx, &remote, "the remote moved");
+    assert_ne!(moved, fetched);
+
+    let before = status(&fx, &dir, &clones);
+
+    let kept_before = named(&before, "kept");
+    assert_eq!(kept_before["ref"], "origin/main", "{kept_before}");
+    assert_eq!(kept_before["commit"], fetched.as_str(), "{kept_before}");
+    assert_eq!(
+        kept_before["pins"][0]["distance"], "current",
+        "{kept_before}"
+    );
+    let stamp = kept_before["fetched"].as_str().expect("fetched is a time");
+    assert!(
+        stamp.len() == 20 && stamp.ends_with('Z') && stamp.as_bytes()[10] == b'T',
+        "{kept_before}"
+    );
+    let canon_arg = dir.display().to_string();
+    let clones_arg = clones.display().to_string();
+    let human = fx.run(&["status", &canon_arg, "--clones", &clones_arg]);
+    assert!(
+        text(&human.stderr).contains("as of their clones' last fetch"),
+        "{}",
+        text(&human.stderr)
+    );
+    // `status` fetched nothing: the remote's new commit is still unknown to the clone.
+    assert_eq!(commit_of(&fx, &kept, "refs/remotes/origin/main"), fetched);
+
+    fx.git(&kept, &["fetch", "-q", "origin"]);
+    let after = status(&fx, &dir, &clones);
+
+    let kept_after = named(&after, "kept");
+    assert_eq!(kept_after["commit"], moved.as_str(), "{kept_after}");
+    assert!(kept_after["fetched"].is_string(), "{kept_after}");
+}
+
+/// The commit `rev` names in `dir`.
+fn commit_of(fx: &Fixture, dir: &Path, rev: &str) -> String {
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", rev])
+        .output()
+        .unwrap();
+    text(&out.stdout).trim().to_owned()
+}
+
+/// Run git in `dir` with the committer date `date`, which dates a commit it
+/// makes and each reflog entry it writes, and require exit 0.
+fn git_at(fx: &Fixture, dir: &Path, date: &str, args: &[&str]) {
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// The remote-tracking refs of the clone `dir`, loose and packed, as one
+/// comparable value.
+fn tracking(dir: &Path) -> String {
+    format!(
+        "{:?}{:?}",
+        tree(&dir.join(".git/refs/remotes")),
+        std::fs::read(dir.join(".git/packed-refs")).ok()
+    )
+}
+
+#[test]
+fn fetched_is_when_the_ref_was_updated_not_when_its_commit_was_made() {
+    const COMMITTED: &str = "2020-01-01T00:00:00Z";
+    const FETCHED: &str = "2021-01-01T00:00:00Z";
+    const MOVED: &str = "2022-01-01T00:00:00Z";
+    const LATER: &str = "2023-01-01T00:00:00Z";
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // `second` follows `origin/HEAD`.
+    let declared = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    let declared = declared.replace(
+        "url = \"https://example.invalid/second\"\nbranch = \"main\"\n",
+        "url = \"https://example.invalid/second\"\n",
+    );
+    std::fs::write(dir.join("canon.toml"), declared).unwrap();
+    commit(&fx, &dir, "second follows origin/HEAD");
+
+    let kept = clones.join("kept");
+    let remote = fx.elsewhere("remote");
+    fx.git(
+        &clones,
+        &[
+            "clone",
+            "-q",
+            &kept.display().to_string(),
+            &remote.display().to_string(),
+        ],
+    );
+    fx.git(
+        &kept,
+        &["remote", "add", "origin", &remote.display().to_string()],
+    );
+    // The remote's tip was committed long before the clone fetched it.
+    git_at(
+        &fx,
+        &remote,
+        COMMITTED,
+        &["commit", "-q", "--amend", "--no-edit"],
+    );
+    git_at(&fx, &kept, FETCHED, &["fetch", "-q", "origin"]);
+    let tip = commit_of(&fx, &kept, "refs/remotes/origin/main");
+    assert_eq!(tip, commit_of(&fx, &remote, "HEAD"));
+    let date = fx
+        .command("git")
+        .arg("-C")
+        .arg(&kept)
+        .args(["log", "-1", "--format=%cI", &tip])
+        .output()
+        .unwrap();
+    assert_eq!(text(&date.stdout).trim(), "2020-01-01T00:00:00Z");
+
+    let before = tracking(&kept);
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "kept");
+    assert_eq!(adopter["commit"], tip.as_str(), "{adopter}");
+    assert_eq!(adopter["fetched"], FETCHED, "{adopter}");
+    // Reading moves no remote-tracking ref and writes no reflog entry.
+    assert_eq!(tracking(&kept), before);
+
+    // A fetch that finds nothing new writes no entry: the time stays.
+    git_at(&fx, &kept, LATER, &["fetch", "-q", "origin"]);
+    let read = status(&fx, &dir, &clones);
+    assert_eq!(named(&read, "kept")["fetched"], FETCHED);
+
+    // A fetch that moves the ref advances it to that fetch, for the new commit.
+    std::fs::write(remote.join("moved.txt"), "moved\n").unwrap();
+    fx.git(&remote, &["add", "-A"]);
+    git_at(&fx, &remote, COMMITTED, &["commit", "-q", "-m", "moved"]);
+    git_at(&fx, &kept, MOVED, &["fetch", "-q", "origin"]);
+    let moved = commit_of(&fx, &kept, "refs/remotes/origin/main");
+    assert_ne!(moved, tip);
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "kept");
+    assert_eq!(adopter["commit"], moved.as_str(), "{adopter}");
+    assert_eq!(adopter["fetched"], MOVED, "{adopter}");
+
+    // `origin/HEAD` is followed to the branch it names.
+    let second = clones.join("second");
+    git_at(
+        &fx,
+        &second,
+        COMMITTED,
+        &["commit", "-q", "--amend", "--no-edit"],
+    );
+    git_at(
+        &fx,
+        &second,
+        FETCHED,
+        &[
+            "update-ref",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/main",
+            "HEAD",
+        ],
+    );
+    fx.git(
+        &second,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let head = commit_of(&fx, &second, "HEAD");
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["ref"], "origin/HEAD", "{adopter}");
+    assert_eq!(adopter["commit"], head.as_str(), "{adopter}");
+    assert_eq!(adopter["fetched"], FETCHED, "{adopter}");
+
+    // A ref with no reflog entry is read, and its time is unknown.
+    std::fs::remove_file(second.join(".git/logs/refs/remotes/origin/main")).unwrap();
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["commit"], head.as_str(), "{adopter}");
+    assert!(adopter["fetched"].is_null(), "{adopter}");
+
+    // An entry that set the ref to another commit is no time for this one.
+    git_at(
+        &fx,
+        &second,
+        LATER,
+        &[
+            "update-ref",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/main",
+            "HEAD",
+        ],
+    );
+    std::fs::write(second.join("extra.txt"), "extra\n").unwrap();
+    let newer = commit(&fx, &second, "newer");
+    std::fs::write(
+        second.join(".git/refs/remotes/origin/main"),
+        format!("{newer}\n"),
+    )
+    .unwrap();
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["commit"], newer.as_str(), "{adopter}");
+    assert!(adopter["fetched"].is_null(), "{adopter}");
 }

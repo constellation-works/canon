@@ -1,11 +1,14 @@
 //! `check`: read the declaration, measure each pin in `canon.lock`
-//! against the canon when it is reachable, then run `check.sh`. The canon
-//! is measured first, so a `--to` that names no commit is refused before
-//! anything runs; it is read from git objects and never fetched.
+//! against the canon when it is reachable, then, under the worktree's
+//! shared lock, recheck the pins and stamp the vendor generation, and run
+//! `check.sh` without the lock; a generation stamped differently after the
+//! run is refused. The canon is measured first, so a `--to` that names no
+//! commit is refused before anything runs; it is read from git objects and
+//! never fetched.
 
 use super::{Canon, Error, Outcome, Refusal, Standard};
 use crate::app::fetch::declared;
-use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, head, locate};
+use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
 use crate::composition::Ctx;
 use crate::format::config::Adopt;
 use crate::format::frontmatter;
@@ -104,11 +107,11 @@ pub(super) fn check(
                 Some(format!("the canon could not be read: {}", err.message())),
             ),
         };
-    // Share the worktree with other checks, which only read it, and
-    // exclude sync while the script verifies the vendor generation; then
-    // ensure the pin distances still describe the lock observed before
-    // measuring the canon.
-    let _hold = worktree.hold_root_shared()?;
+    // Share the worktree with other checks, which only read it, and exclude
+    // a writer while the vendor generation is read and stamped: ensure the
+    // pin distances still describe the lock observed before measuring the
+    // canon, and that check.sh was generated for this declaration.
+    let hold = worktree.hold_root_shared()?;
     match (pin_error.is_some(), self::pins(&worktree, &adopt.path)) {
         (true, Err(WorktreeError::TooLarge { .. })) => {}
         (_, Ok(Err(found))) => return Err(refused(Refusal::LockFormat(found))),
@@ -139,7 +142,19 @@ pub(super) fn check(
             return Err(refused(Refusal::Changed));
         }
     }
+    let observed = generation(&worktree, adopt)?;
+    drop(hold);
+    // The script is slow work, so it runs without the lock (STD-03 R1): a
+    // writer may replace the generation meanwhile. The stamp is taken again
+    // under the shared lock afterwards, and a run that spans a write is
+    // refused rather than reported, so no result describes two generations.
     let ran = Script::new(root.to_path_buf(), state.check_vars().to_vec()).run(&adopt.path)?;
+    let hold = worktree.hold_root_shared()?;
+    let changed = generation(&worktree, adopt)?.changed_since(&observed);
+    drop(hold);
+    if let Some(path) = changed {
+        return Err(refused(Refusal::Superseded { path }));
+    }
     Ok(Outcome::Checked {
         root: root.to_path_buf(),
         path: adopt.path.clone(),
@@ -246,8 +261,7 @@ fn measure(
         let current = head
             .tree
             .text(&rules)
-            .and_then(|text| frontmatter::fields(&text).get("version").cloned())
-            .and_then(|raw| frontmatter::positive(&raw));
+            .and_then(|text| frontmatter::version(&frontmatter::fields(&text)));
         let found = current.map_or(Found::Unreadable, Found::Version);
         let same_tree = if current == Some(pin.version) {
             let directory = format!("{}/{}", head.canon.path, chosen.directory);

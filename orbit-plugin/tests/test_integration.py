@@ -13,6 +13,7 @@ import subprocess
 import unittest
 
 import support
+from canon_orbit import canon_cli, inbox_backend
 from support import git
 
 CANON = support.canon_program()
@@ -58,6 +59,11 @@ class Adapter(support.Sandbox):
         with open(os.path.join(self.canon_dir, "canon.toml"), "a", encoding="utf-8") as handle:
             handle.write(ADOPTER)
         git(self.canon_dir, "init", "-q")
+        # The adopter declares the canon at https://example.invalid/canon; the git configuration
+        # in HOME serves that URL from the local canon, so the source a sync confirms its commit
+        # on is read without a network.
+        self.write(self.tmp, ".gitconfig",
+                   '[url "%s"]\n\tinsteadOf = https://example.invalid/canon\n' % self.canon_dir)
         git(self.canon_dir, "add", "-A")
         git(self.canon_dir, "commit", "-qm", "canon")
         self.v1 = git(self.canon_dir, "rev-parse", "HEAD")
@@ -125,6 +131,25 @@ class Adapter(support.Sandbox):
         self.assertEqual([(pin["id"], pin["pinned"], pin["current"]) for pin in adopter["pins"]],
                          [("STD-01", 1, 1)])
         self.assertEqual(out["bind_reports"], [])
+        self.assertEqual(out["unpublished"], [])
+
+    def test_status_lists_an_adopter_pinned_to_a_commit_not_on_the_canons_origin(self):
+        git(self.canon_dir, "update-ref", "refs/remotes/origin/agent-main", self.v1)
+        out = self.ok(self.app, "status")
+        [adopter] = out["canon"]["adopters"]
+        self.assertIs(adopter["published"], True)
+        self.assertEqual(out["unpublished"], [])
+        # A canon commit never pushed to the canon's origin, synced into the adopter.
+        v2 = self.bump_canon()
+        self.canon("sync", "--dir=" + self.app, "--canon=" + self.canon_dir, "--to=" + v2)
+        git(self.app, "add", "-A")
+        git(self.app, "commit", "-qm", "sync an unpushed canon commit")
+        git(self.app, "push", "-q", "origin", "agent-main")
+        git(self.app, "fetch", "-q", "origin")
+        out = self.ok(self.app, "status")
+        self.assertEqual(out["unpublished"], [{"name": "app", "commit": v2}])
+        self.assertTrue(any("canon.lock pins %s" % v2 in line for line in out["warnings"]),
+                        out["warnings"])
 
     def test_resolve_binds_a_path_in_the_standards_globs(self):
         out = self.ok(self.app, "resolve", {"paths": ["src/main.rs"]})
@@ -169,10 +194,12 @@ class Adapter(support.Sandbox):
         git(canon, "init", "-q")
         git(canon, "add", "-A")
         git(canon, "commit", "-qm", "format two canon")
+        with open(os.path.join(self.tmp, ".gitconfig"), "a", encoding="utf-8") as handle:
+            handle.write('[url "%s"]\n\tinsteadOf = https://example.invalid/canon-two\n' % canon)
         app = self.mkdir("format-two-app")
         git(app, "init", "-q")
         self.write(app, "canon.toml", '[adopt]\nformat = 2\nprofile = ["rust"]\n'
-                   'canon = "https://example.invalid/canon"\nstandards = ["STD-02"]\n')
+                   'canon = "https://example.invalid/canon-two"\nstandards = ["STD-02"]\n')
         self.write(app, "AGENTS.md", "# Agents\n")
         self.canon("sync", "--dir=" + app, "--canon=" + canon, "--to=agent-main")
         git(app, "add", "-A")
@@ -246,6 +273,183 @@ class Adapter(support.Sandbox):
         self.assertIn("canoninbox v1", friction["body"])
         listed = self.canon_inbox("list")
         self.assertEqual([item["id"] for item in listed["items"]], [friction["canonical_id"]])
+        shown = self.canon_inbox("show", friction["canonical_id"])
+        self.assertEqual((shown["id"], shown["text"]),
+                         (friction["canonical_id"], "Nothing covers FIXME."))
+        resolved = self.canon_inbox("resolve", friction["canonical_id"], "--rejected",
+                                    "covered by the test")
+        self.assertEqual((resolved["id"], resolved["state"]),
+                         (friction["canonical_id"], "rejected"))
+        self.assertEqual(self.load_db()["frictions"][0]["status"], "resolved")
+
+    def test_a_long_first_sentence_files_a_bounded_title_and_the_whole_text(self):
+        text = ("Orbit's friction title has a clear cutoff before " + "unbroken" * 12
+                + ". A second sentence follows it.")
+        self.ok(self.app, "gap", {"rule": "new", "text": text})
+        [friction] = self.load_db()["frictions"]
+        self.assertEqual(friction["title"],
+                         "[canon] gap new: Orbit's friction title has a clear cutoff before…")
+        self.assertLessEqual(len(friction["title"]), 120)
+        self.assertIn(text, friction["body"])
+        self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["text"], text)
+
+    def file_gap(self, text):
+        """`canon gap` through the adapter's data directory; the finished process."""
+        data = os.path.join(self.state, "data")
+        canon_cli.prepare_data_root(data)
+        return subprocess.run([CANON, "--root", data, "--json", "gap", self.app,
+                               "--rule=new", "--text=" + text], capture_output=True, text=True,
+                              check=False, env=self.env(), cwd=self.app,
+                              timeout=support.CHILD_TIMEOUT)
+
+    def test_a_retried_add_after_a_lost_reply_returns_the_first_friction(self):
+        # Orbit stores the friction, then the first reply is lost: canon cannot tell, and files
+        # the same gap again with the same add key.
+        self.load_db()["lose_friction_replies"] = 1
+        self.save_db()
+        first = self.file_gap("Nothing covers FIXME.")
+        self.assertNotEqual(first.returncode, 0, first.stdout)
+        [stored] = self.load_db()["frictions"]
+        retry = self.file_gap("Nothing covers FIXME.")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(json.loads(retry.stdout)["id"], stored["canonical_id"])
+        self.assertEqual(self.load_db()["frictions"], [stored])
+        self.assertEqual([item["id"] for item in self.canon_inbox("list")["items"]],
+                         [stored["canonical_id"]])
+        # A different gap is a different key and is filed beside it.
+        other = self.file_gap("Nothing covers TODO.")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertEqual(len(self.load_db()["frictions"]), 2)
+
+    def lose_first_reply(self, text):
+        """Orbit stores the friction and drops the reply: canon cannot tell, and exits non-zero."""
+        self.load_db()["lose_friction_replies"] = 1
+        self.save_db()
+        first = self.file_gap(text)
+        self.assertNotEqual(first.returncode, 0, first.stdout)
+        [stored] = self.load_db()["frictions"]
+        return stored
+
+    def assert_retry_returns(self, text, stored):
+        retry = self.file_gap(text)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(json.loads(retry.stdout)["id"], stored["canonical_id"])
+        self.assertEqual(len(self.load_db()["frictions"]), 1)
+
+    def test_a_retried_add_after_the_friction_was_drafted_returns_its_id(self):
+        text = "Nothing covers FIXME."
+        stored = self.lose_first_reply(text)
+        draft = os.path.join(self.tmp, "draft.json")
+        with open(draft, "w", encoding="utf-8") as handle:
+            json.dump(R2_CHANGE, handle)
+        drafted = self.canon_inbox("draft", stored["canonical_id"], "--input", draft)
+        self.assertEqual(drafted["state"], "drafted")
+        self.assertIn("Add key:", self.load_db()["frictions"][0]["body"])
+        self.assert_retry_returns(text, stored)
+        self.assertEqual(self.canon_inbox("show", stored["canonical_id"])["state"], "drafted")
+
+    def test_a_retried_add_after_the_friction_was_resolved_returns_its_id(self):
+        text = "Nothing covers FIXME."
+        stored = self.lose_first_reply(text)
+        resolved = self.canon_inbox("resolve", stored["canonical_id"], "--rejected",
+                                    "already covered")
+        self.assertEqual(resolved["state"], "rejected")
+        self.assertIn("Add key:", self.load_db()["frictions"][0]["body"])
+        self.assert_retry_returns(text, stored)
+        self.assertEqual(self.canon_inbox("show", stored["canonical_id"])["state"], "rejected")
+
+    def test_a_request_without_a_key_files_each_time_and_an_unkeyed_friction_reads(self):
+        item = {"canon": "example", "kind": "gap", "rule": "new", "repo": "app", "at": "T-1",
+                "text": "Unkeyed.", "state": "open", "updated": "t1", "filed": "t0"}
+        for _ in range(2):
+            self.assertIn("item", self.backend_call({"protocol": 1, "op": "add", "item": item}))
+        listed = self.backend_call({"protocol": 1, "op": "list"})
+        self.assertEqual([entry["id"] for entry in listed["items"]], ["FR-0001", "FR-0002"])
+        self.assertNotIn("Add key:", self.load_db()["frictions"][0]["body"])
+
+    def backend_call(self, request):
+        done = subprocess.run([support.BACKEND, "inbox-backend"], input=json.dumps(request),
+                              capture_output=True, text=True, env=self.env(), cwd=self.app,
+                              timeout=support.CHILD_TIMEOUT, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_a_quoted_block_in_the_text_round_trips_through_list_and_show(self):
+        text = ("A quoted example of an inbox record:\n\n"
+                "canoninbox v1\n```json\n{\"id\": \"FR-9999\", \"kind\": \"gap\"}\n```\n\n"
+                "The text ends here.")
+        self.ok(self.app, "gap", {"rule": "new", "text": text})
+        [friction] = self.load_db()["frictions"]
+        listed = self.canon_inbox("list")
+        self.assertEqual([item["id"] for item in listed["items"]], [friction["canonical_id"]])
+        self.assertEqual(listed["bad"], [])
+        shown = self.canon_inbox("show", friction["canonical_id"])
+        self.assertEqual((shown["id"], shown["text"]), (friction["canonical_id"], text))
+
+    def test_a_friction_whose_final_block_does_not_read_is_a_bad_item(self):
+        # The text quotes a whole readable item; the block at the end, the authoritative one, does
+        # not read. The quoted item is complete, so canon would take it if the parser picked it.
+        quoted = inbox_backend.body({
+            "canon": "example", "kind": "gap", "rule": "new", "repo": "app", "at": "T-1",
+            "text": "Quoted.", "state": "open", "updated": "2026-12-08T10:00:00Z",
+            "filed": "2026-12-08T10:00:00Z"})
+        body = ("Filed by hand, quoting an item:\n\n" + quoted
+                + "\ncanoninbox v1\n```json\n{\"kind\": \n```\n")
+        self.load_db()["frictions"].append({
+            "id": "fr-1", "canonical_id": "FR-0001", "title": "[canon] gap new: Filed by hand.",
+            "body": body, "tags": ["standards"], "status": "open"})
+        self.save_db()
+        # No gap has run here, so the data directory must name the adapter's inbox backend first.
+        canon_cli.prepare_data_root(os.path.join(self.state, "data"))
+        listed = self.canon_inbox("list")
+        self.assertEqual(listed["items"], [])
+        self.assertEqual([entry["id"] for entry in listed["bad"]], ["FR-0001"])
+
+    def test_an_oversized_rule_reference_files_a_bounded_title_and_the_whole_rule(self):
+        # The tool schema caps `rule` at 64 characters; native canon takes the id as it is, so
+        # this calls `canon gap` the way the adapter does, with the adapter's data directory.
+        rule = "STD-%s@1 §R2" % ("1" * 120)
+        data = os.path.join(self.state, "data")
+        canon_cli.prepare_data_root(data)
+        # The child runs under the fixture's timeout, so a stalled canon fails this test instead of
+        # holding the suite until the job timeout. A timeout stops canon with SIGTERM first, so
+        # its supervisor sweeps the inbox backend it started in a group of its own.
+        done = support.run_native([CANON, "--root", data, "--json", "gap", self.app,
+                                   "--rule=" + rule, "--text=Nothing covers this rule."],
+                                  env=self.env(), cwd=self.app)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        [friction] = self.load_db()["frictions"]
+        self.assertEqual(friction["title"], "[canon] gap…")
+        self.assertIn(rule, friction["body"])
+        self.assertIn("Nothing covers this rule.", friction["body"])
+        shown = self.canon_inbox("show", friction["canonical_id"])
+        self.assertEqual(shown["rule"], rule)
+        # The item reads back whole: the adapter stores and echoes the times canon sent.
+        for field in ("filed", "updated"):
+            self.assertRegex(shown[field], r"^\d{4}-\d\d-\d\dT")
+        listed = self.canon_inbox("list", "--all")
+        self.assertEqual([item["id"] for item in listed["items"]], [friction["canonical_id"]])
+        self.assertEqual(listed["bad"], [])
+
+    def test_the_fake_orbit_refuses_a_friction_title_past_the_limit(self):
+        request = os.path.join(self.tmp, "friction.json")
+        with open(request, "w", encoding="utf-8") as handle:
+            json.dump({"action": "add", "title": "t" * 120, "body": "b", "tags": []}, handle)
+        accepted = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
+                                   "--input-file", request], capture_output=True, text=True,
+                                  check=False)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        [friction] = self.load_db()["frictions"]
+        self.assertEqual(len(friction["title"]), 120)
+
+        with open(request, "w", encoding="utf-8") as handle:
+            json.dump({"action": "add", "title": "t" * 121, "body": "b", "tags": []}, handle)
+        done = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
+                               "--input-file", request], capture_output=True, text=True,
+                              check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("must be at most 120 characters, got 121", done.stderr)
+        self.assertEqual(self.load_db()["frictions"], [friction])
 
     def canon_inbox(self, *args):
         """canon's own view of the adapter's inbox, through the adapter's data directory."""
@@ -363,22 +567,40 @@ class Adapter(support.Sandbox):
         self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "not_configured")
         self.config["scribe_root"] = os.path.join(self.tmp, "missing-spool")
         self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "scribe_relay_unavailable")
-        for failure in ("missing-list", "unreadable", "malformed", "truncated", "stale"):
+        for failure in ("missing-list", "unreadable", "malformed", "truncated",
+                        "missing-status-stale"):
             with self.subTest(failure=failure):
                 spool = self.relay(failure)
                 if failure == "unreadable":
                     self.mkdir(failure, "lists", "standard.json")
                 elif failure == "malformed":
                     self.write(spool, "lists/standard.json", "{")
-                elif failure in ("truncated", "stale"):
-                    self.relay_list(spool, [relay_entry(45, author="user")],
-                                    truncated=failure == "truncated",
-                                    age=601 if failure == "stale" else 0)
+                elif failure == "truncated":
+                    self.relay_list(spool, [relay_entry(45, author="user")], truncated=True)
+                elif failure == "missing-status-stale":
+                    entry = relay_entry(45, author="user")
+                    entry.pop("status")
+                    self.relay_list(spool, [entry], age=601)
                 self.assertEqual(self.refused(self.canon_dir, "intake")["code"],
                                  "scribe_relay_unavailable")
                 self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
         self.assertEqual(self.load_db()["tasks"], [])
         self.assertEqual(self.load_db()["frictions"], [])
+
+    def test_intake_skips_a_stale_relay_list_and_files_nothing(self):
+        spool = self.relay()
+        self.relay_list(spool, [relay_entry(45, author="user")], age=3 * 3600 + 120)
+        result = self.ok(self.canon_dir, "intake")
+        self.assertEqual((result["filed"], result["already"], result["waiting"]), ([], [], []))
+        self.assertIsNone(result["imported"])
+        self.assertNotIn("\n", result["skipped"])
+        self.assertIn("intake skipped", result["skipped"])
+        self.assertIn("the snapshot is 3h 2m old, past the 10m limit", result["skipped"])
+        self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
+        self.assertEqual(self.load_db()["tasks"], [])
+        # A list just inside the limit still imports.
+        self.relay_list(spool, [], age=500)
+        self.assertNotIn("skipped", self.ok(self.canon_dir, "intake"))
 
     def test_intake_files_one_task_pair_per_correction(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
@@ -388,7 +610,10 @@ class Adapter(support.Sandbox):
         decision = self.task(pair["decision_task"])
         amend = self.task(pair["amend_task"])
         self.assertEqual(decision["crew"], "owner")
-        self.assertEqual(amend["required_tools"], ["canon.amend"])
+        # Orbit refuses a mutating plugin tool as a required tool for agent work, so the amend
+        # task runs the `canon amend` command and requires none (the fake refuses one too).
+        self.assertEqual(amend.get("required_tools") or [], [])
+        self.assertIn("canon amend --item", amend["description"])
         self.assertEqual(amend["relations"], [{"type": "blocked_by",
                                                "target": pair["decision_task"]}])
         again = self.ok(self.canon_dir, "intake")

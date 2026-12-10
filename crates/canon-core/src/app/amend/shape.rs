@@ -1,4 +1,4 @@
-//! The shape of a format 2 change (docs/usage.md, *Amend*): which fields
+//! The shape of a format 2 change (docs/reference.md, *Amend*): which fields
 //! each op needs and takes, checked before any canon is read.
 
 use super::Error;

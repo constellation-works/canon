@@ -33,6 +33,8 @@ mod lint;
 
 mod migrate;
 
+mod reindex;
+
 mod resolve;
 
 mod setup;
@@ -59,11 +61,12 @@ pub(crate) use health::{
 };
 pub(crate) use inbox::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
-    InboxListPayload, InboxSkipped,
+    InboxListPayload, InboxSkipped, InboxUnnoted,
 };
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
 pub(crate) use migrate::MigratePayload;
+pub(crate) use reindex::ReindexPayload;
 pub(crate) use resolve::{
     ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,
     ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,

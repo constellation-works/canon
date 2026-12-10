@@ -13,11 +13,20 @@ use std::fmt::Write as _;
 pub const FILE: &str = "INDEX.md";
 
 /// The number of this generator, recorded on the first line. A copy written
-/// by another generator is not compared.
-pub const GENERATOR: u32 = 1;
+/// by another generator is not compared. Any change to the bytes the
+/// generator writes for the same rules takes a new number, so an index
+/// written by an older binary is not read as stale after an upgrade.
+///
+/// Generator 2 keeps a literal `*` inside a code span in a summary, which
+/// generator 1 dropped. Generator 3 keeps a whole code span that holds a
+/// sentence stop or a `**`, and reads a backslash-escaped backtick as text.
+pub const GENERATOR: u32 = 3;
 
 /// What the first line opens with, before the generator's number.
 const HEAD: &str = "<!-- canon index generator ";
+
+/// The longest a differing line is quoted in a message, in characters.
+const QUOTED: usize = 100;
 
 /// One subgroup rule listed under the common rule it realizes.
 struct Nested<'parts> {
@@ -25,6 +34,58 @@ struct Nested<'parts> {
     key: &'parts str,
     /// The rule's bullet.
     bullet: &'parts Bullet,
+}
+
+/// Where a copy of `INDEX.md` first departs from a fresh generation.
+///
+/// A difference in the final newline alone names the line that newline ends.
+/// The side that has the break keeps it at the end of its text, so that side
+/// ends in `\n`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Difference {
+    /// The 1-based line number.
+    pub line: usize,
+    /// The fresh generation's line there; `None` when the copy runs past
+    /// the end of it.
+    pub expected: Option<String>,
+    /// The copy's line there; `None` when the copy ends first.
+    pub found: Option<String>,
+}
+
+impl Difference {
+    /// One line naming the line and quoting both sides, each cut to a
+    /// readable length. A side that ends in a line break is said to be
+    /// followed by one, and the other side, when it has none, is said to
+    /// have none.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let side = |line: Option<&str>, other: Option<&str>| match line {
+            None => "end of file".to_owned(),
+            Some(text) => match text.strip_suffix('\n') {
+                Some(bare) => format!("{} followed by a line break", quoted(bare)),
+                None if other.is_some_and(|other| other.ends_with('\n')) => {
+                    format!("{} with no line break", quoted(text))
+                }
+                None => quoted(text),
+            },
+        };
+        format!(
+            "line {}: expected {}, found {}",
+            self.line,
+            side(self.expected.as_deref(), self.found.as_deref()),
+            side(self.found.as_deref(), self.expected.as_deref())
+        )
+    }
+}
+
+/// `text` in quotes, cut to a readable length with an ellipsis.
+fn quoted(text: &str) -> String {
+    if text.chars().count() > QUOTED {
+        let cut: String = text.chars().take(QUOTED).collect();
+        format!("\"{cut}…\"")
+    } else {
+        format!("\"{text}\"")
+    }
 }
 
 /// The generator that wrote `text`, from its first line; `None` when the
@@ -148,6 +209,60 @@ pub fn render(id: &str, parts: &[Part], facts: &Facts) -> String {
     out
 }
 
+/// The first line where `current` differs from `fresh`, or `None` when
+/// they are the same text. A difference in the final newline alone is
+/// reported on the line it ends.
+#[must_use]
+pub fn first_difference(current: &str, fresh: &str) -> Option<Difference> {
+    if current == fresh {
+        return None;
+    }
+    if let Some(difference) = final_newline_difference(current, fresh) {
+        return Some(difference);
+    }
+    let mut now = current.split('\n');
+    let mut want = fresh.split('\n');
+    let mut line = 1;
+    loop {
+        let (found, expected) = (now.next(), want.next());
+        if found != expected {
+            return Some(Difference {
+                line,
+                expected: expected.map(str::to_owned),
+                found: found.map(str::to_owned),
+            });
+        }
+        found?;
+        line += 1;
+    }
+}
+
+/// The difference when `current` and `fresh` differ by their final newline
+/// alone: the line that newline ends, with its break on the side that has
+/// it. `None` for any other difference.
+fn final_newline_difference(current: &str, fresh: &str) -> Option<Difference> {
+    let copy_has_break = if fresh.strip_suffix('\n') == Some(current) {
+        false
+    } else if current.strip_suffix('\n') == Some(fresh) {
+        true
+    } else {
+        return None;
+    };
+    let bare = if copy_has_break { fresh } else { current };
+    let last = bare.rsplit('\n').next().unwrap_or_default();
+    let broken = format!("{last}\n");
+    let (expected, found) = if copy_has_break {
+        (last.to_owned(), broken)
+    } else {
+        (broken, last.to_owned())
+    };
+    Some(Difference {
+        line: bare.matches('\n').count() + 1,
+        expected: Some(expected),
+        found: Some(found),
+    })
+}
+
 /// The check kind `rules.toml` gives rule `number`, or `unknown`.
 fn check(facts: &Facts, number: u32) -> &'static str {
     facts
@@ -157,9 +272,9 @@ fn check(facts: &Facts, number: u32) -> &'static str {
 }
 
 /// A principle bullet's summary: its title and first sentence, the marker's
-/// full stop and the bold marks dropped.
+/// full stop and the bold marks dropped outside code spans.
 fn principle_summary(text: &str) -> String {
-    let cleaned = text.trim_start().trim_start_matches('.').replace("**", "");
+    let cleaned = rule::remove_outside_code(text.trim_start().trim_start_matches('.'), "**");
     rule::summary(&cleaned)
 }
 

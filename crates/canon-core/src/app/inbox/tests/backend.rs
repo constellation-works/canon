@@ -21,7 +21,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 /// Saves each request as `req.<n>` and its environment as `env.<n>`, then
-/// answers with `<op>.json`, or exits as `exit` says.
+/// answers with `<op>.json`, exits as `exit` says, or self-signals after an
+/// add side effect when `signal` exists.
 const FAKE_BACKEND: &str = r#"#!/bin/sh
 dir="$FAKE_BACKEND"
 n=$(ls "$dir" | grep -c '^req\.')
@@ -30,6 +31,10 @@ env > "$dir/env.$n"
 if [ -e "$dir/sleep" ]; then sleep 5; fi
 if [ -e "$dir/exit" ]; then echo "backend broke" >&2; exit 3; fi
 op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$dir/req.$n")
+if [ "$op" = add ] && [ -e "$dir/signal" ]; then
+  echo "persisted" > "$dir/add-side-effect"
+  kill -TERM "$$"
+fi
 cat "$dir/$op.json"
 "#;
 
@@ -110,6 +115,8 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
     let add = fake.request(0);
     assert_eq!((&add["protocol"], &add["op"]), (&json!(1), &json!("add")));
     assert!(add["item"].get("id").is_none(), "{add}");
+    assert!(add["item"]["filed"].is_string(), "{add}");
+    assert!(add["item"]["updated"].is_string(), "{add}");
     assert_eq!(add["item"]["text"], "the rule did not say which");
 
     // Only PATH, HOME and the allowed name reach it.
@@ -326,6 +333,121 @@ fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
         fake.run(Command::Show(id.clone())).unwrap_err().code(),
         "inbox_backend_timeout"
     );
+}
+
+#[test]
+fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() {
+    let fake = Fake::new(1);
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+
+    // A deadline stop: the backend may have stored the item.
+    std::fs::write(fake.dir().join("sleep"), "").unwrap();
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_outcome_unknown");
+    assert_eq!(err.kind(), cw_base::Kind::Io);
+    let message = err.to_string();
+    assert!(
+        message.contains("outcome unknown") && message.contains("deadline"),
+        "{message}"
+    );
+    std::fs::remove_file(fake.dir().join("sleep")).unwrap();
+
+    // A reply that is not JSON is lost as well.
+    fake.answer("add", &json!("not an object"));
+    let garbled = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(garbled.code(), "inbox_backend_outcome_unknown");
+
+    // The retry carries the first attempt's key, and a different item another.
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+    fake.run(Command::File(new(Kind::Gap))).unwrap();
+    let (first, retry) = (fake.request(0), fake.request(2));
+    let key = first["key"].as_str().unwrap();
+    assert_eq!(key.len(), 64, "{first}");
+    assert_eq!(first["key"], retry["key"]);
+    // The item goes with its times, which a backend stores and echoes, but the key leaves them out.
+    for field in ["filed", "updated"] {
+        assert!(first["item"][field].is_string(), "{field}: {first}");
+    }
+    let mut other = new(Kind::Gap);
+    other.text.push_str(" and more");
+    fake.run(Command::File(other)).unwrap();
+    assert_ne!(fake.request(3)["key"], first["key"]);
+
+    // A backend that exits non-zero failed outright: no write is in doubt.
+    std::fs::write(fake.dir().join("exit"), "").unwrap();
+    let failed = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(failed.code(), "inbox_backend_failed");
+}
+
+#[test]
+fn a_deduplicated_add_reply_may_carry_a_state_beyond_open_but_not_another_quote() {
+    let fake = Fake::new(30);
+    // A retry finds the friction a caller sharing the backend has since drafted or resolved.
+    for (state, outcome) in [
+        ("drafted", None),
+        ("applied", Some("STD-02@2")),
+        ("rejected", Some("already covered")),
+        ("covered", Some("STD-02 §R1")),
+    ] {
+        fake.answer("add", &json!({"item": item("7", state, outcome)}));
+        let Outcome::Changed { item: filed, .. } = fake.run(Command::File(new(Kind::Gap))).unwrap()
+        else {
+            panic!("not a change");
+        };
+        assert_eq!(
+            (filed.id.to_string(), filed.state.name().as_str()),
+            ("7".to_string(), state)
+        );
+    }
+
+    // Another quote is still another item.
+    let mut other = item("7", "drafted", None);
+    other["quote"] = json!("said by someone else");
+    other["source"] = json!("scribe:standard-1");
+    fake.answer("add", &json!({"item": other}));
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    let message = err.to_string();
+    assert!(message.contains("another quote than sent"), "{message}");
+}
+
+#[test]
+fn a_signaled_add_reply_is_unknown_after_the_backend_persists_the_request() {
+    let fake = Fake::new(30);
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+    std::fs::write(fake.dir().join("signal"), "").unwrap();
+
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_outcome_unknown");
+    let message = err.to_string();
+    assert!(message.contains("exited with a signal"), "{message}");
+    assert!(
+        message.contains("run `canon inbox list` before filing it again"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fake.dir().join("add-side-effect")).unwrap(),
+        "persisted\n"
+    );
+    assert_eq!(fake.request(0)["op"], "add");
+}
+
+#[test]
+fn a_backend_that_cannot_start_is_a_definite_failure() {
+    let fake = Fake::new(30);
+    let config = fake.temp.path().join("data").join("config.toml");
+    let missing_program = fake.temp.path().join("missing-backend");
+    std::fs::write(
+        config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\n",
+            missing_program.display().to_string()
+        ),
+    )
+    .unwrap();
+
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_failed");
+    assert!(err.to_string().contains("could not start"));
 }
 
 #[test]

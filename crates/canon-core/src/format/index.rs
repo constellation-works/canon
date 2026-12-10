@@ -3,12 +3,16 @@
 //! that place a rule in a part and forward a retired one, and a table per
 //! principle ([`Facts`]).
 
-use super::{Tree, rule, standard_id};
+use super::{Tree, rule, standard_id, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// The file a standard holds its index in.
 pub const FILE: &str = "rules.toml";
+
+/// The script languages a standard's `checks/` admits: the file extensions,
+/// POSIX `sh` and Python 3.
+const SCRIPT_EXTENSIONS: [&str; 2] = ["sh", "py"];
 
 /// The keys format 2 adds to a rule's table, read into [`Reach`].
 const REACH_KEYS: [&str; 6] = [
@@ -224,6 +228,23 @@ pub(crate) fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
             Some((id, parsed))
         })
         .collect()
+}
+
+/// Whether `name` is a check script's file name, `<name>.sh` or `<name>.py`.
+#[must_use]
+pub fn is_script_name(name: &str) -> bool {
+    !name.contains('/')
+        && SCRIPT_EXTENSIONS.iter().any(|extension| {
+            name.strip_suffix(extension)
+                .is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
+        })
+}
+
+/// Whether `path` is `checks/<name>.sh` or `checks/<name>.py`, relative to a
+/// standard's directory.
+#[must_use]
+pub fn is_script_path(path: &str) -> bool {
+    path.strip_prefix("checks/").is_some_and(is_script_name)
 }
 
 /// Parse `rules.toml`.
@@ -459,21 +480,4 @@ fn dated(stamp: &Dated) -> String {
         stamp.version,
         quoted(&stamp.date)
     )
-}
-
-/// `text` as a TOML basic string.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            control if control.is_control() => {
-                out.push_str(&format!("\\u{:04X}", u32::from(control)));
-            }
-            plain => out.push(plain),
-        }
-    }
-    out.push('"');
-    out
 }

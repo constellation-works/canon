@@ -284,6 +284,37 @@ fn keep_writes_kept_on_a_live_rule_and_writes_again_with_a_new_reason() {
 }
 
 #[test]
+fn a_reason_with_quotes_backslashes_tabs_and_unicode_survives_the_toml_it_is_written_in() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let rules = standard(&dir).join("rules.toml");
+    let reason = "quote \" and \\ slash,\ttab, del\u{7f}, café — 名";
+    let escaped = "quote \\\" and \\\\ slash,\\u0009tab, del\\u007F, café — 名";
+
+    let kept = upkeep(&fx, &dir, &["keep", "STD-01 §R2", "--reason", reason]);
+    assert_eq!(kept["reason"], reason);
+    let written = std::fs::read_to_string(&rules).unwrap();
+    let line = format!(
+        "kept = {{ date = \"{}\", reason = \"{escaped}\" }}",
+        kept["date"].as_str().unwrap()
+    );
+    assert!(written.contains(&line), "{written}");
+
+    // Keeping another rule reads the file back and writes it again: the
+    // escaped reason must come out as the same bytes, not as other text.
+    let other = upkeep(&fx, &dir, &["keep", "STD-01 §R1", "--reason", "plain"]);
+    assert_eq!(other["replaced"], false);
+    let rewritten = std::fs::read_to_string(&rules).unwrap();
+    assert!(rewritten.contains(&line), "{rewritten}");
+    let lint = fx.run(&["lint", &dir.display().to_string()]);
+    assert!(
+        !text(&lint.stdout).contains("kept"),
+        "the written kept passes lint: {}",
+        text(&lint.stdout)
+    );
+}
+
+#[test]
 fn keep_refuses_a_rule_it_cannot_keep_and_writes_nothing() {
     let fx = Fixture::new();
     let dir = canon(&fx);

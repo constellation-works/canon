@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
 created_date: 2026-11-25
-updated_date: 2026-12-05
+updated_date: 2026-12-08
 ---
 
 # canon-core
@@ -34,9 +34,10 @@ For the template's own example, start with
 - [app/](../../crates/canon-core/src/app/): one directory per app;
   `adopt` edits the standards an adopter declares in `canon.toml` under an
   advisory lock on the repository directory;
-  `check` runs an adopter's `check.sh` under a shared advisory lock on the
-  repository directory, so checks overlap and a sync is refused meanwhile, and
-  measures each pin against the canon;
+  `check` runs an adopter's `check.sh` without a lock, between two stamps of
+  the vendor generation taken under a shared advisory lock on the repository
+  directory, so checks overlap, a sync may write meanwhile, and a run whose
+  stamps differ is refused; it measures each pin against the canon;
   `fetch` clones or updates the mirror of the declared canon, and holds the
   reading of the declaration `sync` shares;
   `init` starts a canon (its `canon.toml` and the shipped template);
@@ -52,14 +53,19 @@ For the template's own example, start with
   (`canon amend --item`);
   `migrate` gives a canon in the old layout its `canon.toml` and each
   standard its `rules.toml`, read from the prose by its pure `rule.rs`;
+  `reindex` rewrites a format 2 canon's generated `INDEX.md` files from the
+  current rules, through `amend`'s lock and guarded write, with no version
+  bump;
   `amend` writes one change (create, add, change, retire, merge or editorial,
   and in a format 2 canon convert, place, transfer, split, subgroup, status,
   principle, retire-standard or the one renumber) to the canon's files in the
   working tree, linted first, under a lock in the data directory; its pure
   `text/` writers edit the prose;
-  `sync` vendors the declared standards at one canon commit, under an advisory
-  lock on the repository directory shared across data directories, and holds
-  the reading of a canon commit `check` shares;
+  `sync` vendors the declared standards at one canon commit: it reads and
+  computes without a lock, then writes under an exclusive advisory lock on the
+  repository directory, shared across data directories, only while the stamp
+  of what it writes is unchanged; it holds the reading of a canon commit and
+  the generation stamp `check` shares;
   `foresight` lists each shipped foresight question with the canon's
   answer from its foresight.toml;
   `resolve` says which adopted standards bind a change, read from the
@@ -82,8 +88,8 @@ For the template's own example, start with
   foresight.toml, its shipped questions and the lint of its answers, `lint::canon`, which reports
   every problem as a stable code, and `vendor`, every byte a sync writes.
 - [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
-  module that touches a file (STD-02 R47): reads, mode-keeping writes and
-  `tree`, refusing a path that leaves the root, crosses a link or names
+  module that touches a file (STD-02 R47): reads, mode-keeping writes,
+  `tree` and `stamp`, refusing a path that leaves the root, crosses a link or names
   `.git`.
 - [git/](../../crates/canon-core/src/git/): `Repository`, the full id of a
   commit, one file at it and the files under a directory at it: canon's
@@ -137,7 +143,7 @@ app/                 Defines one app per subject; imports composition, format, g
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
   check/
     mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited)
-    run.rs           one flow: declaration, each pin measured against the canon when reachable, then the repository lock with the pins re-read (refused as concurrent_edit if changed), then check.sh
+    run.rs           one flow: declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked, then the stamp again under the lock (refused as concurrent_edit if changed)
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
     update.rs        one flow: the declared URL, then its mirror cloned or updated
@@ -165,8 +171,11 @@ app/                 Defines one app per subject; imports composition, format, g
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
+  reindex/
+    mod.rs           Command, Outcome, Status, exec, as for init; ReindexApp (audited); its Error is amend's
+    write.rs         one flow: the canon opened through amend's reader, each standard's INDEX.md rendered, the result linted, then the files that differ written
   inbox/
-    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() (crate-private) for status
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() (crate-private) for status; transition(), the existing-item move draft and resolve share
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve
     host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write
@@ -177,6 +186,7 @@ app/                 Defines one app per subject; imports composition, format, g
     draft.rs         one flow: the change checked by amend's own checks, the item's transition checked, then stored
     resolve.rs       one flow: the transition checked before the store is created, then decided again inside the write
     write.rs         one flow: a drafted item's change handed to amend; the item does not change
+    redact.rs        pure: the one redactor every inbox write and inbox-to-amend draft passes through: live secret values, bearer tokens and provider key shapes masked in free text (STD-05 R13, R14)
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (a plain read not audited, a report write audited)
@@ -185,7 +195,7 @@ app/                 Defines one app per subject; imports composition, format, g
     rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
-    vendor.rs        one flow: declaration, canon commit, every file in memory, then changed files, removals, block, all under the repository's lock; locate and head, shared with check
+    vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written; locate, head and generation, shared with check
   resolve/
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of
@@ -212,6 +222,7 @@ app/                 Defines one app per subject; imports composition, format, g
 format/              Defines the canon format, versions 1 and 2, and its lint; imports no sibling modules.
   config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
+  baseline.rs        canon.baseline: its entries, malformed lines and repeated keys
   cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, a standard id alone, and CP-n
   frontmatter.rs     a rules file's frontmatter fields, lists and binds
   rule.rs            the rule and principle bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name; a rule's summary
@@ -234,7 +245,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
     questions.toml   the shipped question lists, one [[question]] per question
     tests/           unit tests for foresight and its questions
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
-  mirror.rs          a canon's mirror under the data directory: clone and fetch, the one networked git
+  mirror.rs          a canon's mirror under the data directory (clone and fetch) and `published` (is a commit on a canon's URL); the only networked git
   history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path
 script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
   call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables
@@ -242,11 +253,13 @@ worktree/            Reads and writes a repository's working tree beneath a root
   mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
   read.rs            read, tree, names, exists, exists_unlinked, is_dir, exists_at and is_executable
+  stamp.rs           Stamp and stamp: each entry's kind, size and change identity at and beneath some paths, compared to detect a write
   dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
   write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
   probe.rs           test-only failure injection for the write path, with its no-op production twins
   tests/mod.rs       the test modules, one per source file
+  tests/stamp.rs     the tests of stamp: equal until a write, changed by a same-bytes rewrite, a creation or a removal, a link stamped not followed
   tests/worktree.rs  the test of follow: a link at the last component is followed within the root
   tests/write.rs     the four tests of create and replace_unchanged, with their fixtures
 environment.rs       Captures the process environment once; imports no sibling modules.

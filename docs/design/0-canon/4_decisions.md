@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-05
+updated_date: 2026-12-10
 status: Accepted
 feature: 0-canon
 type: design
@@ -286,6 +286,48 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
 
+## A running canon mcp server is not marked as superseded
+
+**Recorded:** 2026-12-08 · found while auditing the kit's decision on long-lived processes · a
+SHOULD deviation from STD-03@3 §R26
+
+**Code anchors:** `crates/canon/src/mcp/mod.rs` (`server`, `serve`)
+
+**Principles:** CP-5 over CP-2: without reliable cross-platform executable identity, marking a server as superseded would claim more than available evidence supports.
+
+### Context
+
+STD-03@3 §R26 (SHOULD) asks that a fix to runtime behaviour reach processes already running: a
+long-lived process is drained and restarted onto the new binary, or it stays visibly marked as
+running the superseded one. `canon mcp` is a stdio server that a provider starts for a session.
+`serve` runs it on standard input and output until the input closes, so a process started before
+an upgrade keeps the code it was built with. Replacing the binary on disk does not change that
+process.
+
+### Decision
+
+- `canon mcp` neither drains nor marks a running server. `server` sets the `serverInfo` version
+  from `CARGO_PKG_VERSION`, the version compiled in, and no canon code compares it with the
+  installed binary.
+- The deviation is listed in `canon.toml` against `STD-03@3 §R26`, with this entry as its
+  decision.
+- Rejected: marking a superseded server. The check needs the identity of the executable on disk,
+  which differs by platform and by how the binary is replaced, and canon has no such check.
+  Rejected: draining on upgrade. canon does not own the provider's process, so it cannot restart
+  a server.
+
+### Consequences
+
+- A session started before an upgrade runs the code it was built with until the session ends,
+  and its results say nothing about it.
+- When an upgrade changes the version, a client can see the mismatch by comparing the server's
+  `serverInfo` version with `canon --version`. canon does not make that comparison.
+- Cost: a fix to a command does not reach a running session, which must be restarted to load the
+  new binary.
+- Revisit when a runtime fix must reach running sessions, or when the kit offers an
+  executable-identity check that runs on both CI platforms. Then mark the server or record its
+  restart, and remove the deviation.
+
 ## The agent plugin and its setup
 
 The skill and the MCP entry ship as one plugin for three providers (section 11).
@@ -384,7 +426,12 @@ onto an item.
 - The command runs through the core's `script/` module, the one that runs a child other
   than `git`: a fixed argv, no shell, its own process group, a deadline, stdout capped and an
   environment of `PATH`, `HOME` and the names `[inbox] env` allows. Its failures are typed and
-  name it: `inbox_backend_failed`, `inbox_backend_timeout`, `inbox_backend_refused`.
+  name it: `inbox_backend_failed`, `inbox_backend_timeout`, `inbox_backend_refused`. An `add`
+  whose reply is lost (a deadline stop, an interruption, an answer cut or unreadable) is
+  `inbox_backend_outcome_unknown`, because the command assigns the id and canon cannot tell
+  whether it stored the item (STD-03 §R31); the request carries a `key`, the SHA-256 of the
+  item as sent less its `filed` and `updated`, and the command must be idempotent on it. A
+  scribe pickup lost the same way is reported `outcome unknown` in `unnoted`.
 - An imported correction's quote is the verbatim words the entry holds: scribe's `quote`
   when set (a spoken instruction under an agent's statement, or a turn scribe checked), else
   an owner's entry's `content`. An owner's `said` is the `#scribe` line, only `#scribe approve
@@ -424,7 +471,154 @@ onto an item.
   usage error.
 - `inbox_import` uses the server's local `scribe` and store.
   See [The MCP surface](#the-mcp-surface) for the CLI options it excludes.
+- A relay list pulled more than ten minutes ago is `scribe_relay_stale`, apart from the
+  other relay failures (`scribe_relay_unavailable`), and its message names the list's age.
+  The relay's host may be off when the owner is away, which is expected; a live relay whose list
+  publishing has stalled gives the same result, and the timestamp cannot tell these apart. A
+  caller can skip on that code where a missing, unreadable or malformed spool must still fail.
+  `canon.intake` does: it succeeds with a one-line `skipped` naming the age and imports and files
+  nothing, so the routine's breaker does not count the hour. `canon inbox import` itself still refuses.
 - The pickup is noted with `--author canon` and no `--result`: scribe takes no reference to
   a canon item, and the item's source already points back to the entry. No cursor file is
   kept; an item holding an entry's source is the record that it was filed.
 
+
+## A lock pins only a commit the canon's source has
+
+**Recorded:** 2026-12-08 · replaces a design that cloned the canon in adopter CI.
+
+### Context
+
+An adopter synced from a local canon clone could pin a commit that never reached the canon,
+and CI then vendored rules nobody can find. Checking provenance in the adopter's CI would
+need a clone of the canon there, and the canon may be private.
+
+### Decision
+
+- `canon sync` asks the canon's declared URL, with the operator's git credentials, whether a
+  branch or tag there reaches the commit it would pin, with or without `--canon`. It is asked
+  last, after every other refusal and before any write. A commit none reaches is
+  `canon_commit_unpublished`; a URL that cannot be read is `canon_source_unreadable`. Either
+  refusal writes nothing to the adopter. The check's `git` may still fetch the advertised
+  objects into the mirror or the `--canon` clone (no ref, tag or `FETCH_HEAD`), so a refusal
+  can leave new objects there. No other command asks whether a commit is published: `status`
+  and `check` read only the clones and mirror they hold.
+- `check.sh` embeds the digest of the `canon.lock` it was generated with, and fails when the
+  lock differs. `canon check` and the integrity in `canon status` apply the same rule. The
+  integrity stage needs no network and runs no git, so it clones and fetches nothing. The
+  selected portable scripts run after it and keep their own dependencies (the STD-11 script
+  calls `git` when it is available), so only the integrity stage carries the offline guarantee.
+- `canon status` reports, per adopter, whether its locked commit is reachable from the
+  canon's `origin` remote-tracking refs, offline, as of the canon's last fetch. It does not ask
+  the URL, so a commit pushed since the last fetch reads `false` until `canon fetch` moves the
+  refs. Only the sync check above asks the URL.
+- In a shallow clone a graft can cut off the ancestry that would reach the commit, so only
+  a positive is proven there: when no branch or tag reaches it, `sync` refuses with
+  `shallow_clone` instead of `canon_commit_unpublished`, and `status` reports `published`
+  unknown instead of `false`.
+- The managed block says: "If a vendored standards file is wrong, attach a patch for the
+  canon to the task and stop; never sync from a local canon clone."
+
+### Consequences
+
+- A sync needs read access to the canon's URL, even with `--canon <dir>`.
+- A `check.sh` written before this change has no lock digest and does not check the lock
+  until the next sync.
+
+## Status reads each clone as of its last fetch and says when that was
+
+**Recorded:** 2026-12-10 · found while auditing the kit's decisions · a MUST deviation from
+STD-03@3 §R32
+
+**Code anchors:** `crates/canon-core/src/app/status/read.rs` (`locate`),
+`crates/canon-core/src/git/mod.rs` (`Repository::fetched`)
+
+**Principles:** CP-5 over CP-2: a reading that says how old it is claims no more than the clone
+holds, and `status` stays a reading that changes nothing.
+
+### Context
+
+STD-03@3 §R32 says git automation MUST fetch the relevant refs before judging freshness against
+a remote. `status` (and `upkeep` and `health`, which share `locate`) reads each adopter's clone
+`<clones>/<name>` at `origin/<branch>`, or `origin/HEAD` with no branch, and reports each pin
+`current` or `behind` from that commit. Nothing fetched, and nothing said so: a remote that had
+moved read as `current`.
+
+### Decision
+
+- `status` fetches nothing. The clones are the operator's; a fetch would write their refs, need
+  their credentials and a network, and make a reading that changes nothing slow and able to fail
+  on one unreachable remote. It queries no remote, as `canon check` does; only `canon sync`
+  asks the canon's URL, and only before it writes (the sync decision above).
+- Each adopter in `status` states the ref it compared (`ref`) and `fetched`: when the clone last
+  set that ref by a fetch or clone, RFC 3339 UTC, from the ref's newest reflog entry
+  (`git reflog show`): the time the entry was written, not the committer date of the commit it
+  names. `origin/HEAD` is followed to the branch it names. `fetched` is `null` when the ref keeps
+  no reflog entry (a fresh clone whose ref was never moved, an expired or disabled reflog), when
+  that entry set the ref to a commit other than the one `status` read, or when the reflog cannot
+  be read; `null` means unknown, never current.
+- A fetch that found the ref already current writes no reflog entry, so `fetched` is when the ref
+  last moved, not when the clone last asked: it can be older than the last fetch, never newer.
+- `status` adds to its notice, when any adopter was read, that adopters are as of their clones'
+  last fetch. `upkeep` and `health` report no per-adopter freshness and read the same clones the
+  same way.
+- The deviation is listed in `canon.toml` against `STD-03@3 §R32`, with this entry as its
+  decision.
+- Rejected: fetching in each clone before the reading. Rejected: the mtime of `.git/FETCH_HEAD`,
+  which records a no-op fetch too but needs file metadata outside the core's worktree module, and
+  is absent in a clone that never fetched.
+
+### Consequences
+
+- A remote that has moved since the clone's last fetch still reads `current`; the reading says
+  when the clone last fetched, and the operator runs `git fetch` in the clone to refresh it.
+- `fetched` can read older than the true last fetch, so it can look stale for a clone that is
+  current.
+
+## Check and sync hold the worktree lock only around reads and writes, never slow work
+
+**Recorded:** 2026-12-10 · found auditing STD-03@3 §R1 (no lock across slow work); applies §R6
+(compare-and-set)
+
+**Code anchors:** `crates/canon-core/src/app/check/run.rs` (`check`),
+`crates/canon-core/src/app/sync/vendor.rs` (`vendor`, `generation`),
+`crates/canon-core/src/worktree/stamp.rs` (`Worktree::stamp`)
+
+### Context
+
+`canon check` held the adopter's worktree lock, shared, while `check.sh` ran, up to its
+600-second deadline. `canon sync` held it, exclusive, across the sealed git reads of the canon
+and the publication probe, which asks the canon's URL over the network. STD-03@3 §R1 forbids a
+lock across a subprocess or network I/O unless the lock only serializes that work, and this
+lock's job is to keep a check or a second sync from seeing half of a sync's writes.
+
+### Decision
+
+- A **stamp** records what a sync writes (`canon.toml`, the vendored directory and everything
+  beneath it, the instruction file as declared and as its links resolve): each entry's kind,
+  size, modification time and, on Unix, its device, inode and change time, without its bytes.
+  Every worktree write renames a new file into place, so any write, creation or removal changes
+  the stamp, a rewrite back to the same bytes included.
+- `sync` reads the declaration, stamps, and then reads the adopter and the canon, computes every
+  file and asks the source for the commit, all without the lock. It then takes the exclusive
+  lock, refuses with `concurrent_edit` if `canon.toml` changed or the stamp differs, and writes
+  under the lock as before. A writer already holding the lock is refused with `concurrent_edit`
+  at that point, after the canon reads, not before them.
+- `check` takes the shared lock, rechecks the pins and the generated list, stamps and releases
+  it; `check.sh` runs without the lock. It then takes the shared lock again and stamps. If the
+  stamps differ, or a writer holds the lock then, the run is refused with `concurrent_edit`
+  (exit 1) and no payload, so no result describes two vendor generations. A sync that writes
+  nothing leaves the stamp, and the check's result, as they were.
+- Rejected: keeping the lock across `check.sh` with a recorded §R1 deviation. Rejected: a stamp
+  of the files' bytes, which would read the vendored tree twice under the lock and miss a
+  generation replaced and restored during one run.
+
+### Consequences
+
+- A sync may now run, and finish, while a check's script runs; that check is then refused and
+  must be run again. A check refused this way already ran its script.
+- A stamp also changes when anything else writes or touches those paths during a run (an editor,
+  `git checkout`, a `chmod`), which refuses the run just as a sync would.
+- On a platform without inode numbers the stamp falls back to size and modification time.
+- A sync's profile detection reads the repository's file names without the lock, as nothing
+  locks those files against other writers anyway.

@@ -748,3 +748,69 @@ fn a_sparse_rule_gap_is_one_bounded_diagnostic_and_the_lint_fails() {
         vec!["STD-01: R4 to R99999 are not defined; a number is retired in place, never removed"]
     );
 }
+
+/// The example tree with STD-02's script as `checks/todo-item.py`, which its
+/// rule names.
+fn python_example() -> (String, Tree) {
+    let (config, mut tree) = example();
+    let shell = format!("{STD02}/checks/todo-item.sh");
+    let file = tree.files.remove(&shell).unwrap();
+    tree.files
+        .insert(format!("{STD02}/checks/todo-item.py"), file);
+    edit(
+        &mut tree,
+        &format!("{STD02}/rules.toml"),
+        "checks/todo-item.sh",
+        "checks/todo-item.py",
+    );
+    (config, tree)
+}
+
+#[test]
+fn a_python_script_named_by_a_portable_rule_passes() {
+    let (config, tree) = python_example();
+    assert_eq!(lint::canon(&config, &tree).problems, Vec::new());
+}
+
+#[test]
+fn a_missing_or_unused_python_script_is_reported_as_a_shell_one_is() {
+    let (config, tree) = python_example();
+    let mut missing = tree.clone();
+    missing
+        .files
+        .remove(&format!("{STD02}/checks/todo-item.py"));
+    let unused = tree.with(
+        &format!("{STD02}/checks/spare.py"),
+        b"raise SystemExit(0)\n",
+    );
+
+    assert_eq!(error_codes(&config, &missing), vec!["script_missing"]);
+    assert_eq!(error_codes(&config, &unused), vec!["script_unused"]);
+}
+
+#[test]
+fn any_other_name_under_checks_is_refused() {
+    let (config, tree) = python_example();
+    for name in [
+        "checks/spare.rb",
+        "checks/spare.py.txt",
+        "checks/.py",
+        "checks/.sh",
+        "checks/spare",
+        "checks/nested/spare.py",
+    ] {
+        let tree = tree.clone().with(&format!("{STD02}/{name}"), b"x\n");
+        assert_eq!(error_codes(&config, &tree), vec!["layout_extra"], "{name}");
+    }
+    let mut tree = tree;
+    edit(
+        &mut tree,
+        &format!("{STD02}/rules.toml"),
+        "checks/todo-item.py",
+        "checks/todo-item.rb",
+    );
+    assert!(
+        error_codes(&config, &tree).contains(&"index_invalid"),
+        "a rule naming checks/todo-item.rb is not refused"
+    );
+}

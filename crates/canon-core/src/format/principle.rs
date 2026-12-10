@@ -168,7 +168,7 @@ pub fn parse(text: &str) -> (Principles, Vec<String>) {
     if title.is_none() {
         problems.push(format!("{FILE}: frontmatter has no title"));
     }
-    let version = field("version").and_then(|raw| frontmatter::positive(&raw));
+    let version = frontmatter::version(&fields);
     if version.is_none() {
         problems.push(format!(
             "{FILE}: frontmatter version is not a positive integer"

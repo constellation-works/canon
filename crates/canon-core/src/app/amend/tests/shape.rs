@@ -3,6 +3,7 @@
 use crate::app::amend::Error;
 use crate::app::amend::change::{Change, Op};
 use crate::app::amend::shape;
+use crate::format::index::Check;
 
 /// A change of the fields every op on one standard shares.
 fn base() -> Change {
@@ -41,6 +42,31 @@ fn an_op_needs_its_fields_and_takes_no_other() {
         ..convert
     };
     assert_eq!(code(&deprecated, Op::Convert), Some("invalid_input"));
+}
+
+#[test]
+fn editorial_kind_and_script_changes_need_a_versioned_amend() {
+    let changes = [
+        Change {
+            kind: Some(Check::Local),
+            ..base()
+        },
+        Change {
+            script: Some("check.sh".to_owned()),
+            ..base()
+        },
+    ];
+
+    for change in changes {
+        match shape::of(&change, Op::Editorial) {
+            Err(Error::Refused { code, message }) => {
+                assert_eq!(code, "invalid_input");
+                assert!(message.contains("op change"), "{message}");
+                assert!(message.contains("versioned amend"), "{message}");
+            }
+            other => panic!("expected an editorial refusal, got {other:?}"),
+        }
+    }
 }
 
 #[test]

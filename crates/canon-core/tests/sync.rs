@@ -30,7 +30,7 @@ use cw_testkit::TempRoot;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SyncSender};
 use std::thread::JoinHandle;
 
 /// The system's program directories, where the tests find `git`.
@@ -111,9 +111,15 @@ fn two_commit_canon(temp: &TempRoot) -> (PathBuf, String, String) {
 
 /// Write the declaration and the instruction file of an adopter into `dir`.
 fn write_adopter(dir: &Path) {
+    // The declared source is the canon `two_commit_canon` makes beside the
+    // adopter, which sync asks whether the commit it pins is on it.
+    let source = dir.parent().unwrap().join("canon");
     std::fs::write(
         dir.join("canon.toml"),
-        "[adopt]\ncanon = \"https://example.invalid/example\"\nstandards = [\"STD-01\"]\n",
+        format!(
+            "[adopt]\ncanon = {:?}\nstandards = [\"STD-01\"]\n",
+            source.display().to_string()
+        ),
     )
     .unwrap();
     std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();
@@ -149,9 +155,10 @@ fn libc_eilseq() -> i32 {
 /// Take the directory lock on a thread of its own, as a running sync's thread
 /// does, and return once it is held. The lock stays held until a unit is
 /// sent on the returned channel; joining the thread then ends it.
-fn hold(root: &Path) -> (Sender<()>, JoinHandle<()>) {
-    let (taken_tx, taken) = mpsc::channel();
-    let (release, release_rx) = mpsc::channel::<()>();
+fn hold(root: &Path) -> (SyncSender<()>, JoinHandle<()>) {
+    // Each channel carries one unit, so capacity 1 never blocks its sender.
+    let (taken_tx, taken) = mpsc::sync_channel(1);
+    let (release, release_rx) = mpsc::sync_channel::<()>(1);
     let root = root.to_path_buf();
     let holder = std::thread::spawn(move || {
         let held = std::fs::File::open(root).unwrap();

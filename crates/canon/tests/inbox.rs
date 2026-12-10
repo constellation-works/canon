@@ -23,6 +23,7 @@ mod support;
 
 use cw_testkit::Goldens;
 use serde_json::Value;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use support::{Fixture, text};
@@ -32,6 +33,14 @@ const CHANGE: &str = concat!(
     r#"{"op":"editorial","standard":"STD-01","expect_version":1,"rule":"R2","#,
     r#""text":"A TODO SHOULD say, in one sentence, what is left.","#,
     r#""changelog":"reworded R2."}"#,
+);
+
+/// The warning a pickup leaves when neither noted nor queued, for the entry
+/// `standard-1`: a later import retries it only while the entry is active and
+/// not yet picked up.
+const UNNOTED: &str = concat!(
+    "scribe entry standard-1: pickup not noted or queued, ",
+    "a later import retries it while the entry is active and not yet picked up:",
 );
 
 /// The fixture's canon, committed, with the change written beside it.
@@ -162,6 +171,92 @@ fn each_kind_is_filed_listed_drafted_written_and_resolved() {
     assert!(open["items"].as_array().unwrap().is_empty());
     let (_, all) = json(&fx, &dir, &["inbox", "list", "--all"]);
     assert_eq!(all["items"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn a_built_cli_reports_a_signaled_add_as_unknown_after_the_backend_persists_it() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let backend_dir = fx.elsewhere("signal-backend");
+    std::fs::create_dir_all(&backend_dir).unwrap();
+    let program = backend_dir.join("writer");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncat > \"$FAKE_BACKEND_DIR/request\"\nkill -TERM \"$$\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let data = fx.root();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config = data.join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\ntimeout = 30\nenv = [\"FAKE_BACKEND_DIR\"]\n",
+            program.display().to_string()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut command = fx.cmd(&[
+        "gap",
+        "--rule",
+        "STD-01@1 §R2",
+        "--text",
+        "a backend can store an add before its signal exit",
+        "--json",
+    ]);
+    let output = command
+        .current_dir(&dir)
+        .env("FAKE_BACKEND_DIR", &backend_dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refusal["code"], "inbox_backend_outcome_unknown");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .unwrap()
+            .contains("run `canon inbox list` before filing it again"),
+        "{refusal}"
+    );
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(backend_dir.join("request")).unwrap()).unwrap();
+    assert_eq!(request["op"], "add");
+
+    let missing_program = fx.elsewhere("missing-backend");
+    std::fs::write(
+        &config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\n",
+            missing_program.display().to_string()
+        ),
+    )
+    .unwrap();
+    let (code, start_error) = json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--rule",
+            "STD-01@1 §R2",
+            "--text",
+            "a command that cannot start has no side effect",
+        ],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(start_error["code"], "inbox_backend_failed");
+    assert!(
+        start_error["error"]
+            .as_str()
+            .unwrap()
+            .contains("could not start"),
+        "{start_error}"
+    );
 }
 
 #[test]
@@ -460,6 +555,51 @@ fn an_adopter_files_for_the_canon_its_lock_names_and_the_repo_defaults_to_its_na
     std::fs::write(adopter.join("docs/standards/canon.lock"), "format = [").unwrap();
     let (_, value) = json(&fx, &adopter, &["gap", "--rule", "new", "--text", "x"]);
     assert_eq!(value["code"], "lock_invalid");
+}
+
+#[test]
+fn inbox_list_uses_a_format_two_lock_name_and_reports_unsupported_lock_formats() {
+    let fx = Fixture::new();
+    let adopter = fx.elsewhere("adopter");
+    std::fs::create_dir_all(adopter.join("docs/standards")).unwrap();
+    std::fs::write(
+        adopter.join("canon.toml"),
+        "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+    let lock = adopter.join("docs/standards/canon.lock");
+    let lock_text = |format| {
+        format!(
+            "format = {format}\ntool = \"canon\"\n\n[canon]\nurl = \"https://example.invalid/canon\"\n\
+             name = \"house\"\ncommit = \"0000000000000000000000000000000000000000\"\n"
+        )
+    };
+    std::fs::write(&lock, lock_text(2)).unwrap();
+
+    let work = fx.elsewhere("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (code, filed) = json(
+        &fx,
+        &work,
+        &["gap", "--canon", "house", "--rule", "new", "--text", "x"],
+    );
+    assert_eq!(code, 0, "{filed}");
+
+    let adopter_arg = adopter.to_str().unwrap();
+    let (code, listed) = json(&fx, &work, &["inbox", "list", adopter_arg]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["canon"], "house", "{listed}");
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+
+    std::fs::write(&lock, lock_text(3)).unwrap();
+    let (code, error) = json(&fx, &work, &["inbox", "list", adopter_arg]);
+    assert_eq!(code, 1, "{error}");
+    assert_eq!(error["code"], "format_unsupported", "{error}");
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains("format 3 is not supported") && message.contains("reads formats 1 and 2"),
+        "{message}"
+    );
 }
 
 /// `gap` and `inbox list` refuse a declaration that is not UTF-8 by the
@@ -798,31 +938,7 @@ fn relay_import_files_and_picks_up_entries_for_a_format_two_canon() {
     let dir = canon(&fx);
     format_two(&dir);
 
-    let relay = fx.elsewhere("relay");
-    std::fs::create_dir_all(relay.join("lists")).unwrap();
-    std::fs::write(relay.join("relay.json"), r#"{"format":1}"#).unwrap();
-    std::fs::write(
-        relay.join("lists/standard.json"),
-        serde_json::json!({
-            "format": 1,
-            "tag": "standard",
-            "pulled_at": "2099-01-01T00:00:00Z",
-            "answer": {
-                "entries": [{
-                    "id": "standard-1",
-                    "status": "active",
-                    "content": "the owner's words",
-                    "project": "global",
-                    "cite": {"session": "s-1"},
-                    "author": {"kind": "user"},
-                    "action": {"picked_up": false, "past_cancel_window": true}
-                }],
-                "truncated": false
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let relay = relay_spool(&fx);
     let relay_root = relay.to_str().unwrap();
     let run = || {
         json(
@@ -864,6 +980,541 @@ fn relay_import_files_and_picks_up_entries_for_a_format_two_canon() {
     assert_eq!(third["already"][0]["id"], id, "{third}");
     let (_, list) = json(&fx, &dir, &["inbox", "list"]);
     assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+}
+
+/// A cli import whose scribe refuses every pickup warns on each run, retries
+/// the pickup each time the entry is still active and unpicked up, and stops
+/// retrying once scribe no longer lists it.
+#[test]
+fn a_refused_cli_pickup_is_warned_and_retried_while_the_entry_stays_active() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let path = fx.fake_scribe(&serde_json::json!({
+        "entries": [{
+            "id": "standard-1",
+            "content": "the owner's words",
+            "said": "#scribe standard",
+            "quote": null,
+            "project": "global",
+            "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        }],
+        "truncated": false
+    }));
+    refuse_pickups(&path);
+    let run = || {
+        fx.cmd(&["inbox", "import", "--from", "scribe", "--json"])
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output()
+            .unwrap()
+    };
+
+    let first = run();
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let first_err = text(&first.stderr);
+    assert!(
+        first_err.contains(UNNOTED) && first_err.contains("spool locked"),
+        "{first_err}"
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    let id = first["filed"][0]["item"]["id"].clone();
+
+    // Table output keeps the definite refusal diagnostic too.
+    let tabled = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(tabled.status.code(), Some(0), "{}", text(&tabled.stderr));
+    let table_out = text(&tabled.stdout);
+    assert!(
+        table_out.contains("filed before; pickup not noted:") && table_out.contains("spool locked"),
+        "{table_out}"
+    );
+    assert!(
+        text(&tabled.stderr).contains(UNNOTED),
+        "{}",
+        text(&tabled.stderr)
+    );
+
+    // The entry is still active and unpicked up, so the next import retries
+    // the pickup, is refused again, and files nothing twice.
+    let second = run();
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    assert!(
+        text(&second.stderr).contains(UNNOTED),
+        "{}",
+        text(&second.stderr)
+    );
+    let second: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(
+        (&second["filed"], &second["already"][0]["id"]),
+        (&serde_json::json!([]), &id),
+        "{second}"
+    );
+    let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .matches("entry pickup standard-1 --author canon --json")
+            .count(),
+        3,
+        "{calls}"
+    );
+
+    // Once scribe no longer lists the entry as active, no import retries it
+    // and none warns about it.
+    std::fs::write(
+        path_of(&path).join("list.json"),
+        r#"{"entries":[],"truncated":false}"#,
+    )
+    .unwrap();
+    let third = run();
+    assert_eq!(third.status.code(), Some(0), "{}", text(&third.stderr));
+    assert!(
+        !text(&third.stderr).contains("pickup not noted"),
+        "{}",
+        text(&third.stderr)
+    );
+    let calls = std::fs::read_to_string(path_of(&path).join("calls")).unwrap();
+    assert_eq!(
+        calls
+            .matches("entry pickup standard-1 --author canon --json")
+            .count(),
+        3,
+        "{calls}"
+    );
+}
+
+/// A cli import whose scribe notes a pickup and loses its reply (malformed
+/// JSON, exit 0) reports an unknown outcome across CLI warnings, table
+/// output, logs and JSON, without claiming definite failure, and retries
+/// without filing twice until scribe confirms.
+#[test]
+fn a_lost_cli_pickup_reply_reports_unknown_outcome_across_every_surface() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let list = serde_json::json!({
+        "entries": [{
+            "id": "standard-1",
+            "content": "the owner's words",
+            "said": "#scribe standard",
+            "quote": null,
+            "project": "global",
+            "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        }],
+        "truncated": false
+    });
+    let path = fx.fake_scribe(&list);
+    let bin_dir = path_of(&path);
+    let side_effect = bin_dir.join("pickup-side-effect");
+    let flag = bin_dir.join("lose-reply");
+    std::fs::write(&flag, "").unwrap();
+    std::fs::write(
+        bin_dir.join("scribe"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\")\n    echo noted > {side_effect:?}\n    if [ -e {flag:?} ]; then echo 'not JSON'; exit 0; fi\n    echo '{{}}' ;;\n  *) exit 2 ;;\nesac\n",
+            calls = bin_dir.join("calls").display().to_string(),
+            list = bin_dir.join("list.json").display().to_string(),
+        ),
+    )
+    .unwrap();
+
+    // First import: fresh entry filed, pickup recorded, reply malformed.
+    // Exercise table output and warning logs through the real CLI binary.
+    let first_table = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .env("CANON_LOG", "warn")
+        .output()
+        .unwrap();
+    assert_eq!(
+        first_table.status.code(),
+        Some(0),
+        "{}",
+        text(&first_table.stderr)
+    );
+    assert!(side_effect.exists(), "pickup ran before losing its reply");
+    let table_out = text(&first_table.stdout);
+    let table_err = text(&first_table.stderr);
+    assert!(
+        table_out.contains("filed; outcome unknown") && table_out.contains("malformed JSON"),
+        "{table_out}"
+    );
+    assert!(
+        !table_out.to_lowercase().contains("not noted"),
+        "table must not report definite failure: {table_out}"
+    );
+    assert!(
+        table_err.contains("scribe entry standard-1: outcome unknown")
+            && table_err.contains("malformed JSON")
+            && table_err.contains("scribe pickup outcome unknown"),
+        "{table_err}"
+    );
+    assert!(
+        !table_err.to_lowercase().contains("not noted"),
+        "stderr must not report definite failure: {table_err}"
+    );
+
+    // Second import (still listed as unpicked up): JSON and CLI warnings
+    // report the retry on `already` as outcome unknown too.
+    let second_json = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        second_json.status.code(),
+        Some(0),
+        "{}",
+        text(&second_json.stderr)
+    );
+    let json_err = text(&second_json.stderr);
+    assert!(
+        json_err.contains("scribe entry standard-1: outcome unknown")
+            && json_err.contains("malformed JSON"),
+        "{json_err}"
+    );
+    assert!(
+        !json_err.to_lowercase().contains("not noted"),
+        "stderr must not report definite failure: {json_err}"
+    );
+    let payload: Value = serde_json::from_slice(&second_json.stdout).unwrap();
+    assert!(payload["filed"].as_array().unwrap().is_empty(), "{payload}");
+    let unnoted = payload["already"][0]["unnoted"].as_str().unwrap();
+    assert!(
+        unnoted.contains("outcome unknown") && unnoted.contains("malformed JSON"),
+        "{unnoted}"
+    );
+    assert!(
+        !unnoted.to_lowercase().contains("not noted"),
+        "JSON must not report definite failure: {unnoted}"
+    );
+
+    // Table output for an `already` entry also reports unknown outcome.
+    let third_table = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        third_table.status.code(),
+        Some(0),
+        "{}",
+        text(&third_table.stderr)
+    );
+    let third_out = text(&third_table.stdout);
+    let third_err = text(&third_table.stderr);
+    assert!(
+        third_out.contains("filed before; outcome unknown")
+            && !third_out.to_lowercase().contains("not noted"),
+        "{third_out}"
+    );
+    assert!(
+        third_err.contains("outcome unknown") && !third_err.to_lowercase().contains("not noted"),
+        "{third_err}"
+    );
+
+    // Default piped/plain output also reports unknown outcome.
+    let plain = fx
+        .cmd(&["inbox", "import", "--from", "scribe"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    let plain_out = text(&plain.stdout);
+    let plain_err = text(&plain.stderr);
+    assert!(
+        plain_out.contains("filed before; outcome unknown")
+            && !plain_out.to_lowercase().contains("not noted"),
+        "{plain_out}"
+    );
+    assert!(
+        plain_err.contains("outcome unknown") && !plain_err.to_lowercase().contains("not noted"),
+        "{plain_err}"
+    );
+
+    // Once scribe replies cleanly, the retry succeeds without filing twice.
+    std::fs::remove_file(&flag).unwrap();
+    let fourth = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(fourth.status.code(), Some(0), "{}", text(&fourth.stderr));
+    let fourth_err = text(&fourth.stderr);
+    assert!(
+        !fourth_err.contains("outcome unknown") && !fourth_err.to_lowercase().contains("not noted"),
+        "{fourth_err}"
+    );
+    let fourth_json: Value = serde_json::from_slice(&fourth.stdout).unwrap();
+    assert!(
+        fourth_json["already"][0]["unnoted"].is_null(),
+        "{fourth_json}"
+    );
+    let (_, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+}
+
+/// A relay list pulled long ago is refused as stale, naming its age, so a
+/// caller can tell a relay whose host is off from a broken spool; nothing is
+/// filed or queued. A malformed list keeps the unavailable code.
+#[test]
+fn a_relay_list_older_than_the_limit_is_refused_as_stale() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let relay_root = relay.to_str().unwrap();
+    let list = relay.join("lists/standard.json");
+    let fresh = std::fs::read_to_string(&list).unwrap();
+    let import = || {
+        json(
+            &fx,
+            &dir,
+            &[
+                "inbox",
+                "import",
+                "--from",
+                "scribe",
+                "--scribe-source",
+                "relay",
+                "--scribe-root",
+                relay_root,
+            ],
+        )
+    };
+
+    std::fs::write(
+        &list,
+        fresh.replace("2099-01-01T00:00:00Z", "2020-01-01T00:00:00Z"),
+    )
+    .unwrap();
+    let (code, refused) = import();
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"scribe_relay_stale".into()),
+        "{refused}"
+    );
+    let message = refused["error"].as_str().unwrap();
+    assert!(
+        message.contains("lists/standard.json: the snapshot is ")
+            && message.contains("d ")
+            && message.ends_with(" old, past the 10m limit"),
+        "{message}"
+    );
+    assert!(!relay.join("outbox").exists(), "no pickup was queued");
+    let (code, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["items"], serde_json::json!([]), "nothing was filed");
+
+    std::fs::write(&list, "{").unwrap();
+    let (code, refused) = import();
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"scribe_relay_unavailable".into()),
+        "{refused}"
+    );
+}
+
+/// A relay list with a missing entry status stays malformed even when it is
+/// old enough to be stale; nothing is filed or queued.
+#[test]
+fn an_old_relay_list_missing_entry_status_is_unavailable() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let relay_root = relay.to_str().unwrap();
+    let list = relay.join("lists/standard.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    snapshot["pulled_at"] = "2020-01-01T00:00:00Z".into();
+    snapshot["answer"]["entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("status");
+    std::fs::write(&list, snapshot.to_string()).unwrap();
+
+    let (code, refused) = json(
+        &fx,
+        &dir,
+        &[
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            relay_root,
+        ],
+    );
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"scribe_relay_unavailable".into()),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("an entry has no status"),
+        "{refused}"
+    );
+    assert!(!relay.join("outbox").exists(), "no pickup was queued");
+    let (code, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["items"], serde_json::json!([]), "nothing was filed");
+}
+
+/// A relay import whose outbox cannot take a pickup note warns on each run,
+/// queues the note once the outbox takes it, and warns no more.
+#[test]
+fn a_relay_pickup_that_cannot_be_queued_is_warned_and_retried_by_each_import() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let outbox = relay.join("outbox");
+    std::fs::create_dir_all(&outbox).unwrap();
+    // The outbox is still listed, but no note can be written into it.
+    std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if !directory_mode_binds(&outbox) {
+        return;
+    }
+    let relay_root = relay.to_str().unwrap();
+    let run = || {
+        fx.cmd(&[
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--json",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            relay_root,
+        ])
+        .current_dir(&dir)
+        .output()
+        .unwrap()
+    };
+
+    let first = run();
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    assert!(
+        text(&first.stderr).contains(UNNOTED),
+        "{}",
+        text(&first.stderr)
+    );
+    let first: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first["filed"].as_array().unwrap().len(), 1, "{first}");
+    let id = first["filed"][0]["item"]["id"].clone();
+
+    let second = run();
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    assert!(
+        text(&second.stderr).contains(UNNOTED),
+        "{}",
+        text(&second.stderr)
+    );
+    let second: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(
+        (&second["filed"], &second["already"][0]["id"]),
+        (&serde_json::json!([]), &id),
+        "{second}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&outbox).unwrap().count(),
+        0,
+        "no note was queued"
+    );
+
+    // Once the outbox takes the note, the next import queues it and warns no
+    // more.
+    std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let third = run();
+    assert_eq!(third.status.code(), Some(0), "{}", text(&third.stderr));
+    assert!(
+        !text(&third.stderr).contains("pickup not noted"),
+        "{}",
+        text(&third.stderr)
+    );
+    assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 1);
+}
+
+/// Whether mode 0500 on `dir` stops this caller from creating a file in it.
+/// A caller that bypasses directory write permission (root, or one holding
+/// CAP_DAC_OVERRIDE) writes anyway, so a test needing a refusal skips
+/// visibly, naming the capability (STD-04 R8). CI runs as an ordinary user,
+/// where a skip is a failure.
+fn directory_mode_binds(dir: &Path) -> bool {
+    let probe = dir.join("probe");
+    if std::fs::write(&probe, "").is_err() {
+        return true;
+    }
+    std::fs::remove_file(&probe).unwrap();
+    let reason = concat!(
+        "skipped: directory mode 0500 does not stop this caller's writes ",
+        "(needs a caller without CAP_DAC_OVERRIDE)",
+    );
+    assert!(std::env::var_os("CI").is_none(), "{reason}");
+    // Bypass libtest's per-test output capture so the successful early return
+    // remains visible even without `-- --nocapture`.
+    writeln!(std::io::stderr().lock(), "{reason}").unwrap();
+    false
+}
+
+/// A relay spool holding one fresh list with one active standard entry that
+/// no pickup has reached yet.
+fn relay_spool(fx: &Fixture) -> PathBuf {
+    let relay = fx.elsewhere("relay");
+    std::fs::create_dir_all(relay.join("lists")).unwrap();
+    std::fs::write(relay.join("relay.json"), r#"{"format":1}"#).unwrap();
+    std::fs::write(
+        relay.join("lists/standard.json"),
+        serde_json::json!({
+            "format": 1,
+            "tag": "standard",
+            "pulled_at": "2099-01-01T00:00:00Z",
+            "answer": {
+                "entries": [{
+                    "id": "standard-1",
+                    "status": "active",
+                    "content": "the owner's words",
+                    "project": "global",
+                    "cite": {"session": "s-1"},
+                    "author": {"kind": "user"},
+                    "action": {"picked_up": false, "past_cancel_window": true}
+                }],
+                "truncated": false
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    relay
+}
+
+/// Rewrite the fake scribe at `path` so every pickup is refused, as a scribe
+/// that cannot note one answers.
+fn refuse_pickups(path: &std::ffi::OsStr) {
+    let dir = path_of(path);
+    std::fs::write(
+        dir.join("scribe"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\") echo 'spool locked' >&2; exit 1 ;;\n  *) exit 2 ;;\nesac\n",
+            calls = dir.join("calls").display().to_string(),
+            list = dir.join("list.json").display().to_string(),
+        ),
+    )
+    .unwrap();
 }
 
 /// The fake scribe's directory: the first entry of the PATH it returned.

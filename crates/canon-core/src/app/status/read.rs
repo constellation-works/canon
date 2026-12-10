@@ -36,6 +36,10 @@ pub(crate) struct Located {
     pub(crate) reference: String,
     /// The commit at the ref, once found.
     pub(crate) commit: Option<String>,
+    /// When the clone last fetched the ref, in seconds since the Unix
+    /// epoch: its newest reflog entry; `None` when unknown. `status` and
+    /// `upkeep` fetch nothing, so the commit is as of this time.
+    pub(crate) fetched: Option<i64>,
     /// The clone and its `[adopt]` at the commit, or why it is unread.
     pub(crate) found: Result<(Repository, Adopt), Unread>,
 }
@@ -276,6 +280,7 @@ pub(crate) fn locate(
         clone: clone.clone(),
         reference: reference.clone(),
         commit,
+        fetched: None,
         found,
     };
     if clones.is_none() {
@@ -295,11 +300,17 @@ pub(crate) fn locate(
         }
         Err(err) => return located(None, Err(err.into())),
     };
-    match adopt_at(&repository, &commit, newest) {
-        Ok(Ok(Some(adopt))) => located(Some(commit), Ok((repository, adopt))),
-        Ok(Ok(None)) => located(Some(commit), Err(Unread::NotAdopting)),
-        Ok(Err(unread)) => located(Some(commit), Err(unread)),
-        Err(err) => located(Some(commit), Err(err.into())),
+    // An audit, not a gate: a time the clone cannot give is unknown.
+    let fetched = repository.fetched(&reference, &commit).ok().flatten();
+    let found = match adopt_at(&repository, &commit, newest) {
+        Ok(Ok(Some(adopt))) => Ok((repository, adopt)),
+        Ok(Ok(None)) => Err(Unread::NotAdopting),
+        Ok(Err(unread)) => Err(unread),
+        Err(err) => Err(err.into()),
+    };
+    Located {
+        fetched,
+        ..located(Some(commit), found)
     }
 }
 
@@ -317,6 +328,7 @@ fn adopter(
         clone,
         reference,
         commit,
+        fetched,
         found,
     } = locate(clones, search_path, declared, config::LATEST);
     let reading = match (found, &commit) {
@@ -334,8 +346,18 @@ fn adopter(
         clone,
         reference,
         commit,
+        fetched: fetched.and_then(rfc3339),
         reading,
     }
+}
+
+/// `seconds` since the Unix epoch as RFC 3339 UTC; `None` for a time that
+/// is not a date.
+fn rfc3339(seconds: i64) -> Option<String> {
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()?
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
 }
 
 /// The `[adopt]` table of `canon.toml` at `commit`; `None` when there is no
@@ -412,6 +434,12 @@ fn vendored(
         }
     };
     let (lock, recorded) = recorded(&files)?;
+    let locked = lock.as_ref().map(|lock| lock.canon.commit.clone());
+    // An audit, not a gate: a pin the canon cannot place is reported
+    // unknown, never failed.
+    let published = locked
+        .as_deref()
+        .and_then(|commit| comparison.repository.on_origin(commit).ok().flatten());
     let mut pins = rule::pins(recorded, standards);
     let mut findings = Vec::new();
     let principles_distance = comparison.principles.as_ref().map(|current| {
@@ -466,6 +494,8 @@ fn vendored(
         findings,
         principles_distance,
         lock: lock.is_some(),
+        locked,
+        published,
         pins,
         integrity,
         block,

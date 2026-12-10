@@ -44,6 +44,7 @@ impl Repos {
         );
         std::fs::write(canon.join(STD).join("checks/rust.sh"), ": > ran-rust\n").unwrap();
         fx.git(&canon, &["init", "-q"]);
+        fx.serve("https://example.invalid/canon", &canon);
         let adopter = fx.elsewhere("clones/example-app");
         std::fs::create_dir_all(&adopter).unwrap();
         let profile = profile
@@ -175,7 +176,7 @@ fn generator_only_changes_keep_tree_ids_and_drift_compares_both_versions() {
     let status = repos.status();
     let pin = status["standards"][1]["tree"].clone();
     assert_eq!(status["adopters"][0]["principles_distance"], "current");
-    edit(&standard.join("INDEX.md"), "generator 1:", "generator 2:");
+    edit(&standard.join("INDEX.md"), "generator 3:", "generator 4:");
     repos.commit(&repos.canon);
     assert_eq!(repos.status()["standards"][1]["tree"], pin);
     assert_eq!(repos.check()["standards"][0]["distance"], "current");

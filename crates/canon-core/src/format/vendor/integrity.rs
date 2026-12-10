@@ -1,13 +1,14 @@
 //! Whether a vendored copy is intact, judged as its `check.sh` judges it,
 //! from the files alone: every file matches `SHA256SUMS`, none is
-//! unlisted, `check.sh` is there, and the instruction file holds the block.
+//! unlisted, `check.sh` is there, `canon.lock` is the lock it was generated
+//! with (when it names one), and the instruction file holds the block.
 //!
 //! Read from git objects, a link or a submodule has no bytes to hash, so
 //! one in the copy always fails here, where `check.sh` would follow the
 //! link: the judgement is stricter than the script's for such a copy,
 //! which `sync` never writes.
 
-use super::{CHECK, SUMS, checksum};
+use super::{CHECK, LOCK, SUMS, checksum};
 use crate::format::{FileKind, Tree, standard_id};
 use std::collections::BTreeSet;
 
@@ -71,8 +72,27 @@ pub fn check(vendored: &Tree, path: &str, instruction_file: &str, block: bool) -
             }
         }
     }
-    if !vendored.files.contains_key(CHECK) {
-        failing.insert(CHECK.to_owned());
+    match vendored.files.get(CHECK) {
+        None => {
+            failing.insert(CHECK.to_owned());
+        }
+        Some(script) => {
+            // A script that names the lock it was generated with fails a
+            // different or missing one, as the script itself does.
+            let bound = script
+                .bytes
+                .split(|byte| *byte == b'\n')
+                .find_map(|line| line.strip_prefix(b"# canon-lock-sha256: "));
+            if let Some(bound) = bound {
+                let same = vendored
+                    .files
+                    .get(LOCK)
+                    .is_some_and(|lock| checksum::digest(&lock.bytes).as_bytes() == bound);
+                if !same {
+                    failing.insert(LOCK.to_owned());
+                }
+            }
+        }
     }
     let mut paths: Vec<String> = failing
         .into_iter()

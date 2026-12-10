@@ -2,11 +2,15 @@
 
 mod adopt;
 
+mod baseline;
+
 mod cite;
 
 mod config;
 
 mod format;
+
+mod listing;
 
 mod principle;
 

@@ -68,6 +68,13 @@ pub(crate) struct StatusAdopter {
     pub(crate) reference: String,
     /// The commit at the ref; `null` when there is none.
     pub(crate) commit: Option<String>,
+    /// When the clone last fetched `ref`, RFC 3339 UTC: the ref's newest
+    /// reflog entry, so a fetch that found nothing new leaves no mark and
+    /// the time may be older than the last fetch. `status` fetches
+    /// nothing, so every reading of the clone is as of this time; `null`
+    /// when it is unknown (a clone never fetched since it was made, or no
+    /// ref).
+    pub(crate) fetched: Option<String>,
     /// `read` or `unread`.
     pub(crate) state: &'static str,
     /// Why it is unread: `no_clones`, `not_cloned`, `ref_unavailable`,
@@ -81,6 +88,15 @@ pub(crate) struct StatusAdopter {
     pub(crate) detail: Option<String>,
     /// Whether the copy has a `canon.lock`; `null` when unread.
     pub(crate) lock: Option<bool>,
+    /// The canon commit `canon.lock` pins; `null` when unread or without a
+    /// lock.
+    pub(crate) locked_commit: Option<String>,
+    /// Whether that commit is on the canon's origin, as of the canon
+    /// repository's last fetch: `false` for a pin no published canon has;
+    /// `null` when unread, without a lock, when the canon repository has no
+    /// `origin` ref to read, or when it is a shallow clone whose history
+    /// cannot show a ref reaching the commit.
+    pub(crate) published: Option<bool>,
     /// Each pin, in id order; empty when unread.
     pub(crate) pins: Vec<StatusPin>,
     /// Whether the copy is intact; `null` when unread.
@@ -167,8 +183,8 @@ pub(crate) struct StatusOldest {
 }
 
 /// One row per adopter and pin, `ADOPTER  STANDARD  PINNED  CANON
-/// DISTANCE  INTEGRITY  BLOCK`. An unread adopter, or one with no pin, is
-/// one row, with the reason in `DISTANCE` when unread.
+/// DISTANCE  INTEGRITY  BLOCK  PUBLISHED`. An unread adopter, or one with
+/// no pin, is one row, with the reason in `DISTANCE` when unread.
 pub(super) fn to_table(status: &StatusPayload) -> Table {
     let mut table = Table::new([
         Column::new("ADOPTER"),
@@ -178,6 +194,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
         Column::new("DISTANCE"),
         Column::new("INTEGRITY"),
         Column::new("BLOCK"),
+        Column::new("PUBLISHED"),
     ]);
     let dash = || Cell::new("-");
     for adopter in &status.adopters {
@@ -196,6 +213,13 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                 Cell::new("no").role(Role::Error)
             }
         });
+        let published = adopter.published.map_or_else(dash, |published| {
+            if published {
+                Cell::new("yes")
+            } else {
+                Cell::new("no").role(Role::Error)
+            }
+        });
         if adopter.pins.is_empty() {
             table.push([
                 Cell::new(adopter.name.clone()),
@@ -207,6 +231,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                     .map_or_else(dash, |reason| Cell::new(reason).role(Role::Warn)),
                 integrity,
                 block,
+                published,
             ]);
             continue;
         }
@@ -225,6 +250,7 @@ pub(super) fn to_table(status: &StatusPayload) -> Table {
                 Cell::new(pin.distance).role(role),
                 integrity.clone(),
                 block.clone(),
+                published.clone(),
             ]);
         }
     }

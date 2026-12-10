@@ -2,19 +2,20 @@
 title: "Overview: certification ledger"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
-status: Draft
+updated_date: 2026-12-10
+status: Accepted
 feature: certification-ledger
 type: design
 doc_role: overview
 stage: designing
-next: "The owner reviews the draft and answers its five open points; nothing is built before that."
-summary: "Draft, not accepted: a record in the adopter's repository of which files a reader has checked against which standard version, a command that lists the files still due, coldest first, and a command that writes a row, so a periodic sweep of the rules no machine checks converges."
+next: "Build step 1: the ledger format, its lint and canon certify."
+summary: "A record in the adopter's repository of which files a reader has checked against which standard version, a command that lists the files still due, coldest first, and a command that writes a row, so a periodic sweep of the rules no machine checks converges."
 ---
 
 # Overview: certification ledger
 
-Draft, not accepted. Nothing here is built.
+The owner approved this design on 2026-12-10 with its five recommendations as written
+([section 4](#4-decided-at-approval)).
 
 A rule in a canon is enforced one of three ways: by a script the canon ships, by a gate the
 adopter owns, or by a reader. The first two see every file each time they run. A reader sees
@@ -75,33 +76,26 @@ Each part, with the observed need it answers. A part with no need is in
 | The due list: `canon due` | [6](2_design.md#6-canon-due) | The precedent returns to changed files first, and read 81 paths in 78 runs |
 | Violations: fixed, or an open row and a task | [7](2_design.md#7-violations) | A file with a known finding must not be read again each run, and canon keeps no tracker |
 
-## 4. Open points for the owner
+## 4. Decided at approval
 
-Each has one recommendation. The design text assumes the recommendation.
+The owner settled these five on 2026-12-10, each as recommended. The reason and the cost of
+each are in [4_decisions.md](4_decisions.md).
 
 1. **Where the ledger lives.** In the adopter's repository, as the adopter's own files beside
    `canon.toml`, and not in the vendored directory or canon's data directory.
-   *Recommended.* The repository is the one store every host shares, the rows travel with
-   the code they describe, and a row lands through the same review as a change. The cost is a
-   commit for every sweep, clean ones included: at four sweeps a day, four pull requests a
-   day in each repository.
 2. **Who may write a certification, and what it is worth.** Anyone, through `canon certify`,
    which takes the paths and the result from the caller and computes the content id and the
-   version itself. A row is an attributed claim, never proof. *Recommended:* no second
-   reader at the start. The signal that would add one is a `miss` filed against a file whose
-   row holds.
+   version itself. A row is an attributed claim, never proof, with no second reader at the
+   start. The signal that would add one is a `miss` filed against a file whose row holds.
 3. **How violations are recorded.** Fixed in the sweep's own change when the fix is small;
    otherwise an open row naming the rules, and a task in the adopter's tracker that holds the
    detail. A finding the owner accepts is a deviation, and a rule that proved wrong is a gap,
-   both as today. *Recommended:* canon keeps no store of findings.
+   both as today. canon keeps no store of findings.
 4. **What a directory certification means.** Nothing is certified but files. A directory
    reads as so many of its files certified, and one changed file makes that file due and no
-   other. *Recommended.* A rule judged across files would need a row keyed by a tree's hash;
-   no reader-checked rule of STD-12 is one.
+   other.
 5. **Whether a new version of a standard voids its rows.** Only for the reader-checked rules
-   that version added or changed, read from `rules.toml`. *Recommended.* Voiding by whole
-   version would have made every file due eight times in thirteen days, six of them for
-   nothing.
+   that version added or changed, read from `rules.toml`.
 
 One point is outside this design and bears on its value: the first two rows of the table in
 section 1 are larger than the third, and neither needs a ledger.

@@ -358,9 +358,7 @@ fn lint_layout(
         findings.error("layout_missing", format!("{directory} has no {missing}"));
     }
     for (rel, kind) in &entries {
-        let is_script = rel
-            .strip_prefix("checks/")
-            .is_some_and(|name| !name.contains('/') && name.ends_with(".sh"));
+        let is_script = index::is_script_path(rel);
         if *kind == FileKind::Other {
             findings.error(
                 "layout_extra",
@@ -427,9 +425,7 @@ fn lint_frontmatter(
             format!("{id}: the first tag is {first:?}, not standard"),
         );
     }
-    let version = fields
-        .get("version")
-        .and_then(|raw| frontmatter::positive(raw));
+    let version = frontmatter::version(&fields);
     if version.is_none() {
         findings.error(
             "version_invalid",
@@ -692,9 +688,11 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
     if let Some(script) = entry
         .script
         .as_ref()
-        .filter(|script| !script.starts_with("checks/") || !script.ends_with(".sh"))
+        .filter(|script| !index::is_script_path(script))
     {
-        problems.push(format!("script {script:?} is not checks/<name>.sh"));
+        problems.push(format!(
+            "script {script:?} is not checks/<name>.sh or checks/<name>.py"
+        ));
     }
     if let Some(kept) = entry
         .kept

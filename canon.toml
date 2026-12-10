@@ -1,3 +1,15 @@
 [adopt]
 canon = "https://github.com/constellation-works/constellation.git"
 standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-08", "STD-09", "STD-11", "STD-12"]
+
+[[adopt.deviation]]
+rule = "STD-03@3 §R2"
+decision = "docs/design/kit/4_decisions.md#supervisor-channels-are-unbounded-upstream"
+
+[[adopt.deviation]]
+rule = "STD-03@3 §R26"
+decision = "docs/design/0-canon/4_decisions.md#a-running-canon-mcp-server-is-not-marked-as-superseded"
+
+[[adopt.deviation]]
+rule = "STD-03@3 §R32"
+decision = "docs/design/0-canon/4_decisions.md#status-reads-each-clone-as-of-its-last-fetch-and-says-when-that-was"

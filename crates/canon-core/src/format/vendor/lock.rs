@@ -6,6 +6,7 @@
 
 use super::{Source, Standard};
 use crate::format::config::FORMAT;
+use crate::format::toml_string as quoted;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -219,22 +220,6 @@ pub struct Pin {
     pub version: u32,
     /// The git tree id of its directory.
     pub tree: String,
-}
-
-/// `value` as a TOML basic string.
-fn quoted(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            ch if ch.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(ch))),
-            ch => out.push(ch),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// A multi-line parser message as one line.

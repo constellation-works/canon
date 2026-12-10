@@ -6,12 +6,14 @@
       "commit": "<commit>",
       "detail": null,
       "error": null,
+      "fetched": "<fetched>",
       "integrity": {
         "paths": [],
         "paths_omitted": 0,
         "state": "ok"
       },
       "lock": true,
+      "locked_commit": "<commit>",
       "name": "kept",
       "pins": [
         {
@@ -22,6 +24,7 @@
           "pinned": 1
         }
       ],
+      "published": null,
       "reason": null,
       "ref": "origin/main",
       "state": "read"
@@ -32,12 +35,14 @@
       "commit": "<commit>",
       "detail": null,
       "error": null,
+      "fetched": "<fetched>",
       "integrity": {
         "paths": [],
         "paths_omitted": 0,
         "state": "ok"
       },
       "lock": true,
+      "locked_commit": "<commit>",
       "name": "second",
       "pins": [
         {
@@ -48,6 +53,7 @@
           "pinned": 1
         }
       ],
+      "published": null,
       "reason": null,
       "ref": "origin/main",
       "state": "read"
@@ -58,10 +64,13 @@
       "commit": null,
       "detail": null,
       "error": null,
+      "fetched": null,
       "integrity": null,
       "lock": null,
+      "locked_commit": null,
       "name": "absent",
       "pins": [],
+      "published": null,
       "reason": "not_cloned",
       "ref": "origin/HEAD",
       "state": "unread"
@@ -72,10 +81,13 @@
       "commit": null,
       "detail": null,
       "error": null,
+      "fetched": null,
       "integrity": null,
       "lock": null,
+      "locked_commit": null,
       "name": "plain",
       "pins": [],
+      "published": null,
       "reason": "ref_unavailable",
       "ref": "origin/dev",
       "state": "unread"

@@ -161,7 +161,7 @@ impl Warning {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The change is refused; `code` says why (docs/usage.md lists them).
+    /// The change is refused; `code` says why (docs/reference.md lists them).
     #[error("{message}")]
     Refused {
         /// The stable code.

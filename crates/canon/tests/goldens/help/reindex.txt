@@ -1,0 +1,30 @@
+Rewrite stale generated INDEX.md files; commits nothing
+
+Usage: canon reindex [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]  The canon's root, which holds canon.toml and is a git checkout [default: .]
+
+Options:
+      --standard <STD-nn>  Only this standard; std-2 reads as STD-02 [default: every standard]
+  -h, --help               Print help
+  -V, --version            Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon reindex
+  canon reindex ../my-canon
+  canon reindex --standard STD-01
+  canon reindex --json | jq '.standards[] | select(.status == "written")'
+
+In a format 2 canon it rewrites each INDEX.md that is missing, is not one canon wrote or differs
+from a fresh generation, in a format 2 canon's working tree. It bumps no
+version, writes no changelog entry and commits nothing; review the diff, then
+commit it. An INDEX.md that an older generator number wrote is rewritten; one
+that a newer generator number wrote is left as it is.
+It writes nothing when the canon would then have a lint error it did not
+have. A format 1 canon has no generated index, so nothing is written. 'canon lint' reports a stale index as index_stale.

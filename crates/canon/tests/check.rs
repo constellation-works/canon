@@ -25,18 +25,40 @@ use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
+use support::pause::{Release, WAIT, pausing_shim, within_wait};
 use support::{ChildGuard, Fixture, tree};
-
-/// A bounded wait leaves time for fixture setup under the nextest deadline.
-const WAIT: Duration = Duration::from_secs(30);
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
 
+/// A Python script that reports anything the contract forbids, one line per
+/// finding as `STD-01 §R1 <what>`: it must be isolated (`-I`), write no
+/// bytecode (`-B`), run from the repository root and see only the allowed
+/// environment.
+const PROBE: &str = r#"import os, sys
+problems = []
+if not sys.flags.isolated:
+    problems.append("not isolated")
+if not sys.flags.dont_write_bytecode:
+    problems.append("writes bytecode")
+if not (os.path.isfile("canon.toml") and os.path.isdir("docs/standards")):
+    problems.append("not run from the repository root")
+# Python itself may add LC_CTYPE when it coerces the C locale, and on macOS
+# CoreFoundation and Apple's python3 shim add their own (@OWN@ are the names
+# this interpreter shows under an empty environment).
+extra = sorted(set(os.environ) - {"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"}
+               - set("@OWN@".split()))
+if extra:
+    problems.append("leaked " + ",".join(extra))
+for problem in problems:
+    print("STD-01 §R1 canon.toml:1: " + problem)
+sys.exit(1 if problems else 0)
+"#;
+
 /// The utilities the vendored check calls besides its checksum tool, and the
 /// `sleep` a pausing shim polls with.
 const CHECK_TOOLS: &[&str] = &[
-    "sh", "dirname", "find", "sed", "awk", "sort", "grep", "sleep",
+    "sh", "dirname", "env", "find", "sed", "awk", "sort", "grep", "sleep",
 ];
 
 /// The checksum utilities the vendored check accepts: it prefers
@@ -86,77 +108,6 @@ impl Checksum {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         path.display().to_string()
-    }
-}
-
-/// Release the shim even when an assertion unwinds. The release is a file, not
-/// a pipe: it stays once made, so a shim that starts its wait after the release
-/// finds it and goes on. A pipe would drop the token with its last descriptor
-/// and leave a late shim blocked for good.
-struct Release(PathBuf);
-
-impl Release {
-    fn new(path: &Path) -> Self {
-        Self(path.to_path_buf())
-    }
-
-    fn signal(&mut self) {
-        std::fs::write(&self.0, b"go\n").unwrap();
-    }
-}
-
-impl Drop for Release {
-    fn drop(&mut self) {
-        let _ = std::fs::write(&self.0, b"go\n");
-    }
-}
-
-/// Write an executable `#!/bin/sh` shim at `path`. On its first call (the
-/// `marker` is absent) it signals `ready`, waits until `release` exists, then
-/// runs `real`; every later call runs `real` at once. The wait polls for the
-/// file, so it ends whether the release came before or after the wait began.
-/// The release lives in the fixture's folder, which a teardown removes with the
-/// release in it; a shim still waiting then exits rather than poll forever.
-fn pausing_shim(path: &Path, real: &str, ready: &Path, release: &Path, marker: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let folder = release.parent().unwrap();
-    std::fs::write(
-        path,
-        format!(
-            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
-             while [ ! -e {release:?} ]; do [ -d {folder:?} ] || exit 1; sleep 0.05; done\n\
-             fi\nexec {real:?} \"$@\"\n",
-            marker = marker.display().to_string(),
-            ready = ready.display().to_string(),
-            release = release.display().to_string(),
-            folder = folder.display().to_string(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-}
-
-/// Wait for the shim's marker while watching the real CLI for an early exit.
-fn within_wait(child: &mut ChildGuard, ready: &Path) -> Result<(), String> {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if ready.exists() {
-            return Ok(());
-        }
-        if let Some(status) = child
-            .child()
-            .try_wait()
-            .map_err(|error| error.to_string())?
-        {
-            return Err(format!("check exited before its paused read: {status}"));
-        }
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "check did not reach its paused read within {WAIT:?}"
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -261,6 +212,7 @@ fn canon(fx: &Fixture) -> (PathBuf, String) {
     let dir = fx.canon("canon");
     fx.git(&dir, &["init", "-q"]);
     let commit = commit(fx, &dir, "canon v1");
+    fx.serve("https://example.invalid/canon", &dir);
     (dir, commit)
 }
 
@@ -648,6 +600,19 @@ fn the_script_gets_only_the_allow_listed_environment() {
         !payload["lines"].to_string().contains("leaked"),
         "{payload}"
     );
+    let direct = fx
+        .command("sh")
+        .current_dir(&dir)
+        .arg("docs/standards/check.sh")
+        .env("CANON_TEST_PARENT", "set")
+        .output()
+        .unwrap();
+    assert_eq!(direct.status.code(), Some(0), "{}", text(&direct.stdout));
+    assert!(
+        !text(&direct.stdout).contains("leaked"),
+        "{}",
+        text(&direct.stdout)
+    );
 }
 
 #[test]
@@ -875,51 +840,47 @@ fn overlapping_checks_both_run(tool: Checksum) {
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
 }
 
-fn sync_is_refused_while_a_check_verifies(tool: Checksum) {
+/// Commit STD-01 at version 2 in `canon`, so a sync to it rewrites the copy.
+fn bump(fx: &Fixture, canon: &Path) {
+    let rules = canon.join("standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, original.replace("version: 1", "version: 2")).unwrap();
+    commit(fx, canon, "version 2");
+}
+
+/// The paused check's output: refused with `concurrent_edit` after its
+/// script ran, with no payload, so no result describes two generations.
+fn assert_withheld(first: &Output, says: &str) {
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first.stderr));
+    assert!(first.stdout.is_empty(), "{}", text(&first.stdout));
+    let error: serde_json::Value = serde_json::from_slice(&first.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit", "{error}");
+    let message = error["error"].as_str().unwrap_or_default();
+    assert!(message.contains(says), "{error}");
+}
+
+fn a_sync_during_a_check_supersedes_its_result(tool: Checksum) {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
+    bump(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&release);
     let path = pausing_checksum(&fx, tool, &ready, &release);
-    let mut child = paused_check(&fx, &dir, path, &ready);
-    let holder = child.child().id();
+    let child = paused_check(&fx, &dir, path, &ready);
     let at = canon.display().to_string();
-    let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
-    let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
-    #[cfg(target_os = "linux")]
-    support::assert_lock_holder(&text(&refused.stderr), &dir, holder);
-    let adopt = run_in(&fx, &dir, &["adopt", "STD-02", "--json"]);
-    let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
+    // The check's script is paused in its integrity stage and holds no lock,
+    // so the sync writes the next generation under it.
+    let synced = run_in(&fx, &dir, &["sync", "--canon", &at]);
     release_guard.signal();
     let first = child.finish();
-    let retried = run_in(&fx, &dir, &["sync", "--canon", &at]);
+    let (code, fresh, error) = check(&fx, &dir, &["--canon", &at]);
 
-    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-    assert_ne!(refused.status.code(), Some(0));
-    assert!(
-        text(&refused.stderr).contains("concurrent_edit"),
-        "{}",
-        text(&refused.stderr)
-    );
-    let sync_error = text(&refused.stderr);
-    assert!(
-        sync_error.contains("wait for any other operation to finish"),
-        "{sync_error}"
-    );
-    #[cfg(not(target_os = "linux"))]
-    let _ = holder;
-    let adopt_error = text(&adopt.stderr);
-    assert!(!adopt.status.success(), "{adopt_error}");
-    assert!(adopt_error.contains("concurrent_edit"), "{adopt_error}");
-    assert!(
-        adopt_error.contains("another operation holds the worktree lock"),
-        "{adopt_error}"
-    );
-    assert!(!adopt_error.contains("writer"), "{adopt_error}");
-    assert_eq!(before, unchanged, "a refused sync wrote");
-    assert_eq!(retried.status.code(), Some(0), "{}", text(&retried.stderr));
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    assert_withheld(&first, "changed while check.sh ran");
+    assert_eq!(code, Some(0), "{fresh} {error}");
+    assert_eq!(fresh["standards"][0]["pinned"], 2);
 }
 
 #[test]
@@ -933,13 +894,122 @@ fn overlapping_checks_both_run_the_script_with_only_shasum() {
 }
 
 #[test]
-fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_sha256sum() {
-    sync_is_refused_while_a_check_verifies(Checksum::Sha256sum);
+fn a_sync_during_a_check_supersedes_its_result_with_only_sha256sum() {
+    a_sync_during_a_check_supersedes_its_result(Checksum::Sha256sum);
 }
 
 #[test]
-fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_shasum() {
-    sync_is_refused_while_a_check_verifies(Checksum::Shasum);
+fn a_sync_during_a_check_supersedes_its_result_with_only_shasum() {
+    a_sync_during_a_check_supersedes_its_result(Checksum::Shasum);
+}
+
+/// An instruction file absent when the check stamped it, which becomes a link
+/// that cannot be followed (here, one pointing outside the root) while
+/// check.sh runs, supersedes the check: its result is not reported.
+#[test]
+fn a_check_whose_absent_instruction_file_became_an_unfollowable_link_is_superseded() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let outside = fx.elsewhere("outside.md");
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("AGENTS.md")).unwrap();
+    release_guard.signal();
+    let first = child.finish();
+
+    assert_withheld(&first, "AGENTS.md changed while check.sh ran");
+}
+
+/// A dangling instruction file link, `AGENTS.md` pointing at `target`, absent
+/// when the check stamped it: `unfollowable` becoming a link that cannot be
+/// followed (here, one pointing outside the root) while check.sh runs
+/// supersedes the check.
+fn a_check_whose_dangling_link_target_became_unfollowable_is_superseded(
+    target: &str,
+    unfollowable: &str,
+) {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink(target, dir.join("AGENTS.md")).unwrap();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let outside = fx.elsewhere("outside.md");
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join(unfollowable)).unwrap();
+    release_guard.signal();
+    let first = child.finish();
+
+    assert_withheld(
+        &first,
+        &format!("{unfollowable} changed while check.sh ran"),
+    );
+}
+
+#[test]
+fn a_check_whose_dangling_link_target_became_an_unfollowable_link_is_superseded() {
+    a_check_whose_dangling_link_target_became_unfollowable_is_superseded("CLAUDE.md", "CLAUDE.md");
+}
+
+#[test]
+fn a_check_whose_dangling_link_target_lost_its_directory_to_a_link_is_superseded() {
+    a_check_whose_dangling_link_target_became_unfollowable_is_superseded("sub/CLAUDE.md", "sub");
+}
+
+/// A sync that writes nothing during a check leaves the generation the
+/// script read, so its result stands.
+#[test]
+fn a_sync_that_writes_nothing_during_a_check_leaves_its_result() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let at = canon.display().to_string();
+    let synced = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    release_guard.signal();
+    let first = child.finish();
+
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+    assert_eq!(synced["written"], 0, "{synced}");
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(payload["exit"], 0, "{payload}");
+}
+
+/// A check whose script ends while a writer holds the lock cannot stamp the
+/// generation again, so it is refused rather than reported.
+#[test]
+fn a_check_that_ends_while_a_writer_holds_the_lock_is_refused() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let held = std::fs::File::open(&dir).unwrap();
+    held.try_lock().unwrap();
+    release_guard.signal();
+    let first = child.finish();
+    held.unlock().unwrap();
+
+    assert_withheld(&first, "another operation holds the worktree lock");
 }
 
 /// The message of the error line, which must name the format found and the
@@ -1018,4 +1088,427 @@ fn check_refuses_a_lock_of_a_later_format_and_a_missing_lock_is_another_result()
     assert!(payload.is_object(), "a missing lock still runs the script");
     assert_ne!(code, Some(0), "the missing lock fails the integrity check");
     assert_eq!(tree(&dir), missing);
+}
+
+/// The canon with `checks/probe.py` in its one standard.
+fn python_canon(fx: &Fixture, script: &str) -> PathBuf {
+    let (canon, _) = canon(fx);
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/checks/probe.py"),
+        script.replace("@OWN@", &interpreter_own_names(fx)),
+    )
+    .unwrap();
+    commit(fx, &canon, "python check");
+    canon
+}
+
+/// The variables the `python3` that check.sh finds shows under an empty
+/// environment. They come from the interpreter and the platform, not from the
+/// caller, so the probe does not count them as leaked.
+fn interpreter_own_names(fx: &Fixture) -> String {
+    let path = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap();
+    let mut assignment = std::ffi::OsString::from("PATH=");
+    assignment.push(path);
+    let out = fx
+        .command("env")
+        .arg("-i")
+        .arg(assignment)
+        .args([
+            "python3",
+            "-I",
+            "-c",
+            "import os; print(' '.join(os.environ))",
+        ])
+        .output()
+        .unwrap();
+    // Without a python3 the probe never runs, so no allowance is needed.
+    text(&out.stdout).trim().to_owned()
+}
+
+#[test]
+fn a_python_script_runs_isolated_from_the_root_in_the_cleared_environment() {
+    let fx = Fixture::new();
+    let canon = python_canon(&fx, PROBE);
+    let dir = adopter(&fx, &canon);
+    let mut cmd = fx.command("sh");
+    cmd.current_dir(dir.join("docs"))
+        .arg("standards/check.sh")
+        .env("CANON_TEST_PARENT", "set")
+        .env("PYTHONPATH", "/nonexistent")
+        .env("PYTHONSTARTUP", "/nonexistent");
+    let out = cmd.output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("checks clean"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(
+        !dir.join("docs/standards/STD-01-todo-comments/checks/__pycache__")
+            .exists()
+    );
+}
+
+#[test]
+fn a_python_script_prints_findings_the_same_way_a_shell_script_does() {
+    let fx = Fixture::new();
+    let canon = python_canon(
+        &fx,
+        "print('STD-01 §R1 src/a.py:7: found')\nprint('STD-01 §R1 src/b.py: no line')\nraise SystemExit(1)\n",
+    );
+    let dir = adopter(&fx, &canon);
+    let (code, payload, error) = check(&fx, &dir, &[]);
+    let lines = payload["lines"].to_string();
+
+    assert_eq!(code, Some(1), "{payload} {error}");
+    assert!(lines.contains("STD-01 §R1 src/a.py:7: found"), "{lines}");
+    assert!(lines.contains("STD-01 §R1 src/b.py: no line"), "{lines}");
+}
+
+#[test]
+fn a_python_script_without_python3_is_a_check_that_cannot_run() {
+    use std::os::unix::fs::symlink;
+
+    let fx = Fixture::new();
+    let canon = python_canon(&fx, PROBE);
+    let dir = adopter(&fx, &canon);
+    let tools = fx
+        .elsewhere("no-python/placeholder")
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    for tool in CHECK_TOOLS {
+        let real = fx.command("which").arg(tool).output().unwrap();
+        assert!(real.status.success(), "which {tool} failed");
+        symlink(text(&real.stdout).trim(), tools.join(tool)).unwrap();
+    }
+    symlink(Checksum::Sha256sum.backing(&fx), tools.join("sha256sum")).unwrap();
+    let out = fx
+        .command(tools.join("sh"))
+        .current_dir(&dir)
+        .arg("docs/standards/check.sh")
+        .env("PATH", &tools)
+        .output()
+        .unwrap();
+    let stderr = text(&out.stderr);
+
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("checks/probe.py: python3 is not installed"),
+        "{stderr}"
+    );
+}
+
+/// `sh docs/standards/check.sh` in `dir`, the way CI runs it with no canon
+/// binary: its exit code, stdout and stderr.
+fn run_script(fx: &Fixture, dir: &Path) -> (Option<i32>, String, String) {
+    let out = fx
+        .command("sh")
+        .current_dir(dir)
+        .arg("docs/standards/check.sh")
+        .output()
+        .unwrap();
+    (out.status.code(), text(&out.stdout), text(&out.stderr))
+}
+
+/// Update one generated check's digest in the manifest after changing it.
+fn refresh_checksum(fx: &Fixture, standards: &Path, relative: &str) {
+    let checksum = Checksum::Sha256sum.backing(fx);
+    let digest = fx
+        .command(checksum)
+        .arg(relative)
+        .current_dir(standards)
+        .output()
+        .unwrap();
+    assert!(digest.status.success(), "{}", text(&digest.stderr));
+    let digest = text(&digest.stdout)
+        .split_whitespace()
+        .next()
+        .expect("checksum output has a digest")
+        .to_owned();
+
+    let sums_path = standards.join("SHA256SUMS");
+    let sums = std::fs::read_to_string(&sums_path).unwrap();
+    let mut replaced = false;
+    let updated = sums
+        .lines()
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let _old_digest = fields.next();
+            let path = fields.next().unwrap_or_default();
+            if path == relative {
+                replaced = true;
+                format!("{digest}  {path}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(replaced, "{relative} is listed in SHA256SUMS");
+    std::fs::write(sums_path, format!("{updated}\n")).unwrap();
+}
+
+/// The adopter with `src/a.rs` holding two untracked TODOs and `src/b.rs`
+/// holding one.
+fn adopter_with_todos(fx: &Fixture) -> PathBuf {
+    let (canon, _) = canon(fx);
+    let dir = adopter(fx, &canon);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n// TODO two\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// TODO three\n").unwrap();
+    dir
+}
+
+#[test]
+fn with_no_baseline_any_finding_fails_the_script() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let (code, stdout, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("STD-01 §R1 src/a.rs:1: TODO names no tracked item"));
+    assert!(!stderr.contains("baseline"), "{stderr}");
+}
+
+#[test]
+fn a_path_at_or_under_its_baseline_count_passes_and_a_lower_count_is_noticed() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (at, stdout, stderr) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n").unwrap();
+    let (under, _, notice) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+    let (gone, _, removed) = run_script(&fx, &dir);
+
+    assert_eq!(at, Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("checks clean"), "{stdout}");
+    assert!(!stderr.contains("notice"), "{stderr}");
+    assert_eq!(under, Some(0), "{notice}");
+    assert!(
+        notice.contains(
+            "canon check: notice: STD-01 §R1 src/a.rs: 1 finding, canon.baseline records 2; \
+             the baseline can be lowered"
+        ),
+        "{notice}"
+    );
+    assert_eq!(gone, Some(0), "{removed}");
+    assert!(
+        removed.contains("STD-01 §R1 src/b.rs: no findings, canon.baseline records 1"),
+        "{removed}"
+    );
+}
+
+#[test]
+fn a_path_over_its_count_and_a_finding_with_no_entry_fail_and_are_printed() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+    let (code, stdout, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains(
+            "canon check: FAIL: STD-01 §R1 src/a.rs: 2 findings, canon.baseline allows 1"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .contains("canon check: FAIL: STD-01 §R1 src/b.rs: 1 finding, no canon.baseline entry"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("checks clean"), "{stdout}");
+}
+
+#[test]
+fn a_baseline_line_the_script_cannot_read_is_a_check_that_cannot_run() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R01\t1\tsrc/a.rs\nSTD-1 §R1\t1\tsrc/a.rs\n\
+         STD-01 §R1 1 src/b.rs\nSTD-01 §R1\t3\tsrc/a.rs\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 2: not"), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 3: not"), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 4: not"), "{stderr}");
+    assert!(
+        stderr.contains("canon.baseline line 5: STD-01 §R1 for src/a.rs repeats"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_crlf_baseline_line_is_a_check_that_cannot_run_with_or_without_findings() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\r\nSTD-01 §R1\t1\tsrc/b.rs\r\n",
+    )
+    .unwrap();
+    let (with, stdout, stderr) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/a.rs"), "// done\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+    let (without, clean_stdout, clean_stderr) = run_script(&fx, &dir);
+
+    assert_eq!(with, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains("canon.baseline line 1: not"), "{stderr}");
+    assert!(stderr.contains("canon.baseline line 2: not"), "{stderr}");
+    assert_eq!(without, Some(2), "{clean_stdout}{clean_stderr}");
+    assert!(!clean_stdout.contains("checks clean"), "{clean_stdout}");
+}
+
+#[test]
+fn an_unstructured_child_failure_precedes_a_malformed_baseline_and_keeps_its_diagnostic() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    let child = dir.join("docs/standards").join(relative);
+    std::fs::write(&child, "#!/bin/sh\nexit 1\n").unwrap();
+    refresh_checksum(&fx, &dir.join("docs/standards"), relative);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\r\n").unwrap();
+
+    let (code, stdout, stderr) = run_script(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("canon check: cannot run: canon.baseline line 1: not"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+#[test]
+fn an_unreadable_baseline_is_a_check_that_cannot_run_with_or_without_findings() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let baseline = dir.join("canon.baseline");
+    std::fs::write(
+        &baseline,
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    chmod(&fx, "000", &baseline);
+    let (with, stdout, stderr) = run_script(&fx, &dir);
+    std::fs::write(dir.join("src/a.rs"), "// done\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+    let (without, clean_stdout, clean_stderr) = run_script(&fx, &dir);
+
+    assert_eq!(with, Some(2), "{stdout}{stderr}");
+    assert_eq!(without, Some(2), "{clean_stdout}{clean_stderr}");
+    assert!(
+        clean_stderr.contains("canon check: cannot run: canon.baseline could not be read"),
+        "{clean_stderr}"
+    );
+    assert!(!clean_stdout.contains("checks clean"), "{clean_stdout}");
+}
+
+#[test]
+fn canon_check_runs_the_baseline_gate_through_the_script() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (clean, payload, _) = check(&fx, &dir, &[]);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t2\tsrc/a.rs\n").unwrap();
+    let (over, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(clean, Some(0), "{payload}");
+    assert_eq!(over, Some(1), "{error}");
+}
+
+#[test]
+fn integrity_runs_no_git_and_a_selected_script_keeps_its_own_dependencies() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    // A portable script that needs `git`, as a vendored STD-11 script does.
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/checks/needs-git.sh"),
+        "#!/bin/sh\ngit rev-parse --git-dir >/dev/null || exit 2\nexit 0\n",
+    )
+    .unwrap();
+    commit(&fx, &canon, "a check that needs git");
+    let dir = adopter(&fx, &canon);
+    // A `git` first on the PATH that records each call; the script sees only the
+    // PATH the check passes it.
+    let shim = fx.elsewhere("bin/git");
+    let called = fx.elsewhere("git-called");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> {:?}\nexit 0\n",
+            called.display().to_string()
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "755", &shim);
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let mut path = shim.parent().unwrap().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    let run = || {
+        fx.command("sh")
+            .current_dir(&dir)
+            .arg("docs/standards/check.sh")
+            .env("PATH", &path)
+            .env("http_proxy", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .output()
+            .unwrap()
+    };
+
+    // A changed vendored file fails the integrity stage, which runs no git, and
+    // no selected script runs after it.
+    let tracked = dir.join("docs/standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read(&tracked).unwrap();
+    let mut changed = original.clone();
+    changed.extend_from_slice(b"\nhand edit\n");
+    std::fs::write(&tracked, changed).unwrap();
+    let tampered = run();
+    std::fs::write(&tracked, original).unwrap();
+    assert_eq!(
+        tampered.status.code(),
+        Some(1),
+        "{}",
+        text(&tampered.stderr)
+    );
+    assert!(
+        !called.exists(),
+        "the integrity stage or a script ran git after a failed integrity check"
+    );
+
+    // With integrity intact, the selected script runs and calls `git` itself.
+    let clean = run();
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stdout));
+    let calls = std::fs::read_to_string(&called).unwrap_or_default();
+    assert_eq!(
+        calls.trim(),
+        "rev-parse --git-dir",
+        "only the selected script's own git call is expected"
+    );
 }

@@ -2,7 +2,7 @@
 type: reference
 summary: "The canon format, versions 1 and 2: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract, format 2's subgroups, vocabulary and principles, and the codes lint reports."
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 ---
 
 # The canon format, versions 1 and 2
@@ -220,7 +220,7 @@ merged_into = "R12"
 | `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry |
 | `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it |
 | `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
-| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` |
+| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py` |
 | `kept` | `{ date, reason }` | no | The last upkeep pass kept it |
 
 | `origin` | Meaning | `refs` names |
@@ -247,24 +247,35 @@ changed or restated, drops only the field that kind cannot hold (`script` unless
 `portable`, `partial` unless it is `local`). An omitted `script` or `partial` that the kind can hold is
 kept as it is, and an explicitly given one that the kind can hold replaces what is there. On an
 otherwise valid change of an op that takes those facts (`add`, `change`, `merge` or `editorial`),
-an explicit `script` on a kind other than `portable`, or an explicit `partial` of `true` on a kind
-other than `local`, is incompatible: `amend` refuses it as `canon_invalid`, naming the lint problem,
-and writes nothing. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
+an explicit `partial` of `true` on a kind other than `local` is incompatible, and so is an explicit
+`script` on a kind other than `portable` for `add`, `change` or `merge`: `amend` refuses either as
+`canon_invalid`, naming the lint problem, and writes nothing. An `editorial` change cannot set `kind`
+or `script` at all: it is refused as `invalid_input`, and `op: change` is the versioned route. When it writes the file it writes every table in the order of the rule bullets and each table's keys in the order of the table above,
 so its first write reorders a hand-ordered file.
 
 ## 5. `checks/`
 
-A standard MAY hold `checks/`, holding only POSIX `sh` scripts named `<name>.sh`. Each script
-is named by the `script` of at least one rule. A script:
+A standard MAY hold `checks/`, holding only scripts in one of two languages: POSIX `sh`, named
+`<name>.sh`, and Python 3, named `<name>.py`. Any other name under `checks/` is `layout_extra`.
+Each script is named by the `script` of at least one rule. A script:
 
+- is one file and loads only its own language's standard library: `sh` and the utilities POSIX
+  names, or the Python standard library. `canon lint` cannot verify imports or the commands a
+  script calls, so a reviewer of a sync reads that one file for them;
 - runs with the adopter's repository root as its working directory, with no arguments;
 - reads only the working tree, and writes nothing;
-- prints one line per finding on stdout, as `STD-nn §Rn <path>: <what>`;
+- prints one line per finding on stdout, as `STD-nn §Rn <path>[:<line>]: <what>`, where `:<line>`
+  is the 1-based line, left out when the finding has none;
 - exits `0` when clean, `1` with findings and `2` when it cannot run.
 
-`check.sh` (7) runs the scripts of each adopted standard, and `canon check` runs `check.sh`
-with only `PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` in its environment and a
-600-second deadline, so a script relies on nothing else.
+`check.sh` runs a `.sh` script as `sh <script>` and a `.py` script as `python3 -I -B <script>`
+(`-I` isolates Python from `PYTHON*` variables, the user's site directory and the script's own
+directory; `-B` keeps it from writing bytecode beside a vendored file). A missing `python3` is
+a check that cannot run, exit 2, never findings.
+
+`check.sh` (7) runs the scripts of each adopted standard, each with only `PATH`, `HOME`, `LANG`,
+`LC_ALL` and `TMPDIR` in its environment, and `canon check` runs `check.sh` with a 600-second
+deadline, so a script relies on nothing else.
 
 When `amend create` seeds a standard, each portable script is wrapped with its original program
 unchanged and its executable bit preserved. The wrapper changes a source-ID `STD-nn §R<digits>`
@@ -272,7 +283,7 @@ prefix at the start of a stdout line to the new ID, leaving other output and std
 literals, including predicates, comments and dynamically constructed values, are not rewritten.
 Any stdout line beginning with that prefix is treated as a finding even if its author meant it as
 ordinary output; unconventional finding labels are not remapped and need author review. Scripts
-must emit newline-terminated text findings as above. Seeded rule references retain the source canon and commit.
+must emit newline-terminated text findings as above. A source script named `.py` is refused as `invalid_input`: the wrapper is `sh` and wraps `.sh` scripts only. Seeded rule references retain the source canon and commit.
 
 ## 6. Other files at the canon root
 
@@ -343,17 +354,27 @@ stays, and `check.sh` reports it as unlisted.
 | `check.sh` | Generated, POSIX `sh`: integrity, then the portable checks |
 | `SHA256SUMS` | A `sha256sum` line, `<hex>  <path>`, for every other file in the directory, sorted by path bytes |
 
-`check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and can be run from anywhere. It
+`check.sh` needs only POSIX `sh` and `sha256sum` or `shasum`, and `python3` when an adopted standard holds a `.py` script; it can be run from anywhere. It
 checks integrity first: every vendored file matches its digest in the working tree's
-`SHA256SUMS` manifest, no file is unlisted (`.DS_Store` aside, which a sync never vendors), and
-the instruction file holds the exact managed block generated for that copy, whose SHA-256 is
-embedded in `check.sh`. After those checks pass, format 1 runs every adopted `checks/*.sh` from the repository root.
-Format 2 runs the scripts selected under section 9.10. This is a consistency check against a local manifest,
+`SHA256SUMS` manifest, no file is unlisted (`.DS_Store` aside, which a sync never vendors),
+`canon.lock` is present and is the lock the script was generated with (its SHA-256 is embedded
+in `check.sh` as `# canon-lock-sha256: <hex>`, so a lock edited or swapped with its manifest
+entry still fails), and the instruction file holds the exact managed block generated for that
+copy, whose SHA-256 is embedded in `check.sh`. This integrity stage uses no network and runs no
+`git`, so it needs no access to the canon: whether the locked commit is on the canon's URL is
+decided by `canon sync`, which refuses to write a lock that pins one it is not, and audited by
+`canon status` (reference.md §Fetch and sync, §Status). A script generated before the lock binding
+has no `canon-lock-sha256` line and checks the lock only against `SHA256SUMS`. After those checks pass, format 1 runs every adopted `checks/*.sh` and `checks/*.py` from the repository root.
+Format 2 runs the scripts selected under section 9.10. The scripts run after integrity and keep their
+own dependencies: a script may call `git` (the STD-11 script does when `git` is available, with a
+fallback) or reach a network, and `check.sh` neither provides nor blocks that, so a whole run is
+offline and git-free only when the selected scripts are. This is a consistency check against a local manifest,
 not provenance verification: if an inner script and its manifest entry are changed together,
 that script can pass the check and run. `canon check` runs the working-tree `check.sh` without
 authenticating it, so the caller must trust the checkout and its manifest, as well as the
-entrypoint, for provenance (usage.md §Check). It exits 0
-(intact and clean), 1 (a file changed, added or removed, no block, or a check found something)
+entrypoint, for provenance (reference.md §Check). It exits 0
+(intact and clean), 1 (a file changed, added or removed, a lock other than the bound one, no
+block, or a check found something)
 or 2 (no SHA-256 tool, or a check that could not run and none that found something).
 
 `canon.lock` is TOML. Its `format` is compared with the one this tool reads before any other
@@ -381,11 +402,56 @@ tree = "<the git tree hash of STD-01-<slug>/ at that commit>"
 
 The instruction file carries a managed block between `<!-- canon:begin -->` and
 `<!-- canon:end -->`: a heading with the canon's name, one line per adopted standard with its
-pin and a link to its `STD-nn.md`, and the sentences on deviations and review. A sync replaces
+pin and a link to its `STD-nn.md`, the sentences on deviations and review, and the line "If a
+vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync
+from a local canon clone." A sync replaces
 the block and nothing outside it, and replaces a block between the umbrella's
 `<!-- constellation-standards:begin -->` and `<!-- constellation-standards:end -->` the same
 way; a file with no block gets it at the end. A symbolic link at the instruction file is
 followed, within the repository, and kept.
+
+### 7.1 `canon.baseline`
+
+An adopter that cannot fix every finding of a portable check at once records the rest in
+`canon.baseline`, beside `canon.toml` at the repository root. It is optional. Each line is one
+rule and one path, three fields separated by one tab, and the lines are sorted:
+
+```
+STD-12 §R1<TAB>1<TAB>crates/app/src/passes/mod.rs
+STD-12 §R13<TAB>4<TAB>crates/app/src/note/list.rs
+```
+
+| Field | Content |
+|---|---|
+| Rule | `STD-nn §Rn`, with no version |
+| Count | A positive integer with no leading zero: how many findings of that rule the path may keep |
+| Path | The path as the check prints it, relative to the repository root, with no `:<line>` |
+
+A line has exactly three fields and no blank line is allowed. A line ends at a line feed: a
+carriage return before it is part of the path, so a CRLF line is malformed, and `lint` and
+`check.sh` both refuse it. A rule and path pair MUST appear once. An entry is only for a rule
+that has an `[[adopt.deviation]]` in `canon.toml`: the deviation says why and until when, the
+baseline where and how much.
+
+`check.sh` (section 7) reads the file after the scripts have run. It counts the stdout lines
+that begin `STD-nn §Rn ` by rule and path, taking the path as the text up to the first `: `
+without a trailing `:<line>`. A path with more findings than its entry, or a finding with no
+entry, fails (exit 1) and is printed; one with fewer, or an entry whose path has none, passes
+with a notice that the baseline can be lowered. Without the file any finding fails. A script
+that exits 1 and prints no finding line fails whatever the baseline holds. A baseline line
+`check.sh` cannot read (a CRLF line is one), or a repeated key, is a check that cannot run
+(exit 2), as is a `canon.baseline` that cannot be opened or read. A `canon.baseline` that is not a
+regular file exits 2 before any script runs. If a baseline line, a repeated key or an unreadable
+`canon.baseline` occurs together with a script that exits 1 without printing a finding line, the
+script failure takes precedence: `check.sh` exits 1 and still prints the baseline diagnostic.
+Otherwise, that baseline error exits 2, including when a script prints structured findings. The
+comparison is `sh` and `awk` in the generated script; it needs no canon binary. Counts are per
+file: a change that fixes one finding and adds another in the same file passes.
+
+For a format 2 record `canon lint` reads the file, from the working tree or the commit `--rev`
+names, and reports under the standard `adopt`: `baseline_malformed` for a line that is not as
+above, `baseline_duplicate` for a rule and path that appear twice, and `baseline_no_deviation`
+for a rule with entries and no deviation in the record (once per rule, at its first entry).
 
 ## 8. Lint codes
 
@@ -441,9 +507,12 @@ A canon declares it with `[canon] format = 2`, and an adopter with `[adopt] form
 ### 9.1 Who reads format 2
 
 The `lint`, `resolve`, `sync`, `fetch`, `check` and `status` commands read formats 1 and 2.
-A format beyond the reader's supported versions gives `format_unsupported` before its fields
-are interpreted. `amend` edits a canon of either format, with the operations
-[usage.md](usage.md) lists under *Amend* for each; its `create`, and `upkeep` and `adopt`,
+When resolving a name from DIR, `gap`, `inbox list` and `inbox import` accept format 1 and
+format 2 `canon.toml` declarations and adopter `canon.lock` files. This lookup works whether
+the inbox uses the built-in SQLite store or a command backend. An explicit `--canon <NAME>`
+supplies the name directly and skips this lookup. An unsupported version during name lookup
+gives `format_unsupported`. `amend` edits a canon of either format, with the operations
+[reference.md](reference.md) lists under *Amend* for each; its `create`, and `upkeep` and `adopt`,
 still write format 1 only.
 
 A format 1 canon reads and lints in this release exactly as before. A key this section adds
@@ -545,7 +614,7 @@ Generated by the tool from the binding files and `rules.toml`, and never edited.
 line records the generator that wrote it:
 
 ```markdown
-<!-- canon index generator 1: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
+<!-- canon index generator 3: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
 
 # STD-02 index
 
@@ -569,7 +638,11 @@ characters. A subgroup rule that realizes a live common rule is listed once, nes
 first one, with its key; a part with nothing left to list has no section. The file ends with
 `## Retired`, one line per retired number and where it went: `merged into`, `moved to`,
 `gave way to`, `relocated` or `retired`. `lint` regenerates the file and reports a copy that
-differs (`index_stale`); a copy written by another generator number is not compared.
+differs (`index_stale`), naming the first line that differs (a difference in the final newline alone is named on the line that newline ends, and says which side has the line break); `canon reindex` rewrites it with no
+version bump and no changelog entry. A change to the bytes the generator writes for the same
+rules takes a new generator number, so a copy written by an older binary is never `index_stale`
+after an upgrade. A copy written by another generator number is not compared; `canon reindex`
+rewrites one from an older generator and leaves one from a newer generator as it is.
 
 ### 9.6 `[canon]`
 
@@ -659,7 +732,7 @@ their own names.
 | `renumbering_invalid` | error | `lint` | `[canon.renumbering]` has a `date` that is not `YYYY-MM-DD`, a `map` entry that does not move one standard id to another or gives one number to two standards, or a `retired` entry has `until` for a number the map gives to no standard |
 | `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
-| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation, or does not open with the generator line |
+| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; `canon reindex` rewrites it |
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
 | `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
 | `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |
@@ -668,6 +741,7 @@ their own names.
 | `declined_invalid` | error | `lint` | A decline lacks a field, its standard is also adopted, or it is listed twice |
 | `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision`, a `kind` other than waiver or debt, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
 | `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
+| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
 | `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
 | `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |

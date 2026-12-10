@@ -4,6 +4,9 @@
 It keeps its tasks, frictions and artifacts in `db.json` beside itself, so the inbox backend
 (whose environment canon narrows to the listed names) reaches the same store through ORBIT_BIN.
 Every call is appended to `calls.jsonl` there. It answers only what the adapter calls.
+
+`db["lose_friction_replies"]`, a count, makes that many friction adds store their friction and
+then fail with no answer, as a call whose reply is lost after Orbit wrote does.
 """
 
 import json
@@ -13,6 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, "db.json")
 TERMINAL = ("done", "archived", "rejected")
+FRICTION_TITLE_LIMIT = 120
 
 
 def load():
@@ -55,6 +59,11 @@ def find(db, task_id):
 
 
 def task_add(db, request):
+    for tool in request.get("required_tools") or ():
+        if tool in db.get("agent_refused", ()):
+            fail("invalid input: required_tools cannot require '%s': its mutating plugin tool "
+                 "requires operator or runner capability and cannot be called by "
+                 "agent_implement (invalid_input)" % tool)
     task = dict(request, id="T-%d" % (len(db["tasks"]) + 1), status="backlog", comments=[])
     task.setdefault("tags", [])
     db["tasks"].append(task)
@@ -72,20 +81,25 @@ def task_update(db, request):
 
 
 def friction(db, request):
+    # Orbit refuses an over-long friction title on add and update, and stores nothing.
+    title = request.get("title") or ""
+    if len(title) > FRICTION_TITLE_LIMIT:
+        fail("invalid input: friction `title` must be at most %d characters, got %d"
+             % (FRICTION_TITLE_LIMIT, len(title)))
     if request["action"] == "add":
         number = len(db["frictions"]) + 1
         record = {"id": "fr-%d" % number, "canonical_id": "FR-%04d" % number,
                   "title": request["title"], "body": request["body"],
                   "tags": request.get("tags", []), "status": "open"}
         db["frictions"].append(record)
-        return {"record": record}
+        return dict(record)
     if request["action"] == "update":
         for record in db["frictions"]:
             if request["id"] in (record["id"], record["canonical_id"]):
                 for key in ("title", "body", "status"):
                     if key in request:
                         record[key] = request[key]
-                return {"record": record}
+                return dict(record)
         fail("not_found: friction %s" % request["id"])
     fail("unknown friction action %r" % request["action"])
 
@@ -93,8 +107,11 @@ def friction(db, request):
 def search(db, request):
     if request.get("kind") != "friction":
         fail("the fake searches frictions only")
-    found = [{"kind": "friction", "record": record} for record in db["frictions"]
-             if request.get("query", "") in record["body"]]
+    # Orbit's flat hit: the whole body rides in `snippet`; there is no nested record.
+    found = [{"kind": "friction", "source": "lexical", "id": record["id"],
+              "canonical_id": record["canonical_id"], "title": record["title"],
+              "status": record["status"], "snippet": record["body"], "workspace": None}
+             for record in db["frictions"] if request.get("query", "") in record["body"]]
     return {"results": found[:request.get("limit") or 20]}
 
 
@@ -130,7 +147,13 @@ def main(argv):
         fail("tool %s is not granted" % tool)
     db = load()
     result = TOOLS[tool](db, request)
+    lost = tool == "orbit.friction" and request.get("action") == "add" \
+        and db.get("lose_friction_replies", 0) > 0
+    if lost:
+        db["lose_friction_replies"] -= 1
     save(db)
+    if lost:
+        fail("the reply to friction add was lost after the friction was stored")
     json.dump(result, sys.stdout)
     return 0
 

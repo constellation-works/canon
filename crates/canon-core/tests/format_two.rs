@@ -380,7 +380,7 @@ fn canon_cases() -> Vec<Case> {
                 edit(tree, &listing_of(STD02), "- R2 · review", "- R2 · local");
             },
             miss: |_, tree| {
-                edit(tree, &listing_of(STD02), "generator 1:", "generator 2:");
+                edit(tree, &listing_of(STD02), "generator 3:", "generator 4:");
                 edit(tree, &listing_of(STD02), "- R2 · review", "- R2 · local");
             },
         },
@@ -845,4 +845,152 @@ fn the_fixture_indexes_are_what_the_generator_writes() {
         );
         assert_eq!(listing::generator(&fresh), Some(listing::GENERATOR));
     }
+}
+
+/// The fixture with STD-02's R2 naming a literal asterisk in a code span,
+/// and its `INDEX.md` set to `index`.
+fn asterisk_canon(index: impl FnOnce(&str) -> String) -> (String, Tree) {
+    let (config, mut tree) = fixture();
+    edit(
+        &mut tree,
+        &main(STD02),
+        "A TODO SHOULD say what is left in one sentence.",
+        "A TODO SHOULD say what is left, never `*` alone.",
+    );
+    let parts = part::parts(&tree, STD02, &main(STD02)[STD02.len() + 1..]);
+    let facts = index::parse_facts(&tree.text(&facts(STD02)).unwrap()).unwrap();
+    let fresh = listing::render(&STD02[..6], &parts, &facts);
+    put(&mut tree, &listing_of(STD02), &index(&fresh));
+    (config, tree)
+}
+
+#[test]
+fn an_index_the_previous_generator_wrote_is_not_stale_after_an_upgrade() {
+    // Generator 1 dropped the `*` inside the code span and left it empty.
+    let (config, tree) = asterisk_canon(|fresh| {
+        let old = fresh.replacen("generator 3:", "generator 1:", 1).replacen(
+            "never `*` alone",
+            "never `` alone",
+            1,
+        );
+        assert_ne!(old, fresh);
+        old
+    });
+
+    let report = lint::canon(&config, &tree);
+
+    assert!(
+        with_code(&report.problems, "index_stale").is_empty(),
+        "{:#?}",
+        report.problems
+    );
+}
+
+#[test]
+fn a_fresh_index_keeps_the_literal_asterisk_and_a_changed_one_is_stale() {
+    let (config, tree) = asterisk_canon(str::to_owned);
+    let text = tree.text(&listing_of(STD02)).unwrap();
+    assert!(text.contains("never `*` alone."), "{text}");
+    assert_eq!(listing::generator(&text), Some(listing::GENERATOR));
+    assert!(lint::canon(&config, &tree).problems.is_empty());
+
+    let (config, tree) = asterisk_canon(|fresh| fresh.replacen("never `*` alone", "never ``", 1));
+
+    let report = lint::canon(&config, &tree);
+    assert_eq!(
+        with_code(&report.problems, "index_stale").len(),
+        1,
+        "{:#?}",
+        report.problems
+    );
+}
+
+/// The fixture's `directory` listing with `from` replaced by `to` in its
+/// rules file, as the generator writes it.
+fn listing_after(directory: &str, from: &str, to: &str) -> String {
+    let (_, mut tree) = fixture();
+    edit(&mut tree, &main(directory), from, to);
+    let parts = part::parts(&tree, directory, &main(directory)[directory.len() + 1..]);
+    let facts = index::parse_facts(&tree.text(&facts(directory)).unwrap()).unwrap();
+    listing::render(&directory[..6], &parts, &facts)
+}
+
+#[test]
+fn a_rule_summary_keeps_a_multi_backtick_span_that_holds_a_sentence_stop() {
+    let text = listing_after(
+        STD02,
+        "A TODO SHOULD say what is left in one sentence.",
+        "Use ``*. txt`` here. Next.",
+    );
+
+    assert!(
+        text.lines()
+            .any(|line| line == "- R2 · review · Use ``*. txt`` here."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_principle_summary_keeps_a_double_asterisk_in_code_and_drops_the_bold_title() {
+    let text = listing_after(
+        STD01,
+        "- **P1.** The history is read more often than it is written.",
+        "- **P1. A literal `**` stays.** The history is read.",
+    );
+
+    assert!(
+        text.lines()
+            .any(|line| line == "- P1 · A literal `**` stays."),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_escaped_backtick_outside_code_leaves_a_later_span_whole() {
+    let text = listing_after(
+        STD02,
+        "A TODO SHOULD say what is left in one sentence.",
+        r"Use \` then `*` here. Next.",
+    );
+
+    assert!(
+        text.lines()
+            .any(|line| line == r"- R2 · review · Use \` then `*` here."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_python_script_is_a_script_in_format_two_and_other_names_are_not() {
+    let (config, mut tree) = fixture();
+    let shell = format!("{STD02}/checks/todo-item.sh");
+    let file = tree.files.remove(&shell).unwrap();
+    tree.files
+        .insert(format!("{STD02}/checks/todo-item.py"), file);
+    edit(
+        &mut tree,
+        &facts(STD02),
+        "checks/todo-item.sh",
+        "checks/todo-item.py",
+    );
+    assert_eq!(lint::canon(&config, &tree).problems, Vec::new());
+
+    let mut missing = tree.clone();
+    missing
+        .files
+        .remove(&format!("{STD02}/checks/todo-item.py"));
+    let unused = tree
+        .clone()
+        .with(&format!("{STD02}/checks/spare.py"), b"x\n");
+    let other = tree.with(&format!("{STD02}/checks/spare.rb"), b"x\n");
+    let codes = |tree: &Tree| -> Vec<&'static str> {
+        lint::canon(&config, tree)
+            .problems
+            .iter()
+            .map(|problem| problem.code)
+            .collect()
+    };
+    assert!(codes(&missing).contains(&"script_missing"));
+    assert!(codes(&unused).contains(&"script_unused"));
+    assert!(codes(&other).contains(&"layout_extra"));
 }

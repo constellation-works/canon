@@ -123,16 +123,32 @@ fn output(outcome: Outcome) -> Output {
                     })
                 })
                 .collect();
+            let unpublished: Vec<String> = adopters
+                .iter()
+                .filter(|adopter| adopter.published == Some(false))
+                .map(|adopter| {
+                    format!(
+                        "adopter {}: canon.lock pins {}, which is not reachable from the canon's local origin-tracking refs; fetch origin and check the source, including tags",
+                        adopter.name,
+                        adopter.locked_commit.as_deref().unwrap_or("-")
+                    )
+                })
+                .collect();
             let shadowed = inbox
                 .as_ref()
                 .ok()
                 .and_then(|unresolved| super::inbox::shadowed_warning(unresolved.shadowed));
             let notice = format!(
-                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}",
+                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}{}",
                 linted_phrase(&lint),
                 adopters.len() - read,
                 upkeep_phrase(&upkeep),
-                inbox_phrase(&inbox)
+                inbox_phrase(&inbox),
+                if read == 0 {
+                    ""
+                } else {
+                    "; adopters as of their clones' last fetch (nothing fetched; see `fetched`)"
+                }
             );
             let payload = StatusPayload {
                 dir,
@@ -160,6 +176,7 @@ fn output(outcome: Outcome) -> Output {
             output.warnings.extend(decisions);
             output.warnings.extend(shadowed);
             output.warnings.extend(unsupported);
+            output.warnings.extend(unpublished);
             output.notice = Some(notice);
             output
         }
@@ -173,6 +190,7 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
         clone,
         reference,
         commit,
+        fetched,
         reading,
     } = adopter;
     let clone = clone.map(|clone| clone.display().to_string());
@@ -184,11 +202,14 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             clone,
             reference,
             commit,
+            fetched,
             state: "unread",
             reason: Some(reason.as_str()),
             error: reason.code(),
             detail: reason.detail().map(str::to_owned),
             lock: None,
+            locked_commit: None,
+            published: None,
             pins: Vec::new(),
             integrity: None,
             block: None,
@@ -210,11 +231,14 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                 clone,
                 reference,
                 commit,
+                fetched,
                 state: "read",
                 reason: None,
                 error: None,
                 detail: None,
                 lock: Some(vendored.lock),
+                locked_commit: vendored.locked,
+                published: vendored.published,
                 pins: vendored
                     .pins
                     .into_iter()

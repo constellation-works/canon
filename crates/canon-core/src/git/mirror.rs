@@ -1,5 +1,6 @@
-//! A canon's mirror under the data directory: the one place canon touches
-//! the network (design §5.2).
+//! A canon's mirror under the data directory, and [`published`], which asks
+//! a canon's URL whether it has a commit: the one place canon touches the
+//! network (design §5.2).
 //!
 //! A mirror is a clone with no checkout at `<data dir>/canons/<key>`, the
 //! key being the URL made safe as one directory name. It is a working
@@ -277,6 +278,103 @@ impl WithdrawalFailure {
             ),
         }
     }
+}
+
+/// Whether `commit`, which `repository` holds, is on the remote at `url`:
+/// one of the commits its branches and tags advertise, or an ancestor of
+/// one; another ref, such as a pull request's, does not count. `git`
+/// runs with the operator's variables `vars`, as a fetch's does, so their
+/// credentials apply. The refs are listed with `ls-remote`; the history of
+/// any advertised tip `repository` lacks is fetched into it first, by ref
+/// name, as objects only: no ref, tag or `FETCH_HEAD` is written. A local
+/// path is read like any remote; a remote helper (`<helper>::`) never is.
+/// `Some(true)` when an advertised tip reaches the commit, `Some(false)`
+/// when none does in `repository`'s full history, and `None` when none
+/// does and `repository` is a shallow clone, whose grafts can cut off the
+/// ancestry that would: there the answer is unknown, never `false`.
+///
+/// # Errors
+///
+/// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds a
+/// control character or names a remote helper; [`Error`] when the remote
+/// cannot be listed or fetched from, or `git` fails.
+pub fn published(
+    repository: &Repository,
+    url: &str,
+    commit: &str,
+    vars: Vec<(OsString, OsString)>,
+) -> Result<Option<bool>, Error> {
+    if url.is_empty()
+        || url.starts_with('-')
+        || url.chars().any(char::is_control)
+        || remote_helper(url)
+    {
+        return Err(Error::UrlInvalid {
+            url: url.to_owned(),
+        });
+    }
+    let git = Git::operator(repository.root("ls-remote")?, vars).deadline(DEADLINE);
+    let listed = git
+        .run(
+            &Call::new("ls-remote")
+                .path(url)
+                .path("refs/heads/*")
+                .path("refs/tags/*")
+                .stdout_cap(LISTING),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let listed =
+        String::from_utf8(listed.stdout).map_err(|_| Error::Unreadable { call: "ls-remote" })?;
+    // Each ref's target, peeled through an annotated tag where the listing
+    // gives the peeled id.
+    let mut refs: std::collections::BTreeMap<&str, (&str, Option<&str>)> =
+        std::collections::BTreeMap::new();
+    for line in listed.lines() {
+        let (object, name) = line
+            .split_once('\t')
+            .ok_or(Error::Unreadable { call: "ls-remote" })?;
+        if let Some(tagged) = name.strip_suffix("^{}") {
+            if let Some(entry) = refs.get_mut(tagged) {
+                entry.1 = Some(object);
+            }
+        } else {
+            refs.insert(name, (object, None));
+        }
+    }
+    if refs
+        .values()
+        .any(|(object, peeled)| peeled.unwrap_or(object) == commit)
+    {
+        return Ok(Some(true));
+    }
+    let types = super::object_types(&git, refs.values().map(|(object, _)| (*object).to_owned()))?;
+    let missing: Vec<&str> = refs
+        .iter()
+        .filter(|(_, (object, _))| types.get(*object).is_none_or(|kind| kind == "missing"))
+        .map(|(name, _)| *name)
+        .collect();
+    if !missing.is_empty() {
+        let mut call = Call::new("fetch")
+            .flag("--quiet")
+            .flag("--no-tags")
+            .flag("--no-write-fetch-head")
+            .flag("--no-recurse-submodules")
+            .path(url);
+        for name in &missing {
+            call = call.path(*name);
+        }
+        run(&git, &call)?;
+    }
+    let tips: Vec<String> = refs
+        .values()
+        .map(|(object, peeled)| peeled.unwrap_or(object).to_owned())
+        .collect();
+    let types = super::object_types(&git, tips.iter().cloned())?;
+    let tips: Vec<String> = tips
+        .into_iter()
+        .filter(|tip| types.get(tip).is_some_and(|kind| kind == "commit"))
+        .collect();
+    super::settles(&git, commit, &tips)
 }
 
 /// Make `origin/HEAD` match the remote's default: set it when Git can infer
@@ -591,16 +689,44 @@ pub fn key(url: &str) -> Option<String> {
 
 /// Whether `url` is in a transport a fetch uses: `https://`, `ssh://`,
 /// `git://` (lower case, as git spells them), or the ssh form
-/// `[user@]host:path` (no `/` before the first `:`, and no `::`, which
-/// names a remote helper).
+/// `[user@]host:path` (no `/` in its host, whose bracketed IPv6 literal may
+/// hold colons). A remote helper (`<helper>::`) is none of these.
 fn supported(url: &str) -> bool {
+    if remote_helper(url) {
+        return false;
+    }
     if let Some((scheme, rest)) = url.split_once("://") {
         return matches!(scheme, "https" | "ssh" | "git") && !rest.is_empty();
     }
-    match url.split_once(':') {
-        Some((host, path)) => {
-            !host.is_empty() && !host.contains('/') && !path.is_empty() && !url.contains("::")
+    scp_split(url)
+        .is_some_and(|(host, path)| !host.is_empty() && !host.contains('/') && !path.is_empty())
+}
+
+/// Whether `url` names a remote helper, `<helper>::<address>`, which git runs
+/// as a program. A `::` after a `/` or a `[` belongs to an address or a path
+/// instead (git reads `ssh://host::x/y` and `a/b::c` that way), so it does not
+/// name one.
+fn remote_helper(url: &str) -> bool {
+    url.find("::")
+        .is_some_and(|at| !url[..at].contains(['/', '[']))
+}
+
+/// Splits the ssh form `[user@]host:path` at the colon that ends its host. A
+/// bracketed IPv6 host (`[::1]`), opened after an optional `user@`, ends at
+/// its `]`, which must be followed by the colon; any other host ends at the
+/// first colon, as git reads it.
+fn scp_split(url: &str) -> Option<(&str, &str)> {
+    let bracket = url.find('[').filter(|&open| {
+        let user = &url[..open];
+        user.is_empty() || (user.ends_with('@') && !user.contains(['/', ':']))
+    });
+    let colon = match bracket {
+        Some(open) => {
+            let close = open + url[open..].find(']')?;
+            let colon = close + 1;
+            url[colon..].starts_with(':').then_some(colon)?
         }
-        None => false,
-    }
+        None => url.find(':')?,
+    };
+    Some((&url[..colon], &url[colon + 1..]))
 }

@@ -59,4 +59,4 @@ Principles v1: [principles.md](principles/principles.md)
 - STD-11: common
 - STD-12: common, rust
 
-0 deviations recorded in canon.toml.
+2 deviations recorded in canon.toml.

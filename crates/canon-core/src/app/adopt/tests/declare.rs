@@ -42,7 +42,8 @@ fn a_second_adopt_cannot_write_between_the_first_comparison_and_rename() {
 
     let peer_data = temp.path().join("peer-data");
     let peer_repo = repo.join(".");
-    let (send, receive) = mpsc::channel();
+    // The peer sends one result, so capacity 1 never blocks it.
+    let (send, receive) = mpsc::sync_channel(1);
     let (data, root) = (peer_data.clone(), peer_repo.clone());
     // Let the peer finish before the first writer can rename its staged file.
     install_after_compare(move || {

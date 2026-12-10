@@ -21,6 +21,8 @@ mod import;
 
 mod read;
 
+mod redact;
+
 mod relay;
 
 mod resolve;
@@ -38,6 +40,7 @@ pub use rule::{Filter, NewItem, Oldest, Resolution, Unresolved};
 
 use crate::app::amend::{Amended, Input};
 use crate::composition::{Ctx, Runtime, State};
+use crate::script::Call;
 use canon_store::BadRecord;
 use canon_store::contract::{Item, ItemId, StateName};
 use cw_app::{App, AuditMeta, Finished, Origin};
@@ -168,8 +171,9 @@ pub struct Imported {
     pub canon: String,
     /// The entries filed now.
     pub filed: Vec<Filed>,
-    /// The entries an item was filed from already, by an earlier run that
-    /// stopped before noting the pickup: noted now.
+    /// The entries an item already holds the source of, filed by an earlier
+    /// run. Each one's pickup is attempted now: it is noted on the entry, or
+    /// queued for the relay, and when the attempt fails `unnoted` says why.
     pub already: Vec<Linked>,
     /// The entries not filed, with why.
     pub skipped: Vec<Skipped>,
@@ -187,20 +191,47 @@ pub struct Filed {
     pub entry: String,
     /// The item filed.
     pub item: Item,
-    /// Why its pickup could not be noted, when it could not: the next run
-    /// notes it without filing it again.
-    pub unnoted: Option<String>,
+    /// Why its pickup could not be noted or queued, or why its outcome is
+    /// unknown; `None` when confirmed. A later run retries it, without filing
+    /// it again, while the entry stays active and unpicked up.
+    pub unnoted: Option<Unnoted>,
 }
 
-/// An entry an item was filed from already.
+/// An entry an item already holds the source of, whose pickup was attempted
+/// this run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Linked {
     /// The entry's id.
     pub entry: String,
     /// The item filed from it.
     pub id: ItemId,
-    /// Why its pickup could not be noted, when it could not.
-    pub unnoted: Option<String>,
+    /// Why its pickup could not be noted or queued, or why its outcome is
+    /// unknown; `None` when confirmed. A later run lists it under `already`
+    /// again, with the same item, while the entry stays active and unpicked
+    /// up.
+    pub unnoted: Option<Unnoted>,
+}
+
+/// Why an entry's pickup did not end in a confirmed note or queue entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unnoted {
+    /// Scribe refused or failed before completing, or the relay could not
+    /// queue the pickup note.
+    NotNoted(String),
+    /// The pickup may have run, so scribe or the relay spool may or may not
+    /// hold its note: a CLI reply was lost or unreadable, or a relay write
+    /// whose undo failed was left in place (STD-03 R31).
+    OutcomeUnknown(String),
+}
+
+impl Unnoted {
+    /// The explanation carried in JSON and downstream diagnostics.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::NotNoted(why) | Self::OutcomeUnknown(why) => why,
+        }
+    }
 }
 
 /// An entry not filed.
@@ -368,6 +399,7 @@ impl Error {
             Self::Backend(err) => err.code(),
             Self::Scribe(err) if err.timed_out() => "scribe_timeout",
             Self::Scribe(_) => "scribe_failed",
+            Self::Relay(RelayError::Stale { .. }) => "scribe_relay_stale",
             Self::Relay(_) => "scribe_relay_unavailable",
             Self::Amend(err) => err.code(),
             Self::Worktree(err) => err.code(),
@@ -390,7 +422,7 @@ impl Error {
             | Self::ImportBlocked { .. } => Kind::Refused,
             Self::HostConfig { .. } => Kind::Config,
             Self::Scribe(_) | Self::Relay(_) => Kind::Io,
-            Self::Backend(BackendError::Call(_)) => Kind::Io,
+            Self::Backend(BackendError::Call(_) | BackendError::OutcomeUnknown { .. }) => Kind::Io,
             Self::Backend(BackendError::Refused { code, .. }) => match code.as_str() {
                 "item_not_found" => Kind::NotFound,
                 _ => Kind::Refused,
@@ -459,7 +491,7 @@ impl App for InboxApp {
             Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
             Command::Show(id) => read::show(ctx, &id),
             Command::Draft { id, input } => draft::draft(ctx, &id, &input),
-            Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, resolution),
+            Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, &resolution),
             Command::Write { id, dir } => write::write(ctx, id, dir),
             Command::Import { from, canon, dir } => import::import(ctx, &from, canon, &dir),
         }
@@ -511,6 +543,46 @@ pub(crate) fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_ba
     let mut unresolved = rule::unresolved(inbox.all()?, canon);
     unresolved.shadowed = inbox.shadowed(state);
     Ok(unresolved)
+}
+
+/// Move the existing item `id` to the state `apply` decides, in one write:
+/// what `draft` and `resolve` share.
+///
+/// A command backend is sent the changed item by `send`, with the state it
+/// was read in, and there is no local fallback. The built-in store decides
+/// the transition before it is created (STD-02 R34), refusing a missing,
+/// bad or resolved item, then decides it again against the row the write
+/// sees, in the same transaction as the `put`. `apply` runs on each read,
+/// so it carries the action's own rule and error. The changed item passes
+/// the redactor before it is sent or stored (STD-05 R13).
+///
+/// The changed item and where it lives, for the caller's trace.
+fn transition(
+    ctx: &Ctx<'_>,
+    id: &ItemId,
+    send: fn(&Call, &Item, &backend::Expect) -> Result<Item, Error>,
+    apply: impl Fn(Item) -> Result<Item, Error>,
+) -> Result<(Item, PathBuf), Error> {
+    let redactor = redact::Redactor::from_env(ctx.state().env());
+    let apply = |item| apply(item).and_then(|changed| redactor.item(changed));
+    let inbox = backend::Inbox::open(ctx.state())?;
+    if let Some(call) = inbox.command() {
+        let (item, expect) = backend::for_write(call, id, inbox.path())?;
+        return Ok((send(call, &apply(item)?, &expect)?, inbox.path()));
+    }
+    let store = ctx.state().store();
+    {
+        let snapshot = store.read_before_write()?;
+        apply(rule::found(snapshot.inbox().get(id)?, id, store.path())?)?;
+    }
+    let item = store.write(|tx| {
+        let item = rule::found(tx.inbox().get(id)?, id, store.path())
+            .and_then(&apply)
+            .map_err(cw_base::Error::from)?;
+        tx.inbox().put(&item)?;
+        Ok(item)
+    })?;
+    Ok((item, store.path()))
 }
 
 /// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows

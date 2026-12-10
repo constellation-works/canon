@@ -95,12 +95,16 @@ impl Call {
             .map_err(|err| failed(Why::Start(detail(&err))))?;
         match outcome.end {
             End::Exited(status) if status.success() => Ok(outcome.stdout.bytes),
-            End::Exited(status) => Err(failed(Why::Exited {
-                status: status
-                    .code()
-                    .map_or_else(|| String::from("a signal"), |code| format!("status {code}")),
-                stderr: first_line(&outcome.stderr.bytes),
-            })),
+            End::Exited(status) => {
+                let stderr = first_line(&outcome.stderr.bytes);
+                match status.code() {
+                    Some(code) => Err(failed(Why::Exited {
+                        status: format!("status {code}"),
+                        stderr,
+                    })),
+                    None => Err(failed(Why::Signaled { stderr })),
+                }
+            }
             End::TimedOut => Err(failed(Why::TimedOut(self.deadline.as_secs()))),
             End::OutputLimit => Err(failed(Why::TooLong)),
             End::Interrupted(signal) => Err(failed(Why::Interrupted(signal.name()))),
@@ -124,6 +128,23 @@ impl CallError {
     pub fn timed_out(&self) -> bool {
         matches!(self.why, Why::TimedOut(_))
     }
+
+    /// Whether the program may have run to the end of its work and the reply
+    /// was lost or unreadable: a deadline stop, an answer cut or interrupted,
+    /// or one that is not the JSON owed. A program that could not start, or
+    /// exited with an explicit non-zero status, failed outright; a signal
+    /// may have arrived after its side effect (STD-03 R31).
+    #[must_use]
+    pub fn reply_lost(&self) -> bool {
+        matches!(
+            self.why,
+            Why::TimedOut(_)
+                | Why::TooLong
+                | Why::Interrupted(_)
+                | Why::Malformed(_)
+                | Why::Signaled { .. }
+        )
+    }
 }
 
 /// What went wrong with a call.
@@ -133,11 +154,17 @@ pub enum Why {
     /// It could not be started.
     #[error("could not start: {0}")]
     Start(String),
-    /// It exited other than 0.
+    /// It exited with a non-zero status.
     #[error("exited with {status}{}", tail(stderr))]
     Exited {
-        /// The exit status, or that a signal ended it.
+        /// The non-zero exit status.
         status: String,
+        /// The first line of its stderr.
+        stderr: String,
+    },
+    /// A signal ended it, so it may have done its work before the reply was lost.
+    #[error("exited with a signal{}", tail(stderr))]
+    Signaled {
         /// The first line of its stderr.
         stderr: String,
     },

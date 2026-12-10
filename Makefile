@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export feature-board doc-index ci-fast ci-lint ci install clean
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -13,6 +13,9 @@ STANDARDS_STRICT ?=
 # GitHub Actions sets CI=true. There a missing gate tool fails the gate;
 # locally it warns and skips or falls back (STD-04 R10).
 CI ?=
+# `make cleanup-branches CONFIRM=1` passes `--confirm` to remove selected
+# worktrees and branches; default is a dry run.
+CONFIRM ?=
 # Whether this workspace has no packages yet (from Cargo, not a path glob).
 # Only a successful `cargo metadata` with an empty `packages` array skips
 # Cargo targets; a broken manifest or missing cargo falls through and fails.
@@ -47,8 +50,9 @@ help:
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
-	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, no compile)"
+	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
+	@echo "  make installer-test   Run install.sh against the built canon with a fake download (no network)"
 	@echo "  make orbit-plugin-conformance  orbit plugin validate and test (needs orbit; local)"
 	@echo "  make orbit-plugin-export REV=<commit> OUT=<dir>  The adapter's archive and manifest"
 	@echo "  make feature-board    Regenerate the design feature board"
@@ -57,6 +61,7 @@ help:
 	@echo "                       skipped for a missing tool"
 	@echo "  make msrv             Check every target with the oldest supported Rust (CI's msrv job)"
 	@echo "  make build | fmt | install | clean"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 
 # ---------------------------------------------------------------------------
 # Cargo targets: skipped while the workspace has no crate
@@ -156,6 +161,15 @@ endif
 # Gates that need no build
 # ---------------------------------------------------------------------------
 
+# The release installer (install.sh, RELEASING.md): its syntax, then the
+# installer against the built canon with a fake `curl`, covering a checksum
+# mismatch, an unsupported platform and a bad tag (scripts/test-install.sh).
+# The release workflow runs the same script on each target's release binary.
+installer-test:
+	$(CARGO) build -p $(BINARY) $(LOCKED)
+	sh -n install.sh
+	sh scripts/test-install.sh
+
 orbit-plugin-test:
 	$(CARGO) build -p $(BINARY) $(LOCKED)
 	CANON_BIN="$(CURDIR)/target/debug/$(BINARY)" $(ORBIT_PLUGIN_TESTS) -p 'test_integration.py'
@@ -208,8 +222,9 @@ plugin-check:
 plugin-sync:
 	python3 -I scripts/sync-plugin.py
 
-# The Orbit adapter (orbit-plugin/, its README): the unit tests need only
-# python3; orbit-plugin-test runs every tool against fixture repositories with
+# The Orbit adapter (orbit-plugin/, its README): the unit tests need python3,
+# git and a compatible system ps for the native-child fixtures (README, Tests);
+# orbit-plugin-test runs every tool against fixture repositories with
 # the built canon and a fake orbit. The conformance goldens need an installed
 # orbit, which CI does not have, so orbit-plugin-conformance stays local.
 ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s orbit-plugin/tests
@@ -241,9 +256,17 @@ msrv-version:
 # order in a sub-make, so the closing line sees every skip they recorded.
 ci:
 	@mkdir -p target; : >$(SKIPPED_GATES)
-	@$(MAKE) --no-print-directory ci-fast ci-lint test goldens orbit-plugin-test
+	@$(MAKE) --no-print-directory ci-fast ci-lint test goldens orbit-plugin-test installer-test
 	@if [ -s $(SKIPPED_GATES) ]; then \
 		echo "ci: passed, but skipped for a missing tool: $$(sort -u $(SKIPPED_GATES) | paste -sd ';' - | sed 's/;/; /g')" >&2; \
 	else \
 		echo "ci: passed; no gate skipped for a missing tool" >&2; \
 	fi
+
+# Destructive with CONFIRM=1: discards in-progress task branches and worktrees (uncommitted work is saved as patches and unmerged tips are pinned under refs/cleanup-backups/ first).
+cleanup-branches:
+ifeq ($(CONFIRM),1)
+	./scripts/cleanup-branches.sh --confirm
+else
+	./scripts/cleanup-branches.sh
+endif

@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-09
 status: Accepted
 feature: 0-canon
 type: design
@@ -252,7 +252,7 @@ it byte-identical).
   and `merged_into`, with its bullet and `checks.md` row stamped `Retired in v1`, since the copy's
   first version is the only one it has. Refusing such a source, or renumbering its live rules, were
   the alternatives; both lose the source's numbering, which its citations and merge chains use.
-- [usage.md](../../usage.md#amend) lists what each op needs.
+- [reference.md](../../reference.md#amend) lists what each op needs.
 
 **The result.** With `--json`, and as the MCP tool's result:
 
@@ -318,8 +318,9 @@ lock on the repository directory before reading `canon.toml` and holds it throug
 the durable write. The lock follows the directory inode, so path aliases and
 separate data directories coordinate without adding a file. `concurrent_edit`
 is retryable and means another operation holds the lock or the final byte check
-detected an edit. `check` takes the same lock shared, so checks run together and
-only a writer's hold refuses one. The command grammar was decided in formation request req-g-11-991e6853.
+detected an edit. `check` takes the same lock shared, only to read and stamp the vendor
+generation before and after its script, so checks run together and only a writer's hold
+refuses one (section 5.3). The command grammar was decided in formation request req-g-11-991e6853.
 
 `canon lint` checks the declaration, alone or beside `[canon]` in one report, under the
 standard `adopt`: `standard_invalid` (an id in `standards` or a `binds` key not `STD-nn`),
@@ -334,7 +335,8 @@ checks its integrity against `SHA256SUMS`, and `canon check` runs it.
 
 `canon sync [--to <commit>]` makes the vendored directory equal to the declaration at one
 canon commit. It reads the canon from git objects, never from a working tree, so a vendored
-copy always corresponds to a commit.
+copy always corresponds to a commit. Before it writes, it also asks the declared URL whether
+that commit is published (below).
 
 | Written under `path` | Content |
 |---|---|
@@ -348,12 +350,22 @@ copy always corresponds to a commit.
 It removes the directory of a standard that is no longer adopted, and it rewrites the managed
 block in the instruction file between `<!-- canon:begin -->` and `<!-- canon:end -->`: a
 heading with the canon's name, one line per adopted standard with its pin and a link, and the
-sentences on deviations and review. It accepts today's `constellation-standards` markers and
-replaces them.
+sentences on deviations and review, and the sentence "If a vendored standards file is wrong,
+attach a patch for the canon to the task and stop; never sync from a local canon clone." It
+accepts today's `constellation-standards` markers and replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
 mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
-which `canon fetch` fills. `fetch` is the only command that touches the network.
+which `canon fetch` fills. `fetch` is the only command that moves a mirror's refs; a sync's
+publication check may add objects to the mirror or the `--canon` clone, never a ref. Before it
+writes to the adopter, `sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
+pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
+(`canon_source_unreadable`): a lock never pins a commit that only a local clone has. That
+check runs `git` in the operator's profile and, when the mirror or `--canon` clone lacks an
+advertised tip, fetches those objects into it, writing no ref, tag or `FETCH_HEAD`, so a refusal
+leaves the adopter untouched but may leave new objects in the source clone. A
+shallow clone whose history cannot show a branch or tag reaching the commit is refused as
+undecided (`shallow_clone`), never as unpublished.
 
 Three properties are part of the design:
 
@@ -393,10 +405,15 @@ As built, settled by formation-0-capt:
   Transport failures still fail the fetch.
   `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
-- **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
-  `[user@]host:path`, checked before any `git` runs; a local path, `file://` or a remote helper
+- **Transports.** A canon URL that `fetch`, or a sync without `--canon`, reads must be
+  `https://`, `ssh://`, `git://` or the ssh form `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
+  `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
-  `--canon <dir>`, which never fetches.
+  `--canon <dir>`, which `fetch` never touches; the provenance check below may still add objects
+  to that clone. With `--canon`, the declared URL's form is not checked: sync asks it with
+  `ls-remote` like any other, so a local path is read, and a URL that is empty, starts with `-`,
+  holds a control character, names a remote helper or cannot be read is
+  `canon_source_unreadable`.
 - **Names.** A canon file name holding a control character is refused, as one that leaves the
   root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
 - **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
@@ -409,10 +426,15 @@ As built, settled by formation-0-capt:
 - **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
   no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
   any finding exits 1, else any other non-zero exit is 2, else 0.
-- **Concurrency.** `canon.toml` and the instruction file are re-read just before they are
-  relied on or replaced; a change in between is refused with `concurrent_edit`, as `adopt`
-  does. Vendored files are staged and renamed one at a time, so a sync stopped part way
-  leaves a tree `check.sh` fails, and the next sync repairs it.
+- **Concurrency.** A sync stamps what it writes (`canon.toml`, the vendored directory and
+  the instruction file, declared and resolved: each entry's kind, size and change identity,
+  not its bytes) before it reads the adopter, then reads the canon from git, computes every
+  file and asks the source for the commit without the adopter's lock, since those are slow
+  work (STD-03 R1). It then takes the lock, exclusive, and refuses with `concurrent_edit`
+  when another operation holds it, when `canon.toml` no longer holds the bytes read, or when
+  the stamp differs; the writes follow under the lock. The instruction file is also replaced
+  only while it holds what was read. Vendored files are staged and renamed one at a time, so
+  a sync stopped part way leaves a tree `check.sh` fails, and the next sync repairs it.
 - **Repair.** A sync removes what it owns and no longer vendors before it writes, including a
   directory on disk where a vendored file now goes (empty or not) and a file where a vendored
   directory goes (a stray `instructions` file, say), so a path that turned from a file into a
@@ -426,7 +448,10 @@ As built, settled by formation-0-capt:
 Four choices set new surface; the owner settled them in formation request
 req-g-11-9b22c144 (option a). The default commit is the mirror's
 `origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
-(`canon_not_fetched`): a sync never fetches. A fetch's `git` runs in the operator's profile
+(`canon_not_fetched`): a sync never fills a mirror or moves its refs; its provenance check may
+add objects to one. A fetch's `git`, and the `git` of
+a sync's provenance check (which may fetch advertised objects into the mirror or `--canon`
+clone, never a ref), run in the operator's profile
 with an allow-listed environment (`PATH`, `HOME`, `USER`, `LOGNAME`, the ssh agent and
 `GIT_SSH*`, the askpass helpers, the proxies and the certificate variables), so credential
 helpers apply; every other `git` call stays sealed. A sync removes only what it owns,
@@ -442,8 +467,13 @@ Generated, POSIX `sh`, with no dependency on the tool, so an adopter's CI needs 
 installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working unchanged.
 
 1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
-   file holds the generated managed block matching the digest embedded in `check.sh`.
-2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
+   file holds the generated managed block matching the digest embedded in `check.sh`, and
+   `canon.lock` matches the lock digest embedded in `check.sh` (`# canon-lock-sha256:`), so
+   a lock edited after the sync fails offline. This stage needs no network and runs no git; a
+   commit's provenance is settled when `sync` writes the lock (section 5.2).
+2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root
+   after integrity holds. The scripts keep their own dependencies: one may call `git` or
+   reach a network, which `check.sh` neither provides nor blocks.
 
 `.DS_Store`, which macOS writes and a sync's tree read skips, is never reported as unlisted.
 
@@ -464,24 +494,30 @@ As built, settled by formation-0-capt:
   With no mirror the distance is left out with a notice to run `canon fetch`; with `--to` and
   no mirror the check is refused (`canon_not_fetched`). Distance is reported even when the
   script fails.
-- **Lock and pin recheck before the script.** After optional canon measurement, `check` takes
-  the adopter repository's lock, shared with `sync`, and holds it while the script runs. If a
-  writer already holds the lock, or the pins in `canon.lock` changed during measurement,
-  `check` refuses before launching the script with retryable `concurrent_edit` (exit 1); it
-  prints no script payload. Wait for the writer to finish, review any intervening changes,
-  then run `canon check` again.
+- **Lock, pin recheck and stamp around the script.** After optional canon measurement,
+  `check` takes the adopter repository's lock, shared with other checks and excluding `sync`
+  and `adopt`, rechecks the pins and stamps the vendor generation as `sync` does (section
+  5.2), and releases the lock; the script runs without it (STD-03 R1). If a writer already
+  holds the lock, or the pins in `canon.lock` changed during measurement, `check` refuses
+  before launching the script. After the script it takes the shared lock again and stamps
+  again: if a writer holds the lock then, or anything the stamp covers was written, created
+  or removed while the script ran, the run is refused and its result withheld. Each refusal
+  is retryable `concurrent_edit` (exit 1) and prints no script payload. Wait for the writer
+  to finish, review any intervening changes, then run `canon check` again. A sync that
+  writes nothing during the script leaves the stamp, and the result, standing.
 
 The owner settled the exit codes and the JSON shape in formation request req-g-11-6f1000e1,
 and the `ahead` distance in req-g-11-107312d8 (option a: reported, never refused). Exit 1 is
 `check_failed`, and anything else that is not 0 (an exit of 2 or more, a signal, the deadline,
 or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is raised after
 the payload is printed; refusals before it runs (no `check.sh`, a declaration lint rejects,
-an explicit canon selection cannot be read, or `concurrent_edit`) print none. A missing
+an explicit canon selection cannot be read, or `concurrent_edit`, before or after the
+script) print none. A missing
 `check.sh` exits 2, as does an explicit `--to` with no `--canon` whose canon URL names no
 mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). The
 other refusals exit 1, the code findings use. Without `--to` or `--canon`, an unreadable
 canon only produces a notice; check continues toward the script
-unless the later lock and pin recheck refuses with `concurrent_edit`. The payload is
+unless the later lock, pin or stamp recheck refuses with `concurrent_edit`. The payload is
 `{root, path, exit, lines,
 canon, standards}`: `exit` is `null` when the script did not exit on its own, `canon` is
 `{url, commit}` or `null`, and each standard is `{id, pinned, current, distance}`, with
@@ -531,7 +567,7 @@ results for the other standards are still returned. Retired state is
 read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
 one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
 `rule_not_defined`. A malformed range (`R14 to R11`) names no rule and is `citation_range_invalid`, with no `rule`. The plugin's `workspace` input is gone: the adopter
-is `--dir`. The surface is in [usage.md](../../usage.md#resolve).
+is `--dir`. The surface is in [reference.md](../../reference.md#resolve).
 
 ### 6.2 Deviations
 
@@ -608,7 +644,7 @@ else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A 
 store's checks refuse is isolated as a bad row: listed, counted, and refused by every command
 that names it, while the other items work. A deployment can instead name a command
 as the inbox backend, in `[inbox]` of the data directory's `config.toml`. The command speaks
-a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/usage.md), and the
+a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/reference.md), and the
 Orbit adapter ships one that keeps items as frictions and tasks. canon keeps every rule,
 the quote guard included, and the command only stores; a write (`draft` or `resolve`) names
 the state and update time canon read, so a command shared by hosts refuses one another host
@@ -789,6 +825,11 @@ UTF-8 or does not parse.
   there, or that cannot be read is `unread`, with that reason, and never fails the command.
   Where the clones are is a flag, not a `canon.toml` key: a path in the file would break when
   the canon moves and would put one machine's layout in a public file;
+  `status` fetches nothing and asks no URL: each adopter states the `ref` it compared and
+  `fetched`, when the
+  clone last set that ref by a fetch or clone (the ref's newest reflog entry; `null` when
+  unknown), so a reading is as of that time (decision: "Status reads each clone as of its last
+  fetch and says when that was");
 - the inbox: the canon's unresolved (open and drafted) items by kind, the oldest, and the
   store's bad rows; a store that cannot be read is reported by its code and never fails the
   command;
@@ -815,7 +856,7 @@ Both commands read; neither files anything. Both take `--json`.
 
 **As built.** The owner settled the surface and the choices below in formation request
 req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox accepted.
-`docs/usage.md` gives the readings and their reasons.
+`docs/reference.md` gives the readings and their reasons.
 
 - **Surface.** `canon health [DIR] [--rev] [--clones]` reads the canon from git objects at
   `--rev`, as `status` does, and the inbox through the inbox app's list read, every state
@@ -866,10 +907,10 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
   `canon mcp` and `canon setup` aside, each calling the same app and returning the payload
   `--json` prints, and failing with the command's code. `lint`, `status`, `upkeep`,
   `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`, `migrate`,
-  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `fetch`, `sync`, `check`, `gap`,
+  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `reindex`, `fetch`, `sync`, `check`, `gap`,
   `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
   vendored script. The tools are registered explicitly and checked against the command
-  tree; docs/usage.md lists them, checked against `tools/list`, with the parameters a tool
+  tree; docs/reference.md lists them, checked against `tools/list`, with the parameters a tool
   does not take ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is
   planned: it joins the registry with its command, with parity cases beside the others.
   `setup` is the one documented exemption: it writes what an agent harness loads, and
@@ -882,6 +923,7 @@ The command line:
 | `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
 | `canon lint` | Validates a canon's standards, an adopter's `[adopt]` declaration, or both; the declaration's codes are in section 5.1. It does not read the vendored copy, which `canon check` verifies (section 5.3) |
 | `canon amend` | Writes one rule change into the canon's working tree |
+| `canon reindex` | Rewrites a format 2 canon's generated `INDEX.md` files from the current rules, with no version bump |
 | `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
 | `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |

@@ -77,6 +77,7 @@ impl Canon {
         );
         copy_dir(Path::new(TEMPLATE), &standards.join("_template"));
         canon.fx.git(&canon.dir, &["init", "-q"]);
+        canon.fx.serve("https://example.invalid/canon", &canon.dir);
         canon.commit("canon");
         canon
     }
@@ -732,7 +733,7 @@ fn rule_table(toml: &str, rule: &str) -> String {
 }
 
 #[test]
-fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
+fn editorial_kind_and_script_require_a_versioned_amend() {
     let canon = Canon::new();
     let id = "STD-11";
     let cluster = canon.cluster_of(id, 1).unwrap();
@@ -756,22 +757,24 @@ fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
         "an omitted partial is kept"
     );
 
-    // An explicit incompatible field is refused, writing nothing.
+    // Editorial kind and script changes need a versioned amend.
     let error = canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
         "script": "checks/todo-item.sh", "changelog": "x."}),
     );
     assert!(
         error["error"]
             .as_str()
-            .is_some_and(|message| message.contains("only a portable rule names a script")),
+            .is_some_and(|message| message.contains("op change for a versioned amend")),
         "{error}"
     );
+
+    // A versioned change still reaches lint's kind/partial compatibility check.
     let error = canon.refused(
         "canon_invalid",
-        json!({"op": "editorial", "standard": id, "rule": rule, "kind": "review",
-        "partial": true, "changelog": "x."}),
+        json!({"op": "change", "standard": id, "rule": rule, "text": "A versioned change.",
+        "kind": "review", "partial": true, "changelog": "x."}),
     );
     assert!(
         error["error"]
@@ -780,17 +783,17 @@ fn an_explicit_script_or_partial_the_kind_cannot_hold_is_refused() {
         "{error}"
     );
     canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule, "kind": "local",
         "script": "checks/todo-item.sh", "changelog": "x."}),
     );
     canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule,
         "script": "checks/todo-item.sh", "changelog": "x."}),
     );
     canon.refused(
-        "canon_invalid",
+        "invalid_input",
         json!({"op": "editorial", "standard": id, "rule": rule, "kind": "portable",
         "script": "checks/todo-item.sh", "partial": true, "changelog": "x."}),
     );
@@ -1075,6 +1078,13 @@ fn create_writes_a_standard_from_the_template_under_the_next_free_id() {
         (json!(0), json!(1))
     );
     assert_eq!(out["files"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        out["follow_up"],
+        json!([
+            "Show the diff of docs/standards/STD-13-new-rule-set/ to the owner, then commit it as STD-13 v1; amend commits nothing.",
+            "Adopters that want STD-13 add it to their declaration and pick it up with canon sync once the commit is on the canon's branch.",
+        ])
+    );
     let main = canon.read("STD-13", "main");
     assert_eq!(field(&main, "id"), "STD-13-new-rule-set");
     assert_eq!(field(&main, "created_date"), today());
@@ -2082,6 +2092,17 @@ fn create_from_copies_a_standard_with_every_rule_seeded_at_version_1() {
     assert_eq!(out["op"], "create");
     assert_eq!(out["to_version"], 1);
     assert_eq!(out["rules"], json!(["R1", "R2"]));
+    assert_eq!(
+        out["follow_up"],
+        json!([
+            format!(
+                "Show the diff of docs/standards/{id}-todo-comments/ to the owner, then commit it as {id} v1; amend commits nothing."
+            ),
+            format!(
+                "Its rules are seeded from {reference}; an incident or a direction here replaces a rule's origin with amend."
+            ),
+        ])
+    );
     assert!(
         out["directory"]
             .as_str()
@@ -2386,4 +2407,27 @@ fn create_from_keeps_a_wrapped_script_that_fits_usable_by_lint_and_sync() {
         .output()
         .unwrap();
     assert!(sync.status.success(), "{}", text(&sync.stderr));
+}
+
+#[test]
+fn create_from_refuses_a_python_script_the_sh_wrapper_cannot_carry() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let std01 = source.join("standards/STD-01-todo-comments");
+    std::fs::rename(
+        std01.join("checks/todo-item.sh"),
+        std01.join("checks/todo-item.py"),
+    )
+    .unwrap();
+    let rules = std::fs::read_to_string(std01.join("rules.toml")).unwrap();
+    std::fs::write(
+        std01.join("rules.toml"),
+        rules.replace("checks/todo-item.sh", "checks/todo-item.py"),
+    )
+    .unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon.fx.git(&source, &["commit", "-qm", "python script"]);
+    let error = canon.refused("invalid_input", seeded(&source, "HEAD"));
+    assert!(error.to_string().contains("checks/todo-item.py"), "{error}");
+    canon.assert_lints();
 }

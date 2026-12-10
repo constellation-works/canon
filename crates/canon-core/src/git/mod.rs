@@ -331,16 +331,7 @@ impl Repository {
     ///
     /// [`Error`] when `git` fails or prints neither `true` nor `false`.
     pub fn is_shallow(&self) -> Result<bool, Error> {
-        const CALL: &str = "rev-parse";
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(&Call::new(CALL).flag("--is-shallow-repository"))
-            .map_err(|err| translate(err, ""))?;
-        match reply.stdout.trim_ascii() {
-            b"true" => Ok(true),
-            b"false" => Ok(false),
-            _ => Err(Error::Unreadable { call: CALL }),
-        }
+        shallow(&self.git("rev-parse")?)
     }
 
     /// A standard's git tree id, omitting the generated INDEX.md in format 2.
@@ -454,17 +445,115 @@ impl Repository {
         }
     }
 
-    /// The commit `rev` names, as the kit's id.
-    fn object(&self, rev: &str) -> Result<ObjectId, Error> {
-        object(&self.git("rev-parse")?, rev)
+    /// Whether `commit` is reachable from one of the repository's
+    /// remote-tracking refs of `origin` (`refs/remotes/origin/*`), as of its
+    /// last fetch; in a full history, a commit the repository does not hold
+    /// is not. `None` when the repository has no such ref, or when it is a
+    /// shallow clone and no ref reaches the commit: a graft can hide the
+    /// ancestry that would, so only a positive is proven there. Reads
+    /// nothing over the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `commit` is not an object id or `git` fails.
+    pub fn on_origin(&self, commit: &str) -> Result<Option<bool>, Error> {
+        const CALL: &str = "for-each-ref";
+        let git = self.git(CALL)?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("--format=%(objectname)")
+                    .flag("refs/remotes/origin/")
+                    .stdout_cap(LISTING_CAP.try_into().unwrap_or(usize::MAX)),
+            )
+            .map_err(|err| translate(err, ""))?;
+        let tips: Vec<String> = String::from_utf8(reply.stdout)
+            .map_err(|_| Error::Unreadable { call: CALL })?
+            .lines()
+            .map(ToOwned::to_owned)
+            .collect();
+        if tips.is_empty() {
+            return Ok(None);
+        }
+        let types = object_types(&git, std::iter::once(commit.to_owned()))?;
+        if types.get(commit).map(String::as_str) != Some("commit") {
+            return Ok(if shallow(&git)? { None } else { Some(false) });
+        }
+        settles(&git, commit, &tips)
     }
 
-    /// The kit's sealed `git` for this repository. The kit confines
-    /// discovery to a physical root, so the root is resolved first; a root
-    /// that cannot be resolved fails as `call` would have. The root must
-    /// hold its own `.git` (a directory, or a linked worktree's file), so a
-    /// bare repository or a `.git` directory given as the root is not read.
-    fn git(&self, call: &'static str) -> Result<Git, Error> {
+    /// When the remote-tracking ref `reference` (`origin/main`, or
+    /// `origin/HEAD`, which is followed to the branch it names) was last
+    /// set by a fetch or clone: the time of its newest reflog entry, in
+    /// seconds since the Unix epoch (when the ref was updated, not the
+    /// committer date of the commit it names). `None` when the ref keeps no
+    /// reflog entry (a clone whose ref was never moved, a reflog that
+    /// expired or was disabled), or when that entry set the ref to a commit
+    /// other than `commit`, the one the caller read, so the time is never
+    /// another commit's. A fetch that found the ref already current writes
+    /// no entry, so the time is when the ref last moved, and the clone may
+    /// have been fetched since. Reads nothing over the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `reference` names no ref or `git` fails.
+    pub fn fetched(&self, reference: &str, commit: &str) -> Result<Option<i64>, Error> {
+        const CALL: &str = "reflog";
+        let git = self.git(CALL)?;
+        let mut full = format!("refs/remotes/{reference}");
+        if reference.ends_with("/HEAD") {
+            let rev = Rev::new(&full).map_err(|err| translate(err, ""))?;
+            let reply = git
+                .run(
+                    &Call::new("symbolic-ref")
+                        .flag("--quiet")
+                        .rev(&rev)
+                        .exits(&[0, 1]),
+                )
+                .map_err(|err| translate(err, ""))?;
+            if reply.code == 0 {
+                full = String::from_utf8(reply.stdout)
+                    .map_err(|_| Error::Unreadable {
+                        call: "symbolic-ref",
+                    })?
+                    .trim_end_matches('\n')
+                    .to_owned();
+            }
+        }
+        let rev = Rev::new(&full).map_err(|err| translate(err, ""))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("show")
+                    .flag("--format=%H %gd")
+                    .flag("--date=unix")
+                    .flag("-1")
+                    .rev(&rev),
+            )
+            .map_err(|err| translate(err, ""))?;
+        let text = String::from_utf8(reply.stdout).map_err(|_| Error::Unreadable { call: CALL })?;
+        let line = text.trim();
+        if line.is_empty() {
+            return Ok(None);
+        }
+        // `<commit> <ref>@{<seconds>}`: the commit the entry set, and when.
+        let (set, selector) = line
+            .split_once(' ')
+            .ok_or(Error::Unreadable { call: CALL })?;
+        if set != commit {
+            return Ok(None);
+        }
+        selector
+            .rsplit_once("@{")
+            .and_then(|(_, tail)| tail.strip_suffix('}'))
+            .and_then(|seconds| seconds.parse().ok())
+            .map(Some)
+            .ok_or(Error::Unreadable { call: CALL })
+    }
+
+    /// The repository's physical root, for a `git` that runs `call` there:
+    /// resolved, and holding its own `.git`.
+    pub(super) fn root(&self, call: &'static str) -> Result<PathBuf, Error> {
         let worktree = Worktree::new(self.root.clone());
         let root = worktree.resolved().map_err(|err| Error::Failed {
             call,
@@ -481,7 +570,21 @@ impl Repository {
                 ),
             });
         }
-        Ok(Git::sealed(root, self.search_path.clone()))
+        Ok(root)
+    }
+
+    /// The commit `rev` names, as the kit's id.
+    fn object(&self, rev: &str) -> Result<ObjectId, Error> {
+        object(&self.git("rev-parse")?, rev)
+    }
+
+    /// The kit's sealed `git` for this repository. The kit confines
+    /// discovery to a physical root, so the root is resolved first; a root
+    /// that cannot be resolved fails as `call` would have. The root must
+    /// hold its own `.git` (a directory, or a linked worktree's file), so a
+    /// bare repository or a `.git` directory given as the root is not read.
+    fn git(&self, call: &'static str) -> Result<Git, Error> {
+        Ok(Git::sealed(self.root(call)?, self.search_path.clone()))
     }
 }
 
@@ -649,6 +752,101 @@ impl Error {
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         Self::new(err.kind(), err.code(), err)
+    }
+}
+
+/// The type git gives each of `objects` in the repository `git` runs in
+/// (`commit`, `tag`, `tree`, `blob`), keyed by the id as given; an object
+/// the repository does not hold is `missing`. Each id must be a full hex id.
+pub(super) fn object_types(
+    git: &Git,
+    objects: impl IntoIterator<Item = String>,
+) -> Result<std::collections::BTreeMap<String, String>, Error> {
+    const CALL: &str = "cat-file";
+    let mut input = String::new();
+    for object in objects {
+        if !matches!(object.len(), 40 | 64) || !object.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::RevInvalid { rev: object });
+        }
+        input.push_str(&object);
+        input.push('\n');
+    }
+    if input.is_empty() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let reply = git
+        .run(
+            &Call::new(CALL)
+                .flag("--batch-check=%(objectname) %(objecttype)")
+                .stdin(input)
+                .stdout_cap(LISTING_CAP.try_into().unwrap_or(usize::MAX)),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let text = String::from_utf8(reply.stdout).map_err(|_| Error::Unreadable { call: CALL })?;
+    let mut types = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let (object, kind) = line
+            .split_once(' ')
+            .ok_or(Error::Unreadable { call: CALL })?;
+        types.insert(object.to_owned(), kind.to_owned());
+    }
+    Ok(types)
+}
+
+/// Whether `commit`, which the repository `git` runs in holds, is one of
+/// the commits `tips` or an ancestor of one. Every tip must be a commit the
+/// repository holds.
+pub(super) fn reaches(git: &Git, commit: &str, tips: &[String]) -> Result<bool, Error> {
+    const CALL: &str = "rev-list";
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    if tips.iter().any(|tip| tip == commit) {
+        return Ok(true);
+    }
+    let rev = Rev::new(commit).map_err(|_| Error::RevInvalid {
+        rev: commit.to_owned(),
+    })?;
+    let excluded: String = tips.iter().map(|tip| format!("^{tip}\n")).collect();
+    let reply = git
+        .run(
+            &Call::new(CALL)
+                .flag("--max-count=1")
+                .flag("--stdin")
+                .rev(&rev)
+                .stdin(excluded),
+        )
+        .map_err(|err| translate(err, ""))?;
+    Ok(reply.stdout.iter().all(u8::is_ascii_whitespace))
+}
+
+/// Whether `commit`, which the repository `git` runs in holds, is one of
+/// `tips` or an ancestor of one, where that can be proven: `Some(true)` when
+/// a tip reaches it, `Some(false)` when none does in a full history, and
+/// `None` when none does in a shallow clone, whose grafts can cut off the
+/// ancestry that would reach it. Every tip must be a commit the repository
+/// holds.
+pub(super) fn settles(git: &Git, commit: &str, tips: &[String]) -> Result<Option<bool>, Error> {
+    if reaches(git, commit, tips)? {
+        Ok(Some(true))
+    } else if shallow(git)? {
+        Ok(None)
+    } else {
+        Ok(Some(false))
+    }
+}
+
+/// Whether the repository `git` runs in is a shallow clone.
+fn shallow(git: &Git) -> Result<bool, Error> {
+    const CALL: &str = "rev-parse";
+    let reply = git
+        .run(&Call::new(CALL).flag("--is-shallow-repository"))
+        .map_err(|err| translate(err, ""))?;
+    match reply.stdout.trim_ascii() {
+        b"true" => Ok(true),
+        b"false" => Ok(false),
+        _ => Err(Error::Unreadable { call: CALL }),
     }
 }
 

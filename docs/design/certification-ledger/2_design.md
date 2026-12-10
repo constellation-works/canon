@@ -2,19 +2,18 @@
 title: "Design: certification ledger"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
-status: Draft
+updated_date: 2026-12-10
+status: Accepted
 feature: certification-ledger
 type: design
 doc_role: design
-summary: "Draft, nothing built: which rules a reader checks, the ledger file and its row, when a row holds, `canon certify` and `canon due`, how a finding is recorded, what a sweeping adapter consumes, and what Orbit's comment sweep shows."
+summary: "Which rules a reader checks, the ledger file and its row, when a row holds, `canon certify` and `canon due`, how a finding is recorded, what a sweeping adapter consumes, and what Orbit's comment sweep shows."
 ---
 
 # Design: certification ledger
 
-Draft, not accepted. Nothing here is built, so each mechanism below is a proposal. Command
-names, flags, file names and error codes are proposed too, and the build settles them with
-goldens. What this document says canon does today was read from
+The owner approved this design on 2026-12-10. Command names, flags, file names and error
+codes are proposals, and the build settles them with goldens. What this document says canon does today was read from
 [`docs/format.md`](../../format.md), [`docs/usage.md`](../../usage.md) and the
 [project design](../0-canon/2_design.md), not from the code; section 10 lists what was
 measured and what was not.

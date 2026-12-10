@@ -3,7 +3,7 @@
 //! `standards` list, spliced into the text so every other byte is kept.
 
 /// The stable codes of the `[adopt]` declaration's lint findings and of
-/// `canon adopt`'s refusals, in one place (docs/format.md §8, docs/usage.md).
+/// `canon adopt`'s refusals, in one place (docs/format.md §8, docs/reference.md).
 pub mod code {
     /// A key or value the format does not accept.
     pub const CONFIG_INVALID: &str = "config_invalid";

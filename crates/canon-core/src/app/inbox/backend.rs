@@ -6,7 +6,9 @@
 //! answer on stdout, exit 0. canon owns every rule; the command only
 //! stores. A write carries the state canon read (`expect_state`), so a
 //! command shared by several hosts refuses a write another host overtook
-//! (`item_changed`). docs/usage.md documents the protocol.
+//! (`item_changed`). An `add` carries a `key` the command may recognise, so
+//! a retry after a lost reply is not filed twice (STD-03 R31).
+//! docs/reference.md documents the protocol.
 
 use super::Error;
 use super::host::{self, Backend};
@@ -16,6 +18,8 @@ use canon_store::contract::{Item, ItemId, StateName, WireItem};
 use canon_store::{BadRecord, BadRecordReason, RecordLocator, Store, Stored};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The protocol version canon speaks.
@@ -131,6 +135,18 @@ pub enum BackendError {
     /// It gave no usable answer.
     #[error("inbox backend {0}")]
     Call(CallError),
+    /// A request that stores something was sent and no usable reply came
+    /// back: the item may or may not be stored.
+    #[error(
+        "inbox backend {op}: outcome unknown, the item may or may not be stored: {cause}; \
+         run `canon inbox list` before filing it again"
+    )]
+    OutcomeUnknown {
+        /// The request.
+        op: &'static str,
+        /// How the reply was lost.
+        cause: CallError,
+    },
     /// It answered with a refusal.
     #[error("inbox backend {program} refused: {message} ({code})")]
     Refused {
@@ -148,6 +164,7 @@ impl BackendError {
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
+            Self::OutcomeUnknown { .. } => "inbox_backend_outcome_unknown",
             Self::Call(err) if err.timed_out() => "inbox_backend_timeout",
             Self::Call(_) => "inbox_backend_failed",
             Self::Refused { code, .. } => PASSED_CODES
@@ -183,6 +200,17 @@ struct Refusal {
     message: String,
 }
 
+/// What a write sent, which decides what its answer may differ in.
+#[derive(Clone, Copy)]
+enum Sent {
+    /// An `add`: the command assigns the id, and answers the item already
+    /// stored under the key when the add is a retry, which another caller may
+    /// have drafted or resolved since: any state is the item's own.
+    Add,
+    /// A `draft` or `resolve`: the answer is the item sent, id and state.
+    Replace,
+}
+
 /// The command's call: its argv, its deadline, and `PATH`, `HOME` and the
 /// names `[inbox] env` allows; `None` for an empty command.
 fn call(state: &State, backend: Backend) -> Option<Call> {
@@ -195,19 +223,57 @@ fn call(state: &State, backend: Backend) -> Option<Call> {
     Call::new(backend.command, deadline, vars)
 }
 
-/// `add`: store `item` under an id the command assigns.
+/// `add`: store `item` under an id the command assigns. The item goes without
+/// its id and with its `filed` and `updated`, which the command stores and
+/// echoes. The request carries
+/// a `key` that is the same for the same item, so a command can recognise a
+/// retry of an `add` whose reply was lost. A deadline stop or a reply that
+/// cannot be read is an unknown outcome, not a failure (STD-03 R31).
 pub(super) fn add(call: &Call, item: &Item) -> Result<Item, Error> {
     let mut wire =
         serde_json::to_value(WireItem::from(item)).map_err(|err| internal(call, &err))?;
-    if let Value::Object(map) = &mut wire {
-        map.remove("id");
+    let mut keyed = wire.clone();
+    for (value, fields) in [
+        (&mut wire, &["id"][..]),
+        (&mut keyed, &["id", "filed", "updated"][..]),
+    ] {
+        if let Value::Object(map) = value {
+            for field in fields {
+                map.remove(*field);
+            }
+        }
     }
-    let stored = one(
-        call,
-        &json!({"protocol": PROTOCOL, "op": "add", "item": wire}),
-    )?;
-    same(call, item, &stored, false)?;
+    let key = key(&keyed).map_err(|err| internal(call, &err))?;
+    let request = json!({"protocol": PROTOCOL, "op": "add", "key": key, "item": wire});
+    let stored = one(call, &request)
+        .and_then(|stored| same(call, item, &stored, Sent::Add).map(|()| stored))
+        .map_err(unknown_outcome)?;
     Ok(stored)
+}
+
+/// `err`, as an unknown outcome when it is a lost reply to `add`.
+fn unknown_outcome(err: Error) -> Error {
+    if let Error::Backend(BackendError::Call(cause)) = err {
+        if cause.reply_lost() {
+            return Error::Backend(BackendError::OutcomeUnknown { op: "add", cause });
+        }
+        return Error::Backend(BackendError::Call(cause));
+    }
+    err
+}
+
+/// The idempotency key of an `add`: the SHA-256 of the item's fields as
+/// sent, so the retry of one filing carries the key of the first. It leaves
+/// out the id, which the command assigns, and the filing times, which differ
+/// between attempts (the request still carries them: a command stores and
+/// echoes the item whole).
+fn key(wire: &Value) -> Result<String, serde_json::Error> {
+    let bytes = serde_json::to_vec(wire)?;
+    let mut key = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        let _infallible = write!(key, "{byte:02x}");
+    }
+    Ok(key)
 }
 
 /// `list`: every item the command holds, each checked through the
@@ -301,18 +367,18 @@ fn replace(call: &Call, op: &str, item: &Item, expect: &Expect) -> Result<Item, 
         "item": WireItem::from(item),
     });
     let stored = one(call, &request)?;
-    same(call, item, &stored, true)?;
+    same(call, item, &stored, Sent::Replace)?;
     Ok(stored)
 }
 
 /// Refuse a write's answer that is not the item sent: another id (when
-/// the request named one), another quote or another state.
-fn same(call: &Call, sent: &Item, stored: &Item, by_id: bool) -> Result<(), Error> {
-    let field = if by_id && stored.id != sent.id {
+/// the request named one), another quote or, for a replacement, another state.
+fn same(call: &Call, sent: &Item, stored: &Item, write: Sent) -> Result<(), Error> {
+    let field = if matches!(write, Sent::Replace) && stored.id != sent.id {
         "id"
     } else if stored.said != sent.said {
         "quote"
-    } else if stored.state != sent.state {
+    } else if matches!(write, Sent::Replace) && stored.state != sent.state {
         "state"
     } else {
         return Ok(());
