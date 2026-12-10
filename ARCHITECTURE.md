@@ -2,7 +2,7 @@
 type: architecture
 summary: The crates, their allowed and forbidden edges, the shared layering rules, the dependency table, and links to each component's architecture page.
 created_date: 2026-09-26
-updated_date: 2026-12-05
+updated_date: 2026-12-09
 ---
 
 # Architecture
@@ -92,8 +92,9 @@ at the pinned commit. Each crate's README there is its contract.
   every variant.
 - `cw-supervise`: runs a child in its own process group with a required
   deadline, a polite-then-forced stop and capped output, and clears its
-  environment to what the caller names. canon reaches it only through
-  `cw-git`.
+  environment to what the caller names. The core calls it directly for an
+  adopter's `check.sh` and configured inbox backend or scribe; `cw-git` also
+  uses it to run Git.
 - `cw-git`: runs `git` for one repository under `cw-supervise`, sealed (no
   system or global config, no hooks, no replace objects, discovery stopped
   at the root's parent) or as the operator, and reads commits, tree entries
@@ -152,9 +153,9 @@ By clippy, in every crate:
   is read once, in the core's `environment.rs`, and the arguments once, in the
   binary's `main.rs`; those are the two exemptions in production code.
 - No `Command::output`, `status` or `spawn`, no `CommandExt::exec`, no
-  `std::process::Child`, `exit` or `abort`: the template spawns no process
-  (a project that must spawn one uses the kit's `cw_supervise`; here, the
-  core's `git/` runs `git` through `cw_git`).
+  `std::process::Child`, `exit` or `abort`: Git runs through `cw-git` under
+  `cw-supervise`, and the core calls `cw-supervise` directly for an adopter's
+  `check.sh` and configured inbox backend or scribe.
 - Tests: an integration test file that sets up fixtures or runs the built
   binary expects the file and process bans for its whole module. A unit-test
   module keeps its file set-up in a `fixture` submodule that carries the
