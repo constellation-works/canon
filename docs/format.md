@@ -2,7 +2,7 @@
 type: reference
 summary: "The canon format, versions 1 and 2: the files of a canon and of an adopter's vendored copy, their grammar, the facts index each standard carries, the check-script contract, format 2's subgroups, vocabulary and principles, and the codes lint reports."
 created_date: 2026-11-29
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 ---
 
 # The canon format, versions 1 and 2
@@ -263,7 +263,8 @@ Each script is named by the `script` of at least one rule. A script:
   names, or the Python standard library. `canon lint` cannot verify imports or the commands a
   script calls, so a reviewer of a sync reads that one file for them;
 - runs with the adopter's repository root as its working directory, with no arguments;
-- reads only the working tree, and writes nothing;
+- reads only the working tree, and writes nothing. It may also take arguments that a
+  person passes by hand, to print more or to write files; `check.sh` passes none;
 - prints one line per finding on stdout, as `STD-nn §Rn <path>[:<line>]: <what>`, where `:<line>`
   is the 1-based line, left out when the finding has none;
 - exits `0` when clean, `1` with findings and `2` when it cannot run.
