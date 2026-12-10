@@ -6,8 +6,11 @@ use canon_store::contract::{Draft, InboxError, Item, Line, Said, State, Text};
 use cw_app::Env;
 use serde_json::Value;
 
-/// What a masked value becomes. Shorter than anything it replaces, so a
-/// redacted field never outgrows the length its contract type allows.
+/// What a masked live value or provider key becomes. `from_env` keeps only
+/// values of at least [`MIN_VALUE_CHARS`] characters (`with_values` does not
+/// filter), and a provider key is longer than this, so the mask does not
+/// outgrow either. A bearer token is masked by [`mask_for`] instead, which
+/// cuts this mask to a shorter token.
 const MASK: &str = "***";
 
 /// A value shorter than this is not masked: a short value is a word, and
@@ -263,6 +266,13 @@ fn mask_value(text: &str, value: &str) -> String {
     out
 }
 
+/// What a token of `len` bytes becomes: [`MASK`], cut to `len` when the token
+/// is shorter, so masking a one- or two-character token never lengthens its
+/// field.
+fn mask_for(len: usize) -> &'static str {
+    &MASK[..len.min(MASK.len())]
+}
+
 /// `text` with the token of each `Bearer <token>` header masked. A token
 /// holds a digit: `Bearer authentication` is prose.
 fn mask_bearer(text: &str) -> String {
@@ -288,7 +298,7 @@ fn mask_bearer(text: &str) -> String {
                 || len >= MIN_VALUE_CHARS && secret.bytes().any(|byte| byte.is_ascii_digit()))
         {
             out.push_str(&text[last..from]);
-            out.push_str(MASK);
+            out.push_str(mask_for(len));
             last = from + len;
         }
     }

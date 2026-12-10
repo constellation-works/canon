@@ -14,7 +14,7 @@ use crate::app::inbox::rule;
 use crate::app::inbox::{self, Command, Filter, NewItem, Outcome, Resolution};
 use crate::{Env, Origin, Runtime, State};
 use canon_store::Store;
-use canon_store::contract::{Draft, Item, ItemId, Kind};
+use canon_store::contract::{Draft, Item, ItemId, Kind, Line, Text};
 use cw_testkit::TempRoot;
 use time::OffsetDateTime;
 
@@ -356,6 +356,110 @@ fn writing_a_legacy_draft_redacts_it_before_amend_persists() {
         std::fs::read_to_string(dir.join("standards/STD-02-todo-comments/STD-02.md")).unwrap();
     assert!(standard.contains("***"), "{standard}");
     assert!(!standard.contains(VALUE) && !standard.contains(GITHUB_KEY));
+}
+
+/// `max` characters: `Authorization: Bearer <token>`, then filler set off from
+/// the token by a space, so the filler is not part of the token.
+fn bearer_header(max: usize, token: &str) -> String {
+    let head = format!("Authorization: Bearer {token} ");
+    format!("{head}{}", "x".repeat(max - head.len()))
+}
+
+/// A store holding one open gap whose text is `Text::MAX_CHARS` characters
+/// with a one- or two-character bearer token in its header.
+fn stored_at_the_text_limit(token: &str) -> (TempRoot, Runtime, Origin) {
+    let (temp, runtime, origin) = fixture();
+    let mut gap = new(Kind::Gap);
+    gap.text = bearer_header(Text::MAX_CHARS, token);
+    let item = rule::item(gap, "example", ItemId::FIRST, OffsetDateTime::UNIX_EPOCH).unwrap();
+    Store::open(temp.path().join("data"))
+        .write(|tx| {
+            tx.inbox().put(&item)?;
+            Ok(())
+        })
+        .unwrap();
+    (temp, runtime, origin)
+}
+
+#[test]
+fn a_short_bearer_token_at_the_field_limits_is_masked_without_growing() {
+    for token in ["a", "ab"] {
+        let stars = "*".repeat(token.len());
+        let text_masked = bearer_header(Text::MAX_CHARS, &stars);
+        let line_masked = bearer_header(Line::MAX_CHARS, &stars);
+        let mut correction = new(Kind::Correction);
+        correction.text = bearer_header(Text::MAX_CHARS, token);
+        correction.quote = Some(bearer_header(Text::MAX_CHARS, token));
+        correction.source = Some(bearer_header(Line::MAX_CHARS, token));
+        correction.repo = Some(bearer_header(Line::MAX_CHARS, token));
+        correction.at = Some(bearer_header(Line::MAX_CHARS, token));
+        let canon = bearer_header(Line::MAX_CHARS, token);
+        let item = rule::item(
+            correction,
+            &canon,
+            ItemId::FIRST,
+            OffsetDateTime::UNIX_EPOCH,
+        )
+        .unwrap();
+
+        let redacted = redactor().item(item).unwrap();
+
+        let said = redacted.said.as_ref().unwrap();
+        assert_eq!(redacted.text.as_str(), text_masked);
+        assert_eq!(said.quote.as_str(), text_masked);
+        assert_eq!(said.source.as_str(), line_masked);
+        assert_eq!(redacted.repo.as_ref().unwrap().as_str(), line_masked);
+        assert_eq!(redacted.at.as_ref().unwrap().as_str(), line_masked);
+        assert_eq!(redacted.canon.as_str(), line_masked);
+    }
+}
+
+#[test]
+fn drafting_an_item_at_the_text_limit_with_a_short_bearer_token_succeeds() {
+    for token in ["a", "ab"] {
+        let (_temp, runtime, origin) = stored_at_the_text_limit(token);
+        let drafted = inbox::exec(
+            &runtime,
+            &origin,
+            Command::Draft {
+                id: ItemId::FIRST,
+                input: Input::Json(CHANGE.as_bytes().to_vec()),
+            },
+        )
+        .into_parts()
+        .0;
+        assert!(
+            matches!(drafted, Ok(Outcome::Changed { .. })),
+            "{drafted:?}"
+        );
+        let items = stored(&runtime, &origin);
+        let masked = bearer_header(Text::MAX_CHARS, &"*".repeat(token.len()));
+        assert_eq!(items[0].text.as_str(), masked);
+    }
+}
+
+#[test]
+fn resolving_an_item_at_the_text_limit_with_a_short_bearer_token_succeeds() {
+    for token in ["a", "ab"] {
+        let (_temp, runtime, origin) = stored_at_the_text_limit(token);
+        let resolved = inbox::exec(
+            &runtime,
+            &origin,
+            Command::Resolve {
+                id: ItemId::FIRST,
+                resolution: Resolution::Rejected(String::from("no")),
+            },
+        )
+        .into_parts()
+        .0;
+        assert!(
+            matches!(resolved, Ok(Outcome::Changed { .. })),
+            "{resolved:?}"
+        );
+        let items = stored(&runtime, &origin);
+        let masked = bearer_header(Text::MAX_CHARS, &"*".repeat(token.len()));
+        assert_eq!(items[0].text.as_str(), masked);
+    }
 }
 
 fn copy_fixture(from: &std::path::Path, to: &std::path::Path) {
