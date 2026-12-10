@@ -125,9 +125,11 @@ is_merged_commit() {
 # Porcelain status of a worktree, used as its dirty marker. Untracked files are
 # always listed: `--untracked-files=all` overrides a user's
 # status.showUntrackedFiles=no, which would otherwise hide them from the gates.
+# `--no-optional-locks` stops status from refreshing and writing back the
+# worktree's index when its stat cache is stale; the dry run changes nothing.
 worktree_status() {
     local wt_path=$1
-    git -C "$wt_path" status --porcelain --untracked-files=all </dev/null
+    git --no-optional-locks -C "$wt_path" status --porcelain --untracked-files=all </dev/null
 }
 
 save_worktree_patch() {

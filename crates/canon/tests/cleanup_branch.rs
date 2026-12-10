@@ -379,6 +379,75 @@ fn dry_run_reports_marks_and_changes_no_worktree_or_branch() {
     assert_eq!(fs::read_dir(&fixture.tmpdir).unwrap().count(), 0);
 }
 
+/// Gives every tracked file of `dir` an old mtime. The content is unchanged, but
+/// the index's stat cache no longer matches the disk, so a status read has to
+/// re-check the contents and may refresh the index.
+fn make_stat_stale(temp: &cw_testkit::TempRoot, dir: &Path) {
+    let out = git_in(temp, dir, &["ls-files", "-z"]);
+    let names = String::from_utf8(out.stdout).unwrap();
+    for name in names.split('\0').filter(|name| !name.is_empty()) {
+        let touched = temp
+            .command("touch")
+            .args(["-t", "200101010000"])
+            .arg(dir.join(name))
+            .output_with_deadline()
+            .expect("run touch");
+        assert!(touched.status.success(), "touch failed for {name}");
+    }
+}
+
+/// The index file of the checkout at `dir`. A linked worktree keeps its own
+/// index under its git directory, not under the common one.
+fn index_file(temp: &cw_testkit::TempRoot, dir: &Path) -> PathBuf {
+    let git_dir =
+        String::from_utf8(git_in(temp, dir, &["rev-parse", "--absolute-git-dir"]).stdout).unwrap();
+    PathBuf::from(git_dir.trim()).join("index")
+}
+
+#[test]
+fn dry_run_with_stale_stat_cache_reports_same_plan_and_changes_no_index() {
+    let fixture = setup_repo_fixture();
+    let fresh = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let fresh_stderr = String::from_utf8_lossy(&fresh.stderr);
+    assert_eq!(fresh.status.code(), Some(0), "{fresh_stderr}");
+
+    let checkouts = [
+        &fixture.primary,
+        &fixture.wt_invoking,
+        &fixture.wt_agent,
+        &fixture.wt_dirty,
+        &fixture.wt_merged,
+        &fixture.wt_detached,
+    ];
+    for dir in checkouts {
+        make_stat_stale(&fixture.temp, dir);
+    }
+    let indexes_before: Vec<(PathBuf, Vec<u8>)> = checkouts
+        .iter()
+        .map(|dir| {
+            let index = index_file(&fixture.temp, dir);
+            let bytes = fs::read(&index).unwrap();
+            (index, bytes)
+        })
+        .collect();
+
+    let stale = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let stale_stderr = String::from_utf8_lossy(&stale.stderr);
+    assert_eq!(stale.status.code(), Some(0), "{stale_stderr}");
+    assert_eq!(
+        stale.stdout, fresh.stdout,
+        "a stale stat cache changed the reported plan"
+    );
+    for (index, before) in indexes_before {
+        assert_eq!(
+            fs::read(&index).unwrap(),
+            before,
+            "dry run rewrote the index at {}",
+            index.display()
+        );
+    }
+}
+
 #[test]
 fn confirm_saves_dirty_worktree_patches_and_removes_selected_items() {
     let fixture = setup_repo_fixture();
