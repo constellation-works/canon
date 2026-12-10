@@ -22,7 +22,9 @@ Examples:
 It writes the standards canon.toml declares, read from git objects at one
 commit, with README.md, canon.lock, check.sh and SHA256SUMS, and rewrites
 the managed block in the instruction file. Nothing from the canon runs.
-It refuses a commit the canon's declared URL does not have, asking that
-URL with your git credentials, so land a change in the canon before
-syncing it. Review the diff like a dependency bump, then run
-'sh <path>/check.sh'.
+It never fills or updates the mirror; 'canon fetch' does. It refuses a
+commit the canon's declared URL does not have, asking that URL with your
+git credentials, so land a change in the canon before syncing it. That
+check writes nothing to the repository, but it may fetch the URL's
+objects into the mirror or the --canon clone. Review the diff like a
+dependency bump, then run 'sh <path>/check.sh'.

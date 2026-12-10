@@ -354,10 +354,13 @@ accepts today's `constellation-standards` markers and replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
 mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
-which `canon fetch` fills. `fetch` is the only command that fetches a canon. Before it writes,
-`sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
+which `canon fetch` fills. `fetch` is the only command that fills or updates a mirror. Before it
+writes to the adopter, `sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
 pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
-(`canon_source_unreadable`): a lock never pins a commit that only a local clone has. A
+(`canon_source_unreadable`): a lock never pins a commit that only a local clone has. That
+check runs `git` in the operator's profile and, when the mirror or `--canon` clone lacks an
+advertised tip, fetches those objects into it, writing no ref, tag or `FETCH_HEAD`, so a refusal
+leaves the adopter untouched but may leave new objects in the source clone. A
 shallow clone whose history cannot show a branch or tag reaching the commit is refused as
 undecided (`shallow_clone`), never as unpublished.
 
@@ -403,7 +406,8 @@ As built, settled by formation-0-capt:
   `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
   `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
-  `--canon <dir>`, which never fetches.
+  `--canon <dir>`, which `fetch` never touches; the provenance check below may still add objects
+  to that clone.
 - **Names.** A canon file name holding a control character is refused, as one that leaves the
   root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
 - **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
@@ -433,7 +437,9 @@ As built, settled by formation-0-capt:
 Four choices set new surface; the owner settled them in formation request
 req-g-11-9b22c144 (option a). The default commit is the mirror's
 `origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
-(`canon_not_fetched`): a sync never fetches. A fetch's `git` runs in the operator's profile
+(`canon_not_fetched`): a sync never fills or updates a mirror. A fetch's `git`, and the `git` of
+a sync's provenance check (which may fetch advertised objects into the mirror or `--canon`
+clone, never a ref), run in the operator's profile
 with an allow-listed environment (`PATH`, `HOME`, `USER`, `LOGNAME`, the ssh agent and
 `GIT_SSH*`, the askpass helpers, the proxies and the certificate variables), so credential
 helpers apply; every other `git` call stays sealed. A sync removes only what it owns,

@@ -491,7 +491,9 @@ need a clone of the canon there, and the canon may be private.
 - `canon sync` asks the canon's declared URL, with the operator's git credentials, whether a
   branch or tag there reaches the commit it would pin. It is asked last, after every other
   refusal and before any write. A commit none reaches is `canon_commit_unpublished`; a URL
-  that cannot be read is `canon_source_unreadable`. Either refusal writes nothing.
+  that cannot be read is `canon_source_unreadable`. Either refusal writes nothing to the
+  adopter. The check's `git` may still fetch the advertised objects into the mirror or the
+  `--canon` clone (no ref, tag or `FETCH_HEAD`), so a refusal can leave new objects there.
 - `check.sh` embeds the digest of the `canon.lock` it was generated with, and fails when the
   lock differs. `canon check` and the integrity in `canon status` apply the same rule. The
   check needs no network and runs no git, so nothing in adopter CI clones or fetches.
