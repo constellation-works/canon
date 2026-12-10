@@ -2,7 +2,7 @@
 type: guide
 summary: How canon is used day to day — what to ask your agents for, the few commands worth running yourself, and where each decision comes back to you.
 created_date: 2026-11-22
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # Using canon
