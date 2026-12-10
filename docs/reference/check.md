@@ -1,130 +1,154 @@
 ---
 type: guide
 summary: Command reference for canon check, running the vendored integrity and rule checks, baseline comparison and pin distance reporting.
+reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
+question: "How does canon check verify your vendored standards, compare findings against a baseline, and report pin distances?"
 created_date: 2026-12-10
 updated_date: 2026-12-10
 ---
 
 # Check
 
+Run `canon check` to execute your vendored `check.sh` integrity and rule checks and, when a canon mirror or clone is available, report how far each pinned standard is from the canon.
+
+`canon check` writes nothing to your repository and is not audited.
+
+## Contents
+
+- [Running a check](#running-a-check)
+- [Integrity checks and CI dependencies](#integrity-checks-and-ci-dependencies)
+- [Comparing findings with canon.baseline](#comparing-findings-with-canonbaseline)
+- [Pin distance reporting](#pin-distance-reporting)
+- [Locking and concurrent edits](#locking-and-concurrent-edits)
+- [Output, exit codes and refusals](#output-exit-codes-and-refusals)
+
+## Running a check
+
+From the repository root, run `canon check` to check your working tree, or pass `--canon` and `--to` to measure pins against a specific canon revision:
+
 ```sh
 canon check
 canon check --canon . --to HEAD --json
 ```
 
-`check` runs `sh ./<path>/check.sh` from the repository's root, where
-`[adopt] path` names the vendored directory: the file in your working tree,
-expected to be the copy `canon sync` generated. The launcher does not verify
-that: it only refuses a `check.sh` that is a symbolic link, or one with a
-link on the way to it (`path_link`), then runs whatever is there. The
-integrity checks — the vendored files against `SHA256SUMS`, `canon.lock`
-against the lock the script was generated with, the managed block — run
-inside the script itself, so a modified `check.sh` runs before
-anything verifies it, and the process group, 600-second deadline, 1 MiB
-output cap and allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL`
-and `TMPDIR` only) bound that child without authenticating it. Only run
-`check` in a checkout whose script you trust, and review each sync's diff
-like a dependency bump. The command
-exits as the script does: 0 when intact and clean, 1 for a changed, added
-or removed file, a `canon.lock` other than the bound one, a missing block
-or a check's findings (`check_failed`), and
-2 when the script cannot run (`check_cannot_run`): no SHA-256 tool, a check
-that exits 2, a signal, the deadline, or no `check.sh` yet (run `canon sync`).
-Whenever the script runs, what it printed comes first, on stdout, and the
-failure after it. A refusal before the script runs prints no payload: no `check.sh`
-(exit 2), a declaration `canon lint` rejects (an `[adopt] format` this tool does not read
-among them), a `canon.lock` of a format it does not read (`format_unsupported`; a missing
-lock is not that), or a canon that `--to` or
-`--canon` names and that cannot be read (exit 1, the same code as findings;
-the error's code tells them apart). Apart from the missing `check.sh`, the one
-usage error among those refusals is a `--to` with no `--canon` whose canon URL
-names no mirror (`canon_url_unsupported`, `canon_url_invalid`): it exits 2, as a missing
-`check.sh` does, and prints no payload. The MCP `check` tool runs the same
-script with the server's access, so the same trust applies.
+| Flag | Default | Effect |
+|---|---|---|
+| `--to <REV>` | Mirror's `origin/HEAD`, or `HEAD` of `--canon` | Canon commit to measure pins against |
+| `--canon <DIR>` | None (uses mirror from `canon fetch`) | Local canon clone to read instead of the mirror |
+| `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-The check's integrity stage (the manifest, the lock binding and the managed block)
-needs no network and no `git`, so it runs in an adopter's CI without access to the
-canon, which may be private: `sh <path>/check.sh` (or `canon check` with no mirror and
-no `--canon`) uses only POSIX `sh`, `sha256sum` or `shasum`, and the usual text tools.
-The selected scripts run after it and keep their own dependencies: a script may call
-`git` (the STD-11 script does when `git` is available, with a fallback) or reach a
-network, and `check.sh` neither provides nor blocks that, so the whole run is offline
-and git-free only when the selected scripts are. An adopter of a standard
-that holds a Python script (`checks/<name>.py`) also needs `python3` on the
-`PATH` where `check.sh` runs: it runs the script as `python3 -I -B <script>`,
-and a missing `python3` is a check that cannot run, exit 2, never findings.
+`check` runs `sh ./<path>/check.sh` from the repository root, where `[adopt] path` (default `docs/standards`) names the vendored directory.
 
-With a `canon.baseline` beside `canon.toml` (format.md §7.1), `check.sh` also compares
-what the scripts printed with it, in `sh` and `awk` and so with no canon binary. It counts
-the finding lines (`STD-nn §Rn <path>[:<line>]: <what>`) by rule and path. A path with more
-findings than its entry, or a finding with no entry, fails with exit 1 and is printed on
-stderr; a path with fewer findings than its entry passes, and a notice says the baseline can
-be lowered. A script that exits 1 without printing a finding line still fails. A baseline
-line it cannot read (a CRLF line among them), a repeated key, or a `canon.baseline` it cannot
-open or read is a check that cannot run, exit 2. If that error occurs together with a script that
-exits 1 without printing a finding line, the script failure takes precedence: the checker exits 1
-and retains the baseline diagnostic. Otherwise, the baseline error exits 2, including when a
-script prints structured findings. With no `canon.baseline`, any finding fails. `canon lint` reports an entry for a rule with no
-`[[adopt.deviation]]` (`baseline_no_deviation`), a malformed line (`baseline_malformed`) and a
-repeated rule and path (`baseline_duplicate`); it does not yet write the file or check that an
-entry was not raised.
-Each generated `check.sh`
-embeds the SHA-256 of the `canon.lock` the same sync wrote, in its
-`# canon-lock-sha256:` line, and fails offline, exit 1, when `canon.lock` is
-missing or differs from it (`<path>/canon.lock differs from the lock this
-check.sh was generated for`), even when `SHA256SUMS` was edited to match. It
-does not ask whether the locked commit is on the canon's URL: `canon sync`
-refuses to write such a lock, and `canon status` audits the pins written
-([Fetch and sync](adopt.md#fetch-and-sync), [Status](status.md)). Neither the integrity
-stage nor the `canon check` reading clones or fetches the canon; a selected script may (see
-above).
+### Trust boundary and containment
 
-A concurrent sync can make check return `concurrent_edit`; wait for the writer
-to finish and run `canon check` again. Check takes the repository lock, shared,
-to recheck the pins and stamp what a sync writes (`canon.toml`, the vendored
-directory and the instruction file), runs the script without it, and takes it
-again to stamp once more. It refuses if the pins changed during measurement,
-if a writer holds the lock at either point, or if the two stamps differ,
-because a sync, an `adopt` or anything else wrote, created or removed one of
-those files while the script ran; that refusal withholds the script's result
-and prints no payload. A sync that writes nothing leaves the result standing.
+`check` runs whatever `check.sh` sits in your working tree, expected to be the script `canon sync` generated. The launcher does not verify `check.sh` against `SHA256SUMS`; it only refuses a `check.sh` that is a symbolic link or has a link on the path to it (`path_link`).
 
-With a canon to read, the mirror `canon fetch` fills or a local clone
-`--canon <dir>`, at its default commit or `--to <rev>`, it also says how far
-each pin in `canon.lock` is from that commit: `current`, `behind` (a later
-version with binding changes, or an unreadable pinned tree), `inapplicable` (a later
-format 2 version with equivalent binding parts), `editorial` (the same version with other bytes, by the directory's
-tree hash), `ahead` (an earlier version), `missing` (the canon has no such
-standard) or `unreadable` (the canon's copy has no version this tool reads).
-A pin that is not current is also a warning, and an `ahead` pin warns that
-the mirror may be older than `canon.lock`. It never fetches: with no mirror,
-or a mirror or canon it cannot read (a URL that names no mirror, no
-`origin/HEAD`, a `canon.toml` the format rejects), it leaves the distance
-out, says why in a notice, and continues toward the script. The later lock
-and pin recheck can still refuse with `concurrent_edit` before launch, and
-the stamp after the script can refuse with it too. If
-`--to` or `--canon` is explicit, the selected revision or local clone must be
-readable; otherwise the check refuses before the script runs with no payload:
-exit 1, including `canon_not_fetched` when `--to` is used without a mirror, or
-exit 2 for the usage error above (a `--to` whose canon URL names no mirror).
+The integrity checks — verifying vendored files against `SHA256SUMS`, checking `canon.lock` against the bound hash, and checking the managed block — run inside `check.sh` itself. A modified `check.sh` therefore executes before anything checks it.
 
-For pin measurement, a regular `canon.lock` larger than 4 MiB produces a
-notice that the pins are not measured. If it is still oversized at the locked
-recheck, the integrity script runs with pin distances unavailable. If the lock
-changes size availability between the initial read and locked recheck, check
-refuses with `concurrent_edit` before launching the script, whether an
-oversized lock becomes readable or a readable lock becomes oversized. A lock
-path that is not a regular file (including a symbolic link or FIFO), or any
-other I/O error reading it, refuses the check before the script runs. A
-missing lock supplies no pins; with the generated `SHA256SUMS`, the script
-reports the missing vendored file as an integrity failure. Malformed lock
-contents also supply no pins without a lock-read notice, so `standards` is
-`[]`; the script checks the file's bytes against `SHA256SUMS` but does not
-parse its TOML, so malformed contents fail integrity when they do not match
-the recorded checksum. Output past the cap, output whose tail may be missing,
-and processes the script left that could not be stopped are each a warning.
-With `--json`, the result is `{"root", "path", "exit",
-"lines", "canon", "standards"}`: `exit` is `null` when the script did not
-exit on its own, `canon` is `{"url", "commit"}` or `null`, and each standard
-is `{"id", "pinned", "current", "distance"}`. A check writes nothing and is
-not audited.
+To bound the child without authenticating it, `check` runs `check.sh` in its own process group with a 600-second deadline, a 1 MiB merged output cap, and an allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` only).
+
+Only run `check` in a checkout whose script you trust, and review every sync diff like a dependency bump. The [MCP](mcp.md) `check` tool runs the same script with the server's access, so the same trust applies.
+
+## Integrity checks and CI dependencies
+
+The integrity stage (manifest verification, lock binding and managed-block check) needs no network and no `git`. It runs in an adopter's CI without access to the canon, even when the canon is private.
+
+Running `sh <path>/check.sh` directly — or `canon check` with no mirror and no `--canon` — uses only POSIX `sh`, `sha256sum` or `shasum`, and standard text tools.
+
+Each generated `check.sh` embeds the SHA-256 of the `canon.lock` that the same sync wrote in its `# canon-lock-sha256:` line. It fails offline (exit 1) when `canon.lock` is missing or differs (`<path>/canon.lock differs from the lock this check.sh was generated for`), even if `SHA256SUMS` was edited to match.
+
+`check.sh` does not ask whether the locked commit exists on the canon's URL. `canon sync` refuses to write an unpublished lock ([Fetch and sync](adopt.md#fetch-and-sync)), and `canon status` audits pins already written ([Status](status.md)). Neither the integrity stage nor `canon check`'s pin read clones or fetches the canon.
+
+Selected rule scripts run only after the integrity stage passes, and they keep their own dependencies. A script may call `git` (the STD-11 script does when `git` is available, with a fallback) or reach a network; `check.sh` neither provides nor blocks that, so the full run is offline and git-free only when the selected scripts are.
+
+If you adopt a standard with a Python script (`checks/<name>.py`), `python3` must be on `PATH`. `check.sh` runs it as `python3 -I -B <script>`; a missing `python3` is recorded as a check that cannot run (exit 2 when no other script produces findings, never treated as findings).
+
+## Comparing findings with canon.baseline
+
+When a `canon.baseline` file sits beside `canon.toml` ([format.md §7.1](../format.md#71-canonbaseline)), `check.sh` compares script output against it using `sh` and `awk`, requiring no `canon` binary. Without `canon.baseline`, any finding fails.
+
+`check.sh` counts finding lines (`STD-nn §Rn <path>[:<line>]: <what>`) by rule and path and applies these outcomes:
+
+| Situation | Exit | Behaviour |
+|---|---|---|
+| More findings than baseline entry, or no entry | 1 | Fails and prints each excess or unrecorded finding on stderr |
+| Fewer findings than entry (including zero) | 0 | Passes and prints a notice that the baseline can be lowered |
+| Script exits 1 with no finding line printed | 1 | Fails even with a baseline |
+| `canon.baseline` is a symlink or not a regular file | 2 | Fails before running rule scripts |
+| Unreadable baseline, malformed line (including CRLF), or duplicate key | 2 | Reported as cannot run (unless paired with an unstructured exit-1 script) |
+
+If a baseline read or parse error occurs alongside a script that exits 1 without printing a finding line, the script failure takes precedence: `check.sh` exits 1 while keeping the baseline diagnostic. Otherwise, the baseline error exits 2, even when a script prints structured findings.
+
+`canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). It does not yet write the file or verify that an entry was not raised.
+
+## Pin distance reporting
+
+When a canon is reachable — either the mirror `canon fetch` filled or a local clone passed with `--canon <dir>`, at its default commit or `--to <rev>` — `check` reports each pin's distance from that commit. It never fetches.
+
+| Distance | Meaning |
+|---|---|
+| `current` | Same version and matching directory tree hash |
+| `behind` | Later canon version with binding changes, or an unreadable pinned tree |
+| `inapplicable` | Later format 2 version whose changes leave your binding parts unchanged |
+| `editorial` | Same version with different bytes, by the standard directory's tree hash |
+| `ahead` | Canon commit holds an earlier version than `canon.lock` |
+| `missing` | Canon commit has no such standard |
+| `unreadable` | Canon's copy of the standard has no version this tool reads |
+
+Every pin that is not `current` prints a warning, and an `ahead` pin warns that the mirror may be older than `canon.lock`.
+
+Without `--to` or `--canon`, a missing mirror or an unreadable mirror or canon (such as an unsupported URL, no `origin/HEAD`, or an invalid canon `canon.toml`) skips pin distances, explains why in a notice, and continues toward `check.sh`. The later lock and pin recheck and post-script stamp can still refuse with `concurrent_edit`.
+
+With an explicit `--to` or `--canon`, the chosen revision or clone must be readable. Otherwise `check` refuses before running `check.sh` and prints no payload: exit 1 (including `canon_not_fetched` when `--to` is used without a mirror) or exit 2 when `--to` without `--canon` uses a URL that names no mirror (`canon_url_unsupported` or `canon_url_invalid`).
+
+### How canon.lock is read for pin distances
+
+| `canon.lock` state | Effect on pin measurement and script run |
+|---|---|
+| Regular file over 4 MiB | Prints a notice that pins are not measured; if still oversized at the locked recheck, `check.sh` runs with pin distances unavailable |
+| Size flips across 4 MiB between initial read and locked recheck | Refuses with `concurrent_edit` before launching `check.sh` (in either direction) |
+| Unsupported format version | Refuses with `format_unsupported` (exit 1, no payload) before launching `check.sh` |
+| Symlink, FIFO or other I/O error | Refuses before launching `check.sh` (`path_link`, `path_not_regular` or `io_failed`) |
+| Missing | Supplies no pins; with generated `SHA256SUMS`, `check.sh` reports an integrity failure |
+| Malformed TOML | Supplies no pins without a lock-read notice (`standards` is `[]`); `check.sh` verifies bytes against `SHA256SUMS` without parsing TOML |
+
+## Locking and concurrent edits
+
+`check` reads `canon.toml` and `canon.lock` and measures pin distances before taking any repository lock.
+
+Before launching `check.sh`, it takes a shared repository lock to recheck `canon.lock`, verify format 2 staleness (`checks_stale`) and `canon.toml` bytes, and stamp what a sync writes (`canon.toml`, the vendored directory and the instruction file).
+
+It releases the lock while `check.sh` runs, then takes the shared lock again afterwards to stamp those paths once more.
+
+`check` refuses with `concurrent_edit` — withholding the script's result and printing no payload — if pins changed during measurement, a writer holds the lock at either point, or the two stamps differ because a `sync`, `adopt` or outside edit changed a stamped file while `check.sh` ran. A `sync` that writes nothing leaves the result standing; wait for the writer to finish and run `canon check` again.
+
+## Output, exit codes and refusals
+
+Whenever `check.sh` runs, its output appears first on stdout and any failure follows it. Output past the 1 MiB cap, output whose tail may be missing because a process held the pipe open, and processes left behind that could not be stopped each produce a warning.
+
+With `--json`, `check` returns one object:
+
+| Field | Value |
+|---|---|
+| `root` | Repository root, as given |
+| `path` | Vendored directory relative to root |
+| `exit` | Script exit code, or `null` when it did not exit on its own |
+| `lines` | Script stdout and stderr merged, one entry per line |
+| `canon` | `{"url", "commit"}` measured against, or `null` when unavailable |
+| `standards` | Array of `{"id", "pinned", "current", "distance"}` |
+
+### Exit codes and refusals
+
+| Exit | Code | Payload | Cause |
+|---|---|---|---|
+| 0 | — | yes | Vendored copy intact, managed block valid and rule checks clean |
+| 1 | `check_failed` | yes | Changed, added or removed file; mismatched `canon.lock`; missing or altered block; or rule findings |
+| 2 | `check_cannot_run` | yes | Script exited 2 (or another code besides 0 or 1), no SHA-256 tool, signal, 600 s deadline or interrupted |
+| 2 | `check_cannot_run` | no | Missing `<path>/check.sh` (run `canon sync`), or `sh` could not be started |
+| 2 | `canon_url_unsupported`, `canon_url_invalid` | no | Explicit `--to` without `--canon` whose declared URL names no mirror |
+| 1 | `path_link` | no | `check.sh` (or a directory on its path) or `canon.lock` is a symbolic link |
+| 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
+| 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
+| 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
+| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, or stamped files changed while `check.sh` ran |
+| 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
