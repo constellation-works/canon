@@ -2035,6 +2035,56 @@ fn seeded_check_preserves_final_shell_continuation() {
 }
 
 #[test]
+fn seeded_check_passes_hand_arguments_to_the_original_script() {
+    let canon = Canon::new();
+    let (source, _) = seed_source(&canon);
+    let script = source.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' \"STD-01 §R1 file: finding $# $1 $2\"\nexit 1\n",
+    )
+    .unwrap();
+    canon.fx.git(&source, &["add", "-A"]);
+    canon
+        .fx
+        .git(&source, &["commit", "-qm", "argument-taking script"]);
+    let out = canon.amend(seeded(&source, "HEAD"));
+    let id = out["standard"].as_str().unwrap();
+    assert_ne!(id, "STD-01");
+    canon.commit("seeded standard");
+    let wrapped = canon.standard_dir(id).join("checks/todo-item.sh");
+    let direct = canon
+        .fx
+        .command("sh")
+        .arg(&script)
+        .args(["alpha", "beta"])
+        .output()
+        .unwrap();
+    let run = canon
+        .fx
+        .command("sh")
+        .arg(&wrapped)
+        .args(["alpha", "beta"])
+        .output()
+        .unwrap();
+    assert_eq!(direct.status.code(), Some(1), "{}", text(&direct.stderr));
+    assert_eq!(
+        run.status.code(),
+        direct.status.code(),
+        "{}",
+        text(&run.stderr)
+    );
+    assert_eq!(
+        text(&direct.stdout),
+        "STD-01 §R1 file: finding 2 alpha beta\n"
+    );
+    assert_eq!(
+        text(&run.stdout),
+        format!("{id} §R1 file: finding 2 alpha beta\n")
+    );
+}
+
+#[test]
 fn seeded_check_preserves_legacy_citation_in_predicate() {
     let canon = Canon::new();
     let (source, _) = seed_source(&canon);
