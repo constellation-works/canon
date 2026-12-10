@@ -791,3 +791,84 @@ fn unmerged_worktree_cannot_be_saved_and_is_kept_on_confirm() {
     assert!(!fixture.wt_merged.exists());
     assert!(!fixture.wt_detached.exists());
 }
+
+#[test]
+fn saved_patches_stay_applicable_under_color_and_textconv_config() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+    commit_file(
+        &fixture.temp,
+        wt,
+        ".gitattributes",
+        "tracked.txt diff=rot\n",
+        "add attributes",
+    );
+    let base_rev = head_rev(&fixture.temp, wt);
+
+    fs::write(wt.join("tracked.txt"), "staged text\n").unwrap();
+    git_in(&fixture.temp, wt, &["add", "tracked.txt"]);
+    fs::write(wt.join("tracked.txt"), "worktree text\n").unwrap();
+
+    // The user's own config must not leak color codes or textconv output into
+    // the saved patches; both would make `git apply` reject them.
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_KEY_0", "color.ui")
+        .env("GIT_CONFIG_VALUE_0", "always")
+        .env("GIT_CONFIG_KEY_1", "color.diff")
+        .env("GIT_CONFIG_VALUE_1", "always")
+        .env("GIT_CONFIG_KEY_2", "diff.rot.textconv")
+        .env("GIT_CONFIG_VALUE_2", "rev")
+        .stdin(Stdio::null())
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let staged_patch =
+        reported_patch_for(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    let worktree_patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+
+    let verify_wt = fixture.temp.elsewhere("verify-color-textconv");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", "--index", staged_patch.to_str().unwrap()],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", worktree_patch.to_str().unwrap()],
+    );
+
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "tracked.txt"),
+        "staged text\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
+        "worktree text\n"
+    );
+}

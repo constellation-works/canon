@@ -122,13 +122,15 @@ save_worktree_patch() {
         base=$(git -C "$wt_path" hash-object -t tree /dev/null </dev/null) || return 1
     fi
 
+    # Saved patches must apply with `git apply`: pin prefixes, and disable
+    # colour codes, textconv and external diff drivers from the user's config.
     local -a diff_cfg=(-c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false)
 
-    if ! git -C "$wt_path" "${diff_cfg[@]}" diff --cached --no-ext-diff --binary "$base" </dev/null >"$staged_patch_file"; then
+    if ! git -C "$wt_path" "${diff_cfg[@]}" diff --cached --no-ext-diff --no-textconv --no-color --binary "$base" </dev/null >"$staged_patch_file"; then
         return 1
     fi
 
-    if ! git -C "$wt_path" "${diff_cfg[@]}" diff --no-ext-diff --binary </dev/null >"$patch_file"; then
+    if ! git -C "$wt_path" "${diff_cfg[@]}" diff --no-ext-diff --no-textconv --no-color --binary </dev/null >"$patch_file"; then
         return 1
     fi
 
@@ -145,7 +147,7 @@ save_worktree_patch() {
             return 1
         fi
         local diff_rc=0
-        (cd "$wt_path" && git "${diff_cfg[@]}" diff --no-index --no-ext-diff --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
+        (cd "$wt_path" && git "${diff_cfg[@]}" diff --no-index --no-ext-diff --no-textconv --no-color --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
         if [[ "$diff_rc" -gt 1 ]]; then
             return 1
         fi
