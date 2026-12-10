@@ -632,6 +632,9 @@ over a fixture-repository test
 `crates/canon/tests/cli.rs` (`version_is_one_line_naming_the_semver_and_the_build_commit`),
 `crates/canon/tests/golden.rs` (`version_matches_a_golden`)
 
+**Principles:** CP-4 over CP-5: a nested cargo build in every test run costs more than the
+scratch-clone trial, which measures the index behaviour directly.
+
 ### Context
 
 `canon --version` and the MCP server's version name the build commit, with `-dirty` when the
@@ -664,8 +667,8 @@ test harness cannot reach it: a test of it has to run a nested `cargo build` of 
 
 ### Consequences
 
-- A change that puts a plain `git status` back into the build script passes the test suite.
-  Review is the only guard against that regression.
+- Cost: a change that puts a plain `git status` back into the build script passes the test
+  suite. Review is the only guard against that regression.
 - The index behavior is not verified on macOS or Windows; the evidence above is Linux only.
 - Revisit this when the build script becomes reachable from the test harness, or when another
   git call is added to it.
