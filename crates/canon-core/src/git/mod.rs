@@ -489,7 +489,8 @@ impl Repository {
     /// For each path changed by a commit reachable from `HEAD`, the
     /// committer time of the newest such commit, in seconds since the Unix
     /// epoch, in one walk of the history: renames are not followed and a
-    /// merge's own diff is not read. Empty when `HEAD` names no commit.
+    /// merge is compared with its first parent. Empty when `HEAD` names no
+    /// commit.
     ///
     /// # Errors
     ///
@@ -508,6 +509,7 @@ impl Repository {
             .run(
                 &Call::new(CALL)
                     .flag("--no-renames")
+                    .flag("--diff-merges=first-parent")
                     .flag("--format=%x01%ct")
                     .flag("-z")
                     .flag("--name-only")

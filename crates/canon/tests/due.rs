@@ -201,6 +201,49 @@ fn a_certified_file_that_changes_is_due_again() {
 }
 
 #[test]
+fn a_merge_that_changes_a_file_is_its_last_changed_commit() {
+    let fx = Fixture::new();
+    let dir = adopter(&fx);
+
+    fx.git(&dir, &["switch", "-c", "feature"]);
+    std::fs::write(dir.join("src/main.rs"), "fn main() { feature(); }\n").unwrap();
+    commit_at(&fx, &dir, "2026-04-01");
+    fx.git(&dir, &["switch", "main"]);
+    std::fs::write(dir.join("src/old.rs"), "fn old() { main(); }\n").unwrap();
+    commit_at(&fx, &dir, "2026-04-15");
+
+    let stamp = "2026-05-01T12:00:00Z";
+    let merged = fx
+        .command("git")
+        .arg("-C")
+        .arg(&dir)
+        .args(["merge", "--no-ff", "--no-edit", "feature"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env("GIT_AUTHOR_DATE", stamp)
+        .env("GIT_COMMITTER_DATE", stamp)
+        .output_with_deadline()
+        .unwrap();
+    assert!(merged.status.success(), "merge: {merged:?}");
+
+    let due = json_in(&fx, &dir, &["due"]);
+    let files = due["batch"].as_array().unwrap();
+    let old = files
+        .iter()
+        .position(|file| file["path"] == "src/old.rs")
+        .unwrap();
+    let main = files
+        .iter()
+        .position(|file| file["path"] == "src/main.rs")
+        .unwrap();
+    assert!(old < main, "{due}");
+    assert_eq!(files[main]["changed"], "2026-05-01", "{due}");
+}
+
+#[test]
 fn the_batch_keeps_to_its_bounds_and_its_skips() {
     let fx = Fixture::new();
     let dir = adopter(&fx);
