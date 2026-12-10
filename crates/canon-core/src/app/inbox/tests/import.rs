@@ -22,8 +22,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A scribe that logs each call and answers `entry list` from `list.json`
-/// in its root; `entry pickup` fails while `fail-pickup` exists and stalls
-/// while `sleep-pickup` does.
+/// in its root; `entry pickup` fails while `fail-pickup` exists, stalls
+/// while `sleep-pickup` does, or self-signals after noting a pickup when
+/// `signal-pickup` exists.
 const FAKE_SCRIBE: &str = r#"#!/bin/sh
 root="$SCRIBE_ROOT"
 case "$1" in --root=*) root="${1#--root=}"; shift ;; esac
@@ -32,6 +33,10 @@ case "$1 $2" in
   "entry list") cat "$root/list.json" ;;
   "entry pickup")
     if [ -e "$root/sleep-pickup" ]; then sleep 5; fi
+    if [ -e "$root/signal-pickup" ]; then
+      echo "noted" > "$root/pickup-side-effect"
+      kill -TERM "$$"
+    fi
     if [ -e "$root/fail-pickup" ]; then echo "spool locked" >&2; exit 1; fi
     if [ -e "$root/unreadable-pickup" ]; then
       echo "noted" > "$root/pickup-side-effect"
@@ -305,6 +310,31 @@ fn an_unreadable_pickup_reply_is_unknown_and_retry_does_not_file_again() {
             .count(),
         2
     );
+}
+
+#[test]
+fn a_signaled_pickup_after_its_side_effect_is_unknown_in_unnoted() {
+    let fake = Fake::new();
+    fake.list(&[entry("standard-1", "user", false)]);
+    std::fs::write(fake.root().join("signal-pickup"), "").unwrap();
+
+    let first = fake.import().unwrap();
+    assert_eq!(first.filed.len(), 1);
+    let why = first.filed[0].unnoted.as_deref().unwrap();
+    assert!(
+        why.contains("outcome unknown") && why.contains("exited with a signal"),
+        "{why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fake.root().join("pickup-side-effect")).unwrap(),
+        "noted\n"
+    );
+
+    std::fs::remove_file(fake.root().join("signal-pickup")).unwrap();
+    let retry = fake.import().unwrap();
+    assert!(retry.filed.is_empty());
+    assert_eq!(retry.already.len(), 1);
+    assert!(retry.already[0].unnoted.is_none());
 }
 
 #[test]

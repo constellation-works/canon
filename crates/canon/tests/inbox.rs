@@ -174,6 +174,92 @@ fn each_kind_is_filed_listed_drafted_written_and_resolved() {
 }
 
 #[test]
+fn a_built_cli_reports_a_signaled_add_as_unknown_after_the_backend_persists_it() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let backend_dir = fx.elsewhere("signal-backend");
+    std::fs::create_dir_all(&backend_dir).unwrap();
+    let program = backend_dir.join("writer");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncat > \"$FAKE_BACKEND_DIR/request\"\nkill -TERM \"$$\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let data = fx.root();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config = data.join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\ntimeout = 30\nenv = [\"FAKE_BACKEND_DIR\"]\n",
+            program.display().to_string()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut command = fx.cmd(&[
+        "gap",
+        "--rule",
+        "STD-01@1 §R2",
+        "--text",
+        "a backend can store an add before its signal exit",
+        "--json",
+    ]);
+    let output = command
+        .current_dir(&dir)
+        .env("FAKE_BACKEND_DIR", &backend_dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refusal["code"], "inbox_backend_outcome_unknown");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .unwrap()
+            .contains("run `canon inbox list` before filing it again"),
+        "{refusal}"
+    );
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(backend_dir.join("request")).unwrap()).unwrap();
+    assert_eq!(request["op"], "add");
+
+    let missing_program = fx.elsewhere("missing-backend");
+    std::fs::write(
+        &config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\n",
+            missing_program.display().to_string()
+        ),
+    )
+    .unwrap();
+    let (code, start_error) = json(
+        &fx,
+        &dir,
+        &[
+            "gap",
+            "--rule",
+            "STD-01@1 §R2",
+            "--text",
+            "a command that cannot start has no side effect",
+        ],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(start_error["code"], "inbox_backend_failed");
+    assert!(
+        start_error["error"]
+            .as_str()
+            .unwrap()
+            .contains("could not start"),
+        "{start_error}"
+    );
+}
+
+#[test]
 fn illegal_transitions_and_bad_input_are_refused_with_stable_codes() {
     let fx = Fixture::new();
     let dir = canon(&fx);
