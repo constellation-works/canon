@@ -4,9 +4,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +20,9 @@ FIXTURE_CANON = os.path.join(REPO, "crates", "canon", "tests", "fixture", "canon
 # Seconds a child process (an adapter invocation or a native canon call) may run before its wait
 # fails, so a stalled child cannot hold the suite until the job timeout.
 CHILD_TIMEOUT = 120
+# Seconds a timed-out native child gets to stop on SIGTERM, and so to sweep its own backend,
+# before the runner sends SIGKILL (STD-03 R12).
+STOP_GRACE = 10
 
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
@@ -29,6 +34,113 @@ def canon_program():
         return os.path.abspath(named)
     built = os.path.join(REPO, "target", "debug", "canon")
     return built if os.path.isfile(built) else shutil.which("canon")
+
+
+def _process_table():
+    """`{pid: (ppid, state)}` for every process, from ps (Linux and macOS)."""
+    # ps runs as a child of this process; Popen gives its pid, so the table can leave it out.
+    with subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat="], stdout=subprocess.PIPE,
+                          text=True) as listing:
+        out = listing.communicate()[0]
+    table = {}
+    for line in out.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and fields[0].isdigit() and fields[1].isdigit():
+            table[int(fields[0])] = (int(fields[1]), fields[2])
+    table.pop(listing.pid, None)
+    return table
+
+
+def descendants(pid):
+    """Every live descendant of `pid`, whatever process group or session it is in."""
+    table = _process_table()
+    found, queue = [], [pid]
+    while queue:
+        parent = queue.pop()
+        for child, (ppid, state) in table.items():
+            if ppid == parent and child not in found and not state.startswith("Z"):
+                found.append(child)
+                queue.append(child)
+    return found
+
+
+def alive(pid):
+    """Whether `pid` is a running process; a zombie waiting to be reaped is not."""
+    state = _process_table().get(pid)
+    return state is not None and not state[1].startswith("Z")
+
+
+def _signal(pid, number, group=False):
+    try:
+        (os.killpg if group else os.kill)(pid, number)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+class Child:
+    """One native child under a deadline, owned until it is reaped (STD-03 R11 to R13, R18).
+
+    The child leads its own process group. A timeout, or leaving the `with` block early, sends
+    SIGTERM to the child and its group, so the child's own supervisor can stop and sweep a
+    backend it put in a group of its own. After `grace` seconds it sends SIGKILL to the group and
+    to each descendant that was there when the stop began, then reaps the child. Survival is
+    probed on the processes, never inferred from the lead child's exit. Killing the child alone
+    would leave such a backend running.
+    """
+
+    def __init__(self, argv, grace=STOP_GRACE, **options):
+        self.grace = grace
+        self.process = subprocess.Popen(argv, start_new_session=True, **options)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.stop()
+
+    def communicate(self, input=None, timeout=CHILD_TIMEOUT):
+        """The child's `(stdout, stderr)`; on a timeout, stop it, sweep, then raise TimeoutExpired."""
+        try:
+            return self.process.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.stop()
+            raise
+
+    def stop(self):
+        """Stop the child and everything under it, and reap the child."""
+        pid = self.process.pid
+        members = descendants(pid)
+        _signal(pid, signal.SIGTERM)
+        _signal(pid, signal.SIGTERM, group=True)
+        deadline = time.monotonic() + self.grace
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None and not any(map(alive, members)):
+                break
+            time.sleep(0.05)
+        # The group is probed, not the lead child's exit: a member that ignored SIGTERM is swept.
+        members += [member for member in descendants(pid) if member not in members]
+        _signal(pid, signal.SIGKILL, group=True)
+        for member in members:
+            _signal(member, signal.SIGKILL)
+            _signal(member, signal.SIGKILL, group=True)
+        _signal(pid, signal.SIGKILL)
+        self.process.wait()
+        deadline = time.monotonic() + self.grace
+        while any(map(alive, members)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def run_native(argv, timeout=CHILD_TIMEOUT, grace=STOP_GRACE, **options):
+    """`subprocess.run` for a native canon call, with its backend stopped on a timeout."""
+    options.setdefault("stdout", subprocess.PIPE)
+    options.setdefault("stderr", subprocess.PIPE)
+    options.setdefault("text", True)
+    with Child(argv, grace=grace, **options) as child:
+        out, err = child.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(argv, child.process.returncode, out, err)
 
 
 def git(cwd, *args):

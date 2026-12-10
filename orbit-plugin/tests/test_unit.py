@@ -411,6 +411,76 @@ class Process(unittest.TestCase):
         self.assertEqual(caught.exception.code, "program_unavailable")
 
 
+class NativeChild(unittest.TestCase):
+    """The runner of a native canon call: a timeout ends it and the backend it started."""
+
+    # A stand-in for canon: it starts a backend in a process group of its own, as the kit's runner
+    # does, then waits. On SIGTERM it either sweeps that backend and exits (a supervisor) or
+    # ignores the signal (a stalled one, which only SIGKILL ends).
+    SUPERVISOR = (
+        "import os, signal, subprocess, sys, time\n"
+        "pid_file, mode = sys.argv[1], sys.argv[2]\n"
+        "backend = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)'],\n"
+        "                           preexec_fn=os.setpgrp)\n"
+        "def stop(*_):\n"
+        "    os.killpg(backend.pid, signal.SIGKILL)\n"
+        "    backend.wait()\n"
+        "    os._exit(143)\n"
+        "signal.signal(signal.SIGTERM, stop if mode == 'sweep' else signal.SIG_IGN)\n"
+        "with open(pid_file + '.tmp', 'w') as handle: handle.write(str(backend.pid))\n"
+        "os.rename(pid_file + '.tmp', pid_file)\n"
+        "while True: time.sleep(1)\n")
+
+    def drive(self, mode):
+        """Run the stand-in until its backend is up, time it out and return what was left."""
+        directory = tempfile.mkdtemp(prefix="canon-native-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        pid_file = os.path.join(directory, "backend.pid")
+        backend = []
+        self.addCleanup(lambda: [os.kill(pid, signal.SIGKILL) for pid in backend
+                                 if support.alive(pid)])
+        with support.Child([sys.executable, "-I", "-c", self.SUPERVISOR, pid_file, mode],
+                           grace=2, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            deadline = time.monotonic() + 30
+            while not os.path.exists(pid_file):
+                self.assertLess(time.monotonic(), deadline, "the backend never started")
+                time.sleep(0.02)
+            with open(pid_file, encoding="utf-8") as handle:
+                backend.append(int(handle.read()))
+            self.assertTrue(support.alive(backend[0]))
+            self.assertNotEqual(os.getpgid(backend[0]), child.process.pid)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                child.communicate(timeout=0.5)
+            elapsed = time.monotonic() - started
+        return child, backend[0], elapsed
+
+    def test_a_timeout_stops_a_supervisor_that_sweeps_its_backend(self):
+        child, backend, elapsed = self.drive("sweep")
+        self.assertLess(elapsed, 5)
+        self.assertEqual(child.process.returncode, 143)
+        self.assertFalse(support.alive(backend))
+
+    def test_a_timeout_kills_a_stalled_supervisor_and_the_backend_it_left(self):
+        child, backend, elapsed = self.drive("ignore")
+        self.assertLess(elapsed, 10)
+        self.assertEqual(child.process.returncode, -signal.SIGKILL)
+        self.assertFalse(support.alive(backend))
+        self.assertEqual(support.descendants(os.getpid()), [])
+
+    def test_a_call_within_its_deadline_returns_what_it_wrote(self):
+        done = support.run_native([sys.executable, "-I", "-c", "print('ok')"], timeout=30)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "ok\n", ""))
+
+    def test_run_native_raises_and_leaves_nothing_on_a_timeout(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            support.run_native([sys.executable, "-I", "-c", "import time; time.sleep(600)"],
+                               timeout=0.5, grace=2)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(support.descendants(os.getpid()), [])
+
+
 class Envelope(support.Sandbox):
 
     def run_backend(self, stdin, *args):
