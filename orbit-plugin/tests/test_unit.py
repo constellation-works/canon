@@ -617,6 +617,45 @@ class NativeChild(unittest.TestCase):
         self.assertTrue(child._reaped)
         self.assertEqual(child.returncode, 7)
 
+    def test_reaped_leader_reports_known_survivor_without_signalling(self):
+        child = support.Child.__new__(support.Child)
+        child.pid, child.grace = 100, 0
+        child.process = mock.Mock(returncode=7)
+        child.returncode, child._reaped = None, False
+        child._known = {101: "start"}
+        reader = mock.Mock()
+        reader.is_alive.return_value = True
+        child._readers = [reader]
+        table = {101: (1, 100, "S", "start")}
+        with mock.patch.object(support, "_process_table", return_value=table), \
+                mock.patch.object(os, "kill") as kill, mock.patch.object(os, "killpg") as killpg:
+            with self.assertRaisesRegex(support.SweepError, r"left: \[101\]"):
+                child._finish()
+            child._finish()
+        kill.assert_not_called()
+        killpg.assert_not_called()
+        self.assertEqual(child.returncode, 7)
+        self.assertTrue(child._reaped)
+        child.process.stdout.close.assert_not_called()
+
+    def test_reaped_leader_reports_unverified_members_and_blocked_readers(self):
+        for known, table, reader_alive in (({101: "start"}, None, False), ({}, {}, True)):
+            with self.subTest(known=known):
+                child = support.Child.__new__(support.Child)
+                child.pid, child.grace = 100, 0
+                child.process = mock.Mock(returncode=7)
+                child.returncode, child._reaped, child._known = None, False, known
+                reader = mock.Mock()
+                reader.is_alive.return_value = reader_alive
+                child._readers = [reader]
+                probe = mock.Mock(side_effect=OSError("no ps")) if table is None else mock.Mock(return_value=table)
+                with mock.patch.object(support, "_process_table", probe), \
+                        mock.patch.object(os, "kill") as kill, mock.patch.object(os, "killpg") as killpg:
+                    with self.assertRaises(support.SweepError):
+                        child._finish()
+                kill.assert_not_called()
+                killpg.assert_not_called()
+
     def assertSignalsBeforeReap(self):
         """The child was reaped once, and nothing at all was signalled after that (STD-03 R14)."""
         reaps = [index for index, event in enumerate(self.events) if event[0] == "reap"]
