@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 status: Accepted
 feature: 0-canon
 type: design
@@ -252,7 +252,7 @@ it byte-identical).
   and `merged_into`, with its bullet and `checks.md` row stamped `Retired in v1`, since the copy's
   first version is the only one it has. Refusing such a source, or renumbering its live rules, were
   the alternatives; both lose the source's numbering, which its citations and merge chains use.
-- [reference.md](../../reference.md#amend) lists what each op needs.
+- [reference/amend.md](../../reference/amend.md#amend) lists what each op needs.
 
 **The result.** With `--json`, and as the MCP tool's result:
 
@@ -567,7 +567,7 @@ results for the other standards are still returned. Retired state is
 read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
 one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
 `rule_not_defined`. A malformed range (`R14 to R11`) names no rule and is `citation_range_invalid`, with no `rule`. The plugin's `workspace` input is gone: the adopter
-is `--dir`. The surface is in [reference.md](../../reference.md#resolve).
+is `--dir`. The surface is in [reference/resolve.md](../../reference/resolve.md).
 
 ### 6.2 Deviations
 

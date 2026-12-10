@@ -41,8 +41,9 @@ Your standards live in one repository, as numbered standards (`STD-12`) of numbe
 
 ## Learn more
 
+- [Documentation](docs/README.md): start here for setup, adopting a canon, checking a repository and writing rules.
 - [Guide](docs/usage.md): what to ask your agents for, the commands worth running yourself and where decisions come back to you.
-- [Command reference](docs/reference.md): every command, flag, output field and refusal code, and the [configuration](docs/reference.md#configuration) variables.
+- [Command reference](docs/reference/README.md): every command, flag, output field and refusal code, and the [configuration](docs/reference/settings.md#configuration) variables.
 - [Format](docs/format.md): how a canon and an adopting repository lay out their files.
 - [Orbit adapter](orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
 - [Documentation index](docs/INDEX.md), the [architecture](ARCHITECTURE.md) and the [feature board](docs/design/FEATURES.md).

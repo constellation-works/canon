@@ -9,7 +9,7 @@ updated_date: 2026-12-10
 
 This tool keeps your engineering standards in one repository and copies them, pinned to a version, into every repository that follows them. Agents do almost all of the work: they adopt standards, sync new versions, run the checks and file what the rules miss. What comes back to you is the decisions: a new rule, a changed rule, or a rule nobody uses any more.
 
-This page covers the practical side. Every command, flag, refusal code and output field is in the [command reference](reference.md). `canon <command> --help` gives the same for one command.
+This page covers the practical side. Every command, flag, refusal code and output field is in the [command reference](reference/README.md). `canon <command> --help` gives the same for one command.
 
 ## What you ask for, and what runs
 

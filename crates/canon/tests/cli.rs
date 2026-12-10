@@ -555,17 +555,66 @@ fn documented_examples_run_through_the_binary() {
         args.push("--help");
         let help = support::text(&fx.ok(&args).stdout);
         if let Some((_, examples)) = help.split_once("Examples:") {
-            sources.push((path, examples.to_owned()));
+            sources.push((path, examples.to_owned(), true));
         }
     }
-    for name in ["README.md", "docs/reference.md", "docs/usage.md"] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(name);
-        sources.push((name.to_owned(), std::fs::read_to_string(path).unwrap()));
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for name in ["README.md", "docs/usage.md"] {
+        let path = repo_root.join(name);
+        sources.push((
+            name.to_owned(),
+            std::fs::read_to_string(path).unwrap(),
+            true,
+        ));
+    }
+    let reference_dir = repo_root.join("docs/reference");
+    let mut reference_pages: Vec<String> = std::fs::read_dir(&reference_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    // Run pages whose examples prepare the fixture (adopt, fetch, sync) before
+    // pages that read that state (check, resolve, ledger, inbox), with any
+    // newly added page after them in sorted order.
+    const REFERENCE_ORDER: &[&str] = &[
+        "README.md",
+        "install.md",
+        "start.md",
+        "lint.md",
+        "status.md",
+        "amend.md",
+        "upkeep.md",
+        "adopt.md",
+        "check.md",
+        "resolve.md",
+        "ledger.md",
+        "inbox.md",
+        "plugins.md",
+        "mcp.md",
+        "settings.md",
+    ];
+    reference_pages.sort_by(|left, right| {
+        let rank = |name: &str| {
+            REFERENCE_ORDER
+                .iter()
+                .position(|known| *known == name)
+                .unwrap_or(REFERENCE_ORDER.len())
+        };
+        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
+    });
+    assert!(
+        !reference_pages.is_empty(),
+        "docs/reference contained no pages"
+    );
+    for file_name in reference_pages {
+        let label = format!("docs/reference/{file_name}");
+        let content = std::fs::read_to_string(reference_dir.join(&file_name)).unwrap();
+        sources.push((label, content, false));
     }
 
-    for (source, text) in sources {
+    let mut reference_checked = 0;
+    for (source, text, require_examples) in sources {
         let mut checked = 0;
         for line in text.lines() {
             let Some(command) = line.trim_start().strip_prefix("canon ") else {
@@ -589,8 +638,16 @@ fn documented_examples_run_through_the_binary() {
             );
             checked += 1;
         }
-        assert!(checked > 0, "{source} contained no runnable examples");
+        if require_examples {
+            assert!(checked > 0, "{source} contained no runnable examples");
+        } else {
+            reference_checked += checked;
+        }
     }
+    assert!(
+        reference_checked > 0,
+        "docs/reference contained no runnable examples"
+    );
 }
 
 #[cfg(unix)]

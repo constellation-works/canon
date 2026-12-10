@@ -2,7 +2,7 @@
 type: guide
 summary: Operator procedure for validating, tagging and publishing a canon release from a reviewed commit, and smoke-testing its installer.
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 ---
 
 # Releasing canon
@@ -89,6 +89,6 @@ to check the machinery.
 
 ## Install
 
-See [usage](docs/reference.md#install): `sh install.sh vX.Y.Z` for a release
+See [install](docs/reference/install.md): `sh install.sh vX.Y.Z` for a release
 binary, `cargo install --git https://github.com/constellation-works/canon
 --locked canon` from source.
