@@ -16,6 +16,9 @@
 # /tmp or /var/tmp, whichever is the first whose canonical path lies outside
 # every selected worktree; when none does, the dirty worktree is kept and the
 # failure is reported.
+# A selected worktree is rechecked against Git's current registration before
+# it is removed; one that is no longer registered, now holds main or agent-main,
+# or holds a different branch is kept and reported as changed since discovery.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -278,6 +281,61 @@ make_surviving_patch_dir() {
     return 1
 }
 
+# Re-read Git's registration of the selected checkout $1 and compare it with
+# what discovery selected (branch $2, empty when detached). A checkout that is
+# no longer registered at that path, now holds main or agent-main, or holds a
+# different branch is no longer the selection: it is kept (STD-03 R29). Prints
+# the reason and returns 1 when the selection changed or cannot be re-read.
+selection_unchanged() {
+    local wt_path=$1
+    local want_branch=$2
+    local listing field cur_path="" cur_branch="" found=0 cur_found_branch=""
+    # Held in memory, not in a file: the scratch directory may lie inside a
+    # worktree removed earlier in this run. NUL becomes \001 so bash keeps it,
+    # and pipefail fails the capture when the listing fails.
+    if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+        echo "cannot re-read worktree registrations"
+        return 1
+    fi
+    while IFS= read -r -d $'\001' field; do
+        case "$field" in
+            "worktree "*)
+                cur_path=${field#worktree }
+                cur_branch=""
+                ;;
+            "branch "*)
+                cur_branch=${field#branch }
+                cur_branch=${cur_branch#refs/heads/}
+                ;;
+            "")
+                if [[ -n "$cur_path" && "$cur_path" == "$wt_path" ]]; then
+                    found=1
+                    cur_found_branch=$cur_branch
+                fi
+                cur_path=""
+                cur_branch=""
+                ;;
+        esac
+    done <<<"$listing"
+    if [[ -n "$cur_path" && "$cur_path" == "$wt_path" ]]; then
+        found=1
+        cur_found_branch=$cur_branch
+    fi
+    if [[ "$found" -eq 0 ]]; then
+        echo "its registration is gone"
+        return 1
+    fi
+    if [[ "$cur_found_branch" == "main" || "$cur_found_branch" == "agent-main" ]]; then
+        echo "it now holds protected branch $cur_found_branch"
+        return 1
+    fi
+    if [[ "$cur_found_branch" != "$want_branch" ]]; then
+        echo "its branch changed from ${want_branch:-detached} to ${cur_found_branch:-detached}"
+        return 1
+    fi
+    return 0
+}
+
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
 # Read from a file so a producer failure cannot be hidden by a pipeline.
 wt_paths=()
@@ -491,6 +549,15 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         continue
     fi
 
+    # The selection was made before `git worktree prune`. Recheck the target
+    # itself: a checkout that became protected or was re-registered is kept.
+    if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
+        echo "cleanup-branches: selected worktree changed since discovery ($changed); keeping: $wt_path" >&2
+        failed_items+=("worktree: $wt_path")
+        failures=$((failures + 1))
+        continue
+    fi
+
     status_rc=0
     status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
     if [[ "$status_rc" -ne 0 ]]; then
@@ -571,6 +638,15 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         else
             rm -f "$patch_file"
         fi
+    fi
+
+    # Pinning and saving patches take time: recheck the target right before
+    # the removal that cannot be undone.
+    if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
+        echo "cleanup-branches: selected worktree changed since discovery ($changed); keeping: $wt_path" >&2
+        failed_items+=("worktree: $wt_path")
+        failures=$((failures + 1))
+        continue
     fi
 
     echo "Removing worktree: $wt_path (branch: ${branch:-detached})"

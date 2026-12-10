@@ -1201,3 +1201,110 @@ fn confirm_keeps_unmerged_items_when_their_tips_cannot_be_pinned() {
     );
     assert!(!fixture.wt_merged.exists());
 }
+
+/// Runs `--confirm` with a `git` first on the PATH that, just before Git's own
+/// `worktree prune`, runs `change` (a git argument list, run inside `target`).
+/// The script has by then selected `target`, so this changes it after discovery.
+fn run_cleanup_changing_after_discovery(
+    fixture: &RepoFixture,
+    target: &Path,
+    change: &[&str],
+) -> Output {
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("a git on the PATH");
+    let shim = fixture.temp.elsewhere("shim/git");
+    fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    let change_args: Vec<String> = change.iter().map(|arg| format!("'{arg}'")).collect();
+    fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n  '{real}' -C '{target}' {change} >&2 || exit 99\nfi\nexec '{real}' \"$@\"\n",
+            real = real_git.display(),
+            target = target.display(),
+            change = change_args.join(" "),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut path = shim.parent().unwrap().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("PATH", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .stdin(Stdio::null())
+        .output_with_deadline()
+        .unwrap()
+}
+
+#[test]
+fn confirm_keeps_a_checkout_that_became_protected_after_discovery() {
+    let fixture = setup_repo_fixture();
+    // wt-merged is selected on `merged-topic`; it holds `agent-main` by removal.
+    let out = run_cleanup_changing_after_discovery(
+        &fixture,
+        &fixture.wt_merged,
+        &["checkout", "-q", "--ignore-other-worktrees", "agent-main"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("changed since discovery") && stderr.contains("protected branch"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("wt-merged"), "{stderr}");
+
+    // The protected checkout survives, still registered and on agent-main.
+    assert!(fixture.wt_merged.exists());
+    assert!(
+        list_worktree_paths(&fixture.temp, &fixture.primary).contains(&fixture.wt_merged),
+        "wt-merged lost its registration"
+    );
+    let head = git_in(&fixture.temp, &fixture.wt_merged, &["symbolic-ref", "HEAD"]);
+    assert_eq!(
+        String::from_utf8_lossy(&head.stdout).trim(),
+        "refs/heads/agent-main"
+    );
+    assert!(list_branches(&fixture.temp, &fixture.primary).contains(&"agent-main".to_string()));
+
+    // The other selected checkouts are still cleaned up.
+    assert!(!fixture.wt_detached.exists());
+}
+
+#[test]
+fn confirm_keeps_a_checkout_whose_branch_changed_after_discovery() {
+    let fixture = setup_repo_fixture();
+
+    let out = run_cleanup_changing_after_discovery(
+        &fixture,
+        &fixture.wt_merged,
+        &["checkout", "-q", "--detach"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("changed since discovery")
+            && stderr.contains("branch changed from merged-topic to detached"),
+        "{stderr}"
+    );
+    assert!(fixture.wt_merged.exists());
+    assert!(!fixture.wt_detached.exists());
+}
