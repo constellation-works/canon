@@ -263,8 +263,8 @@ Each script is named by the `script` of at least one rule. A script:
   names, or the Python standard library. `canon lint` cannot verify imports or the commands a
   script calls, so a reviewer of a sync reads that one file for them;
 - runs with the adopter's repository root as its working directory, with no arguments;
-- reads only the working tree, and writes nothing. It may also take an argument that a person
-  passes by hand to have it write; `check.sh` never passes one;
+- reads only the working tree, and writes nothing. It may also take arguments that a
+  person passes by hand, to print more or to write files; `check.sh` passes none;
 - prints one line per finding on stdout, as `STD-nn §Rn <path>[:<line>]: <what>`, where `:<line>`
   is the 1-based line, left out when the finding has none;
 - exits `0` when clean, `1` with findings and `2` when it cannot run.
