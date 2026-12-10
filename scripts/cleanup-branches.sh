@@ -127,9 +127,35 @@ is_merged_commit() {
 # status.showUntrackedFiles=no, which would otherwise hide them from the gates.
 # `--no-optional-locks` stops status from refreshing and writing back the
 # worktree's index when its stat cache is stale; the dry run changes nothing.
+# Git still freshens the mtime of a split index's `sharedindex.*` file on every
+# read, whatever the options, so the mtimes are recorded first and put back
+# afterwards.
 worktree_status() {
     local wt_path=$1
-    git --no-optional-locks -C "$wt_path" status --porcelain --untracked-files=all </dev/null
+    local git_dir=""
+    local shared ref
+    local -a shared_files=()
+    local -a shared_refs=()
+    local i rc=0
+
+    if git_dir=$(git -C "$wt_path" rev-parse --absolute-git-dir </dev/null 2>/dev/null); then
+        for shared in "$git_dir"/sharedindex.*; do
+            [[ -f "$shared" ]] || continue
+            ref="$inventory_dir/sharedindex-mtime.${#shared_files[@]}"
+            if touch -r "$shared" "$ref" 2>/dev/null; then
+                shared_files+=("$shared")
+                shared_refs+=("$ref")
+            fi
+        done
+    fi
+
+    git --no-optional-locks -C "$wt_path" status --porcelain --untracked-files=all </dev/null || rc=$?
+
+    for i in ${shared_files[@]+"${!shared_files[@]}"}; do
+        touch -m -r "${shared_refs[i]}" "${shared_files[i]}" 2>/dev/null || true
+        rm -f "${shared_refs[i]}"
+    done
+    return "$rc"
 }
 
 save_worktree_patch() {
