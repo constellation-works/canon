@@ -1,7 +1,7 @@
 //! An adopter's certification ledger (docs/format.md §7.2): one file per
 //! standard, `canon.certified/STD-nn.tsv`, whose first line names the format
 //! and whose other lines are rows of six tab-separated fields. [`parse`] reads
-//! the text and names each fault with its line.
+//! the text and names each fault with its line; [`render`] writes it.
 
 use super::{date, is_plain_segment};
 use std::collections::BTreeMap;
@@ -41,6 +41,18 @@ pub enum Outcome {
     Clean,
     /// `open:` and the rules found broken and left, as `Rn`.
     Open(Vec<String>),
+}
+
+impl Outcome {
+    /// The result field as a row spells it: `clean`, or `open:` and the
+    /// rules, comma-separated.
+    #[must_use]
+    pub fn field(&self) -> String {
+        match self {
+            Self::Clean => "clean".to_owned(),
+            Self::Open(rules) => format!("open:{}", rules.join(",")),
+        }
+    }
 }
 
 /// What is wrong with one line.
@@ -92,6 +104,32 @@ pub fn standard_of(file: &str) -> Option<&str> {
 #[must_use]
 pub fn header(standard: &str) -> String {
     format!("# canon certified {FORMAT} {standard}")
+}
+
+/// The text of a ledger for `standard` (`STD-nn`) holding `rows`: the
+/// format line, then one line per row in the order of its path's bytes,
+/// each ended by a line feed. A row's `line` is not read. [`parse`] reads
+/// the text back to the same rows, and a row it read renders to the bytes
+/// it was read from.
+#[must_use]
+pub fn render(standard: &str, rows: &[Row]) -> String {
+    let mut sorted: Vec<&Row> = rows.iter().collect();
+    sorted.sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
+    let mut text = header(standard);
+    text.push('\n');
+    for row in sorted {
+        let fields = [
+            row.path.as_str(),
+            row.blob.as_str(),
+            row.version.as_str(),
+            &row.outcome.field(),
+            row.date.as_str(),
+            row.reader.as_str(),
+        ];
+        text.push_str(&fields.join("\t"));
+        text.push('\n');
+    }
+    text
 }
 
 /// The rows of `text`, a ledger for `standard` (`STD-nn`), and every fault

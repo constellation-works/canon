@@ -71,6 +71,10 @@ For the template's own example, start with
   `resolve` says which adopted standards bind a change, read from the
   declaration and the vendored copy, its pure `rule.rs` matching globs
   and summarising rules;
+  `certify` writes one row per file to a standard's certification ledger,
+  with each file's rule set read as `resolve` reads it (`RuleSets`), every
+  file checked before the ledger is written whole under the worktree lock
+  `sync` takes;
   `setup` installs the skill the binary embeds from `plugin/` into each
   agent harness's user-scope directories, keeping its receipt in the
   store's `setup` table, and removes what it installed;
@@ -92,7 +96,8 @@ For the template's own example, start with
   `tree` and `stamp`, refusing a path that leaves the root, crosses a link or names
   `.git`.
 - [git/](../../crates/canon-core/src/git/): `Repository`, the full id of a
-  commit, one file at it and the files under a directory at it: canon's
+  commit, one file at it and the files under a directory at it, the files
+  the index tracks and a blob id of bytes: canon's
   adapter over the kit's sealed `cw_git::Git`, keeping canon's names, size
   caps and error codes; and `mirror::Mirror`, a canon's clone under the data
   directory, the one `git` that runs with the operator's profile.
@@ -197,9 +202,13 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written; locate, head and generation, shared with check
   resolve/
-    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited)
-    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of
+    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set for certify
+    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of; the loaded reading a rule set is asked of
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering
+  certify/
+    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; CertifyApp (audited)
+    write.rs         one flow: under the worktree lock, the declaration, the vendored copy, git's index and each file's blob id, then the ledger read, merged and written whole only while unchanged
+    rule.rs          pure: the reader label, the --open rules, a row's path, the vendored directory, and the merge of earlier and written rows
   setup/
     mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
     flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
@@ -223,7 +232,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
   config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   baseline.rs        canon.baseline: its entries, malformed lines and repeated keys
-  ledger.rs          canon.certified/STD-nn.tsv: its rows, and the faults of a header, a row, an order and a repeat
+  ledger.rs          canon.certified/STD-nn.tsv: its rows, the faults of a header, a row, an order and a repeat, and the file rendered from rows
   cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, a standard id alone, and CP-n
   frontmatter.rs     a rules file's frontmatter fields, lists and binds
   rule.rs            the rule and principle bullets and clusters; the numbers why.md, checks.md and CHANGELOG.md name; a rule's summary

@@ -14,6 +14,8 @@ pub mod adopt;
 
 pub mod amend;
 
+pub mod certify;
+
 pub mod check;
 
 pub mod fetch;

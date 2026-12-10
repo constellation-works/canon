@@ -384,6 +384,66 @@ impl Repository {
         })
     }
 
+    /// Every path the index tracks, relative to the root, with its kind
+    /// from the index's mode: a link or a submodule is
+    /// [`FileKind::Other`]. A path in conflict is listed once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails or prints a listing that cannot be read.
+    pub(crate) fn tracked(&self) -> Result<std::collections::BTreeMap<String, FileKind>, Error> {
+        const CALL: &str = "ls-files";
+        let git = self.git(CALL)?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("--stage")
+                    .flag("-z")
+                    .stdout_cap(usize::try_from(LISTING_CAP).unwrap_or(usize::MAX)),
+            )
+            .map_err(|err| listing(err, ""))?;
+        let mut tracked = std::collections::BTreeMap::new();
+        for record in reply
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+        {
+            let unreadable = || Error::Unreadable { call: CALL };
+            let tab = record
+                .iter()
+                .position(|byte| *byte == b'\t')
+                .ok_or_else(unreadable)?;
+            let (meta, rest) = record.split_at(tab);
+            let Ok(name) = std::str::from_utf8(&rest[1..]) else {
+                continue;
+            };
+            let kind = match meta.split(|byte| *byte == b' ').next() {
+                Some(b"100644") => FileKind::Regular,
+                Some(b"100755") => FileKind::Executable,
+                Some(_) => FileKind::Other,
+                None => return Err(unreadable()),
+            };
+            tracked.entry(name.to_owned()).or_insert(kind);
+        }
+        Ok(tracked)
+    }
+
+    /// The git blob id of `bytes`, in the repository's object format,
+    /// hashed as they are: no filter or line-ending conversion applies, and
+    /// nothing is written to the object store.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails or prints no object id.
+    pub(crate) fn blob_id(&self, bytes: Vec<u8>) -> Result<String, Error> {
+        const CALL: &str = "hash-object";
+        let git = self.git(CALL)?;
+        let reply = git
+            .run(&Call::new(CALL).flag("--stdin").stdin(bytes))
+            .map_err(|err| translate(err, ""))?;
+        hex_id(&reply.stdout).ok_or(Error::Unreadable { call: CALL })
+    }
+
     /// File names at a commit for profile detection, without reading blobs.
     pub(crate) fn file_names(&self, commit: &str) -> Result<Vec<String>, Error> {
         let git = self.git("ls-tree")?;

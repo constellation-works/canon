@@ -8,6 +8,7 @@
 
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
+use crate::output::certify::CertifyPayload;
 use crate::output::check::CheckPayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
@@ -114,6 +115,8 @@ pub(crate) enum Payload {
     Check(CheckPayload),
     /// The standards binding a change.
     Resolve(ResolvePayload),
+    /// The ledger rows a certification wrote.
+    Certify(CertifyPayload),
     /// A reading of a canon and its adopters.
     Status(StatusPayload),
     /// One inbox item: filed, drafted, resolved or shown.
@@ -150,6 +153,7 @@ impl Payload {
             Self::Foresight(foresight) => Json::Foresight(foresight),
             Self::Check(check) => Json::Check(check),
             Self::Resolve(resolve) => Json::Resolve(resolve),
+            Self::Certify(certify) => Json::Certify(certify),
             Self::Status(status) => Json::Status(status),
             Self::Item(item) => Json::Item(item),
             Self::Inbox(list) => Json::Inbox(list),
@@ -189,6 +193,8 @@ pub(crate) enum Json<'a> {
     Check(&'a CheckPayload),
     /// The standards binding a change, and why.
     Resolve(&'a ResolvePayload),
+    /// The ledger rows written and dropped.
+    Certify(&'a CertifyPayload),
     /// A canon and its adopters, read.
     Status(&'a StatusPayload),
     /// One inbox item.
