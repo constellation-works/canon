@@ -307,7 +307,7 @@ pub fn published(
     if url.is_empty()
         || url.starts_with('-')
         || url.chars().any(char::is_control)
-        || url.contains("::")
+        || remote_helper(url)
     {
         return Err(Error::UrlInvalid {
             url: url.to_owned(),
@@ -689,16 +689,44 @@ pub fn key(url: &str) -> Option<String> {
 
 /// Whether `url` is in a transport a fetch uses: `https://`, `ssh://`,
 /// `git://` (lower case, as git spells them), or the ssh form
-/// `[user@]host:path` (no `/` before the first `:`, and no `::`, which
-/// names a remote helper).
+/// `[user@]host:path` (no `/` in its host, whose bracketed IPv6 literal may
+/// hold colons). A remote helper (`<helper>::`) is none of these.
 fn supported(url: &str) -> bool {
+    if remote_helper(url) {
+        return false;
+    }
     if let Some((scheme, rest)) = url.split_once("://") {
         return matches!(scheme, "https" | "ssh" | "git") && !rest.is_empty();
     }
-    match url.split_once(':') {
-        Some((host, path)) => {
-            !host.is_empty() && !host.contains('/') && !path.is_empty() && !url.contains("::")
+    scp_split(url)
+        .is_some_and(|(host, path)| !host.is_empty() && !host.contains('/') && !path.is_empty())
+}
+
+/// Whether `url` names a remote helper, `<helper>::<address>`, which git runs
+/// as a program. A `::` after a `/` or a `[` belongs to an address or a path
+/// instead (git reads `ssh://host::x/y` and `a/b::c` that way), so it does not
+/// name one.
+fn remote_helper(url: &str) -> bool {
+    url.find("::")
+        .is_some_and(|at| !url[..at].contains(['/', '[']))
+}
+
+/// Splits the ssh form `[user@]host:path` at the colon that ends its host. A
+/// bracketed IPv6 host (`[::1]`), opened after an optional `user@`, ends at
+/// its `]`, which must be followed by the colon; any other host ends at the
+/// first colon, as git reads it.
+fn scp_split(url: &str) -> Option<(&str, &str)> {
+    let bracket = url.find('[').filter(|&open| {
+        let user = &url[..open];
+        user.is_empty() || (user.ends_with('@') && !user.contains(['/', ':']))
+    });
+    let colon = match bracket {
+        Some(open) => {
+            let close = open + url[open..].find(']')?;
+            let colon = close + 1;
+            url[colon..].starts_with(':').then_some(colon)?
         }
-        None => false,
-    }
+        None => url.find(':')?,
+    };
+    Some((&url[..colon], &url[colon + 1..]))
 }

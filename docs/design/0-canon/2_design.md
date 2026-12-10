@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 status: Accepted
 feature: 0-canon
 type: design
@@ -400,7 +400,8 @@ As built, settled by formation-0-capt:
   `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
 - **Transports.** A canon URL must be `https://`, `ssh://`, `git://` or the ssh form
-  `[user@]host:path`, checked before any `git` runs; a local path, `file://` or a remote helper
+  `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
+  `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
   `--canon <dir>`, which never fetches.
 - **Names.** A canon file name holding a control character is refused, as one that leaves the
