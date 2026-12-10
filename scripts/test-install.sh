@@ -46,6 +46,16 @@ else
         shasum -a 256 < "$binary" | cut -d ' ' -f 1 > "$fixture/assets/$asset.sha256"
     fi
 fi
+case "$("$real_uname" -m)" in
+    arm64 | aarch64) test_arch=aarch64 ;;
+    x86_64 | amd64) test_arch=x86_64 ;;
+    *) printf 'unsupported host CPU for the Linux installer fixture\n' >&2; exit 1 ;;
+esac
+gnu_asset="canon-$test_arch-unknown-linux-gnu"
+if [ "$asset" != "$gnu_asset" ]; then
+    cp "$fixture/assets/$asset" "$fixture/assets/$gnu_asset"
+    cp "$fixture/assets/$asset.sha256" "$fixture/assets/$gnu_asset.sha256"
+fi
 version=${2:-"v$("$binary" --version | sed 's/^canon //')"}
 
 cat > "$fixture/bin/curl" <<'FETCH'
@@ -109,6 +119,12 @@ installed="$CANON_INSTALL_DIR/canon"
 test "$("$installed" --version)" = "canon ${version#v}"
 cmp "$binary" "$installed"
 
+# Exercise Linux libc detection even when this fixture runs on macOS.
+export EXPECTED_ASSET="$gnu_asset"
+FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc sh install.sh "$version"
+test "$("$installed" --version)" = "canon ${version#v}"
+cmp "$binary" "$installed"
+
 # A malformed tag fails before any download.
 : > "$FIXTURE_LOG"
 for bad in latest v1.2 1.2.3 v1.2.3-rc.1 'v1.2.3;rm'; do
@@ -129,7 +145,7 @@ if FAKE_UNAME_M=riscv64 sh install.sh "$version" > "$fixture/error" 2>&1; then
 fi
 grep -F 'unsupported CPU architecture' "$fixture/error" > /dev/null || fail "no CPU error"
 : > "$FIXTURE_LOG"
-if FAKE_UNAME_S=Linux FAKE_LDD=musl sh install.sh "$version" > "$fixture/error" 2>&1; then
+if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=musl sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted a musl Linux system"
 fi
 grep -F 'need glibc and this system uses musl' "$fixture/error" > /dev/null || fail "no musl error"
@@ -137,8 +153,8 @@ grep -F 'need glibc and this system uses musl' "$fixture/error" > /dev/null || f
 cmp "$binary" "$installed"
 
 # A bad download must fail before replacing the previously installed binary.
-printf 'damaged\n' >> "$fixture/assets/$asset"
-if sh install.sh "$version" > "$fixture/error" 2>&1; then
+printf 'damaged\n' >> "$fixture/assets/$EXPECTED_ASSET"
+if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an invalid checksum"
 fi
 grep -F 'SHA-256 mismatch' "$fixture/error" > /dev/null || fail "no checksum error"
