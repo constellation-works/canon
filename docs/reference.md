@@ -1317,8 +1317,8 @@ nothing for any path given, when:
 - an `--open` rule is not in a file's rule set (`rule_not_in_set`, naming
   the file and its rule set);
 - the ledger is not valid UTF-8 or has a problem `canon lint` reports for
-  a ledger ([format.md](format.md) §7.2), whatever the record's format
-  (`ledger_invalid`, with the first problem's message).
+  a ledger ([format.md](format.md) §7.2); the refusal gives the first
+  problem's message (`ledger_invalid`).
 
 With `--json`, the result is `{"root", "standard", "file", "version",
 "result", "date", "reader", "rows", "dropped"}`, each row `{"path",
