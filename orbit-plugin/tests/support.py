@@ -204,7 +204,7 @@ class Child:
 
     def _signal(self, target, number, group=False):
         # The reap is the last moment a pid or group may be signalled (STD-03 R14).
-        if self._reaped:
+        if self._reaped or self.process.returncode is not None:
             return
         try:
             (os.killpg if group else os.kill)(target, number)
@@ -236,8 +236,16 @@ class Child:
         return self._output()
 
     def _finish(self):
-        """Sweep the group while the child is unreaped, then reap it and end its readers."""
+        """Sweep the group while the child is unreaped, then reap it and end its readers.
+
+        A leader that the caller already reaped through `process.poll()` or `wait()` is neither
+        swept nor signalled, since its pid may be reused (STD-03 R14); only its readers end.
+        """
         if self._reaped:
+            return
+        if self.process.returncode is not None:
+            self._reaped, self.returncode = True, self.process.returncode
+            self._close_readers()
             return
         left = self._sweep()
         try:
@@ -245,13 +253,17 @@ class Child:
         except subprocess.TimeoutExpired as error:
             raise SweepError("the child %s did not end after SIGKILL" % self.pid) from error
         self._reaped, self.returncode = True, self.process.returncode
+        self._close_readers()
+        if left != []:
+            raise SweepError("could not prove the group of %s gone; left: %s" % (self.pid, left))
+
+    def _close_readers(self):
+        """Join the output reader threads and close both pipes once they have finished."""
         for reader in self._readers:
             reader.join(self.grace)
         for stream in (self.process.stdout, self.process.stderr):
             if not any(reader.is_alive() for reader in self._readers):
                 stream.close()
-        if left != []:
-            raise SweepError("could not prove the group of %s gone; left: %s" % (self.pid, left))
 
     def _sweep(self):
         """Stop whatever is live under the child; the live members that remain, or None unknown."""
