@@ -2,12 +2,12 @@
 title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; this design covers the script contract, trust and containment, portability, lint gates, migration and the parked ledger draft."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger."
 ---
 
 # Design: check script
@@ -270,10 +270,10 @@ Orbit admits a baseline at step 1 for whatever its paydown has not retired by th
 Not every `local` rule moves. A rule whose gate needs the adopter's build, its tests or its
 service stays `local`, and `[adopt.gates]` stays the place to declare it.
 
-## 10. The parked ledger draft
+## 10. The certification ledger
 
-A separate draft proposed a ledger of files a reader has certified against the rules no
-machine checks. It is parked: the owner chose to retire mechanical debt first. This design
+The [certification ledger](../certification-ledger/1_overview.md) is a separate design: a
+record of the files a reader has checked against the rules no machine checks. This design
 changes it in one way. Each rule that gains a script leaves the set a reader must cover, so
 the ledger's subject shrinks toward rules that are judgement and nothing else. The baseline
 gives a mechanical rule what the ledger was to give a reader-checked one: a figure per
