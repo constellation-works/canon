@@ -482,6 +482,61 @@ impl Repository {
         settles(&git, commit, &tips)
     }
 
+    /// When the remote-tracking ref `reference` (`origin/main`, or
+    /// `origin/HEAD`, which is followed to the branch it names) was last
+    /// set by a fetch or clone: its newest reflog entry, in seconds since
+    /// the Unix epoch. `None` when the ref keeps no reflog entry (a clone
+    /// whose ref was never moved, a reflog that expired or was disabled).
+    /// A fetch that found the ref already current writes no entry, so the
+    /// time is when the ref last moved, and the clone may have been
+    /// fetched since. Reads nothing over the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `reference` names no ref or `git` fails.
+    pub fn fetched(&self, reference: &str) -> Result<Option<i64>, Error> {
+        const CALL: &str = "reflog";
+        let git = self.git(CALL)?;
+        let mut full = format!("refs/remotes/{reference}");
+        if reference.ends_with("/HEAD") {
+            let rev = Rev::new(&full).map_err(|err| translate(err, ""))?;
+            let reply = git
+                .run(
+                    &Call::new("symbolic-ref")
+                        .flag("--quiet")
+                        .rev(&rev)
+                        .exits(&[0, 1]),
+                )
+                .map_err(|err| translate(err, ""))?;
+            if reply.code == 0 {
+                full = String::from_utf8(reply.stdout)
+                    .map_err(|_| Error::Unreadable {
+                        call: "symbolic-ref",
+                    })?
+                    .trim_end_matches('\n')
+                    .to_owned();
+            }
+        }
+        let rev = Rev::new(&full).map_err(|err| translate(err, ""))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("show")
+                    .flag("--format=%ct")
+                    .flag("-1")
+                    .rev(&rev),
+            )
+            .map_err(|err| translate(err, ""))?;
+        let text = String::from_utf8(reply.stdout).map_err(|_| Error::Unreadable { call: CALL })?;
+        match text.trim() {
+            "" => Ok(None),
+            seconds => seconds
+                .parse()
+                .map(Some)
+                .map_err(|_| Error::Unreadable { call: CALL }),
+        }
+    }
+
     /// The repository's physical root, for a `git` that runs `call` there:
     /// resolved, and holding its own `.git`.
     pub(super) fn root(&self, call: &'static str) -> Result<PathBuf, Error> {

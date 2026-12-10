@@ -504,3 +504,50 @@ need a clone of the canon there, and the canon may be private.
 - A sync needs read access to the canon's URL, even with `--canon <dir>`.
 - A `check.sh` written before this change has no lock digest and does not check the lock
   until the next sync.
+
+## Status reads each clone as of its last fetch and says when that was
+
+**Recorded:** 2026-12-10 · found while auditing the kit's decisions · a MUST deviation from
+STD-03@3 §R32
+
+**Code anchors:** `crates/canon-core/src/app/status/read.rs` (`locate`),
+`crates/canon-core/src/git/mod.rs` (`Repository::fetched`)
+
+**Principles:** CP-5 over CP-2: a reading that says how old it is claims no more than the clone
+holds, and `status` stays a reading that changes nothing.
+
+### Context
+
+STD-03@3 §R32 says git automation MUST fetch the relevant refs before judging freshness against
+a remote. `status` (and `upkeep` and `health`, which share `locate`) reads each adopter's clone
+`<clones>/<name>` at `origin/<branch>`, or `origin/HEAD` with no branch, and reports each pin
+`current` or `behind` from that commit. Nothing fetched, and nothing said so: a remote that had
+moved read as `current`.
+
+### Decision
+
+- `status` fetches nothing. The clones are the operator's; a fetch would write their refs, need
+  their credentials and a network, and make a reading that changes nothing slow and able to fail
+  on one unreachable remote. It stays offline, as `canon sync` and `canon check` do.
+- Each adopter in `status` states the ref it compared (`ref`) and `fetched`: when the clone last
+  set that ref by a fetch or clone, RFC 3339 UTC, from the ref's newest reflog entry
+  (`git reflog show`). `origin/HEAD` is followed to the branch it names. `fetched` is `null` when
+  the ref keeps no reflog entry (a fresh clone whose ref was never moved, an expired or disabled
+  reflog) or the reflog cannot be read; `null` means unknown, never current.
+- A fetch that found the ref already current writes no reflog entry, so `fetched` is when the ref
+  last moved, not when the clone last asked: it can be older than the last fetch, never newer.
+- `status` adds to its notice, when any adopter was read, that adopters are as of their clones'
+  last fetch. `upkeep` and `health` report no per-adopter freshness and read the same clones the
+  same way.
+- The deviation is listed in `canon.toml` against `STD-03@3 §R32`, with this entry as its
+  decision.
+- Rejected: fetching in each clone before the reading. Rejected: the mtime of `.git/FETCH_HEAD`,
+  which records a no-op fetch too but needs file metadata outside the core's worktree module, and
+  is absent in a clone that never fetched.
+
+### Consequences
+
+- A remote that has moved since the clone's last fetch still reads `current`; the reading says
+  when the clone last fetched, and the operator runs `git fetch` in the clone to refresh it.
+- `fetched` can read older than the true last fetch, so it can look stale for a clone that is
+  current.

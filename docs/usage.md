@@ -44,7 +44,7 @@ canon health
 canon inbox list --all
 ```
 
-- `status` shows each adopting repository: which standards it pins, at which version, and whether it is behind. It reads your local clones as of their last fetch.
+- `status` shows each adopting repository: which standards it pins, at which version, and whether it is behind. It fetches nothing: it reads your local clones as of their last fetch, and `--json` gives each adopter's `ref` and `fetched`, the time the clone last moved that ref by a fetch (`null` when unknown).
 - `health` shows whether the canon is governing: each standard's rule count against its budget, how many rules a script checks, and the inbox and adopter readings.
 - `inbox list` shows the gaps, misses and corrections waiting to become changes.
 
@@ -67,7 +67,7 @@ Download `install.sh` from a [GitHub release](https://github.com/constellation-w
 | --- | --- |
 | `canon check` fails in a repository | The repository breaks a rule it adopted. Have the agent fix the code, or record a deviation if the rule doesn't fit |
 | A sync changes nothing you expected | `canon sync` reads the fetched mirror's `origin/HEAD` by default and does not fetch. Run `canon fetch`; to target another branch or commit, pass `--to <rev>` |
-| `status` says a repository is current, but it isn't | Its clone hasn't fetched. Run `git fetch` in that clone |
+| `status` says a repository is current, but it isn't | Its clone hasn't fetched since the remote moved. `status` fetches nothing; check the adopter's `fetched` time in `canon status --json`, then run `git fetch` in that clone |
 | A permission refusal on a file | Follow the remedy in the error. canon keeps its own files owner-only |
 | The skill or MCP tools don't show up | Run `canon setup` again and open a new chat |
 

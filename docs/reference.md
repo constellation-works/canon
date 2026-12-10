@@ -133,7 +133,10 @@ canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 `origin/<branch>`, or `origin/HEAD` with no branch. Where the clones are is
 the machine's, not the canon's, so it is a flag and not a key in
 `canon.toml`; without `--clones` no adopter is read. It fetches nothing,
-runs nothing and, without `--report`, writes nothing. It exits 0 whatever it finds, an
+runs nothing and, without `--report`, writes nothing; each adopter is as of its
+clone's last fetch, and its `ref` and `fetched` (RFC 3339 UTC, the ref's newest
+reflog entry, so a no-op fetch leaves it unchanged; `null` when unknown) say what
+was compared and when it last moved. It exits 0 whatever it finds, an
 adopter it cannot read included; `--json` and `jq` select what to act
 on. It fails only when the canon cannot be read: no `canon.toml` or
 no `[canon]` at the commit (`canon_not_found`), a declaration `lint`

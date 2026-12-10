@@ -161,6 +161,11 @@ fn status_reads_each_adopter_at_its_ref_and_says_why_one_is_unread() {
     ] {
         shown = shown.replace(commit, "<commit>");
     }
+    for adopter in read["adopters"].as_array().unwrap() {
+        if let Some(stamp) = adopter["fetched"].as_str() {
+            shown = shown.replace(stamp, "<fetched>");
+        }
+    }
     goldens().assert("output/status.json", &format!("{shown}\n"));
     let states: Vec<(&str, &str)> = read["adopters"]
         .as_array()
@@ -873,4 +878,75 @@ fn tag_only_published_pin_is_reported_with_the_branch_audit_scope() {
         "{warning}"
     );
     assert!(!warning.contains("land the change"), "{warning}");
+}
+
+#[test]
+fn a_clone_whose_origin_moved_reads_at_its_last_fetch_and_says_when_that_was() {
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    let kept = clones.join("kept");
+    let remote = fx.elsewhere("remote");
+    fx.git(
+        &clones,
+        &[
+            "clone",
+            "-q",
+            &kept.display().to_string(),
+            &remote.display().to_string(),
+        ],
+    );
+    fx.git(
+        &kept,
+        &["remote", "add", "origin", &remote.display().to_string()],
+    );
+    fx.git(&kept, &["fetch", "-q", "origin"]);
+    let fetched = commit_of(&fx, &kept, "refs/remotes/origin/main");
+    // The remote moves; the clone has not fetched since.
+    std::fs::write(remote.join("moved.txt"), "moved\n").unwrap();
+    let moved = commit(&fx, &remote, "the remote moved");
+    assert_ne!(moved, fetched);
+
+    let before = status(&fx, &dir, &clones);
+
+    let kept_before = named(&before, "kept");
+    assert_eq!(kept_before["ref"], "origin/main", "{kept_before}");
+    assert_eq!(kept_before["commit"], fetched.as_str(), "{kept_before}");
+    assert_eq!(
+        kept_before["pins"][0]["distance"], "current",
+        "{kept_before}"
+    );
+    let stamp = kept_before["fetched"].as_str().expect("fetched is a time");
+    assert!(
+        stamp.len() == 20 && stamp.ends_with('Z') && stamp.as_bytes()[10] == b'T',
+        "{kept_before}"
+    );
+    let canon_arg = dir.display().to_string();
+    let clones_arg = clones.display().to_string();
+    let human = fx.run(&["status", &canon_arg, "--clones", &clones_arg]);
+    assert!(
+        text(&human.stderr).contains("as of their clones' last fetch"),
+        "{}",
+        text(&human.stderr)
+    );
+    // `status` fetched nothing: the remote's new commit is still unknown to the clone.
+    assert_eq!(commit_of(&fx, &kept, "refs/remotes/origin/main"), fetched);
+
+    fx.git(&kept, &["fetch", "-q", "origin"]);
+    let after = status(&fx, &dir, &clones);
+
+    let kept_after = named(&after, "kept");
+    assert_eq!(kept_after["commit"], moved.as_str(), "{kept_after}");
+    assert!(kept_after["fetched"].is_string(), "{kept_after}");
+}
+
+/// The commit `rev` names in `dir`.
+fn commit_of(fx: &Fixture, dir: &Path, rev: &str) -> String {
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", rev])
+        .output()
+        .unwrap();
+    text(&out.stdout).trim().to_owned()
 }

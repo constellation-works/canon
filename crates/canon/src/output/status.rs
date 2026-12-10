@@ -68,6 +68,13 @@ pub(crate) struct StatusAdopter {
     pub(crate) reference: String,
     /// The commit at the ref; `null` when there is none.
     pub(crate) commit: Option<String>,
+    /// When the clone last fetched `ref`, RFC 3339 UTC: the ref's newest
+    /// reflog entry, so a fetch that found nothing new leaves no mark and
+    /// the time may be older than the last fetch. `status` fetches
+    /// nothing, so every reading of the clone is as of this time; `null`
+    /// when it is unknown (a clone never fetched since it was made, or no
+    /// ref).
+    pub(crate) fetched: Option<String>,
     /// `read` or `unread`.
     pub(crate) state: &'static str,
     /// Why it is unread: `no_clones`, `not_cloned`, `ref_unavailable`,
