@@ -6,9 +6,11 @@ use canon_store::contract::{Draft, InboxError, Item, Line, Said, State, Text};
 use cw_app::Env;
 use serde_json::Value;
 
-/// What a masked value becomes. Never longer than the value it replaces (see
-/// [`mask_for`]), so a redacted field never outgrows the length its contract
-/// type allows.
+/// What a masked live value or provider key becomes. `from_env` keeps only
+/// values of at least [`MIN_VALUE_CHARS`] characters (`with_values` does not
+/// filter), and a provider key is longer than this, so the mask does not
+/// outgrow either. A bearer token is masked by [`mask_for`] instead, which
+/// cuts this mask to a shorter token.
 const MASK: &str = "***";
 
 /// A value shorter than this is not masked: a short value is a word, and
