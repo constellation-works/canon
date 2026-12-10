@@ -629,7 +629,7 @@ structured findings.
 
 #### Writing and ratcheting the baseline
 
-`canon baseline` writes the file whole, with its lines sorted by standard (`STD-2` before
+`canon baseline` writes the file whole, with its lines sorted by standard (`STD-09` before
 `STD-10`), then rule number, then path bytes, and removes it when no entry is left. It lowers an
 entry to the current count, removes an entry at zero, and adds or raises only the entries of the
 rule `--admit` names, which must have a deviation. `canon check --base <rev>` refuses an entry

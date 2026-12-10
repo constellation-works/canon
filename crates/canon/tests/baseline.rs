@@ -358,6 +358,26 @@ fn check_base_refuses_a_rev_it_cannot_read() {
 }
 
 #[test]
+fn check_base_refuses_a_base_lock_it_cannot_parse() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+    std::fs::write(
+        dir.join("docs/standards/canon.lock"),
+        "this is not a lock\n",
+    )
+    .unwrap();
+    fx.git(&dir, &["commit", "-q", "-am", "break the lock"]);
+
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(payload, Value::Null, "refused before the script runs");
+    assert_eq!(error["code"], "base_unreadable");
+    assert!(error.to_string().contains("canon.lock"), "{error}");
+}
+
+#[test]
 fn check_base_refuses_where_there_is_no_repository() {
     let fx = Fixture::new();
     let canon = canon(&fx);
