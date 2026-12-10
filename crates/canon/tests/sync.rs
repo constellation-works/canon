@@ -2117,6 +2117,18 @@ fn refs(fx: &Fixture, dir: &Path) -> String {
     text(&out.stdout)
 }
 
+/// Whether the repository `dir` holds the object `id`.
+fn has_object(fx: &Fixture, dir: &Path, id: &str) -> bool {
+    fx.command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["cat-file", "-e", &format!("{id}^{{commit}}")])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
 /// `canon sync --canon <scratch> --to <rev> --json` in `dir`: the exit code
 /// and the parsed stdout or stderr.
 fn sync_to(
@@ -2193,6 +2205,10 @@ fn sync_pins_only_a_commit_its_declared_source_has() {
     let local = commit(&fx, &scratch, "local fix");
     let dir = adopter(&fx, "repo", &upstream, &["STD-01", "STD-02"]);
     let scratch_refs = refs(&fx, &scratch);
+    assert!(
+        !has_object(&fx, &scratch, &later),
+        "the clone starts without the source's tip"
+    );
 
     let (reachable, synced) = sync_to(&fx, &dir, &scratch, &first);
     let pinned = files(&dir.join("docs/standards"));
@@ -2240,8 +2256,18 @@ fn sync_pins_only_a_commit_its_declared_source_has() {
         before_unread,
         "the unreadable refusal wrote"
     );
-    // The source is read without changing the clone's refs.
+    // The source is read without changing the clone's refs, but the check
+    // fetched the advertised tip's objects into it: a refusal leaves the
+    // adopter untouched, not the source clone's object store.
     assert_eq!(refs(&fx, &scratch), scratch_refs);
+    assert!(
+        has_object(&fx, &scratch, &later),
+        "the provenance check fetched the missing tip into the clone"
+    );
+    assert!(
+        message.contains("nothing was written to this repository"),
+        "{message}"
+    );
 }
 
 #[test]

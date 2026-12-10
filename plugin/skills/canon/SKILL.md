@@ -28,7 +28,7 @@ canon keeps a canon of versioned rules and vendors a pinned copy into each repos
 - Never copy a correction's quote into a canon file, a draft or public text; restate the rule in your own words. `inbox draft` and `amend --item` refuse a draft holding it (`item_quote_in_draft`).
 - A rule change is the owner's decision. `canon amend` writes the working tree and commits nothing: show the owner the diff, and commit only on their approval.
 - `canon check` runs the adopter's `check.sh` with your access. Run it only in a checkout whose vendored copy came from a reviewed sync.
-- `canon fetch` fetches the canon. It writes the data directory (`--root`, else `$CANON_ROOT`, else `~/.canon`), outside the working tree. `canon sync` also asks the canon's URL, with your git credentials, whether it has the commit to pin, and refuses one it does not (`canon_commit_unpublished`) or a URL it cannot read (`canon_source_unreadable`).
+- `canon fetch` fetches the canon. It writes the data directory (`--root`, else `$CANON_ROOT`, else `~/.canon`), outside the working tree. `canon sync` never fills the mirror, but it asks the canon's URL, with your git credentials, whether it has the commit to pin (that may fetch objects into the mirror or `--canon` clone, never a ref, and writes nothing to the repository), and refuses one it does not (`canon_commit_unpublished`) or a URL it cannot read (`canon_source_unreadable`).
 - If a vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync from a local canon clone.
 - A refusal is a JSON object on stderr with a stable `code`; read the code, fix the cause, and run the command again. Never retry a `concurrent_edit` until the other writer has finished.
 

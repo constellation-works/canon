@@ -918,8 +918,9 @@ address such as `[::1]`: a local path, `file://` or a remote helper is refused
 (`canon_url_unsupported`, exit 2); read a local
 clone with `canon sync --canon <dir>` instead. A mirror whose `remote.origin.url` is not the
 declared URL is refused by `fetch` and `sync` (`mirror_mismatch`). It is
-the only command that fetches a canon (`sync` asks the canon's URL only
-whether it has the commit to pin, below): its `git`
+the only command that fills or updates a mirror (`sync` asks the canon's URL
+whether it has the commit to pin, below, and that may add objects to a
+checkout without changing its refs): its `git`
 runs with your own git configuration and an allow-listed environment
 (`PATH`, `HOME`, the ssh agent, the proxies and the certificate variables),
 so your credential helpers and ssh keys apply. With `--json`, the result is
@@ -994,7 +995,7 @@ format.md §7 says what it checks and how it exits.
 
 A sync never writes a `canon.lock` that pins a commit the canon's declared
 URL does not have. After the refusals above are checked and before anything
-is written, while it holds the worktree lock, sync asks the `[adopt] canon`
+is written to the adopter, while it holds the worktree lock, sync asks the `[adopt] canon`
 URL whether the commit is on it: one of the commits its branches
 (`refs/heads/*`) or tags (`refs/tags/*`) advertise, or an ancestor of one; a
 commit only on another ref, such as a pull request's, is not. Its `git` runs
@@ -1006,8 +1007,10 @@ those refs' objects into that repository, writing no ref, tag or
 `FETCH_HEAD`. A local path URL is read like any other; a remote helper
 (`<helper>::`, a `::` before any `/` or `[`) never is. The check applies with `--canon` and `--to` too, so
 a commit made in a local clone of the canon and never pushed is refused,
-writing nothing (`canon_commit_unpublished`): the message names the commit
-and says to land the change in the canon, then run `canon sync` again. When
+writing nothing to the adopter (`canon_commit_unpublished`): the message names the commit
+and says to land the change in the canon, then run `canon sync` again. The refusal
+leaves the adopter and the clone's refs unchanged, but the check's fetch may have added
+the source's objects to the mirror or the `--canon` clone. When
 the repository read is a shallow clone and no advertised branch or tag
 reaches the commit in the history it holds, a graft may have cut off the
 ancestry that would, so sync cannot tell: it refuses with `shallow_clone`

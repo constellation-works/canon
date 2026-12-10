@@ -210,17 +210,19 @@ impl Refusal {
             ),
             Self::Unpublished { url, commit } => format!(
                 "commit {commit} is not on the canon's source {url}, so no lock may pin it; \
-                 land the change in the canon, then run canon sync again"
+                 land the change in the canon, then run canon sync again; nothing was written \
+                 to this repository, though the check may have fetched the source's objects \
+                 into the canon clone"
             ),
             Self::Shallow { url, commit } => format!(
                 "the canon clone is shallow, so no branch or tag of the canon's source {url} \
                  can be shown to reach commit {commit}, nor shown not to; fetch the clone's \
                  whole history (git fetch --unshallow), then run canon sync again; nothing \
-                 was written"
+                 was written to this repository"
             ),
             Self::SourceUnreadable { url, reason } => format!(
                 "the canon's source {url} could not be read to confirm the commit is on it \
-                 ({reason}); nothing was written"
+                 ({reason}); nothing was written to this repository"
             ),
             Self::Busy { holder } => {
                 let identity = holder
