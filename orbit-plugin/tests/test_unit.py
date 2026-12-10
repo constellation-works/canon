@@ -159,6 +159,26 @@ class Inbox(unittest.TestCase):
             inbox_backend._key("not-a-key")
         self.assertEqual(caught.exception.code, "invalid_request")
 
+    def test_a_draft_keeps_the_add_key_so_a_late_retry_still_dedupes(self):
+        key = "e" * 64
+        backend = self.backend([{"canonical_id": "FR-0001",
+                                 "body": inbox_backend.body(self.ITEM, key)}])
+        backend.replace({"item": dict(self.ITEM, id="FR-0001", state="drafted", updated="t2"),
+                         "expect_state": "open", "expect_updated": "t1"}, "draft")
+        [update] = backend.orbit.updates
+        self.assertIn("Add key: %s" % key, update["body"])
+        retried = self.backend([{"canonical_id": "FR-0001", "body": update["body"]}])
+        answer = retried.add(dict(self.ITEM, text="retry", filed="t9"), key)
+        self.assertEqual(answer["id"], "FR-0001")
+        self.assertEqual(retried.orbit.updates, [])
+        # A friction stored without a key stays without one across a draft.
+        plain = self.backend([{"canonical_id": "FR-0002",
+                               "body": inbox_backend.body(self.ITEM)}])
+        plain.replace({"item": dict(self.ITEM, id="FR-0002", state="drafted", updated="t2"),
+                       "expect_state": "open", "expect_updated": "t1"}, "draft")
+        [plain_update] = plain.orbit.updates
+        self.assertNotIn("Add key:", plain_update["body"])
+
     def test_a_long_title_is_cut_on_a_word_and_marked(self):
         head = "[canon] gap STD-01@1 §R2: "
         title = inbox_backend.title(dict(self.ITEM, text=" ".join(["word"] * 60)))

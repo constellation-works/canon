@@ -150,26 +150,30 @@ class Backend:
         return items, bad
 
     def show(self, item_id):
-        items, bad = self.list()
-        for item in items:
-            if item["id"] == item_id:
-                return item
-        if any(entry["id"] == item_id for entry in bad):
-            raise ToolError("item_bad", "item %s does not read" % item_id)
+        item, _ = self._lookup(item_id)
+        return dict(item, id=item_id)
+
+    def _lookup(self, item_id):
+        """The current item and its stored add key, or the same refusals `show` gives."""
+        for entry in self._entries():
+            if entry["id"] == item_id:
+                if entry["item"] is None:
+                    raise ToolError("item_bad", "item %s does not read" % item_id)
+                return entry["item"], entry["key"]
         raise ToolError("item_not_found", "no inbox item %s" % item_id)
 
     def replace(self, request, op):
         item = _item(request)
         item_id = _id(item.get("id"))
-        current = self.show(item_id)
+        current, key = self._lookup(item_id)
         if current.get("state") in ("applied", "rejected", "covered"):
             raise ToolError("item_closed", "item %s is %s" % (item_id, current.get("state")))
         if (current.get("state") != request.get("expect_state")
                 or current.get("updated") != request.get("expect_updated")):
             raise ToolError("item_changed", "item %s changed since canon read it" % item_id)
-        stored = {key: value for key, value in item.items() if key != "id"}
+        stored = {key_: value for key_, value in item.items() if key_ != "id"}
         self.orbit.call("orbit.friction", {
-            "action": "update", "id": item_id, "title": title(stored), "body": body(stored),
+            "action": "update", "id": item_id, "title": title(stored), "body": body(stored, key),
             "status": STATUS.get(stored.get("state"), "open"),
         })
         return dict(stored, id=item_id)
