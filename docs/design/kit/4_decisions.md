@@ -285,8 +285,8 @@ STD-02@14:
   lock pins and the vendored bytes in code before it runs `check.sh`
   (`app/check/run.rs:112–141`), so the script's own checks are not the only
   guard.
-- **§R33: met.** canon has three recovery paths, and each accepts the state it
-  exists to fix.
+- **§R33: met for the paths traced here.** `amend`'s `undo` and `restore`, and
+  `setup`'s rerun, accept the states they exist to fix.
   - `amend`'s `undo` (`app/amend/canon.rs:267`) and `restore` (:314) run after a
     failed write. Each puts back a file only while it still holds this run's
     bytes (`current != step.after` at :280, `current.as_deref() != Some(*after)`
