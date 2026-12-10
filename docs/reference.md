@@ -160,9 +160,9 @@ canon's unresolved inbox items. With `--json`, the result is `{"dir",
 
 - `lint` is `{"ok", "error_count", "warning_count"}`; `canon lint --rev`
   lists the problems. Each standard is `{"id", "version", "tree"}`.
-- Each adopter is `{"name", "clone", "ref", "commit", "state", "reason",
-  "error", "lock", "locked_commit", "published", "pins", "integrity",
-  "block"}`. `state` is `read` or
+- Each adopter is `{"name", "clone", "ref", "commit", "fetched", "state",
+  "reason", "error", "detail", "lock", "locked_commit", "published", "pins",
+  "integrity", "block"}`. `state` is `read` or
   `unread`; `reason` says why one is unread: `no_clones` (no
   `--clones`), `not_cloned` (no repository at `<clones>/<name>`),
   `ref_unavailable` (no commit at the ref), `not_adopting` (no
