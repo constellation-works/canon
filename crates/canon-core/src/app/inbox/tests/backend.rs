@@ -380,6 +380,37 @@ fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() 
 }
 
 #[test]
+fn a_deduplicated_add_reply_may_carry_a_state_beyond_open_but_not_another_quote() {
+    let fake = Fake::new(30);
+    // A retry finds the friction a caller sharing the backend has since drafted or resolved.
+    for (state, outcome) in [
+        ("drafted", None),
+        ("applied", Some("STD-02@2")),
+        ("rejected", Some("already covered")),
+        ("covered", Some("STD-02 §R1")),
+    ] {
+        fake.answer("add", &json!({"item": item("7", state, outcome)}));
+        let Outcome::Changed { item: filed, .. } = fake.run(Command::File(new(Kind::Gap))).unwrap()
+        else {
+            panic!("not a change");
+        };
+        assert_eq!(
+            (filed.id.to_string(), filed.state.name().as_str()),
+            ("7".to_string(), state)
+        );
+    }
+
+    // Another quote is still another item.
+    let mut other = item("7", "drafted", None);
+    other["quote"] = json!("said by someone else");
+    other["source"] = json!("scribe:standard-1");
+    fake.answer("add", &json!({"item": other}));
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    let message = err.to_string();
+    assert!(message.contains("another quote than sent"), "{message}");
+}
+
+#[test]
 fn a_signaled_add_reply_is_unknown_after_the_backend_persists_the_request() {
     let fake = Fake::new(30);
     fake.answer("add", &json!({"item": item("7", "open", None)}));

@@ -1471,8 +1471,12 @@ is still `expect_updated`; otherwise the command refuses with
 string the command's `show` gave, byte for byte, and never re-formats
 it. A command should give a value that changes on every write: an
 RFC 3339 time to the second lets two writes in one second pass as one. An answer is checked against its request: a shown
-item must have the id asked for, and a stored item the id, quote and
-state sent; one that does not is `inbox_backend_failed`.
+item must have the id asked for, and a stored `draft` or `resolve` item the id, quote and
+state sent; one that does not is `inbox_backend_failed`. An `add` answer must
+carry the quote sent but may carry any state and the id the command assigned:
+a retry answers with the item already stored under `key`, which another caller
+may have drafted or resolved since. An `add` answer with another quote is an
+`inbox_backend_outcome_unknown`.
 A refusal is `{"error": {"code", "message"}}`, exit 0: `item_not_found`,
 `item_closed`, `item_not_drafted` and `item_changed` (another writer
 overtook `expect_state` or `expect_updated`) keep their meaning, and any other code is

@@ -321,6 +321,43 @@ class Adapter(support.Sandbox):
         self.assertEqual(other.returncode, 0, other.stderr)
         self.assertEqual(len(self.load_db()["frictions"]), 2)
 
+    def lose_first_reply(self, text):
+        """Orbit stores the friction and drops the reply: canon cannot tell, and exits non-zero."""
+        self.load_db()["lose_friction_replies"] = 1
+        self.save_db()
+        first = self.file_gap(text)
+        self.assertNotEqual(first.returncode, 0, first.stdout)
+        [stored] = self.load_db()["frictions"]
+        return stored
+
+    def assert_retry_returns(self, text, stored):
+        retry = self.file_gap(text)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(json.loads(retry.stdout)["id"], stored["canonical_id"])
+        self.assertEqual(len(self.load_db()["frictions"]), 1)
+
+    def test_a_retried_add_after_the_friction_was_drafted_returns_its_id(self):
+        text = "Nothing covers FIXME."
+        stored = self.lose_first_reply(text)
+        draft = os.path.join(self.tmp, "draft.json")
+        with open(draft, "w", encoding="utf-8") as handle:
+            json.dump(R2_CHANGE, handle)
+        drafted = self.canon_inbox("draft", stored["canonical_id"], "--input", draft)
+        self.assertEqual(drafted["state"], "drafted")
+        self.assertIn("Add key:", self.load_db()["frictions"][0]["body"])
+        self.assert_retry_returns(text, stored)
+        self.assertEqual(self.canon_inbox("show", stored["canonical_id"])["state"], "drafted")
+
+    def test_a_retried_add_after_the_friction_was_resolved_returns_its_id(self):
+        text = "Nothing covers FIXME."
+        stored = self.lose_first_reply(text)
+        resolved = self.canon_inbox("resolve", stored["canonical_id"], "--rejected",
+                                    "already covered")
+        self.assertEqual(resolved["state"], "rejected")
+        self.assertIn("Add key:", self.load_db()["frictions"][0]["body"])
+        self.assert_retry_returns(text, stored)
+        self.assertEqual(self.canon_inbox("show", stored["canonical_id"])["state"], "rejected")
+
     def test_a_request_without_a_key_files_each_time_and_an_unkeyed_friction_reads(self):
         item = {"canon": "example", "kind": "gap", "rule": "new", "repo": "app", "at": "T-1",
                 "text": "Unkeyed.", "state": "open", "updated": "t1", "filed": "t0"}

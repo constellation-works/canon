@@ -200,6 +200,17 @@ struct Refusal {
     message: String,
 }
 
+/// What a write sent, which decides what its answer may differ in.
+#[derive(Clone, Copy)]
+enum Sent {
+    /// An `add`: the command assigns the id, and answers the item already
+    /// stored under the key when the add is a retry, which another caller may
+    /// have drafted or resolved since: any state is the item's own.
+    Add,
+    /// A `draft` or `resolve`: the answer is the item sent, id and state.
+    Replace,
+}
+
 /// The command's call: its argv, its deadline, and `PATH`, `HOME` and the
 /// names `[inbox] env` allows; `None` for an empty command.
 fn call(state: &State, backend: Backend) -> Option<Call> {
@@ -235,7 +246,7 @@ pub(super) fn add(call: &Call, item: &Item) -> Result<Item, Error> {
     let key = key(&keyed).map_err(|err| internal(call, &err))?;
     let request = json!({"protocol": PROTOCOL, "op": "add", "key": key, "item": wire});
     let stored = one(call, &request)
-        .and_then(|stored| same(call, item, &stored, false).map(|()| stored))
+        .and_then(|stored| same(call, item, &stored, Sent::Add).map(|()| stored))
         .map_err(unknown_outcome)?;
     Ok(stored)
 }
@@ -356,18 +367,18 @@ fn replace(call: &Call, op: &str, item: &Item, expect: &Expect) -> Result<Item, 
         "item": WireItem::from(item),
     });
     let stored = one(call, &request)?;
-    same(call, item, &stored, true)?;
+    same(call, item, &stored, Sent::Replace)?;
     Ok(stored)
 }
 
 /// Refuse a write's answer that is not the item sent: another id (when
-/// the request named one), another quote or another state.
-fn same(call: &Call, sent: &Item, stored: &Item, by_id: bool) -> Result<(), Error> {
-    let field = if by_id && stored.id != sent.id {
+/// the request named one), another quote or, for a replacement, another state.
+fn same(call: &Call, sent: &Item, stored: &Item, write: Sent) -> Result<(), Error> {
+    let field = if matches!(write, Sent::Replace) && stored.id != sent.id {
         "id"
     } else if stored.said != sent.said {
         "quote"
-    } else if stored.state != sent.state {
+    } else if matches!(write, Sent::Replace) && stored.state != sent.state {
         "state"
     } else {
         return Ok(());
