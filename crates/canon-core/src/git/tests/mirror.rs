@@ -203,6 +203,10 @@ fn only_https_ssh_and_git_urls_are_fetched() {
         "ssh://git@host/org/canon.git",
         "git://host/canon",
         "git@github.com:org/canon.git",
+        "ssh://git@[::1]/canon.git",
+        "ssh://[2001:db8::1]:2222/canon",
+        "git@[::1]:canon.git",
+        "[::1]:canon.git",
     ] {
         assert!(
             Mirror::new(url, PathBuf::from("/c"), Vec::new()).is_ok(),
@@ -213,17 +217,39 @@ fn only_https_ssh_and_git_urls_are_fetched() {
         "fd::17",
         "HTTPS://host/canon",
         "ext::sh -c touch% /tmp/x",
+        "ext::[::1]:canon.git",
         "helper::https://host/canon",
         "file:///tmp/canon",
         "http://host/canon",
         "/tmp/canon",
         "./canon",
         "host/path:x",
+        "a/[::1]:canon.git",
+        "[::1]canon.git",
+        "[::1]",
+        "git@[::1]/canon",
     ] {
         let refused = Mirror::new(url, PathBuf::from("/c"), Vec::new());
         assert_eq!(
             refused.map_err(|err| err.code()),
             Err("canon_url_unsupported"),
+            "{url:?}"
+        );
+    }
+}
+
+#[test]
+fn published_refuses_a_remote_helper_before_git_runs() {
+    let repository = crate::git::Repository::new(PathBuf::from("/c"), None);
+    for url in [
+        "fd::17",
+        "ext::sh -c touch /tmp/x",
+        "helper::ssh://host/canon",
+    ] {
+        let refused = crate::git::mirror::published(&repository, url, "0", Vec::new());
+        assert_eq!(
+            refused.map_err(|err| err.code()),
+            Err("canon_url_invalid"),
             "{url:?}"
         );
     }

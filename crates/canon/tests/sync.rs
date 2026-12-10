@@ -178,6 +178,13 @@ fn adopter(fx: &Fixture, name: &str, url: &Path, ids: &[&str]) -> PathBuf {
 /// fetch clones it over a transport it allows.
 fn served(fx: &Fixture, name: &str, canon: &Path) -> String {
     let url = format!("https://example.invalid/{name}");
+    serve_as(fx, &url, canon);
+    url
+}
+
+/// Points `url` at the local `canon` in the fixture's git configuration, so
+/// git reads `url` from `canon` wherever it would reach `url` itself.
+fn serve_as(fx: &Fixture, url: &str, canon: &Path) {
     let config = fx.home().join(".gitconfig");
     let mut text = std::fs::read_to_string(&config).unwrap_or_default();
     text.push_str(&format!(
@@ -185,7 +192,6 @@ fn served(fx: &Fixture, name: &str, canon: &Path) -> String {
         canon.display()
     ));
     std::fs::write(&config, text).unwrap();
-    url
 }
 
 /// An adopter declaring `ids` from the canon at the URL `url`.
@@ -1649,6 +1655,39 @@ fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
         assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "mirror_mismatch");
+    }
+}
+
+#[test]
+fn an_ipv6_literal_canon_url_that_git_reads_fetches_and_syncs_and_a_helper_is_still_refused() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    // Git reads a bracketed IPv6 literal in the `ssh://` form and in the scp
+    // form; each `insteadOf` makes the URL a local clone, so no network is reached.
+    let ssh = "ssh://git@[::1]/canon.git";
+    let scp = "git@[::1]:canon.git";
+    serve_as(&fx, ssh, &canon);
+    serve_as(&fx, scp, &canon);
+    for (name, url) in [("ssh", ssh), ("scp", scp)] {
+        let dir = adopter_of(&fx, name, url, &["STD-01"]);
+        let fetched = run_in(&fx, &dir, &["fetch", "--json"]);
+        assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));
+        let synced = run_in(&fx, &dir, &["sync", "--json"]);
+        assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+        let synced: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+        assert_eq!(synced["commit"], first.as_str(), "{synced}");
+        // A second sync runs with the lock the first one wrote.
+        let pinned = run_in(&fx, &dir, &["sync", "--json"]);
+        assert_eq!(pinned.status.code(), Some(0), "{}", text(&pinned.stderr));
+    }
+
+    let helper = adopter_of(&fx, "helper", "ext::sh -c true", &["STD-01"]);
+    let fetched = run_in(&fx, &helper, &["fetch", "--json"]);
+    let synced = run_in(&fx, &helper, &["sync", "--json"]);
+    for out in [fetched, synced] {
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "canon_url_unsupported", "{error}");
     }
 }
 

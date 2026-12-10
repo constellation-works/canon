@@ -2,7 +2,7 @@
 type: guide
 summary: "The full command reference for canon: every command, output mode, data directory, environment variable, refusal code and exit status."
 created_date: 2026-11-22
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 ---
 
 # canon command reference
@@ -910,8 +910,9 @@ canon sync --canon . --to HEAD --json
 `fetch` clones the canon `[adopt] canon` names into the data directory's
 `canons/`, as a clone with no checkout named after the URL and a short hash
 of it, or brings that clone up to date. The URL must be `https://`,
-`ssh://`, `git://` or the ssh form `host:path`: a local path, `file://` or a
-remote helper is refused (`canon_url_unsupported`, exit 2); read a local
+`ssh://`, `git://` or the ssh form `host:path`, whose host may be a bracketed IPv6
+address such as `[::1]`: a local path, `file://` or a remote helper is refused
+(`canon_url_unsupported`, exit 2); read a local
 clone with `canon sync --canon <dir>` instead. A mirror whose `remote.origin.url` is not the
 declared URL is refused by `fetch` and `sync` (`mirror_mismatch`). It is
 the only command that fetches a canon (`sync` asks the canon's URL only
@@ -1000,7 +1001,7 @@ It lists those refs with `git ls-remote`, and when the repository it reads
 (the mirror, or the `--canon` clone) lacks an advertised tip, it first fetches
 those refs' objects into that repository, writing no ref, tag or
 `FETCH_HEAD`. A local path URL is read like any other; a remote helper
-(`<helper>::`) never is. The check applies with `--canon` and `--to` too, so
+(`<helper>::`, a `::` before any `/` or `[`) never is. The check applies with `--canon` and `--to` too, so
 a commit made in a local clone of the canon and never pushed is refused,
 writing nothing (`canon_commit_unpublished`): the message names the commit
 and says to land the change in the canon, then run `canon sync` again. When
