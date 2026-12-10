@@ -51,7 +51,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 
 ### Data directory
 
-`canon` creates its data directory with mode `0700` and every file inside it with mode `0600` on Unix. Reading commands create and change no file there.
+`canon` creates its data directory with mode `0700` on Unix. The SQLite database, audit log, and lock files it creates use mode `0600`; `canons/` holds Git mirrors whose internal files use Git's modes. Reading commands create and change no file there.
 
 | Path | Role |
 |---|---|
@@ -66,7 +66,7 @@ Reading commands (`lint`, `status` without `--report`, `upkeep` without a subcom
 
 ## Audit log
 
-Every mutating command appends two JSON lines to `audit.jsonl` paired by one `id`: a `started` line before it runs, and an `outcome` line after it finishes.
+When both audit writes succeed, a mutating command appends two JSON lines to `audit.jsonl` paired by one `id`: a `started` line before it runs, and an `outcome` line after it finishes.
 
 Lines are written in `format` 6, the cw-kit audit format. Lines written by earlier builds in older formats stay readable. An audit line never records an argument value or an error message.
 
@@ -109,6 +109,6 @@ The kit maps each failure kind to its exit code.
 
 `canon` resolves the data directory from `--root <DIR>`, else `CANON_ROOT`, else `$HOME/.canon`. If none is set, it fails with `no_data_dir`.
 
-On Unix, `canon` creates its directories (`0700`) and files (`0600`) with owner-only modes. It refuses a data directory or file that is a symbolic link, owned by another user, or open to group or other users.
+On Unix, the data directory is created with mode `0700`, and the SQLite database, audit log, and lock files use mode `0600`. Store operations refuse their data directory or store-managed files they read or write if a path is a symbolic link, owned by another user, or open to group or other users.
 
 If the CLI refuses a file's permissions, follow the remedy printed in the error message. If a strict read fails with `store_wal_unavailable` because `-wal` or `-shm` is missing beside `store.db`, run a writing command with the same `--root` to recreate them.
