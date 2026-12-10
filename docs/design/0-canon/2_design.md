@@ -457,9 +457,11 @@ installed. Today's Makefile targets (`sh docs/standards/check.sh`) keep working 
 1. **Integrity:** every file matches `SHA256SUMS`, no file is unlisted, and the instruction
    file holds the generated managed block matching the digest embedded in `check.sh`, and
    `canon.lock` matches the lock digest embedded in `check.sh` (`# canon-lock-sha256:`), so
-   a lock edited after the sync fails offline. It needs no network and runs no git; a
+   a lock edited after the sync fails offline. This stage needs no network and runs no git; a
    commit's provenance is settled when `sync` writes the lock (section 5.2).
-2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root.
+2. **Portable checks:** each adopted standard's `checks/*.sh`, run from the repository root
+   after integrity holds. The scripts keep their own dependencies: one may call `git` or
+   reach a network, which `check.sh` neither provides nor blocks.
 
 `.DS_Store`, which macOS writes and a sync's tree read skips, is never reported as unlisted.
 

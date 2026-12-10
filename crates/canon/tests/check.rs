@@ -1404,3 +1404,79 @@ fn canon_check_runs_the_baseline_gate_through_the_script() {
     assert_eq!(clean, Some(0), "{payload}");
     assert_eq!(over, Some(1), "{error}");
 }
+
+#[test]
+fn integrity_runs_no_git_and_a_selected_script_keeps_its_own_dependencies() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    // A portable script that needs `git`, as a vendored STD-11 script does.
+    std::fs::write(
+        canon.join("standards/STD-01-todo-comments/checks/needs-git.sh"),
+        "#!/bin/sh\ngit rev-parse --git-dir >/dev/null || exit 2\nexit 0\n",
+    )
+    .unwrap();
+    commit(&fx, &canon, "a check that needs git");
+    let dir = adopter(&fx, &canon);
+    // A `git` first on the PATH that records each call; the script sees only the
+    // PATH the check passes it.
+    let shim = fx.elsewhere("bin/git");
+    let called = fx.elsewhere("git-called");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> {:?}\nexit 0\n",
+            called.display().to_string()
+        ),
+    )
+    .unwrap();
+    chmod(&fx, "755", &shim);
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let mut path = shim.parent().unwrap().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    let run = || {
+        fx.command("sh")
+            .current_dir(&dir)
+            .arg("docs/standards/check.sh")
+            .env("PATH", &path)
+            .env("http_proxy", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .output()
+            .unwrap()
+    };
+
+    // A changed vendored file fails the integrity stage, which runs no git, and
+    // no selected script runs after it.
+    let tracked = dir.join("docs/standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read(&tracked).unwrap();
+    let mut changed = original.clone();
+    changed.extend_from_slice(b"\nhand edit\n");
+    std::fs::write(&tracked, changed).unwrap();
+    let tampered = run();
+    std::fs::write(&tracked, original).unwrap();
+    assert_eq!(
+        tampered.status.code(),
+        Some(1),
+        "{}",
+        text(&tampered.stderr)
+    );
+    assert!(
+        !called.exists(),
+        "the integrity stage or a script ran git after a failed integrity check"
+    );
+
+    // With integrity intact, the selected script runs and calls `git` itself.
+    let clean = run();
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stdout));
+    let calls = std::fs::read_to_string(&called).unwrap_or_default();
+    assert_eq!(
+        calls.trim(),
+        "rev-parse --git-dir",
+        "only the selected script's own git call is expected"
+    );
+}

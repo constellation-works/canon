@@ -360,12 +360,15 @@ checks integrity first: every vendored file matches its digest in the working tr
 `canon.lock` is present and is the lock the script was generated with (its SHA-256 is embedded
 in `check.sh` as `# canon-lock-sha256: <hex>`, so a lock edited or swapped with its manifest
 entry still fails), and the instruction file holds the exact managed block generated for that
-copy, whose SHA-256 is embedded in `check.sh`. It uses no network and runs no `git`, so an
-adopter's CI needs no access to the canon: whether the locked commit is on the canon's URL is
+copy, whose SHA-256 is embedded in `check.sh`. This integrity stage uses no network and runs no
+`git`, so it needs no access to the canon: whether the locked commit is on the canon's URL is
 decided by `canon sync`, which refuses to write a lock that pins one it is not, and audited by
 `canon status` (reference.md §Fetch and sync, §Status). A script generated before the lock binding
 has no `canon-lock-sha256` line and checks the lock only against `SHA256SUMS`. After those checks pass, format 1 runs every adopted `checks/*.sh` and `checks/*.py` from the repository root.
-Format 2 runs the scripts selected under section 9.10. This is a consistency check against a local manifest,
+Format 2 runs the scripts selected under section 9.10. The scripts run after integrity and keep their
+own dependencies: a script may call `git` (the STD-11 script does when `git` is available, with a
+fallback) or reach a network, and `check.sh` neither provides nor blocks that, so a whole run is
+offline and git-free only when the selected scripts are. This is a consistency check against a local manifest,
 not provenance verification: if an inner script and its manifest entry are changed together,
 that script can pass the check and run. `canon check` runs the working-tree `check.sh` without
 authenticating it, so the caller must trust the checkout and its manifest, as well as the
