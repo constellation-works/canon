@@ -7,7 +7,7 @@
 use super::Counts;
 use crate::format::frontmatter;
 use crate::format::rule::{self, Bullet, Release};
-use crate::format::{Tree, standard_id};
+use crate::format::{Tree, standard_id, toml_string as quoted};
 use std::collections::BTreeSet;
 
 /// The marker of a scribe `standard` entry in a reason, before its number.
@@ -464,21 +464,4 @@ fn stamp(stamp: &Stamp) -> String {
         stamp.version,
         quoted(&stamp.date)
     )
-}
-
-/// `text` as a TOML basic string.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            control if control.is_control() => {
-                out.push_str(&format!("\\u{:04X}", u32::from(control)));
-            }
-            plain => out.push(plain),
-        }
-    }
-    out.push('"');
-    out
 }

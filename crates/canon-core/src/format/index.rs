@@ -3,7 +3,7 @@
 //! that place a rule in a part and forward a retired one, and a table per
 //! principle ([`Facts`]).
 
-use super::{Tree, rule, standard_id};
+use super::{Tree, rule, standard_id, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -480,21 +480,4 @@ fn dated(stamp: &Dated) -> String {
         stamp.version,
         quoted(&stamp.date)
     )
-}
-
-/// `text` as a TOML basic string.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            control if control.is_control() => {
-                out.push_str(&format!("\\u{:04X}", u32::from(control)));
-            }
-            plain => out.push(plain),
-        }
-    }
-    out.push('"');
-    out
 }
