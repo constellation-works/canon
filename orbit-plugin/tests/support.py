@@ -15,6 +15,9 @@ PLUGIN = os.path.join(SOURCE, ".orbit-plugin")
 REPO = os.path.dirname(SOURCE)
 BACKEND = os.path.join(PLUGIN, "bin", "canon-orbit")
 FIXTURE_CANON = os.path.join(REPO, "crates", "canon", "tests", "fixture", "canon")
+# Seconds a child process (an adapter invocation or a native canon call) may run before its wait
+# fails, so a stalled child cannot hold the suite until the job timeout.
+CHILD_TIMEOUT = 120
 
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
@@ -90,8 +93,8 @@ class Sandbox(unittest.TestCase):
                     "context": {"workspace_root": workspace, "config": self.config,
                                 "task_id": None, "job_run_id": None}}
         done = subprocess.run([BACKEND], input=json.dumps(envelope), capture_output=True,
-                              text=True, env=self.env(), cwd=workspace, timeout=120,
-                              check=False)
+                              text=True, env=self.env(), cwd=workspace,
+                              timeout=CHILD_TIMEOUT, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
