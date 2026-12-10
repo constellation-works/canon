@@ -903,6 +903,29 @@ fn a_sync_during_a_check_supersedes_its_result_with_only_shasum() {
     a_sync_during_a_check_supersedes_its_result(Checksum::Shasum);
 }
 
+/// An instruction file absent when the check stamped it, which becomes a link
+/// that cannot be followed (here, one pointing outside the root) while
+/// check.sh runs, supersedes the check: its result is not reported.
+#[test]
+fn a_check_whose_absent_instruction_file_became_an_unfollowable_link_is_superseded() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let outside = fx.elsewhere("outside.md");
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("AGENTS.md")).unwrap();
+    release_guard.signal();
+    let first = child.finish();
+
+    assert_withheld(&first, "AGENTS.md changed while check.sh ran");
+}
+
 /// A sync that writes nothing during a check leaves the generation the
 /// script read, so its result stands.
 #[test]
