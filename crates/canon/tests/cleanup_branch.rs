@@ -559,18 +559,6 @@ fn makefile_wires_cleanup_branches_safely() {
     fs::copy(repo_root().join("Makefile"), root.join("Makefile")).unwrap();
     copy_script("cleanup-branches.sh", root);
 
-    let makefile = fs::read_to_string(root.join("Makefile")).unwrap();
-    let phony_line = makefile
-        .lines()
-        .find(|line| line.starts_with(".PHONY:"))
-        .expect("Makefile has .PHONY");
-    assert!(
-        phony_line
-            .split_whitespace()
-            .any(|tok| tok == "cleanup-branches"),
-        "cleanup-branches missing from .PHONY: {phony_line}"
-    );
-
     let help_out = temp
         .command("make")
         .arg("help")
@@ -618,6 +606,27 @@ fn makefile_wires_cleanup_branches_safely() {
         confirm_recipe.trim(),
         "./scripts/cleanup-branches.sh --confirm"
     );
+}
+
+#[test]
+fn cleanup_branches_target_still_runs_beside_a_file_of_its_name() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    fs::copy(repo_root().join("Makefile"), root.join("Makefile")).unwrap();
+    copy_script("cleanup-branches.sh", root);
+    // Without `.PHONY`, make would find this file, report the target as up to
+    // date and print no recipe.
+    fs::write(root.join("cleanup-branches"), "stray file\n").unwrap();
+
+    let out = temp
+        .command("make")
+        .args(["-n", "cleanup-branches"])
+        .current_dir(root)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let recipe = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(recipe.trim(), "./scripts/cleanup-branches.sh");
 }
 
 #[test]
