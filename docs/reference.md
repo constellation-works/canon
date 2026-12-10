@@ -1411,15 +1411,15 @@ stdout, exit 0:
 
 | Request | Answer |
 |---|---|
-| `{"protocol": 1, "op": "add", "key": KEY, "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
+| `{"protocol": 1, "op": "add", "key": KEY, "item": ITEM}`, the item without its `id`, with its `filed` and `updated` | `{"item": ITEM}`, the item as sent with the id the command assigns |
 | `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item, in any order (canon lists them lowest id first); `bad` may be left out |
 | `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
 | `{"protocol": 1, "op": "draft", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 | `{"protocol": 1, "op": "resolve", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 
 ITEM is an item as `inbox show --json` prints it. KEY is the add's idempotency
-key: 64 hex digits, the SHA-256 of the item as sent, and the same for a retry
-of the same filing. A command that may be retried after a lost reply must be
+key: 64 hex digits, the SHA-256 of the item as sent, less its `filed` and
+`updated`, and the same for a retry of the same filing. A command that may be retried after a lost reply must be
 idempotent on `key`: when it already stored an item under the key, it answers
 with that item and stores no second one. A command that ignores `key` may file
 a duplicate when a retry follows a lost reply. ID is the id the
