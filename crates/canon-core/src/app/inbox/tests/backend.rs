@@ -21,7 +21,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 /// Saves each request as `req.<n>` and its environment as `env.<n>`, then
-/// answers with `<op>.json`, or exits as `exit` says.
+/// answers with `<op>.json`, exits as `exit` says, or self-signals after an
+/// add side effect when `signal` exists.
 const FAKE_BACKEND: &str = r#"#!/bin/sh
 dir="$FAKE_BACKEND"
 n=$(ls "$dir" | grep -c '^req\.')
@@ -30,6 +31,10 @@ env > "$dir/env.$n"
 if [ -e "$dir/sleep" ]; then sleep 5; fi
 if [ -e "$dir/exit" ]; then echo "backend broke" >&2; exit 3; fi
 op=$(sed -n 's/.*"op":"\([a-z]*\)".*/\1/p' "$dir/req.$n")
+if [ "$op" = add ] && [ -e "$dir/signal" ]; then
+  echo "persisted" > "$dir/add-side-effect"
+  kill -TERM "$$"
+fi
 cat "$dir/$op.json"
 "#;
 
@@ -372,6 +377,46 @@ fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() 
     std::fs::write(fake.dir().join("exit"), "").unwrap();
     let failed = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
     assert_eq!(failed.code(), "inbox_backend_failed");
+}
+
+#[test]
+fn a_signaled_add_reply_is_unknown_after_the_backend_persists_the_request() {
+    let fake = Fake::new(30);
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+    std::fs::write(fake.dir().join("signal"), "").unwrap();
+
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_outcome_unknown");
+    let message = err.to_string();
+    assert!(message.contains("exited with a signal"), "{message}");
+    assert!(
+        message.contains("run `canon inbox list` before filing it again"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fake.dir().join("add-side-effect")).unwrap(),
+        "persisted\n"
+    );
+    assert_eq!(fake.request(0)["op"], "add");
+}
+
+#[test]
+fn a_backend_that_cannot_start_is_a_definite_failure() {
+    let fake = Fake::new(30);
+    let config = fake.temp.path().join("data").join("config.toml");
+    let missing_program = fake.temp.path().join("missing-backend");
+    std::fs::write(
+        config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\n",
+            missing_program.display().to_string()
+        ),
+    )
+    .unwrap();
+
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_failed");
+    assert!(err.to_string().contains("could not start"));
 }
 
 #[test]

@@ -1390,9 +1390,10 @@ With the default `--scribe-source cli`, scribe runs as `--scribe-program`
 under a 60 s deadline, with only `PATH`, `HOME` and `SCRIBE_ROOT` of the
 environment. A scribe that fails, stalls or answers a cut or malformed
 list is `scribe_failed` or `scribe_timeout`, and nothing is imported. A pickup
-that runs past the deadline or returns no readable JSON is reported in
-`unnoted` as `outcome unknown`, not as a failure: scribe may have noted it. The
-next import lists the entry again only if it did not, and notes it then.
+that runs past the deadline, is interrupted, exits by signal or returns no
+readable JSON is reported in `unnoted` as `outcome unknown`, not as a failure:
+scribe may have noted it. The next import lists the entry again only if it did
+not, and notes it then.
 
 With `--scribe-source relay`, `--scribe-root` must name the local relay spool.
 Canon reads `relay.json` and `lists/standard.json` and queues pickup notes atomically
@@ -1474,13 +1475,15 @@ overtook `expect_state` or `expect_updated`) keep their meaning, and any other c
 `inbox_backend_refused`. A listed item the contract refuses is a bad row,
 including a `drafted` or `applied` item whose `draft` is `null`; `show` and
 `resolve` refuse the same item as `item_bad`, and no `resolve` call is sent.
-A command that cannot start or exits other than 0 is `inbox_backend_failed`;
+A command that cannot start or exits with an explicit non-zero status is
+`inbox_backend_failed`;
 one stopped at its deadline is `inbox_backend_timeout`; each names the command.
 For `add`, a request that may have stored the item has an unknown outcome when
-the command is stopped at its deadline, is interrupted, answers past the cap
-or answers what canon cannot read: that is `inbox_backend_outcome_unknown`, not
-a failure. The item may or may not be stored, so check `canon inbox list`
-before filing it again; a retry carries the same `key`.
+the command is stopped at its deadline, is interrupted, exits by signal,
+answers past the cap or answers what canon cannot read: that is
+`inbox_backend_outcome_unknown`, not a failure. The item may or may not be
+stored, so check `canon inbox list` before filing it again; a retry carries
+the same `key`.
 
 ## Agent plugin
 
