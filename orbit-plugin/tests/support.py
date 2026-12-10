@@ -4,9 +4,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +21,13 @@ FIXTURE_CANON = os.path.join(REPO, "crates", "canon", "tests", "fixture", "canon
 # Seconds a child process (an adapter invocation or a native canon call) may run before its wait
 # fails, so a stalled child cannot hold the suite until the job timeout.
 CHILD_TIMEOUT = 120
+# Captured native output stays bounded, while leaving room for the adapter's large test fixtures.
+OUTPUT_LIMIT = 16 * 1024 * 1024
+# Seconds a native child, once told to stop, gets to end on SIGTERM and so to sweep its own
+# backend, before the runner sends SIGKILL (STD-03 R12).
+STOP_GRACE = 10
+# Seconds between probes of a running native child's process group.
+POLL = 0.05
 
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
@@ -29,6 +39,249 @@ def canon_program():
         return os.path.abspath(named)
     built = os.path.join(REPO, "target", "debug", "canon")
     return built if os.path.isfile(built) else shutil.which("canon")
+
+
+def _process_table():
+    """`{pid: (ppid, pgid, state, start)}` for every process, from ps (Linux and macOS).
+
+    `start` is the process's start time as ps prints it: with the pid it names one process, so a
+    recycled pid reads as another. Raises OSError when ps cannot answer, so a failed probe is
+    never read as an empty table.
+    """
+    try:
+        with subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}) as listing:
+            out = listing.communicate(timeout=CHILD_TIMEOUT)[0]
+    except subprocess.TimeoutExpired as error:
+        raise OSError("ps did not answer") from error
+    if listing.returncode != 0:
+        raise OSError("ps exited with status %s" % listing.returncode)
+    table = {}
+    for line in out.splitlines():
+        fields = line.split()
+        if len(fields) >= 5 and all(field.isdigit() for field in fields[:3]):
+            table[int(fields[0])] = (int(fields[1]), int(fields[2]), fields[3],
+                                     " ".join(fields[4:]))
+    # The probe itself is a child of this process; it is not one of the table's processes.
+    table.pop(listing.pid, None)
+    return table
+
+
+def _live(entry):
+    return not entry[2].startswith("Z")
+
+
+def _closure(table, seeds):
+    """`seeds` and every process under them, whatever process group or session it is in."""
+    found, queue = set(seeds), list(seeds)
+    while queue:
+        parent = queue.pop()
+        for pid, entry in table.items():
+            if entry[0] == parent and pid not in found:
+                found.add(pid)
+                queue.append(pid)
+    return found
+
+
+def descendants(pid):
+    """Every live descendant of `pid`, whatever process group or session it is in."""
+    table = _process_table()
+    return sorted(member for member in _closure(table, [pid])
+                  if member != pid and _live(table[member]))
+
+
+def alive(pid):
+    """Whether `pid` is a running process; a zombie waiting to be reaped is not.
+
+    A probe that cannot answer counts as survival (STD-03 R12).
+    """
+    try:
+        entry = _process_table().get(pid)
+    except OSError:
+        return True
+    return entry is not None and _live(entry)
+
+
+class SweepError(RuntimeError):
+    """A native child's group could not be proven gone, or the child would not end."""
+
+
+class OutputLimitExceeded(RuntimeError):
+    """A native child wrote more captured output than the fixture permits."""
+
+
+class Child:
+    """One native child under a deadline, owned until it is reaped (STD-03 R11 to R14, R18).
+
+    The child leads its own process group. Its output is read by threads, so the wait never
+    reaps it: the leader stays a zombie, and so keeps its pid and group reserved, until the group
+    has been probed and swept. A stop, whether on a timeout, on leaving the `with` block early or
+    after a clean exit that left members behind, sends SIGTERM to the group, so the child's own
+    supervisor can stop and sweep a backend it put in a group of its own. If the probe still
+    finds a live member after `grace` seconds it sends SIGKILL to the group and to each live
+    descendant seen while the child ran. A probe that cannot answer counts as survival. Only
+    then is the child reaped, and nothing is signalled after that. A clean exit with nothing
+    left in the group sends no signal at all.
+    """
+
+    def __init__(self, argv, grace=STOP_GRACE, env=None, cwd=None, output_limit=OUTPUT_LIMIT):
+        self.argv, self.grace = list(argv), grace
+        self.output_limit = output_limit
+        self._capture_lock = threading.Lock()
+        self._captured_bytes = 0
+        self._output_overflow = threading.Event()
+        self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, env=env, cwd=cwd,
+                                        start_new_session=True)
+        self.pid = self.process.pid
+        self.returncode = None
+        self._reaped = False
+        # Each descendant seen while the child ran, by pid and start time: once the child is
+        # gone, a backend in a group of its own is reparented and only this finds it again.
+        self._known = {}
+        self._chunks = {"stdout": [], "stderr": []}
+        self._readers = [threading.Thread(target=self._drain, args=(name, stream), daemon=True)
+                         for name, stream in (("stdout", self.process.stdout),
+                                              ("stderr", self.process.stderr))]
+        for reader in self._readers:
+            reader.start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._finish()
+
+    def _drain(self, name, stream):
+        # Read as the child writes, so a full pipe never stalls it (STD-03 R15).
+        try:
+            while True:
+                chunk = stream.read1(65536)
+                if not chunk:
+                    return
+                with self._capture_lock:
+                    remaining = max(0, self.output_limit - self._captured_bytes)
+                    kept = chunk[:remaining]
+                    if kept:
+                        self._chunks[name].append(kept)
+                        self._captured_bytes += len(kept)
+                    if len(kept) != len(chunk):
+                        self._output_overflow.set()
+        except (OSError, ValueError):
+            return
+
+    def _output(self):
+        return tuple(b"".join(self._chunks[name]).decode("utf-8", "replace")
+                     for name in ("stdout", "stderr"))
+
+    def observe(self):
+        """The process table now, noting the child's descendants; None when ps cannot answer."""
+        try:
+            table = _process_table()
+        except OSError:
+            return None
+        for member in self._members(table):
+            if member != self.pid:
+                self._known[member] = table[member][3]
+        return table
+
+    def _members(self, table):
+        """The live processes of the child's group and of its descendants, by pid."""
+        seeds = {pid for pid, entry in table.items() if entry[1] == self.pid}
+        seeds |= {pid for pid, start in self._known.items()
+                  if pid in table and table[pid][3] == start}
+        return sorted(pid for pid in _closure(table, seeds) if _live(table[pid]))
+
+    def _probe(self):
+        """The live members of the child's tree; None when ps cannot answer, which is survival."""
+        table = self.observe()
+        return None if table is None else self._members(table)
+
+    def _signal(self, target, number, group=False):
+        # The reap is the last moment a pid or group may be signalled (STD-03 R14).
+        if self._reaped:
+            return
+        try:
+            (os.killpg if group else os.kill)(target, number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def collect(self, timeout=CHILD_TIMEOUT):
+        """Wait for the child to exit without reaping it, then sweep its group and reap it.
+
+        Returns the child's `(stdout, stderr)`. On a timeout it stops the child and raises
+        `subprocess.TimeoutExpired`.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            if self._output_overflow.is_set():
+                self._finish()
+                raise OutputLimitExceeded("native child output exceeded %s bytes" % self.output_limit)
+            table = self.observe()
+            if table is not None and self.pid in table and not _live(table[self.pid]):
+                break
+            if time.monotonic() >= deadline:
+                self._finish()
+                out, err = self._output()
+                raise subprocess.TimeoutExpired(self.argv, timeout, output=out, stderr=err)
+            time.sleep(POLL)
+        self._finish()
+        if self._output_overflow.is_set():
+            raise OutputLimitExceeded("native child output exceeded %s bytes" % self.output_limit)
+        return self._output()
+
+    def _finish(self):
+        """Sweep the group while the child is unreaped, then reap it and end its readers."""
+        if self._reaped:
+            return
+        left = self._sweep()
+        try:
+            self.process.wait(timeout=self.grace)
+        except subprocess.TimeoutExpired as error:
+            raise SweepError("the child %s did not end after SIGKILL" % self.pid) from error
+        self._reaped, self.returncode = True, self.process.returncode
+        for reader in self._readers:
+            reader.join(self.grace)
+        for stream in (self.process.stdout, self.process.stderr):
+            if not any(reader.is_alive() for reader in self._readers):
+                stream.close()
+        if left != []:
+            raise SweepError("could not prove the group of %s gone; left: %s" % (self.pid, left))
+
+    def _sweep(self):
+        """Stop whatever is live under the child; the live members that remain, or None unknown."""
+        members = self._probe()
+        if members == []:
+            return []
+        # The child leads its group, so this reaches the child and its group at once.
+        self._signal(self.pid, signal.SIGTERM, group=True)
+        members = self._wait_gone(self.grace)
+        if members == []:
+            return []
+        self._signal(self.pid, signal.SIGKILL, group=True)
+        for member in members or []:
+            self._signal(member, signal.SIGKILL)
+        return self._wait_gone(self.grace)
+
+    def _wait_gone(self, grace):
+        """Probe until no member is live or `grace` seconds pass; the members, or None."""
+        deadline = time.monotonic() + grace
+        while True:
+            members = self._probe()
+            if members == [] or time.monotonic() >= deadline:
+                return members
+            time.sleep(POLL)
+
+
+def run_native(argv, timeout=CHILD_TIMEOUT, grace=STOP_GRACE, **options):
+    """`subprocess.run` for a native canon call, with its backend stopped on a timeout.
+
+    Returns the finished `CompletedProcess` with text output; `options` are `env` and `cwd`.
+    """
+    with Child(argv, grace=grace, **options) as child:
+        out, err = child.collect(timeout=timeout)
+        return subprocess.CompletedProcess(argv, child.returncode, out, err)
 
 
 def git(cwd, *args):

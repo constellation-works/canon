@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import support
 from canon_orbit import cli, context, inbox_backend, orbit_cli, process, schema
@@ -452,6 +453,241 @@ class Process(unittest.TestCase):
         with self.assertRaises(ToolError) as caught:
             process.run(["/nonexistent/canon-orbit-test"])
         self.assertEqual(caught.exception.code, "program_unavailable")
+
+
+class NativeChild(unittest.TestCase):
+    """The runner of a native canon call: a timeout or an exit ends it and the backend it started,
+    and nothing is signalled once the child is reaped."""
+
+    # A stand-in for canon: it starts a backend in a process group of its own, as the kit's runner
+    # does, and writes its pid to a file. Then, by mode: `sweep` waits and, on SIGTERM, sweeps the
+    # backend and exits (a supervisor); `ignore` waits and ignores SIGTERM (a stalled one, which
+    # only SIGKILL ends); `leave` exits 0 once the `go` file exists and leaves the backend, and a
+    # member of its own group that ignores SIGTERM, running.
+    STAND_IN = (
+        "import os, signal, subprocess, sys, time\n"
+        "pid_file, mode = sys.argv[1], sys.argv[2]\n"
+        "idle = [sys.executable, '-I', '-c', 'import time; time.sleep(600)']\n"
+        "backend = subprocess.Popen(idle, preexec_fn=os.setpgrp)\n"
+        "def stop(*_):\n"
+        "    os.killpg(backend.pid, signal.SIGKILL)\n"
+        "    backend.wait()\n"
+        "    os._exit(143)\n"
+        "signal.signal(signal.SIGTERM, stop if mode == 'sweep' else signal.SIG_IGN)\n"
+        "member = None\n"
+        "if mode == 'leave':\n"
+        "    member = subprocess.Popen([sys.executable, '-I', '-c',\n"
+        "        'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)'])\n"
+        "with open(pid_file + '.tmp', 'w') as handle:\n"
+        "    handle.write('%d %d' % (backend.pid, member.pid if member else 0))\n"
+        "os.rename(pid_file + '.tmp', pid_file)\n"
+        "while mode != 'leave' or not os.path.exists(pid_file + '.go'): time.sleep(0.02)\n")
+
+    def setUp(self):
+        self.directory = tempfile.mkdtemp(prefix="canon-native-")
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.pid_file = os.path.join(self.directory, "backend.pid")
+        self.started = []
+        self.addCleanup(self.kill_started)
+        self.events = []
+
+    def kill_started(self):
+        for pid in self.started:
+            if support.alive(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def stand_in(self, mode, grace=2):
+        """The stand-in as a Child, with every signal and the reap logged in order."""
+        child = support.Child([sys.executable, "-I", "-c", self.STAND_IN, self.pid_file, mode],
+                              grace=grace)
+        real_wait = child.process.wait
+
+        def reaped(*args, **kwargs):
+            result = real_wait(*args, **kwargs)
+            self.events.append(("reap", child.pid, None))
+            return result
+
+        child.process.wait = reaped
+        self.addCleanup(child._finish)
+        return child
+
+    def logging_signals(self):
+        real_kill, real_killpg = os.kill, os.killpg
+
+        def kill(pid, number):
+            self.events.append(("kill", pid, number))
+            return real_kill(pid, number)
+
+        def killpg(pid, number):
+            self.events.append(("killpg", pid, number))
+            return real_killpg(pid, number)
+
+        for name, wrapper in (("kill", kill), ("killpg", killpg)):
+            patcher = mock.patch.object(os, name, wrapper)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def await_backend(self, child):
+        """Wait until the stand-in's backend is up; its pids, noted for cleanup."""
+        deadline = time.monotonic() + 30
+        while not os.path.exists(self.pid_file):
+            self.assertIsNone(child.process.poll(), "the stand-in exited before its backend started")
+            self.assertLess(time.monotonic(), deadline, "the backend never started")
+            child.observe()
+            time.sleep(0.02)
+        with open(self.pid_file, encoding="utf-8") as handle:
+            backend, member = [int(field) for field in handle.read().split()]
+        self.started += [pid for pid in (backend, member) if pid]
+        self.assertNotEqual(os.getpgid(backend), child.pid)
+        self.assertTrue(support.alive(backend))
+        child.observe()
+        return backend, member
+
+    def test_a_stand_in_that_exits_before_starting_its_backend_fails_promptly(self):
+        child = support.Child([sys.executable, "-I", "-c", "import sys; sys.exit(7)"])
+        started = time.monotonic()
+        with child:
+            with self.assertRaisesRegex(AssertionError, "exited before its backend started"):
+                self.await_backend(child)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(child.returncode, 7)
+
+    def assertSignalsBeforeReap(self):
+        """The child was reaped once, and nothing at all was signalled after that (STD-03 R14)."""
+        reaps = [index for index, event in enumerate(self.events) if event[0] == "reap"]
+        self.assertEqual(len(reaps), 1, self.events)
+        self.assertEqual([event for event in self.events[reaps[0]:] if event[0] != "reap"], [])
+
+    def signals(self, number):
+        return [event for event in self.events if event[0] != "reap" and event[2] == number]
+
+    def test_a_timeout_stops_a_supervisor_that_sweeps_its_backend(self):
+        self.logging_signals()
+        child = self.stand_in("sweep")
+        with child:
+            backend, _ = self.await_backend(child)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                child.collect(timeout=0.5)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 5)
+        self.assertEqual(child.returncode, 143)
+        self.assertFalse(support.alive(backend))
+        # The supervisor ended on SIGTERM: the leader's group was never SIGKILLed.
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertEqual(self.signals(signal.SIGKILL), [])
+        self.assertSignalsBeforeReap()
+
+    def test_a_timeout_kills_a_stalled_supervisor_and_the_backend_it_left(self):
+        self.logging_signals()
+        child = self.stand_in("ignore")
+        with child:
+            backend, _ = self.await_backend(child)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                child.collect(timeout=0.5)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 10)
+        self.assertGreaterEqual(elapsed, 0.5 + 2)
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+        self.assertFalse(support.alive(backend))
+        self.assertEqual(support.descendants(os.getpid()), [])
+        # SIGTERM to the group first; SIGKILL to the group and to the backend only after the grace.
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertIn(("killpg", child.pid, signal.SIGKILL), self.events)
+        self.assertIn(("kill", backend, signal.SIGKILL), self.events)
+        self.assertSignalsBeforeReap()
+
+    def test_a_clean_exit_with_nothing_left_sends_no_signal(self):
+        self.logging_signals()
+        with support.Child([sys.executable, "-I", "-c", "print('ok')"]) as child:
+            real_wait = child.process.wait
+            child.process.wait = lambda *a, **k: (real_wait(*a, **k), self.events.append(
+                ("reap", child.pid, None)))[0]
+            self.assertEqual(child.collect(timeout=30), ("ok\n", ""))
+        self.assertEqual(child.returncode, 0)
+        self.assertEqual(self.events, [("reap", child.pid, None)])
+
+    def test_a_clean_exit_that_left_members_sweeps_them_before_the_reap(self):
+        self.logging_signals()
+        child = self.stand_in("leave")
+        with child:
+            backend, member = self.await_backend(child)
+            open(self.pid_file + ".go", "w", encoding="utf-8").close()
+            out, err = child.collect(timeout=30)
+        self.assertEqual((child.returncode, out, err), (0, "", ""))
+        # The leader had exited and was still unreaped when its group was probed and signalled.
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertIn(("killpg", child.pid, signal.SIGKILL), self.events)
+        self.assertIn(("kill", backend, signal.SIGKILL), self.events)
+        self.assertFalse(support.alive(backend))
+        self.assertFalse(support.alive(member))
+        self.assertSignalsBeforeReap()
+
+    def test_the_whole_of_a_large_output_is_captured_on_both_streams(self):
+        script = ("import sys\n"
+                  "for _ in range(200):\n"
+                  "    sys.stdout.write('o' * 9999 + '\\n')\n"
+                  "    sys.stderr.write('e' * 9999 + '\\n')\n")
+        done = support.run_native([sys.executable, "-I", "-c", script], timeout=60)
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, ("o" * 9999 + "\n") * 200)
+        self.assertEqual(done.stderr, ("e" * 9999 + "\n") * 200)
+
+    def test_output_past_the_capture_limit_stops_the_child(self):
+        started = time.monotonic()
+        child = support.Child([sys.executable, "-I", "-c",
+                               "import sys;\nwhile True: sys.stdout.write('x' * 65536); sys.stdout.flush()"],
+                              grace=1, output_limit=1024)
+        with child:
+            with self.assertRaises(support.OutputLimitExceeded):
+                child.collect(timeout=10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse(support.alive(child.pid))
+        self.assertEqual(support.descendants(os.getpid()), [])
+
+    def test_run_native_reports_the_exit_code_and_raises_and_leaves_nothing_on_a_timeout(self):
+        failed = support.run_native([sys.executable, "-I", "-c", "import sys; sys.exit(3)"])
+        self.assertEqual(failed.returncode, 3)
+        started = time.monotonic()
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                support.run_native([sys.executable, "-I", "-c", self.STAND_IN,
+                                    self.pid_file, "ignore"], timeout=0.5, grace=2)
+        finally:
+            if os.path.exists(self.pid_file):
+                with open(self.pid_file, encoding="utf-8") as handle:
+                    self.started += [int(field) for field in handle.read().split() if int(field)]
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertTrue(self.started)
+        self.assertTrue(all(not support.alive(pid) for pid in self.started))
+        self.assertEqual(support.descendants(os.getpid()), [])
+
+    def test_a_probe_that_cannot_answer_counts_as_survival_and_is_never_a_clean_exit(self):
+        with mock.patch.object(support, "_process_table", side_effect=OSError("no ps")):
+            self.assertTrue(support.alive(os.getpid()))
+            self.logging_signals()
+            child = self.stand_in("ignore", grace=0.3)
+            with child:
+                # The leader has not exited as far as anyone can tell, so the wait times out,
+                # and the group cannot be proven gone: the runner says so.
+                with self.assertRaises(support.SweepError):
+                    child.collect(timeout=0.2)
+        self.assertEqual(self.events[0], ("killpg", child.pid, signal.SIGTERM))
+        self.assertIn(("killpg", child.pid, signal.SIGKILL), self.events)
+        self.assertSignalsBeforeReap()
+        self.kill_started_group(child)
+
+    def kill_started_group(self, child):
+        # The backend was never seen, so the runner could not sweep it; this test does.
+        try:
+            with open(self.pid_file, encoding="utf-8") as handle:
+                self.started += [int(field) for field in handle.read().split() if int(field)]
+        except FileNotFoundError:
+            pass
 
 
 class Envelope(support.Sandbox):
