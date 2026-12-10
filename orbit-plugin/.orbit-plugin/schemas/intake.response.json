@@ -44,6 +44,10 @@
       "items": {
         "type": "string"
       }
+    },
+    "skipped": {
+      "type": "string",
+      "description": "Present when the relay spool was older than its freshness limit: one line naming its age. Nothing was imported or filed."
     }
   }
 }

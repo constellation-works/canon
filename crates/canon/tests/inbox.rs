@@ -983,6 +983,66 @@ fn a_refused_cli_pickup_is_warned_and_retried_while_the_entry_stays_active() {
     );
 }
 
+/// A relay list pulled long ago is refused as stale, naming its age, so a
+/// caller can tell a relay whose host is off from a broken spool; nothing is
+/// filed or queued. A malformed list keeps the unavailable code.
+#[test]
+fn a_relay_list_older_than_the_limit_is_refused_as_stale() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let relay_root = relay.to_str().unwrap();
+    let list = relay.join("lists/standard.json");
+    let fresh = std::fs::read_to_string(&list).unwrap();
+    let import = || {
+        json(
+            &fx,
+            &dir,
+            &[
+                "inbox",
+                "import",
+                "--from",
+                "scribe",
+                "--scribe-source",
+                "relay",
+                "--scribe-root",
+                relay_root,
+            ],
+        )
+    };
+
+    std::fs::write(
+        &list,
+        fresh.replace("2099-01-01T00:00:00Z", "2020-01-01T00:00:00Z"),
+    )
+    .unwrap();
+    let (code, refused) = import();
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"scribe_relay_stale".into()),
+        "{refused}"
+    );
+    let message = refused["error"].as_str().unwrap();
+    assert!(
+        message.contains("lists/standard.json: the snapshot is ")
+            && message.contains("d ")
+            && message.ends_with(" old, past the 10m limit"),
+        "{message}"
+    );
+    assert!(!relay.join("outbox").exists(), "no pickup was queued");
+    let (code, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["items"], serde_json::json!([]), "nothing was filed");
+
+    std::fs::write(&list, "{").unwrap();
+    let (code, refused) = import();
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"scribe_relay_unavailable".into()),
+        "{refused}"
+    );
+}
+
 /// A relay import whose outbox cannot take a pickup note warns on each run,
 /// queues the note once the outbox takes it, and warns no more.
 #[test]

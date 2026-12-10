@@ -479,22 +479,35 @@ class Adapter(support.Sandbox):
         self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "not_configured")
         self.config["scribe_root"] = os.path.join(self.tmp, "missing-spool")
         self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "scribe_relay_unavailable")
-        for failure in ("missing-list", "unreadable", "malformed", "truncated", "stale"):
+        for failure in ("missing-list", "unreadable", "malformed", "truncated"):
             with self.subTest(failure=failure):
                 spool = self.relay(failure)
                 if failure == "unreadable":
                     self.mkdir(failure, "lists", "standard.json")
                 elif failure == "malformed":
                     self.write(spool, "lists/standard.json", "{")
-                elif failure in ("truncated", "stale"):
-                    self.relay_list(spool, [relay_entry(45, author="user")],
-                                    truncated=failure == "truncated",
-                                    age=601 if failure == "stale" else 0)
+                elif failure == "truncated":
+                    self.relay_list(spool, [relay_entry(45, author="user")], truncated=True)
                 self.assertEqual(self.refused(self.canon_dir, "intake")["code"],
                                  "scribe_relay_unavailable")
                 self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
         self.assertEqual(self.load_db()["tasks"], [])
         self.assertEqual(self.load_db()["frictions"], [])
+
+    def test_intake_skips_a_stale_relay_list_and_files_nothing(self):
+        spool = self.relay()
+        self.relay_list(spool, [relay_entry(45, author="user")], age=3 * 3600 + 120)
+        result = self.ok(self.canon_dir, "intake")
+        self.assertEqual((result["filed"], result["already"], result["waiting"]), ([], [], []))
+        self.assertIsNone(result["imported"])
+        self.assertNotIn("\n", result["skipped"])
+        self.assertIn("intake skipped", result["skipped"])
+        self.assertIn("the snapshot is 3h 2m old, past the 10m limit", result["skipped"])
+        self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
+        self.assertEqual(self.load_db()["tasks"], [])
+        # A list just inside the limit still imports.
+        self.relay_list(spool, [], age=500)
+        self.assertNotIn("skipped", self.ok(self.canon_dir, "intake"))
 
     def test_intake_files_one_task_pair_per_correction(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
