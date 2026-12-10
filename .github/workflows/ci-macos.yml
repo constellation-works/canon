@@ -3,13 +3,8 @@ name: ci macos
 # The macOS runners are few and shared with other repositories, so this
 # workflow queues as little as it can.
 on:
-  push:
-    branches: [agent-main]
-    # Linux checks the documents; macOS adds nothing to that.
-    paths-ignore: ['*.md', 'docs/**/*.md']
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-    paths-ignore: ['*.md', 'docs/**/*.md']
+  push: { branches: [agent-main] }
+  pull_request: { types: [opened, synchronize, reopened, closed] }
   # A chosen commit, such as a release candidate whose run was superseded.
   workflow_dispatch:
 permissions:
@@ -23,10 +18,36 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # Whether a pull request changes documents alone: Markdown at the root or
+  # under docs/, which Linux checks. Its macOS job then shows as skipped, never
+  # as passed (STD-04 R15). Any other answer, an error included, runs macOS.
+  # A closed pull request's run only cancels the ones before it.
+  scope:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      documents: ${{ steps.files.outputs.documents }}
+    steps:
+      - id: files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          set -euo pipefail
+          changed=$(gh api --paginate "$FILES" --jq '.[] | .filename, (.previous_filename // empty)')
+          others=$(grep -vE '^([^/]+|docs/.+)\.md$' <<<"$changed" || true)
+          if [[ -n "$changed" && -z "$others" ]]; then
+            echo "documents=only" >>"$GITHUB_OUTPUT"
+          fi
+
   ci:
     name: ci (macos-latest)
-    # A closed pull request's run only cancels the ones before it.
-    if: github.event.action != 'closed'
+    needs: scope
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.scope.outputs.documents != 'only' }}
     runs-on: macos-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
     # per-test timeouts are the inner bound.
