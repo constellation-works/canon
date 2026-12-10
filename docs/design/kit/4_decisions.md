@@ -32,20 +32,20 @@ the admission rule and the required `Cost:` line.
 
 ### Context
 
-STD-04@2 §R10 says a gate whose tool is missing fails, and §R12 puts every
+STD-04@3 §R10 says a gate whose tool is missing fails, and §R12 puts every
 parity check CI runs into the fast local gate, except those that need a
 build. `cargo-nextest` (per-test timeouts, `--no-tests=fail`) and
 `cargo-deny` are not installed everywhere a copy of this template is built.
 
 ### Decision
 
-Deviation from STD-04@2 §R10 for local runs only: without `cargo-deny` the
+Deviation from STD-04@3 §R10 for local runs only: without `cargo-deny` the
 supply-chain check is skipped, and without `cargo-nextest` the tests run
 under `cargo test`, each with a warning naming the install command. Under
 `CI=true` (set by GitHub Actions) either missing tool fails the gate, and CI
 installs both at pinned versions. `ci-fast` runs formatting, the structure
 checks, `standards-check`, the documentation checks and the plugin checks.
-Checks that need a build stay out of it under STD-04@2 §R12, among them the
+Checks that need a build stay out of it under STD-04@3 §R12, among them the
 help and output goldens (`make goldens`) and Cargo.lock freshness (`--locked`
 on every cargo build). `make ci-lint` and `make test` also run outside it.
 
@@ -65,12 +65,12 @@ on every cargo build). `make ci-lint` and `make test` also run outside it.
 The adopted standards are vendored into `docs/standards/` by the
 constellation's `sync-standards.sh`, which may run after the repository is
 created. A fresh copy must still pass `make ci`, but a real project whose
-standards were never vendored should not pass CI. STD-04@2 §R10 asks a gate
+standards were never vendored should not pass CI. STD-04@3 §R10 asks a gate
 whose tool is missing to fail.
 
 ### Decision
 
-Deviation from STD-04@2 §R10 for local runs only: without
+Deviation from STD-04@3 §R10 for local runs only: without
 `docs/standards/check.sh`, `make standards-check` prints a warning and the
 command to run, and exits 0 — unless `STANDARDS_STRICT=1`, which CI sets, and
 then it fails.
@@ -88,7 +88,7 @@ then it fails.
 
 ### Context
 
-STD-09@4 §R15 asks every Markdown document under `docs/` to open with
+STD-09@6 §R15 asks every Markdown document under `docs/` to open with
 `type` and `summary`, and §R29 asks each such document for `created_date`
 and `updated_date`. The vendored standards under `docs/standards/` are
 Markdown under `docs/`, and most of them carry no such frontmatter (the
@@ -98,7 +98,7 @@ byte changed there.
 
 ### Decision
 
-Deviation from STD-09@4 §R15 and §R29 for `docs/standards/` only:
+Deviation from STD-09@6 §R15 and §R29 for `docs/standards/` only:
 `scripts/check-doc-frontmatter.py` skips the directory, and the template
 adds no frontmatter to it. The alternative, adding frontmatter to the
 vendored files, breaks the vendoring check and the rule never to edit them.
@@ -116,14 +116,14 @@ vendored files, breaks the vendoring check and the rule never to edit them.
 
 ### Context
 
-STD-02@11 §R28 refuses a bad configuration value at load, naming the key.
-STD-01@4 §R8 requires an unrecognized output-format variable to fall back
+STD-02@14 §R28 refuses a bad configuration value at load, naming the key.
+STD-01@6 §R8 requires an unrecognized output-format variable to fall back
 to `auto`, so one exported typo does not break every command in a shell.
-The log filter is a side channel (STD-02@11 §R31).
+The log filter is a side channel (STD-02@14 §R31).
 
 ### Decision
 
-Deviation from STD-02@11 §R28 for the environment: an unrecognized
+Deviation from STD-02@14 §R28 for the environment: an unrecognized
 `CANON_FORMAT` means `auto`, and a `CANON_LOG` that does not parse is
 reported once on stderr and replaced by `warn`. Command-line values are
 validated when parsed (a numeric bound, a non-blank text) and refused as
@@ -145,7 +145,7 @@ usage errors naming the flag.
 STD-08@4 §R10 asks an error shown to a reader to say in one plain line what
 failed, why and the next step. clap's usage errors are an `error:` line
 followed by a tip or did-you-mean suggestion, the usage line and a pointer to
-`--help`. STD-01@4 §R19 allows exactly this multi-line rendering for the
+`--help`. STD-01@6 §R19 allows exactly this multi-line rendering for the
 form of the error; STD-08 still reads it as more than one line.
 
 ### Decision
@@ -154,7 +154,7 @@ Deviation from STD-08@4 §R10: human usage errors retain clap's tips and
 usage line, written after the first `error: …` line as a notice (exit 2). In
 JSON mode a usage error is one `{"error","code":"usage_error"}` object like
 every other error. Command errors include the resolved record ID or path when
-those details explain the failure, as STD-02@11 §R26 requires.
+those details explain the failure, as STD-02@14 §R26 requires.
 
 ### Consequences
 
@@ -169,7 +169,7 @@ those details explain the failure, as STD-02@11 §R26 requires.
 
 ### Context
 
-STD-02@11 §R10 says library code never returns `Box<dyn Error>` and that a
+STD-02@14 §R10 says library code never returns `Box<dyn Error>` and that a
 failure is classified from structure, never from a message. §R11 asks the
 surface error type to be `#[non_exhaustive]` when it is part of a public API.
 The store and the core both return the kit's `cw_base::Error`, which wraps a
@@ -227,7 +227,9 @@ the kit does not take.
 ## Standard rules this template does not exercise
 
 **Recorded:** 2026-09
-**Audited:** 2026-12-08 against STD-03@3 and STD-05@1
+**Audited:** 2026-12-08 against STD-03@3 and STD-05@1; 2026-12-10 for the open
+points, the STD-02@14 §R33 recovery paths and the STD-01@6, STD-02@14,
+STD-04@3 and STD-09@6 citations
 
 ### Context
 
@@ -242,9 +244,12 @@ govern. Each binds as soon as it does, and this entry is edited then. The rules
 the code does exercise are in [Exercised rules](#exercised-rules), with their
 call sites.
 
-- No destructive verb, prompt, removed flag or default filter: STD-01@4 §R5,
+- No destructive verb, prompt, removed flag or default filter: STD-01@6 §R5,
   §R27, §R35 (and §R33's default-filter clause).
-- No agent or script hand-off, no recovery path: STD-02@11 §R25, §R33.
+- No agent hand-off: STD-02@14 §R46. canon itself starts no model and no agent
+  provider. Its one hand-off is to scripts, which STD-02@14 §R25 governs, listed
+  under [Exercised rules](#exercised-rules). Its recovery paths are exercised
+  too, under §R33 in the same list.
 - No async code, no channel and no nested lock in the product: STD-03@3 §R1
   (the await clause), §R2 and §R3. Each operation holds one lock: `declare`
   takes the worktree lock exclusively (`app/adopt/declare.rs:23`), `sync` takes
@@ -258,13 +263,48 @@ call sites.
   STD-05@1 §R3, §R4, §R21, §R22 and §R25. Staging names are not tokens
   (`git/mirror.rs:451`).
 - No capability-dependent tests: every test runs on every CI runner, so
-  there is nothing to skip (STD-04@2 §R8).
+  there is nothing to skip (STD-04@3 §R8).
 
 ### Exercised rules
 
 These rules the code does exercise, so they are not on the list above. Each
 entry gives the call site and its status: met, a recorded deviation, a gap with
-its follow-up, or an open point with no decision and no follow-up.
+its follow-up, or a point that waits for the owner's deviation decision.
+[Open points](#open-points) holds the gaps and the waiting points that this list
+cites.
+
+STD-02@14:
+
+- **§R25: met.** canon hands work to scripts: an adopter's `check.sh`
+  (`script/mod.rs:106`) and the configured inbox and scribe programs
+  (`script/call.rs:82`). It leaves no obligation it later relies on to the
+  script's say-so or to convention. Code maps how each child ended
+  (`match outcome.end` in `script/mod.rs` and `script/call.rs`), and it takes a
+  program's reply only as the JSON it owes, else `Why::Malformed`
+  (`app/inbox/backend.rs:452`, `app/inbox/import.rs:213`). `check` compares the
+  lock pins and the vendored bytes in code before it runs `check.sh`
+  (`app/check/run.rs:112–141`), so the script's own checks are not the only
+  guard.
+- **§R33: met for the paths traced here.** `amend`'s `undo` and `restore`, and
+  `setup`'s rerun, accept the states they exist to fix.
+  - `amend`'s `undo` (`app/amend/canon.rs:267`) and `restore` (:314) run after a
+    failed write. Each puts back a file only while it still holds this run's
+    bytes (`current != step.after` at :280, `current.as_deref() != Some(*after)`
+    at :327), and leaves any other file alone, since it holds nothing of this run.
+    A file it cannot read or put back is reported in `Error::Rollback`'s
+    `remaining`, never guessed at.
+  - `setup`'s rerun (`rule::install`, `Step::Keep`, handled at
+    `app/setup/flow.rs:256`) accepts the half-applied state of an interrupted
+    run of the same release. A file whose bytes already match what the release
+    ships is kept and recorded, so the rerun completes the receipt.
+  - The refusal side of the rule holds: a file that matches nothing the receipt
+    recorded is preserved as "not written by setup" and an edited one as "edited
+    since setup wrote it", both reported and never overwritten. That is §R33's
+    "cannot identify with certainty" clause. The one half-applied state it
+    leaves unrecovered, files an interrupted run of an earlier release wrote,
+    is the §R8, §R9 gap in [Open points](#open-points), not a separate gap
+    here. This read covers `amend` and `setup` only; the recovery behaviour of
+    `sync` and the other commands was not traced.
 
 STD-03@3:
 
@@ -285,7 +325,8 @@ STD-03@3:
   Git calls use the kit's git runner (`cw-git`), which this pass did not trace.
   A timed-out or interrupted child maps to its own end state and is never
   reported as a clean exit (`match outcome.end` in `script/mod.rs`). The one
-  path that returns without reaping the child is an open point below.
+  path that returns without reaping the child is the kit's `reap`, a gap in
+  [Open points](#open-points).
 - **§R12, §R14: met, as read in the kit at rev 99619ff; the macOS build was not
   read separately.** On a timeout or interrupt the supervisor sends SIGTERM and
   SIGCONT to the group and waits the grace period for the leader
@@ -294,11 +335,12 @@ STD-03@3:
   from the leader's exit. A failed probe leaves the group unswept, which is
   reported as `swept: false`, never as a clean sweep. A signal goes only to a
   group whose leader the kit spawned and has not reaped (`run/group.rs:106–113`).
-  The bare-PID clause of §R14 for canon's own lock holder is an open point below.
-- **§R15: met for the byte limits; open for the onward text.** Output is capped:
+  The bare-PID clause of §R14 for canon's own lock holder waits for the owner, see
+  [Open points](#open-points).
+- **§R15: met for the byte limits; gap for the onward text.** Output is capped:
   `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
-  and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is
-  an open point below.
+  and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is a
+  gap in [Open points](#open-points).
 - **§R17 to §R20: met for the test fixtures.** Child waits take a 120-second
   deadline (`crates/canon/tests/support/mod.rs:33`; `output_with_deadline` at
   :197), and no test polls a child through a shell loop. `ChildGuard` kills and
@@ -308,7 +350,7 @@ STD-03@3:
   `GIT_CEILING_DIRECTORIES` (:7). The wait polls `try_wait` in-process to the
   deadline (`finish_with_timeout`, :269–277), which is the liveness check §R17
   asks for.
-- **§R22: met for wall-clock deadlines; open for ceilings.** Every git call and
+- **§R22: met for wall-clock deadlines; ceilings wait for the owner.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
   `script/mod.rs:111`), inbox calls take `[inbox] timeout`
   (`app/inbox/host.rs:39`), and CI jobs set `timeout-minutes`
@@ -391,26 +433,65 @@ STD-05@1:
 
 ### Open points
 
-Not decided here. No follow-up is named for these, and the owner must decide each.
+Each point is decided as a gap or as a deviation that waits for the owner. A
+gap is filed in the constellation inbox and takes the FR id it is given, as
+FR-0216 and FR-0219 did. A deviation needs the owner's decision and an `[[adopt.deviation]]`
+entry; none is recorded here, and `canon.toml` carries none for these points.
 
-- STD-03@3 §R8, §R9: `setup` records each provider's files after writing them
-  (`app/setup/flow.rs`, the install step). canon writes one store, but whether
-  §R8 reaches files written outside a store is undecided.
-- STD-03@3 §R1 for store locks: `setup` (`app/setup/flow.rs:71`, :152) and
-  `amend` (`app/amend/canon.rs:378`) hold a store lock across file writes. Their
-  spans are not measured against the slow-work clause.
-- STD-03@3 §R14: the `Busy` error names the lock holder's bare PID
-  (`worktree/lock.rs:66–69`). The PID is diagnostic (§R7) and grants no authority,
-  but the start-identity clause is not met.
-- STD-03@3 §R15: `first_line` (`script/call.rs:168`) keeps the first stderr line
-  of `Why::Exited` (`script/call.rs:102`) with no truncation mark, and the full
-  text is not kept.
-- STD-03@3 §R22: the process-count and memory ceilings cannot be verified from
-  this repository.
-- STD-03@3 §R13: the kit's `reap` returns without reaping the leader when the
-  leader is still alive after the 2-second `REAP_WAIT` (`run/group.rs:21`,
-  `reap` at :122, rev 99619ff). The leader is SIGKILLed first, so this path is
-  reached only when it outlives SIGKILL past that wait. No follow-up is named.
+**Gaps, decided; filing pending.** The agent run that decided these four could
+not file them: its `canon.gap` call was refused for lack of the operator or
+runner capability, so no FR id exists yet. Filing the four and adding their FR
+ids here is a separate follow-up task, tracked in Orbit. An operator files each from an
+operator shell with `orbit --workspace ws_constellation tool run canon.gap`,
+which returns the FR id; a bare `canon gap` from this checkout writes to the
+local store or files friction instead, so it is not the route. The follow-up
+replaces "filing pending" below with the FR id.
+
+- **STD-03@3 §R8, §R9: gap, filing pending.** `setup` writes a provider's files,
+  then commits that provider's receipt (`app/setup/flow.rs:119–120`, files in
+  `install_files`, receipt in `commit`). An interruption between them leaves
+  files with no receipt. A rerun of the same release keeps files whose bytes
+  match what it ships and records them (`rule::install`, `Step::Keep`). After an
+  upgrade, a file written by the earlier release matches nothing, is preserved as
+  "not written by setup", and is never updated or removed. Whether §R8 reaches
+  files written outside a store is not settled by the standard, so the item asks
+  for that reading as well as for canon's fix.
+- **STD-03@3 §R1 for store locks: gap, filing pending.** `setup`
+  (`app/setup/flow.rs:71`, :152) holds its store lock across provider file
+  writes. `amend` (`app/amend/canon.rs:378`) holds its lock across the `git`
+  reads of HEAD and the canon tree (`Repository::commit`, `Repository::tree`)
+  and a scan of the canon directory (`Worktree::tree`). The holds are taken
+  with `try_hold`, so nothing waits on them, which is the shape of the
+  single-flight exception. The spans are unmeasured and the exception is not
+  claimed. The item asks to bound the spans or to claim the exception in a
+  decision.
+- **STD-03@3 §R13: gap in the kit, filing pending.** The kit's `reap` returns
+  without reaping the leader when the leader is still alive after the 2-second
+  `REAP_WAIT` (`cw-supervise` `run/group.rs:21`, `reap` at :122, rev 99619ff).
+  The leader is SIGKILLed first, so this path is reached only when it outlives
+  SIGKILL past that wait. The fix belongs to the satellites owner, and canon does
+  not fork the kit; the item is filed for the kit and the pin moves when it lands.
+- **STD-03@3 §R15, onward text: gap, filing pending.** `first_line`
+  (`script/call.rs:180`) keeps the first stderr line of `Why::Exited`
+  (`script/call.rs:98`), which the error carries onward. It marks no
+  truncation, and the full text is kept nowhere durable.
+
+**Awaiting an owner deviation decision.** Neither point is recorded as a
+deviation, and no FR is filed for either.
+
+- **STD-03@3 §R14, bare PID: awaiting owner.** The `Busy` error names the
+  lock holder's PID (`worktree/lock.rs:66–69`), read from `/proc/locks` when the
+  lock is refused (`lock_holder`, :93; `None` off Linux, :126). No PID is
+  persisted, and the PID is diagnostic (§R7) and grants no authority. The
+  start-identity clause is not met. The owner decides whether to record a
+  deviation for a diagnostic PID that is read live and never stored, or to ask for
+  a start-time token in the error.
+- **STD-03@3 §R22, ceilings: awaiting owner.** Every wait carries a deadline
+  (see the §R22 entry above), but the repository sets no process-count or memory
+  ceiling for a CI job or a test run, and the host that would enforce one is not
+  visible from here (`.github/workflows/ci.yml` sets `timeout-minutes` only). The
+  owner decides whether to record a deviation for the hosted runners or to add
+  ceilings.
 
 ### Consequences
 
