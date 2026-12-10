@@ -280,7 +280,7 @@ pub struct Counts {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The command is refused; `code` says why (docs/usage.md lists them).
+    /// The command is refused; `code` says why (docs/reference.md lists them).
     #[error("{message}")]
     Refused {
         /// The stable code.

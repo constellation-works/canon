@@ -952,7 +952,7 @@ at the workspace's one satellites rev.
 - A second surface (an MCP server) runs the same commands through the same
   chokepoint and audit log by building an `Origin` of its own.
 - What an operator sees change is listed in
-  [docs/usage.md](../../../usage.md#audit-log): format-3 lines with `surface`
+  [docs/usage.md](../../../reference.md#audit-log): format-3 lines with `surface`
   and sub-second `at`, `<invalid>` for an actor that is not an identifier,
   the audit warning's wording, and an empty variable read as unset (an empty
   `CANON_LOG` now logs at `warn`).

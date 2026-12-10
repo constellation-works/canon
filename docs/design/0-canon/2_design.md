@@ -252,7 +252,7 @@ it byte-identical).
   and `merged_into`, with its bullet and `checks.md` row stamped `Retired in v1`, since the copy's
   first version is the only one it has. Refusing such a source, or renumbering its live rules, were
   the alternatives; both lose the source's numbering, which its citations and merge chains use.
-- [usage.md](../../usage.md#amend) lists what each op needs.
+- [reference.md](../../reference.md#amend) lists what each op needs.
 
 **The result.** With `--json`, and as the MCP tool's result:
 
@@ -540,7 +540,7 @@ results for the other standards are still returned. Retired state is
 read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
 one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
 `rule_not_defined`. A malformed range (`R14 to R11`) names no rule and is `citation_range_invalid`, with no `rule`. The plugin's `workspace` input is gone: the adopter
-is `--dir`. The surface is in [usage.md](../../usage.md#resolve).
+is `--dir`. The surface is in [reference.md](../../reference.md#resolve).
 
 ### 6.2 Deviations
 
@@ -617,7 +617,7 @@ else `$CANON_ROOT`, else `~/.canon`), one SQLite file with owner-only access. A 
 store's checks refuse is isolated as a bad row: listed, counted, and refused by every command
 that names it, while the other items work. A deployment can instead name a command
 as the inbox backend, in `[inbox]` of the data directory's `config.toml`. The command speaks
-a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/usage.md), and the
+a small JSON protocol (`add`, `list`, `show`, `draft`, `resolve`; docs/reference.md), and the
 Orbit adapter ships one that keeps items as frictions and tasks. canon keeps every rule,
 the quote guard included, and the command only stores; a write (`draft` or `resolve`) names
 the state and update time canon read, so a command shared by hosts refuses one another host
@@ -824,7 +824,7 @@ Both commands read; neither files anything. Both take `--json`.
 
 **As built.** The owner settled the surface and the choices below in formation request
 req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox accepted.
-`docs/usage.md` gives the readings and their reasons.
+`docs/reference.md` gives the readings and their reasons.
 
 - **Surface.** `canon health [DIR] [--rev] [--clones]` reads the canon from git objects at
   `--rev`, as `status` does, and the inbox through the inbox app's list read, every state
@@ -878,7 +878,7 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
   `upkeep keep`, `upkeep close`, `adopt`, `amend`, `reindex`, `fetch`, `sync`, `check`, `gap`,
   `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
   vendored script. The tools are registered explicitly and checked against the command
-  tree; docs/usage.md lists them, checked against `tools/list`, with the parameters a tool
+  tree; docs/reference.md lists them, checked against `tools/list`, with the parameters a tool
   does not take ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is
   planned: it joins the registry with its command, with parity cases beside the others.
   `setup` is the one documented exemption: it writes what an agent harness loads, and

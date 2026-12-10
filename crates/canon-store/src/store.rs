@@ -56,9 +56,11 @@ impl Store {
         }
     }
 
-    /// Override how long a writer waits for another connection.
+    /// Override how long a writer waits for another connection. Unit tests
+    /// only: a production store waits [`DEFAULT_LOCK_WAIT`] (STD-03 R7).
+    #[cfg(test)]
     #[must_use]
-    pub fn with_lock_wait(mut self, wait: Duration) -> Self {
+    pub(crate) fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.lock_wait = wait;
         self
     }

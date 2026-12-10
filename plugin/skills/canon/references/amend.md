@@ -5,7 +5,7 @@ Run every command from the root of the canon's git checkout, the directory holdi
 ## Writing a change
 
 1. Read the standard's `STD-nn.md` and `rules.toml` at `HEAD`, and take its `version` as `expect_version` (`create` takes none or `0`; `renumber` takes none; `principle` uses `principles/principles.md` at `HEAD`, or `0` when absent).
-2. Write the change as one JSON object with one `op`. `canon amend --help` summarizes the command, and `docs/usage.md` (under *Amend*, and *In a format 2 canon*) lists every `op`'s input fields and contract.
+2. Write the change as one JSON object with one `op`. `canon amend --help` summarizes the command, and `docs/reference.md` (under *Amend*, and *In a format 2 canon*) lists every `op`'s input fields and contract.
 
    Both formats support these rule operations (in format 2, `add` and `retire` also take subgroup/principle fields and `add`, `change`, `retire` accept `principle` for a standard's own principles):
 
