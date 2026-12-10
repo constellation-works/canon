@@ -1014,12 +1014,15 @@ the source's objects to the mirror or the `--canon` clone. When
 the repository read is a shallow clone and no advertised branch or tag
 reaches the commit in the history it holds, a graft may have cut off the
 ancestry that would, so sync cannot tell: it refuses with `shallow_clone`
-instead, naming the commit and writing nothing; fetch the clone's whole
+instead, naming the commit and writing nothing to the adopter (the check's
+fetch may still have added the source's objects to the mirror or the `--canon`
+clone, without changing its refs); fetch the clone's whole
 history (`git fetch --unshallow`) or pass a full clone. A commit an
 advertised tip reaches is accepted from a shallow clone too. A URL
 that cannot be read (no network, no access, no repository there, a deadline
 passed, or a URL that is empty, starts with `-`, holds a control character or
-names a remote helper) is a separate refusal that also writes nothing and
+names a remote helper) is a separate refusal that also writes nothing to the
+adopter (the check may still have fetched objects as above) and
 never passes (`canon_source_unreadable`). The managed block tells an agent
 the same: "If a vendored standards file is wrong, attach a patch for the canon
 to the task and stop; never sync from a local canon clone." `canon status`
