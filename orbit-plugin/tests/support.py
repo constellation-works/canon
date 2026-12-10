@@ -21,6 +21,8 @@ FIXTURE_CANON = os.path.join(REPO, "crates", "canon", "tests", "fixture", "canon
 # Seconds a child process (an adapter invocation or a native canon call) may run before its wait
 # fails, so a stalled child cannot hold the suite until the job timeout.
 CHILD_TIMEOUT = 120
+# Captured native output stays bounded, while leaving room for the adapter's large test fixtures.
+OUTPUT_LIMIT = 16 * 1024 * 1024
 # Seconds a native child, once told to stop, gets to end on SIGTERM and so to sweep its own
 # backend, before the runner sends SIGKILL (STD-03 R12).
 STOP_GRACE = 10
@@ -105,6 +107,10 @@ class SweepError(RuntimeError):
     """A native child's group could not be proven gone, or the child would not end."""
 
 
+class OutputLimitExceeded(RuntimeError):
+    """A native child wrote more captured output than the fixture permits."""
+
+
 class Child:
     """One native child under a deadline, owned until it is reaped (STD-03 R11 to R14, R18).
 
@@ -119,8 +125,12 @@ class Child:
     left in the group sends no signal at all.
     """
 
-    def __init__(self, argv, grace=STOP_GRACE, env=None, cwd=None):
+    def __init__(self, argv, grace=STOP_GRACE, env=None, cwd=None, output_limit=OUTPUT_LIMIT):
         self.argv, self.grace = list(argv), grace
+        self.output_limit = output_limit
+        self._capture_lock = threading.Lock()
+        self._captured_bytes = 0
+        self._output_overflow = threading.Event()
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, env=env, cwd=cwd,
                                         start_new_session=True)
@@ -150,7 +160,14 @@ class Child:
                 chunk = stream.read1(65536)
                 if not chunk:
                     return
-                self._chunks[name].append(chunk)
+                with self._capture_lock:
+                    remaining = max(0, self.output_limit - self._captured_bytes)
+                    kept = chunk[:remaining]
+                    if kept:
+                        self._chunks[name].append(kept)
+                        self._captured_bytes += len(kept)
+                    if len(kept) != len(chunk):
+                        self._output_overflow.set()
         except (OSError, ValueError):
             return
 
@@ -198,6 +215,9 @@ class Child:
         """
         deadline = time.monotonic() + timeout
         while True:
+            if self._output_overflow.is_set():
+                self._finish()
+                raise OutputLimitExceeded("native child output exceeded %s bytes" % self.output_limit)
             table = self.observe()
             if table is not None and self.pid in table and not _live(table[self.pid]):
                 break
@@ -207,6 +227,8 @@ class Child:
                 raise subprocess.TimeoutExpired(self.argv, timeout, output=out, stderr=err)
             time.sleep(POLL)
         self._finish()
+        if self._output_overflow.is_set():
+            raise OutputLimitExceeded("native child output exceeded %s bytes" % self.output_limit)
         return self._output()
 
     def _finish(self):

@@ -534,7 +534,7 @@ class NativeChild(unittest.TestCase):
         """Wait until the stand-in's backend is up; its pids, noted for cleanup."""
         deadline = time.monotonic() + 30
         while not os.path.exists(self.pid_file):
-            self.assertIsNone(child.process.returncode)
+            self.assertIsNone(child.process.poll(), "the stand-in exited before its backend started")
             self.assertLess(time.monotonic(), deadline, "the backend never started")
             child.observe()
             time.sleep(0.02)
@@ -545,6 +545,15 @@ class NativeChild(unittest.TestCase):
         self.assertTrue(support.alive(backend))
         child.observe()
         return backend, member
+
+    def test_a_stand_in_that_exits_before_starting_its_backend_fails_promptly(self):
+        child = support.Child([sys.executable, "-I", "-c", "import sys; sys.exit(7)"])
+        started = time.monotonic()
+        with child:
+            with self.assertRaisesRegex(AssertionError, "exited before its backend started"):
+                self.await_backend(child)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(child.returncode, 7)
 
     def assertSignalsBeforeReap(self):
         """The child was reaped once, and nothing at all was signalled after that (STD-03 R14)."""
@@ -628,14 +637,33 @@ class NativeChild(unittest.TestCase):
         self.assertEqual(done.stdout, ("o" * 9999 + "\n") * 200)
         self.assertEqual(done.stderr, ("e" * 9999 + "\n") * 200)
 
+    def test_output_past_the_capture_limit_stops_the_child(self):
+        started = time.monotonic()
+        child = support.Child([sys.executable, "-I", "-c",
+                               "import sys;\nwhile True: sys.stdout.write('x' * 65536); sys.stdout.flush()"],
+                              grace=1, output_limit=1024)
+        with child:
+            with self.assertRaises(support.OutputLimitExceeded):
+                child.collect(timeout=10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse(support.alive(child.pid))
+        self.assertEqual(support.descendants(os.getpid()), [])
+
     def test_run_native_reports_the_exit_code_and_raises_and_leaves_nothing_on_a_timeout(self):
         failed = support.run_native([sys.executable, "-I", "-c", "import sys; sys.exit(3)"])
         self.assertEqual(failed.returncode, 3)
         started = time.monotonic()
-        with self.assertRaises(subprocess.TimeoutExpired):
-            support.run_native([sys.executable, "-I", "-c", "import time; time.sleep(600)"],
-                               timeout=0.5, grace=2)
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                support.run_native([sys.executable, "-I", "-c", self.STAND_IN,
+                                    self.pid_file, "ignore"], timeout=0.5, grace=2)
+        finally:
+            if os.path.exists(self.pid_file):
+                with open(self.pid_file, encoding="utf-8") as handle:
+                    self.started += [int(field) for field in handle.read().split() if int(field)]
         self.assertLess(time.monotonic() - started, 10)
+        self.assertTrue(self.started)
+        self.assertTrue(all(not support.alive(pid) for pid in self.started))
         self.assertEqual(support.descendants(os.getpid()), [])
 
     def test_a_probe_that_cannot_answer_counts_as_survival_and_is_never_a_clean_exit(self):
