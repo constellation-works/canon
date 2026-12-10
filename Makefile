@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -57,6 +57,7 @@ help:
 	@echo "  make ci               Everything above; what CI runs. Its last line names any gate"
 	@echo "                       skipped for a missing tool"
 	@echo "  make msrv             Check every target with the oldest supported Rust (CI's msrv job)"
+	@echo "  make cleanup-branches  Force-remove every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches (DESTRUCTIVE)"
 	@echo "  make build | fmt | install | clean"
 
 # ---------------------------------------------------------------------------
@@ -257,3 +258,7 @@ ci:
 	else \
 		echo "ci: passed; no gate skipped for a missing tool" >&2; \
 	fi
+
+# Destructive: discards in-progress task branches and uncommitted work in worktrees.
+cleanup-branches:
+	./scripts/cleanup-branches.sh
