@@ -950,3 +950,177 @@ fn commit_of(fx: &Fixture, dir: &Path, rev: &str) -> String {
         .unwrap();
     text(&out.stdout).trim().to_owned()
 }
+
+/// Run git in `dir` with the committer date `date`, which dates a commit it
+/// makes and each reflog entry it writes, and require exit 0.
+fn git_at(fx: &Fixture, dir: &Path, date: &str, args: &[&str]) {
+    let out = fx
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// The remote-tracking refs of the clone `dir`, loose and packed, as one
+/// comparable value.
+fn tracking(dir: &Path) -> String {
+    format!(
+        "{:?}{:?}",
+        tree(&dir.join(".git/refs/remotes")),
+        std::fs::read(dir.join(".git/packed-refs")).ok()
+    )
+}
+
+#[test]
+fn fetched_is_when_the_ref_was_updated_not_when_its_commit_was_made() {
+    const COMMITTED: &str = "2020-01-01T00:00:00Z";
+    const FETCHED: &str = "2021-01-01T00:00:00Z";
+    const MOVED: &str = "2022-01-01T00:00:00Z";
+    const LATER: &str = "2023-01-01T00:00:00Z";
+    let fx = Fixture::new();
+    let (dir, clones) = canon(&fx);
+    // `second` follows `origin/HEAD`.
+    let declared = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    let declared = declared.replace(
+        "url = \"https://example.invalid/second\"\nbranch = \"main\"\n",
+        "url = \"https://example.invalid/second\"\n",
+    );
+    std::fs::write(dir.join("canon.toml"), declared).unwrap();
+    commit(&fx, &dir, "second follows origin/HEAD");
+
+    let kept = clones.join("kept");
+    let remote = fx.elsewhere("remote");
+    fx.git(
+        &clones,
+        &[
+            "clone",
+            "-q",
+            &kept.display().to_string(),
+            &remote.display().to_string(),
+        ],
+    );
+    fx.git(
+        &kept,
+        &["remote", "add", "origin", &remote.display().to_string()],
+    );
+    // The remote's tip was committed long before the clone fetched it.
+    git_at(
+        &fx,
+        &remote,
+        COMMITTED,
+        &["commit", "-q", "--amend", "--no-edit"],
+    );
+    git_at(&fx, &kept, FETCHED, &["fetch", "-q", "origin"]);
+    let tip = commit_of(&fx, &kept, "refs/remotes/origin/main");
+    assert_eq!(tip, commit_of(&fx, &remote, "HEAD"));
+    let date = fx
+        .command("git")
+        .arg("-C")
+        .arg(&kept)
+        .args(["log", "-1", "--format=%cI", &tip])
+        .output()
+        .unwrap();
+    assert_eq!(text(&date.stdout).trim(), "2020-01-01T00:00:00Z");
+
+    let before = tracking(&kept);
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "kept");
+    assert_eq!(adopter["commit"], tip.as_str(), "{adopter}");
+    assert_eq!(adopter["fetched"], FETCHED, "{adopter}");
+    // Reading moves no remote-tracking ref and writes no reflog entry.
+    assert_eq!(tracking(&kept), before);
+
+    // A fetch that finds nothing new writes no entry: the time stays.
+    git_at(&fx, &kept, LATER, &["fetch", "-q", "origin"]);
+    let read = status(&fx, &dir, &clones);
+    assert_eq!(named(&read, "kept")["fetched"], FETCHED);
+
+    // A fetch that moves the ref advances it to that fetch, for the new commit.
+    std::fs::write(remote.join("moved.txt"), "moved\n").unwrap();
+    fx.git(&remote, &["add", "-A"]);
+    git_at(&fx, &remote, COMMITTED, &["commit", "-q", "-m", "moved"]);
+    git_at(&fx, &kept, MOVED, &["fetch", "-q", "origin"]);
+    let moved = commit_of(&fx, &kept, "refs/remotes/origin/main");
+    assert_ne!(moved, tip);
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "kept");
+    assert_eq!(adopter["commit"], moved.as_str(), "{adopter}");
+    assert_eq!(adopter["fetched"], MOVED, "{adopter}");
+
+    // `origin/HEAD` is followed to the branch it names.
+    let second = clones.join("second");
+    git_at(
+        &fx,
+        &second,
+        COMMITTED,
+        &["commit", "-q", "--amend", "--no-edit"],
+    );
+    git_at(
+        &fx,
+        &second,
+        FETCHED,
+        &[
+            "update-ref",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/main",
+            "HEAD",
+        ],
+    );
+    fx.git(
+        &second,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let head = commit_of(&fx, &second, "HEAD");
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["ref"], "origin/HEAD", "{adopter}");
+    assert_eq!(adopter["commit"], head.as_str(), "{adopter}");
+    assert_eq!(adopter["fetched"], FETCHED, "{adopter}");
+
+    // A ref with no reflog entry is read, and its time is unknown.
+    std::fs::remove_file(second.join(".git/logs/refs/remotes/origin/main")).unwrap();
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["commit"], head.as_str(), "{adopter}");
+    assert!(adopter["fetched"].is_null(), "{adopter}");
+
+    // An entry that set the ref to another commit is no time for this one.
+    git_at(
+        &fx,
+        &second,
+        LATER,
+        &[
+            "update-ref",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/main",
+            "HEAD",
+        ],
+    );
+    std::fs::write(second.join("extra.txt"), "extra\n").unwrap();
+    let newer = commit(&fx, &second, "newer");
+    std::fs::write(
+        second.join(".git/refs/remotes/origin/main"),
+        format!("{newer}\n"),
+    )
+    .unwrap();
+    let read = status(&fx, &dir, &clones);
+    let adopter = named(&read, "second");
+    assert_eq!(adopter["commit"], newer.as_str(), "{adopter}");
+    assert!(adopter["fetched"].is_null(), "{adopter}");
+}

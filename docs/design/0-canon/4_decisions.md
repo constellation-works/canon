@@ -540,9 +540,11 @@ moved read as `current`.
   on one unreachable remote. It stays offline, as `canon sync` and `canon check` do.
 - Each adopter in `status` states the ref it compared (`ref`) and `fetched`: when the clone last
   set that ref by a fetch or clone, RFC 3339 UTC, from the ref's newest reflog entry
-  (`git reflog show`). `origin/HEAD` is followed to the branch it names. `fetched` is `null` when
-  the ref keeps no reflog entry (a fresh clone whose ref was never moved, an expired or disabled
-  reflog) or the reflog cannot be read; `null` means unknown, never current.
+  (`git reflog show`): the time the entry was written, not the committer date of the commit it
+  names. `origin/HEAD` is followed to the branch it names. `fetched` is `null` when the ref keeps
+  no reflog entry (a fresh clone whose ref was never moved, an expired or disabled reflog), when
+  that entry set the ref to a commit other than the one `status` read, or when the reflog cannot
+  be read; `null` means unknown, never current.
 - A fetch that found the ref already current writes no reflog entry, so `fetched` is when the ref
   last moved, not when the clone last asked: it can be older than the last fetch, never newer.
 - `status` adds to its notice, when any adopter was read, that adopters are as of their clones'
