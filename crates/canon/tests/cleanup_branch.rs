@@ -448,6 +448,78 @@ fn dry_run_with_stale_stat_cache_reports_same_plan_and_changes_no_index() {
     }
 }
 
+/// Modification time and bytes of a file, read without going through Git.
+fn file_stamp(path: &Path) -> (std::time::SystemTime, Vec<u8>) {
+    let mtime = fs::metadata(path).unwrap().modified().unwrap();
+    (mtime, fs::read(path).unwrap())
+}
+
+#[test]
+fn dry_run_with_split_index_reports_same_plan_and_keeps_index_files_untouched() {
+    let fixture = setup_repo_fixture();
+    let fresh = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let fresh_stderr = String::from_utf8_lossy(&fresh.stderr);
+    assert_eq!(fresh.status.code(), Some(0), "{fresh_stderr}");
+
+    let split = [&fixture.wt_dirty, &fixture.wt_merged, &fixture.wt_detached];
+    for dir in split {
+        git_in(&fixture.temp, dir, &["update-index", "--split-index"]);
+        make_stat_stale(&fixture.temp, dir);
+    }
+
+    // Resolve the shared index files first: asking Git for the path reads the
+    // index, which is what freshens them. After aging them, no Git command
+    // touches the checkouts until the script has run.
+    let mut watched = Vec::new();
+    for dir in split {
+        let shared = git_in(
+            &fixture.temp,
+            dir,
+            &["rev-parse", "--path-format=absolute", "--shared-index-path"],
+        );
+        let shared = String::from_utf8(shared.stdout).unwrap();
+        let shared = PathBuf::from(shared.trim());
+        assert!(shared.is_file(), "no shared index for {}", dir.display());
+        let aged = fixture
+            .temp
+            .command("touch")
+            .args(["-t", "200101010000"])
+            .arg(&shared)
+            .output_with_deadline()
+            .expect("run touch");
+        assert!(
+            aged.status.success(),
+            "touch failed for {}",
+            shared.display()
+        );
+        watched.push(index_file(&fixture.temp, dir));
+        watched.push(shared);
+    }
+    let before: Vec<_> = watched.iter().map(|path| file_stamp(path)).collect();
+
+    let split_run = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let split_stderr = String::from_utf8_lossy(&split_run.stderr);
+    assert_eq!(split_run.status.code(), Some(0), "{split_stderr}");
+    assert_eq!(
+        split_run.stdout, fresh.stdout,
+        "a split index changed the reported plan"
+    );
+    for (path, (mtime, bytes)) in watched.iter().zip(before) {
+        let (mtime_after, bytes_after) = file_stamp(path);
+        assert_eq!(
+            mtime_after,
+            mtime,
+            "dry run changed the mtime of {}",
+            path.display()
+        );
+        assert!(
+            bytes_after == bytes,
+            "dry run changed the bytes of {}",
+            path.display()
+        );
+    }
+}
+
 #[test]
 fn confirm_saves_dirty_worktree_patches_and_removes_selected_items() {
     let fixture = setup_repo_fixture();
