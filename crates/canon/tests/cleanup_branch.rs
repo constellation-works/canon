@@ -1424,8 +1424,10 @@ fn confirm_keeps_a_checkout_that_became_protected_after_discovery() {
 
     // The protected checkout survives, still registered and on agent-main.
     assert!(fixture.wt_merged.exists());
+    // Git lists resolved paths; macOS reaches its temporary directory by a link.
+    let registered = fixture.wt_merged.canonicalize().unwrap();
     assert!(
-        list_worktree_paths(&fixture.temp, &fixture.primary).contains(&fixture.wt_merged),
+        list_worktree_paths(&fixture.temp, &fixture.primary).contains(&registered),
         "wt-merged lost its registration"
     );
     let head = git_in(&fixture.temp, &fixture.wt_merged, &["symbolic-ref", "HEAD"]);
