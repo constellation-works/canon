@@ -47,9 +47,9 @@ The ledger is rewritten whole with rows sorted by path bytes. Each named path re
 
 Earlier rows for other paths are dropped if git no longer tracks them as regular files or the standard no longer binds them; those paths are reported in `dropped`. All other earlier rows keep their exact bytes. If the rendered ledger matches the existing file byte for byte, the file is left untouched.
 
-`canon certify` validates `--by`, `--open`, `--standard`, and the path syntax first, before locking. It then takes the same worktree lock as `canon sync` before reading `canon.toml`, the vendored copy, git's index, and the ledger, and holds it through the write.
+`canon certify` validates `--by`, `--open`, `--standard`, and the path syntax first, before locking. It then stamps and reads `canon.toml`, the vendored copy, git's index, each named file, and the ledger without a lock, and runs `git` for each file's blob id the same way. It takes the same worktree lock as `canon sync` only at the end, to compare each stamp again and write, so a `canon check`, `canon sync`, `canon adopt`, or `canon certify` can run while it reads.
 
-It replaces an existing ledger only if the bytes still match what it read, and creates a new ledger (with `canon.certified/`) only if none exists. Otherwise it fails with `concurrent_edit`. Every run checks every file before writing anything, and is audited as `certify` ([Audit log](settings.md#audit-log)).
+It replaces an existing ledger only if the bytes still match what it read, and creates a new ledger (with `canon.certified/`) only if none exists. Otherwise it fails with `concurrent_edit`, as it does when the worktree lock is held at the write or `canon.toml`, the vendored directory, or a named file has changed since it was stamped; run it again. Every run checks every file before writing anything, and is audited as `certify` ([Audit log](settings.md#audit-log)).
 
 ## Due
 
