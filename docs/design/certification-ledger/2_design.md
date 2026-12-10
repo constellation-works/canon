@@ -52,7 +52,8 @@ clause of R18.
 ## 2. The ledger
 
 One text file per standard, in the adopter's repository: `canon.certified/STD-nn.tsv` beside
-`canon.toml`, the directory named by a new `[adopt] certified` key. The first line names the
+`canon.toml`. The directory's name is fixed, as `canon.baseline` is
+([4_decisions.md](4_decisions.md#the-ledgers-directory-is-fixed)). The first line names the
 format; every other line is a row, tab-separated, sorted by path bytes, one row per path:
 
 ```
