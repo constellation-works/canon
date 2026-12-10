@@ -5,6 +5,7 @@ use crate::composition::Ctx;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt};
 use crate::format::foresight::{self, FILE as FORESIGHT};
+use crate::format::ledger;
 use crate::format::lint::{self, Problem, Report, Severity, adopter};
 use crate::format::vocabulary;
 use crate::format::{File, FileKind, Tree};
@@ -51,6 +52,38 @@ impl Source<'_> {
                 Err(other) => Err(other.into()),
             },
         }
+    }
+}
+
+impl Source<'_> {
+    /// The regular files directly in `canon.certified/` named `STD-nn.tsv`,
+    /// by path, with their bytes; none when the directory is absent, is a
+    /// link or is not a directory.
+    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        let tree = match self {
+            Self::Worktree(worktree) => match worktree.tree(ledger::DIRECTORY) {
+                Ok(tree) => tree,
+                Err(
+                    WorktreeError::NotFound { .. }
+                    | WorktreeError::NotDirectory { .. }
+                    | WorktreeError::Link { .. }
+                    | WorktreeError::OutsideRoot { .. }
+                    | WorktreeError::NameInvalid { .. },
+                ) => return Ok(Vec::new()),
+                Err(other) => return Err(other.into()),
+            },
+            Self::Commit(repository, commit) => {
+                repository.tree_or_empty(commit, ledger::DIRECTORY)?
+            }
+        };
+        Ok(tree
+            .files
+            .into_iter()
+            .filter(|(name, file)| {
+                file.kind != FileKind::Other && ledger::standard_of(name).is_some()
+            })
+            .map(|(name, file)| (format!("{}/{name}", ledger::DIRECTORY), file.bytes))
+            .collect())
     }
 }
 
@@ -225,6 +258,16 @@ fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result
         report
             .problems
             .extend(adopter::baseline(&adopt, &String::from_utf8_lossy(&bytes)));
+    }
+    for (path, bytes) in source.ledgers()? {
+        let standard = path.rsplit('/').next().and_then(ledger::standard_of);
+        if let Some(standard) = standard {
+            report.problems.extend(adopter::ledger(
+                &path,
+                standard,
+                &String::from_utf8_lossy(&bytes),
+            ));
+        }
     }
     Ok(report)
 }

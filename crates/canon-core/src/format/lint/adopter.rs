@@ -9,6 +9,7 @@ use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::date;
 use crate::format::glob;
+use crate::format::ledger;
 use crate::format::principle::{Principles, Resolved};
 use crate::format::vocabulary::Vocabulary;
 use std::collections::BTreeSet;
@@ -423,6 +424,49 @@ pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
         }
     }
     problems
+}
+
+/// The problems of one ledger file's `text` (docs/format.md §7.2), the file
+/// `path` for `standard`: a first line that is not the format line for the
+/// standard (`ledger_header`), a line that is not six well-formed fields
+/// (`ledger_malformed`), a row out of path order (`ledger_unordered`) and a
+/// path that appears twice (`ledger_duplicate`).
+#[must_use]
+pub fn ledger(path: &str, standard: &str, text: &str) -> Vec<Problem> {
+    ledger::parse(standard, text)
+        .1
+        .into_iter()
+        .map(|fault| match fault {
+            ledger::Fault::Header { why } => problem(
+                "ledger_header",
+                Severity::Error,
+                format!("{path}: line 1: {why}"),
+            ),
+            ledger::Fault::Malformed { line, why } => problem(
+                "ledger_malformed",
+                Severity::Error,
+                format!("{path}: line {line}: {why}"),
+            ),
+            ledger::Fault::Unordered {
+                line,
+                path: row,
+                after,
+            } => problem(
+                "ledger_unordered",
+                Severity::Error,
+                format!("{path}: line {line}: {row} sorts before {after}, the path above it"),
+            ),
+            ledger::Fault::Duplicate {
+                line,
+                first,
+                path: row,
+            } => problem(
+                "ledger_duplicate",
+                Severity::Error,
+                format!("{path}: line {line}: {row} repeats line {first}"),
+            ),
+        })
+        .collect()
 }
 
 /// Each debt whose `until` date is before `today` (`YYYY-MM-DD`) or whose
