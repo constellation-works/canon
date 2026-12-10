@@ -41,7 +41,10 @@ fn commit(root: &Path) -> Option<String> {
         return None;
     }
     let hash = git(root, &["rev-parse", SHORT_HASH, "HEAD"])?;
-    let changes = git(root, &["status", "--porcelain"])?;
+    // A build must not write or lock the checkout's index: without
+    // `--no-optional-locks`, status refreshes `.git/index` and can fail a
+    // concurrent `git add` or `git commit` on `index.lock`.
+    let changes = git(root, &["--no-optional-locks", "status", "--porcelain"])?;
     let dirty = if changes.is_empty() { "" } else { "-dirty" };
     Some(format!("{hash}{dirty}"))
 }
