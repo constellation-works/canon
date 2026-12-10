@@ -240,7 +240,8 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-/// Every file under `dir`, relative to it, with its bytes.
+/// Every file under `dir`, relative to it, with its bytes; a link that
+/// leads to no file shows the path it holds.
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut pending = vec![dir.to_path_buf()];
@@ -251,7 +252,11 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
                 pending.push(path);
             } else {
                 let rel = path.strip_prefix(dir).unwrap().display().to_string();
-                found.insert(rel, std::fs::read(&path).unwrap());
+                let bytes = std::fs::read(&path).unwrap_or_else(|_| {
+                    let held = std::fs::read_link(&path).unwrap();
+                    held.display().to_string().into_bytes()
+                });
+                found.insert(rel, bytes);
             }
         }
     }
@@ -2145,6 +2150,77 @@ fn a_sync_whose_absent_instruction_file_became_an_unfollowable_link_writes_nothi
         "{error}"
     );
     assert_eq!(files(&dir), before, "the refused sync wrote");
+}
+
+/// A dangling instruction file link: `AGENTS.md` points at `target`, absent
+/// when the sync stamps it. `unfollowable` makes the target, or a component
+/// above it, a link that cannot be followed while the sync is unlocked; the
+/// sync refuses under the lock before it removes or writes anything.
+fn a_sync_whose_dangling_link_target_became_unfollowable_writes_nothing(
+    name: &str,
+    target: &str,
+    unfollowable: &str,
+) {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, name, &canon, &["STD-01"]);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink(target, dir.join("AGENTS.md")).unwrap();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = pause::Release::new(&release);
+    // The sync follows the instruction file before `ls-remote` (its last git
+    // call before the lock) and stamps it again under the lock.
+    let path = pause::pausing_git_on(&fx, "ls-remote", &ready, &release);
+    let at = canon.display().to_string();
+    let mut child = ChildGuard::new(
+        fx.cmd(&["sync", "--canon", &at, "--json"])
+            .current_dir(&dir)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    pause::within_wait(&mut child, &ready).unwrap();
+    let outside = fx.elsewhere("outside.md");
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join(unfollowable)).unwrap();
+    let before = files(&dir);
+    release_guard.signal();
+    let out = child.finish();
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit", "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("changed since it was read; nothing was written"),
+        "{error}"
+    );
+    assert_eq!(files(&dir), before, "the refused sync wrote");
+}
+
+#[test]
+fn a_sync_whose_dangling_link_target_became_an_unfollowable_link_writes_nothing() {
+    a_sync_whose_dangling_link_target_became_unfollowable_writes_nothing(
+        "dangling",
+        "CLAUDE.md",
+        "CLAUDE.md",
+    );
+}
+
+#[test]
+fn a_sync_whose_dangling_link_target_lost_its_directory_to_a_link_writes_nothing() {
+    a_sync_whose_dangling_link_target_became_unfollowable_writes_nothing(
+        "dangling-directory",
+        "sub/CLAUDE.md",
+        "sub",
+    );
 }
 
 /// A sync reading the canon holds no lock (STD-03 R1), so a check runs

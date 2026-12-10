@@ -171,8 +171,31 @@ impl Worktree {
     /// the root; [`Error::Link`] when a directory on the way is a link or
     /// the chain is longer than 40 links; [`Error`] when a check fails.
     pub fn follow(&self, path: &str) -> Result<String, Error> {
+        self.follow_noting(path, None)
+    }
+
+    /// [`Self::follow`], also giving every path the walk looked at, as far as
+    /// it got, to stamp: each link on the chain, its target even where
+    /// nothing is there yet, and each component above one that is absent or
+    /// not a directory. A path that is absent now has no stamp entry, so a
+    /// link that appears at one of these between two stamps changes the
+    /// stamp, whether or not the walk can follow it any longer.
+    pub(crate) fn follow_trail(&self, path: &str) -> (Result<String, Error>, Vec<String>) {
+        let mut trail = Vec::new();
+        let followed = self.follow_noting(path, Some(&mut trail));
+        (followed, trail)
+    }
+
+    fn follow_noting(
+        &self,
+        path: &str,
+        mut trail: Option<&mut Vec<String>>,
+    ) -> Result<String, Error> {
         let mut current = path.to_owned();
         for _ in 0..40 {
+            if let Some(trail) = trail.as_deref_mut() {
+                self.note(&current, trail);
+            }
             let parent = current
                 .rsplit_once('/')
                 .map(|(parent, _)| parent.to_owned());
@@ -218,6 +241,31 @@ impl Worktree {
             path: path.to_owned(),
             component: "a chain of more than 40 links".to_owned(),
         })
+    }
+
+    /// Add to `trail` what a stamp of `path` needs, the walk stopping at the
+    /// first component it cannot go below: `path` itself, and each component
+    /// above it that is absent or not a directory. A directory above it is
+    /// left out, as stamping it would take in everything beneath.
+    fn note(&self, path: &str, trail: &mut Vec<String>) {
+        let mut above = String::new();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if !above.is_empty() {
+                above.push('/');
+            }
+            above.push_str(part);
+            let named = match std::fs::symlink_metadata(self.root.join(&above)) {
+                Ok(meta) if meta.is_dir() && parts.peek().is_some() => continue,
+                Ok(_) => above.as_str(),
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => path,
+                Err(_) => return,
+            };
+            if self.located(named).is_ok() && !trail.iter().any(|seen| seen == named) {
+                trail.push(named.to_owned());
+            }
+            return;
+        }
     }
 
     /// The absolute path of `path`, once it is checked to be plain
