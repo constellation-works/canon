@@ -74,7 +74,7 @@ Point an MCP client at the command. It serves until its input closes.";
 #[derive(Debug, Parser)]
 #[command(
     name = "canon",
-    version,
+    version = env!("CANON_VERSION"),
     arg_required_else_help = true,
     propagate_version = true,
     after_help = ROOT_EXAMPLES

@@ -44,14 +44,14 @@ pub(crate) fn serve(runtime: Runtime) -> Result<(), Error> {
     server(runtime)?.serve_stdio().map_err(error::mcp_error)
 }
 
-/// The server over `runtime`: the program's name and version, and every
-/// tool.
+/// The server over `runtime`: the program's name and version (with the
+/// source commit, as `canon --version` names it), and every tool.
 ///
 /// # Errors
 ///
 /// `mcp_tool_list` when the kit refuses the tool list.
 pub fn server(runtime: Runtime) -> Result<Server<State>, Error> {
-    let info = ServerInfo::new(APP, env!("CARGO_PKG_VERSION"), TOOL_PANICKED);
+    let info = ServerInfo::new(APP, env!("CANON_VERSION"), TOOL_PANICKED);
     Server::new(info, runtime, tools()).map_err(error::mcp_error)
 }
 

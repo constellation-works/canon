@@ -60,7 +60,7 @@ Contributors install from a checkout, which installs the checked-out code:
 cargo install --path crates/canon --locked
 ```
 
-`canon --version` prints the installed version.
+`canon --version` prints the installed version and the commit it was built from: `canon 0.1.0 (a3f8e3f)`, with `-dirty` after the hash when the tree had changes. A build without git metadata (a crates tarball) prints `canon 0.1.0`. The MCP server reports the same text as its `serverInfo` version.
 
 ## Init
 
