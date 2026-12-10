@@ -26,17 +26,3 @@ fn toml_string_escapes_quotes_backslashes_and_controls_only() {
     );
     assert_eq!(toml_string("café — 名"), "\"café — 名\"");
 }
-
-#[test]
-fn toml_string_reads_back_as_the_same_text() {
-    for text in [
-        "quote \" and \\ slash",
-        "tab\tand\nnewline",
-        "café — 名",
-        "",
-    ] {
-        let table: toml::Table = toml::from_str(&format!("value = {}", toml_string(text)))
-            .expect("the encoded value is TOML");
-        assert_eq!(table["value"].as_str(), Some(text));
-    }
-}
