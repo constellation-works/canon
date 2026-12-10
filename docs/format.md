@@ -84,7 +84,7 @@ silently.
 
 Three more tables are optional. A live rule is one that is not retired (section 3.2). An upkeep
 pass is the periodic review of whether each rule still earns its place
-([reference.md, Upkeep](reference.md#upkeep)).
+([Upkeep](reference/upkeep.md#upkeep)).
 
 | Table | Holds |
 |---|---|
@@ -500,7 +500,7 @@ repository root. Format 2 runs the scripts selected under section 9.10.
 The integrity stage uses no network and runs no `git`, so it needs no access to the canon.
 Whether the locked commit is on the canon's URL is decided by `canon sync`, which refuses to
 write a lock that pins one it is not. It is audited by `canon status`
-(reference.md §[Fetch and sync](reference.md#fetch-and-sync), §[Status](reference.md#status)).
+([Fetch and sync](reference/adopt.md#fetch-and-sync), [Status](reference/status.md)).
 
 The scripts run after integrity and keep their own dependencies. A script may call `git` (the
 STD-11 script does when `git` is available, with a fallback) or reach a network, and `check.sh`
@@ -513,7 +513,7 @@ script can pass the check and run.
 
 `canon check` runs the working-tree `check.sh` without authenticating it. So the caller must
 trust the checkout and its manifest, as well as the entrypoint, for provenance
-(reference.md §[Check](reference.md#check)).
+([Check](reference/check.md)).
 
 A script generated before the lock binding has no `canon-lock-sha256` line, and checks the lock
 only against `SHA256SUMS`.
@@ -647,8 +647,8 @@ beside `canon.toml` at the repository root.
 The directory and its files are optional, and the adopter owns them: a sync does not write them
 and `check.sh` does not read them. The design is
 [`docs/design/certification-ledger/2_design.md`](design/certification-ledger/2_design.md)
-section 2. `canon certify` writes the rows ([reference.md](reference.md#certify)),
-`canon due` reads them to say which files are still due ([reference.md](reference.md#due)),
+section 2. `canon certify` writes the rows ([Certify](reference/ledger.md#certify)),
+`canon due` reads them to say which files are still due ([Due](reference/ledger.md#due)),
 and `canon lint` checks the file as below.
 
 The first line is `# canon certified 1 STD-nn`, with the id of the standard the file is named
@@ -772,7 +772,7 @@ format 2 with `[canon] format = 2`, and an adopter with `[adopt] format = 2`.
 
 The `lint`, `resolve`, `sync`, `fetch`, `check`, `status` and `certify` commands read formats 1 and 2.
 
-`amend` edits a canon of either format, with the operations [reference.md](reference.md) lists
+`amend` edits a canon of either format, with the operations [reference/amend.md](reference/amend.md#amend) lists
 under *Amend* for each. Its `create`, and `upkeep` and `adopt`, still write format 1 only.
 
 #### Name lookup in `gap` and `inbox`
@@ -1105,7 +1105,7 @@ changed since the last sync.
 #### Distance at a later canon version
 
 Distance is how far a pin is from a later canon version, as `canon check` and `canon status`
-report it ([reference.md, Check](reference.md#check)). `inapplicable` means both trees have the
+report it ([Check](reference/check.md)). `inapplicable` means both trees have the
 same binding parts, with the same binds, applies and lifecycle status. They also have the same
 binding rules and principles, by id, part, state and last changed version.
 

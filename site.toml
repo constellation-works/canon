@@ -3,10 +3,58 @@ logo = "docs/assets/logo.svg"
 accent = { dark = "#FCA311", light = "#8F5600" }
 
 [[page]]
+source = "docs/README.md"
+
+[[page]]
 source = "docs/usage.md"
 
 [[page]]
-source = "docs/reference.md"
+source = "docs/format.md"
 
 [[page]]
-source = "docs/format.md"
+source = "docs/reference/README.md"
+
+[[page]]
+source = "docs/reference/install.md"
+
+[[page]]
+source = "docs/reference/start.md"
+
+[[page]]
+source = "docs/reference/lint.md"
+
+[[page]]
+source = "docs/reference/amend.md"
+
+[[page]]
+source = "docs/reference/upkeep.md"
+
+[[page]]
+source = "docs/reference/adopt.md"
+
+[[page]]
+source = "docs/reference/check.md"
+
+[[page]]
+source = "docs/reference/status.md"
+
+[[page]]
+source = "docs/reference/resolve.md"
+
+[[page]]
+source = "docs/reference/ledger.md"
+
+[[page]]
+source = "docs/reference/inbox.md"
+
+[[page]]
+source = "docs/reference/plugins.md"
+
+[[page]]
+source = "docs/reference/mcp.md"
+
+[[page]]
+source = "docs/reference/settings.md"
+
+[[page]]
+source = "docs/reference.md"

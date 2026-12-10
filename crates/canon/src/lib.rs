@@ -45,7 +45,7 @@ use std::process::ExitCode;
 /// The Markdown table of every environment variable the CLI reads: the
 /// kit's, which the kit declares and lists (`KIT_VARS`), then the CLI's own,
 /// which go in the slice passed to `table`: the provider directories
-/// `setup` reads. `docs/reference.md` holds this table, and a golden test keeps
+/// `setup` reads. `docs/reference/settings.md` holds this table, and a golden test keeps
 /// the two equal.
 #[must_use]
 pub fn env_table() -> String {

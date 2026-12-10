@@ -30,7 +30,7 @@ the adapter and the binary it was tested with.
 
 Each tool's input and output are in `.orbit-plugin/schemas/`. A refusal keeps canon's own code
 (`adopt_not_declared`, `format_unsupported`, `concurrent_edit` and the rest of
-[the user guide](../docs/reference.md)); the adapter's own codes are `not_configured`,
+[the user guide](../docs/reference/README.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`,
 `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`, `bind_incomplete`,
@@ -94,7 +94,7 @@ owner can run native `canon sync` to apply the declaration and managed files tog
 ## The inbox
 
 The adapter's canon data directory, under plugin state, names `bin/canon-orbit inbox-backend` as
-its inbox command ([A command backend](../docs/reference.md#a-command-backend)), so every item canon
+its inbox command ([A command backend](../docs/reference/inbox.md#a-command-backend)), so every item canon
 files is an Orbit friction. Each friction's title is `[canon] <kind> <rule>: <text>`, at most 120
 characters (Orbit's limit): a longer one is cut on a word and ends in `…`. A header that is longer
 than the limit by itself (a long rule reference) is cut the same way, so the title may lose all or
