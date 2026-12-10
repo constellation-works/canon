@@ -186,3 +186,12 @@ pub(super) fn as_written(
     reading.cited = read;
     problems
 }
+
+/// Whether `path` is the directory `directory` or beneath it.
+pub(super) fn inside(path: &str, directory: &str) -> bool {
+    let directory = directory.trim_matches('/');
+    path == directory
+        || path
+            .strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/'))
+}

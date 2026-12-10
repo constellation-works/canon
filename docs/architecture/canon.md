@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon binary crate as it is: the command line, each command's view, and the MCP server."
 created_date: 2026-11-25
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 ---
 
 # canon
@@ -81,6 +81,7 @@ output/              Renders payloads and command views through the kit; imports
   adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs migrate.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   resolve.rs         the resolve payload and its text view
   certify.rs         the certify payload: each row written and the rows dropped; its table
+  due.rs             the due payload: each standard's totals and rule set, the batch's files and what each owes; its text view
   inbox.rs           an inbox item and its detail text; a listing, its bad rows and its table (gap and inbox share them)
   upkeep.rs          the upkeep payloads: a pass's candidates, a kept rule, a closed pass; their text views
   health.rs          the health payload: each reading, available with its values or unavailable with its reason; its text view

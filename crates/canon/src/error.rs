@@ -81,6 +81,10 @@ const HINTS: &[(&str, &str)] = &[
         "wait for any other operation to finish, review any intervening changes, then run the command again",
     ),
     (
+        "ledger_invalid",
+        "fix or delete the line the message names in canon.certified/STD-nn.tsv; a deleted row only makes its file due again",
+    ),
+    (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",
     ),

@@ -444,6 +444,113 @@ impl Repository {
         hex_id(&reply.stdout).ok_or(Error::Unreadable { call: CALL })
     }
 
+    /// The git blob id of each file of `paths` in the working tree, hashed
+    /// as [`Repository::blob_id`] hashes bytes, in one `git` run. Each path
+    /// must name a regular file beneath the root and hold no line feed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when a path holds a line feed, `git` fails (a file is
+    /// missing or unreadable), or prints other than one id per path.
+    pub(crate) fn blob_ids(&self, paths: &[String]) -> Result<Vec<String>, Error> {
+        const CALL: &str = "hash-object";
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stdin = Vec::new();
+        for path in paths {
+            let path = plain(path)?;
+            stdin.extend_from_slice(path.as_bytes());
+            stdin.push(b'\n');
+        }
+        let git = self.git(CALL)?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("--no-filters")
+                    .flag("--stdin-paths")
+                    .stdin(stdin)
+                    .stdout_cap(paths.len().saturating_mul(65).saturating_add(1)),
+            )
+            .map_err(|err| translate(err, ""))?;
+        let ids = reply
+            .stdout
+            .split_inclusive(|byte| *byte == b'\n')
+            .map(hex_id)
+            .collect::<Option<Vec<String>>>()
+            .ok_or(Error::Unreadable { call: CALL })?;
+        if ids.len() == paths.len() {
+            Ok(ids)
+        } else {
+            Err(Error::Unreadable { call: CALL })
+        }
+    }
+
+    /// For each path changed by a commit reachable from `HEAD`, the
+    /// committer time of the newest such commit, in seconds since the Unix
+    /// epoch, in one walk of the history: renames are not followed and a
+    /// merge is compared with its first parent. Empty when `HEAD` names no
+    /// commit.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `git` fails, prints past [`LISTING_CAP`], or prints a
+    /// listing that cannot be read.
+    pub(crate) fn last_changed(&self) -> Result<std::collections::BTreeMap<String, i64>, Error> {
+        const CALL: &str = "log";
+        let git = self.git(CALL)?;
+        let head = match object(&git, "HEAD") {
+            Ok(head) => head,
+            Err(Error::RevUnknown { .. }) => return Ok(std::collections::BTreeMap::new()),
+            Err(err) => return Err(err),
+        };
+        let rev = Rev::new(head.as_str()).map_err(|err| translate(err, ""))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("--no-renames")
+                    .flag("--diff-merges=first-parent")
+                    .flag("--format=%x01%ct")
+                    .flag("-z")
+                    .flag("--name-only")
+                    .rev(&rev)
+                    .deadline(std::time::Duration::from_secs(300))
+                    .stdout_cap(usize::try_from(LISTING_CAP).unwrap_or(usize::MAX)),
+            )
+            .map_err(|err| {
+                if matches!(err, cw_git::Error::TooLarge { .. }) {
+                    Error::Failed {
+                        call: CALL,
+                        status: None,
+                        detail: "printed past its output cap".to_owned(),
+                    }
+                } else {
+                    translate(err, "")
+                }
+            })?;
+        let mut changed = std::collections::BTreeMap::new();
+        let mut time: Option<i64> = None;
+        for record in reply.stdout.split(|byte| *byte == 0) {
+            let record = record.strip_prefix(b"\n").unwrap_or(record);
+            if let Some(stamp) = record.strip_prefix(b"\x01") {
+                let parsed = std::str::from_utf8(stamp)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<i64>().ok())
+                    .ok_or(Error::Unreadable { call: CALL })?;
+                time = Some(parsed);
+                continue;
+            }
+            if record.is_empty() {
+                continue;
+            }
+            let (Some(time), Ok(name)) = (time, std::str::from_utf8(record)) else {
+                continue;
+            };
+            changed.entry(name.to_owned()).or_insert(time);
+        }
+        Ok(changed)
+    }
+
     /// File names at a commit for profile detection, without reading blobs.
     pub(crate) fn file_names(&self, commit: &str) -> Result<Vec<String>, Error> {
         let git = self.git("ls-tree")?;

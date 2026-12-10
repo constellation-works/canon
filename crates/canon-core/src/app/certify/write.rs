@@ -171,7 +171,7 @@ fn check(
     standard: &str,
     path: &str,
 ) -> Result<RuleSet, Refusal> {
-    if rule::inside(path, sets.vendored_path()) {
+    if sets.is_vendored(path) {
         return Err(Refusal::PathVendored {
             path: path.to_owned(),
             vendored: sets.vendored_path().to_owned(),

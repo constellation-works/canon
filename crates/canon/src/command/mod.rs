@@ -18,6 +18,8 @@ mod change;
 
 mod check;
 
+mod due;
+
 mod fetch;
 
 mod foresight;
@@ -54,6 +56,7 @@ pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
 pub(crate) use certify::CertifyArgs;
 pub(crate) use check::CheckArgs;
+pub(crate) use due::DueArgs;
 pub(crate) use fetch::FetchArgs;
 pub(crate) use foresight::ForesightArgs;
 pub(crate) use gap::GapArgs;
@@ -120,6 +123,9 @@ pub(crate) enum Command {
     /// Record in the ledger that a reader read files against a standard
     #[command(after_help = certify::CERTIFY_EXAMPLES)]
     Certify(CertifyArgs),
+    /// List the files a reader still owes, with each standard's totals
+    #[command(after_help = due::DUE_EXAMPLES)]
+    Due(DueArgs),
     /// File an inbox item: a gap, a miss or a correction
     #[command(after_help = gap::GAP_EXAMPLES)]
     Gap(GapArgs),
@@ -150,6 +156,7 @@ impl Command {
             Self::Check(_) => "check",
             Self::Resolve(_) => "resolve",
             Self::Certify(_) => "certify",
+            Self::Due(_) => "due",
             Self::Gap(_) => "gap",
             Self::Inbox(_) => "inbox",
             Self::Setup(_) => "setup",
@@ -182,6 +189,7 @@ pub(crate) fn run<R>(
         Command::Check(args) => check::run(args, runtime, origin, finish),
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
         Command::Certify(args) => certify::run(args, runtime, origin, finish),
+        Command::Due(args) => due::run(args, runtime, origin, finish),
         Command::Gap(args) => gap::run(args, runtime, origin, finish),
         Command::Inbox(args) => inbox::run(args, runtime, origin, finish),
         Command::Setup(args) => setup::run(args, runtime, origin, finish),

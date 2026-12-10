@@ -1,0 +1,34 @@
+List the files a reader still owes, with each standard's totals
+
+Usage: canon due [OPTIONS]
+
+Options:
+      --standard <STD-nn>  Only these standards, as STD-nn; on the command line a comma separates them, and in an MCP tool's array each element is one standard [default: every adopted standard]
+      --limit <FILES>      The most files the batch holds [default: 6]
+      --lines <LINES>      The most lines the batch holds; a file longer than this is returned alone [default: 1500]
+      --skip <GLOB>        Leave paths matching this glob out of the batch, not the totals; repeat it, or in an MCP tool's array give one glob per element [default: none]
+      --dir <DIR>          The repository's root, where canon.toml is [default: .]
+  -h, --help               Print help
+  -V, --version            Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon due
+  canon due --standard STD-01 --limit 6 --lines 1500 --skip 'src/store/**'
+  canon due --json
+
+For each standard it counts the files it binds with a rule set to read (the
+rules, as 'canon resolve --paths <file>' indexes them, that are
+review-checked or partial), outside the vendored directory, and how many
+have a row in canon.certified/STD-nn.tsv that holds and is clean, that holds
+and is open, or are due. A row holds while the file's git blob id is the
+row's, the standard binds it, the row's version is not above the pin, and
+no rule of its set was added or changed after the row's version; when only
+that last fails, the file is due for those rules alone.
+The batch takes due files coldest first, by the day of the last commit that
+changed each, ties by path, a directory's files together; a shallow clone is
+ordered by path. It writes nothing.

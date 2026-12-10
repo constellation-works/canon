@@ -150,6 +150,35 @@ impl Worktree {
         self.exists_at(path, &full)
     }
 
+    /// Whether `path` is a regular file, not following a link at its end;
+    /// `false` when nothing is there, a link is on the way or at its end, or
+    /// a component above it is a file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the path leaves the root or the check fails.
+    pub(crate) fn is_file(&self, path: &str) -> Result<bool, Error> {
+        let full = match self.contained(path) {
+            Ok(full) => full,
+            Err(Error::Link { .. } | Error::NotFound { .. } | Error::NotDirectory { .. }) => {
+                return Ok(false);
+            }
+            Err(err) => return Err(err),
+        };
+        match std::fs::symlink_metadata(&full) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(source)
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(source) => Err(classify(path, source)),
+        }
+    }
+
     /// Whether `path` is a directory, not following a link at its end;
     /// `false` when nothing is there or a component above it is a file.
     ///

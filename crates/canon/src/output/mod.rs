@@ -21,6 +21,8 @@ mod check;
 
 mod common;
 
+mod due;
+
 mod fetch;
 
 mod foresight;
@@ -55,6 +57,7 @@ pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
+pub(crate) use due::{DueFile, DueOwed, DuePayload, DueRule, DueStandard};
 pub(crate) use fetch::FetchPayload;
 pub(crate) use foresight::ForesightPayload;
 pub(crate) use health::{
