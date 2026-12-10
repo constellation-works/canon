@@ -1,8 +1,9 @@
-//! `sync`: read the declaration, read the canon at one commit from git
-//! objects, compute every file in memory, then write: the vendored files
-//! that changed, the removal of what sync owns and no longer vendors, and
-//! the managed block. Unchanged files are left alone, so a second run
-//! changes nothing.
+//! `sync`: read the declaration, stamp what a sync writes, read the canon
+//! at one commit from git objects, compute every file in memory and ask the
+//! source for the commit, all without the worktree lock; then, under it,
+//! refuse if the stamp changed, and write: the vendored files that changed,
+//! the removal of what sync owns and no longer vendors, and the managed
+//! block. Unchanged files are left alone, so a second run changes nothing.
 
 use super::{Error, Outcome, Pinned, Refusal};
 use crate::app::fetch::declared;
@@ -13,7 +14,7 @@ use crate::format::vendor::{
 use crate::format::{FileKind, Tree, config, standard_id};
 use crate::git::mirror::{DEFAULT_REV, Mirror};
 use crate::git::{Error as GitError, Repository};
-use crate::worktree::{Error as WorktreeError, Mode, Worktree};
+use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -141,7 +142,7 @@ pub(super) fn vendor(
     };
     let worktree = Worktree::new(root.to_path_buf());
     // An absent declaration is refused on this observation, without a
-    // second read that could see a newly created file outside the lock.
+    // second read that could see a file created after it.
     let exists = worktree.exists(config::FILE)?;
     #[cfg(test)]
     if let Some(probe) = AFTER_OBSERVATION.with(std::cell::Cell::take) {
@@ -152,19 +153,15 @@ pub(super) fn vendor(
             crate::app::fetch::Refusal::NotDeclared,
         )));
     }
-    // Held until this function returns: every read of the adopter that a
-    // write depends on, and every write, happen under it, so a second sync
-    // of the same repository never sees or replaces half of this one's.
-    let _hold = worktree.hold_root().map_err(|err| {
-        if let WorktreeError::Busy { holder, .. } = &err {
-            refused(Refusal::Busy { holder: *holder })
-        } else {
-            Error::Worktree(err)
-        }
-    })?;
+    // Everything up to the lock runs without it (STD-03 R1): the sealed git
+    // reads of the canon and the publication probe are slow work. What a
+    // write depends on is read from the adopter after this stamp is taken,
+    // and the stamp is compared again under the lock, so a write lands only
+    // on the generation it was computed from (STD-03 R6, compare-and-set).
     let declared =
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;
+    let observed = generation(&worktree, adopt)?;
     let (repository, default) = match locate(ctx.state(), &adopt.canon, canon)? {
         Located::Found(repository, default) => (repository, default),
         Located::NotFetched => {
@@ -309,10 +306,10 @@ pub(super) fn vendor(
         }
     }
     let stale = stale(&old, &vendored, &read.selected, &shadowing, &on_disk);
-    // The last check before anything is written: a lock never pins a
-    // commit its declared source does not have, such as one made in a
-    // local clone and never pushed. The source is asked with the
-    // operator's credentials, and a source that cannot be asked refuses too.
+    // The last check before the lock: a lock never pins a commit its
+    // declared source does not have, such as one made in a local clone and
+    // never pushed. The source is asked with the operator's credentials,
+    // over the network, and a source that cannot be asked refuses too.
     published(ctx.state(), &repository, &adopt.canon, &read.commit).map_err(|err| match err {
         Published::No => refused(Refusal::Unpublished {
             url: adopt.canon.clone(),
@@ -328,13 +325,27 @@ pub(super) fn vendor(
         }),
     })?;
 
-    // Written only while canon.toml still holds what was read, so a
-    // concurrent edit of the declaration is refused, never vendored past.
+    // Held until this function returns: the comparison and every write
+    // happen under it, so a second sync of the same repository never sees
+    // or replaces half of this one's, and a check never stamps half of it.
+    let _hold = worktree.hold_root().map_err(|err| {
+        if let WorktreeError::Busy { holder, .. } = &err {
+            refused(Refusal::Busy { holder: *holder })
+        } else {
+            Error::Worktree(err)
+        }
+    })?;
+    // Written only while canon.toml still holds what was read, and nothing
+    // a sync writes changed since the stamp, so a concurrent edit or another
+    // sync's write is refused, never vendored past.
     if worktree.read(config::FILE)? != declared.bytes {
         return Err(WorktreeError::Changed {
             path: config::FILE.to_owned(),
         }
         .into());
+    }
+    if let Some(path) = generation(&worktree, adopt)?.changed_since(&observed) {
+        return Err(WorktreeError::Changed { path }.into());
     }
     // Removed first, so a path that turned from a file into a directory,
     // or back, is free before the new files are written.
@@ -417,6 +428,28 @@ pub(super) fn vendor(
         scripts,
         deviations,
     })
+}
+
+/// The stamp of what a sync writes in the adopter at `worktree`:
+/// `canon.toml`, the vendored directory, and the instruction file both as
+/// declared and as its links resolve. An instruction file whose links cannot
+/// be followed is left out; the sync that writes it refuses it on its own.
+///
+/// # Errors
+///
+/// [`WorktreeError`] when the vendored directory crosses a link or an entry
+/// cannot be read.
+pub(crate) fn generation(
+    worktree: &Worktree,
+    adopt: &config::Adopt,
+) -> Result<Stamp, WorktreeError> {
+    let resolved = worktree.follow(&adopt.instruction_file).ok();
+    let mut paths = vec![config::FILE, adopt.path.as_str()];
+    if let Some(resolved) = &resolved {
+        paths.push(&adopt.instruction_file);
+        paths.push(resolved);
+    }
+    worktree.stamp(&paths)
 }
 
 /// Confirm `commit`, which `repository` holds, is on the source `url`. A

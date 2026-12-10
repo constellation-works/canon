@@ -318,8 +318,9 @@ lock on the repository directory before reading `canon.toml` and holds it throug
 the durable write. The lock follows the directory inode, so path aliases and
 separate data directories coordinate without adding a file. `concurrent_edit`
 is retryable and means another operation holds the lock or the final byte check
-detected an edit. `check` takes the same lock shared, so checks run together and
-only a writer's hold refuses one. The command grammar was decided in formation request req-g-11-991e6853.
+detected an edit. `check` takes the same lock shared, only to read and stamp the vendor
+generation before and after its script, so checks run together and only a writer's hold
+refuses one (section 5.3). The command grammar was decided in formation request req-g-11-991e6853.
 
 `canon lint` checks the declaration, alone or beside `[canon]` in one report, under the
 standard `adopt`: `standard_invalid` (an id in `standards` or a `binds` key not `STD-nn`),
@@ -425,10 +426,15 @@ As built, settled by formation-0-capt:
 - **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
   no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
   any finding exits 1, else any other non-zero exit is 2, else 0.
-- **Concurrency.** `canon.toml` and the instruction file are re-read just before they are
-  relied on or replaced; a change in between is refused with `concurrent_edit`, as `adopt`
-  does. Vendored files are staged and renamed one at a time, so a sync stopped part way
-  leaves a tree `check.sh` fails, and the next sync repairs it.
+- **Concurrency.** A sync stamps what it writes (`canon.toml`, the vendored directory and
+  the instruction file, declared and resolved: each entry's kind, size and change identity,
+  not its bytes) before it reads the adopter, then reads the canon from git, computes every
+  file and asks the source for the commit without the adopter's lock, since those are slow
+  work (STD-03 R1). It then takes the lock, exclusive, and refuses with `concurrent_edit`
+  when another operation holds it, when `canon.toml` no longer holds the bytes read, or when
+  the stamp differs; the writes follow under the lock. The instruction file is also replaced
+  only while it holds what was read. Vendored files are staged and renamed one at a time, so
+  a sync stopped part way leaves a tree `check.sh` fails, and the next sync repairs it.
 - **Repair.** A sync removes what it owns and no longer vendors before it writes, including a
   directory on disk where a vendored file now goes (empty or not) and a file where a vendored
   directory goes (a stray `instructions` file, say), so a path that turned from a file into a
@@ -488,24 +494,30 @@ As built, settled by formation-0-capt:
   With no mirror the distance is left out with a notice to run `canon fetch`; with `--to` and
   no mirror the check is refused (`canon_not_fetched`). Distance is reported even when the
   script fails.
-- **Lock and pin recheck before the script.** After optional canon measurement, `check` takes
-  the adopter repository's lock, shared with `sync`, and holds it while the script runs. If a
-  writer already holds the lock, or the pins in `canon.lock` changed during measurement,
-  `check` refuses before launching the script with retryable `concurrent_edit` (exit 1); it
-  prints no script payload. Wait for the writer to finish, review any intervening changes,
-  then run `canon check` again.
+- **Lock, pin recheck and stamp around the script.** After optional canon measurement,
+  `check` takes the adopter repository's lock, shared with other checks and excluding `sync`
+  and `adopt`, rechecks the pins and stamps the vendor generation as `sync` does (section
+  5.2), and releases the lock; the script runs without it (STD-03 R1). If a writer already
+  holds the lock, or the pins in `canon.lock` changed during measurement, `check` refuses
+  before launching the script. After the script it takes the shared lock again and stamps
+  again: if a writer holds the lock then, or anything the stamp covers was written, created
+  or removed while the script ran, the run is refused and its result withheld. Each refusal
+  is retryable `concurrent_edit` (exit 1) and prints no script payload. Wait for the writer
+  to finish, review any intervening changes, then run `canon check` again. A sync that
+  writes nothing during the script leaves the stamp, and the result, standing.
 
 The owner settled the exit codes and the JSON shape in formation request req-g-11-6f1000e1,
 and the `ahead` distance in req-g-11-107312d8 (option a: reported, never refused). Exit 1 is
 `check_failed`, and anything else that is not 0 (an exit of 2 or more, a signal, the deadline,
 or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is raised after
 the payload is printed; refusals before it runs (no `check.sh`, a declaration lint rejects,
-an explicit canon selection cannot be read, or `concurrent_edit`) print none. A missing
+an explicit canon selection cannot be read, or `concurrent_edit`, before or after the
+script) print none. A missing
 `check.sh` exits 2, as does an explicit `--to` with no `--canon` whose canon URL names no
 mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). The
 other refusals exit 1, the code findings use. Without `--to` or `--canon`, an unreadable
 canon only produces a notice; check continues toward the script
-unless the later lock and pin recheck refuses with `concurrent_edit`. The payload is
+unless the later lock, pin or stamp recheck refuses with `concurrent_edit`. The payload is
 `{root, path, exit, lines,
 canon, standards}`: `exit` is `null` when the script did not exit on its own, `canon` is
 `{url, commit}` or `null`, and each standard is `{id, pinned, current, distance}`, with

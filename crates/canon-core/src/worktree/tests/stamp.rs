@@ -1,0 +1,111 @@
+//! A stamp changes with every write, creation or removal at or beneath its
+//! paths, ABA included, and stays equal when nothing was written.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test sets up fixture files; production code may not"
+)]
+
+use crate::worktree::{Mode, Worktree};
+use cw_testkit::TempRoot;
+
+/// The paths a sync writes in [`fixture`].
+const PATHS: [&str; 3] = ["canon.toml", "docs/standards", "AGENTS.md"];
+
+/// A worktree holding `canon.toml`, `AGENTS.md` and a vendored directory
+/// with one nested file.
+fn fixture(temp: &TempRoot) -> Worktree {
+    let root = temp.path().join("repo");
+    std::fs::create_dir_all(root.join("docs/standards/STD-01")).unwrap();
+    std::fs::write(root.join("canon.toml"), "[adopt]\n").unwrap();
+    std::fs::write(root.join("AGENTS.md"), "# Agents\n").unwrap();
+    std::fs::write(root.join("docs/standards/STD-01/STD-01.md"), "one\n").unwrap();
+    Worktree::new(root)
+}
+
+#[test]
+fn a_stamp_is_equal_until_something_is_written() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree.stamp(&PATHS).unwrap();
+    // A read, and a file made and removed again inside a directory, write
+    // nothing that a stamp records.
+    worktree.tree("docs/standards").unwrap();
+    let scratch = worktree.root().join("docs/standards/.scratch");
+    std::fs::write(&scratch, "x").unwrap();
+    std::fs::remove_file(&scratch).unwrap();
+    std::fs::write(worktree.root().join("docs/standards/.DS_Store"), "x").unwrap();
+
+    assert_eq!(worktree.stamp(&PATHS).unwrap().changed_since(&before), None);
+}
+
+#[test]
+fn a_rewrite_with_the_same_bytes_still_changes_the_stamp() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let path = "docs/standards/STD-01/STD-01.md";
+    let before = worktree.stamp(&PATHS).unwrap();
+    worktree.write(path, b"two\n", Mode::Plain).unwrap();
+    worktree.write(path, b"one\n", Mode::Plain).unwrap();
+
+    assert_eq!(worktree.read(path).unwrap(), b"one\n");
+    assert_eq!(
+        worktree.stamp(&PATHS).unwrap().changed_since(&before),
+        Some(path.to_owned())
+    );
+}
+
+#[test]
+fn a_creation_or_a_removal_changes_the_stamp() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let paths = ["canon.toml", "docs/standards", "CLAUDE.md"];
+    let before = worktree.stamp(&paths).unwrap();
+    worktree
+        .create("CLAUDE.md", b"# Claude\n", Mode::Plain)
+        .unwrap();
+    let created = worktree.stamp(&paths).unwrap();
+    std::fs::create_dir(worktree.root().join("docs/standards/empty")).unwrap();
+    let directory = worktree.stamp(&paths).unwrap();
+    worktree
+        .remove_file("docs/standards/STD-01/STD-01.md")
+        .unwrap();
+    let removed = worktree.stamp(&paths).unwrap();
+
+    assert_eq!(created.changed_since(&before), Some("CLAUDE.md".to_owned()));
+    assert_eq!(
+        directory.changed_since(&created),
+        Some("docs/standards/empty".to_owned())
+    );
+    assert_eq!(
+        removed.changed_since(&directory),
+        Some("docs/standards/STD-01/STD-01.md".to_owned())
+    );
+}
+
+#[test]
+fn a_link_at_the_last_component_is_stamped_not_followed() {
+    use std::os::unix::fs::symlink;
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    symlink("AGENTS.md", worktree.root().join("CLAUDE.md")).unwrap();
+    symlink("docs", worktree.root().join("linked")).unwrap();
+    let before = worktree.stamp(&["CLAUDE.md"]).unwrap();
+    worktree
+        .write("AGENTS.md", b"# Changed\n", Mode::Plain)
+        .unwrap();
+
+    assert_eq!(
+        worktree
+            .stamp(&["CLAUDE.md"])
+            .unwrap()
+            .changed_since(&before),
+        None
+    );
+    assert_eq!(
+        worktree
+            .stamp(&["linked/standards"])
+            .map_err(|err| err.code()),
+        Err("path_link")
+    );
+}

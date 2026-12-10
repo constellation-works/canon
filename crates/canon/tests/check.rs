@@ -25,10 +25,8 @@ use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
+use support::pause::{Release, WAIT, pausing_shim, within_wait};
 use support::{ChildGuard, Fixture, tree};
-
-/// A bounded wait leaves time for fixture setup under the nextest deadline.
-const WAIT: Duration = Duration::from_secs(30);
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
@@ -110,77 +108,6 @@ impl Checksum {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         path.display().to_string()
-    }
-}
-
-/// Release the shim even when an assertion unwinds. The release is a file, not
-/// a pipe: it stays once made, so a shim that starts its wait after the release
-/// finds it and goes on. A pipe would drop the token with its last descriptor
-/// and leave a late shim blocked for good.
-struct Release(PathBuf);
-
-impl Release {
-    fn new(path: &Path) -> Self {
-        Self(path.to_path_buf())
-    }
-
-    fn signal(&mut self) {
-        std::fs::write(&self.0, b"go\n").unwrap();
-    }
-}
-
-impl Drop for Release {
-    fn drop(&mut self) {
-        let _ = std::fs::write(&self.0, b"go\n");
-    }
-}
-
-/// Write an executable `#!/bin/sh` shim at `path`. On its first call (the
-/// `marker` is absent) it signals `ready`, waits until `release` exists, then
-/// runs `real`; every later call runs `real` at once. The wait polls for the
-/// file, so it ends whether the release came before or after the wait began.
-/// The release lives in the fixture's folder, which a teardown removes with the
-/// release in it; a shim still waiting then exits rather than poll forever.
-fn pausing_shim(path: &Path, real: &str, ready: &Path, release: &Path, marker: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let folder = release.parent().unwrap();
-    std::fs::write(
-        path,
-        format!(
-            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
-             while [ ! -e {release:?} ]; do [ -d {folder:?} ] || exit 1; sleep 0.05; done\n\
-             fi\nexec {real:?} \"$@\"\n",
-            marker = marker.display().to_string(),
-            ready = ready.display().to_string(),
-            release = release.display().to_string(),
-            folder = folder.display().to_string(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-}
-
-/// Wait for the shim's marker while watching the real CLI for an early exit.
-fn within_wait(child: &mut ChildGuard, ready: &Path) -> Result<(), String> {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if ready.exists() {
-            return Ok(());
-        }
-        if let Some(status) = child
-            .child()
-            .try_wait()
-            .map_err(|error| error.to_string())?
-        {
-            return Err(format!("check exited before its paused read: {status}"));
-        }
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "check did not reach its paused read within {WAIT:?}"
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -913,51 +840,47 @@ fn overlapping_checks_both_run(tool: Checksum) {
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
 }
 
-fn sync_is_refused_while_a_check_verifies(tool: Checksum) {
+/// Commit STD-01 at version 2 in `canon`, so a sync to it rewrites the copy.
+fn bump(fx: &Fixture, canon: &Path) {
+    let rules = canon.join("standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, original.replace("version: 1", "version: 2")).unwrap();
+    commit(fx, canon, "version 2");
+}
+
+/// The paused check's output: refused with `concurrent_edit` after its
+/// script ran, with no payload, so no result describes two generations.
+fn assert_withheld(first: &Output, says: &str) {
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first.stderr));
+    assert!(first.stdout.is_empty(), "{}", text(&first.stdout));
+    let error: serde_json::Value = serde_json::from_slice(&first.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit", "{error}");
+    let message = error["error"].as_str().unwrap_or_default();
+    assert!(message.contains(says), "{error}");
+}
+
+fn a_sync_during_a_check_supersedes_its_result(tool: Checksum) {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
     let dir = adopter(&fx, &canon);
+    bump(&fx, &canon);
     let ready = fx.elsewhere("ready");
     let release = fx.elsewhere("release");
     let mut release_guard = Release::new(&release);
     let path = pausing_checksum(&fx, tool, &ready, &release);
-    let mut child = paused_check(&fx, &dir, path, &ready);
-    let holder = child.child().id();
+    let child = paused_check(&fx, &dir, path, &ready);
     let at = canon.display().to_string();
-    let before = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
-    let refused = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
-    #[cfg(target_os = "linux")]
-    support::assert_lock_holder(&text(&refused.stderr), &dir, holder);
-    let adopt = run_in(&fx, &dir, &["adopt", "STD-02", "--json"]);
-    let unchanged = std::fs::read(dir.join("docs/standards/canon.lock")).unwrap();
+    // The check's script is paused in its integrity stage and holds no lock,
+    // so the sync writes the next generation under it.
+    let synced = run_in(&fx, &dir, &["sync", "--canon", &at]);
     release_guard.signal();
     let first = child.finish();
-    let retried = run_in(&fx, &dir, &["sync", "--canon", &at]);
+    let (code, fresh, error) = check(&fx, &dir, &["--canon", &at]);
 
-    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-    assert_ne!(refused.status.code(), Some(0));
-    assert!(
-        text(&refused.stderr).contains("concurrent_edit"),
-        "{}",
-        text(&refused.stderr)
-    );
-    let sync_error = text(&refused.stderr);
-    assert!(
-        sync_error.contains("wait for any other operation to finish"),
-        "{sync_error}"
-    );
-    #[cfg(not(target_os = "linux"))]
-    let _ = holder;
-    let adopt_error = text(&adopt.stderr);
-    assert!(!adopt.status.success(), "{adopt_error}");
-    assert!(adopt_error.contains("concurrent_edit"), "{adopt_error}");
-    assert!(
-        adopt_error.contains("another operation holds the worktree lock"),
-        "{adopt_error}"
-    );
-    assert!(!adopt_error.contains("writer"), "{adopt_error}");
-    assert_eq!(before, unchanged, "a refused sync wrote");
-    assert_eq!(retried.status.code(), Some(0), "{}", text(&retried.stderr));
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    assert_withheld(&first, "changed while check.sh ran");
+    assert_eq!(code, Some(0), "{fresh} {error}");
+    assert_eq!(fresh["standards"][0]["pinned"], 2);
 }
 
 #[test]
@@ -971,13 +894,59 @@ fn overlapping_checks_both_run_the_script_with_only_shasum() {
 }
 
 #[test]
-fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_sha256sum() {
-    sync_is_refused_while_a_check_verifies(Checksum::Sha256sum);
+fn a_sync_during_a_check_supersedes_its_result_with_only_sha256sum() {
+    a_sync_during_a_check_supersedes_its_result(Checksum::Sha256sum);
 }
 
 #[test]
-fn a_sync_is_refused_while_a_check_verifies_the_vendor_generation_with_only_shasum() {
-    sync_is_refused_while_a_check_verifies(Checksum::Shasum);
+fn a_sync_during_a_check_supersedes_its_result_with_only_shasum() {
+    a_sync_during_a_check_supersedes_its_result(Checksum::Shasum);
+}
+
+/// A sync that writes nothing during a check leaves the generation the
+/// script read, so its result stands.
+#[test]
+fn a_sync_that_writes_nothing_during_a_check_leaves_its_result() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let at = canon.display().to_string();
+    let synced = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+    release_guard.signal();
+    let first = child.finish();
+
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+    assert_eq!(synced["written"], 0, "{synced}");
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(payload["exit"], 0, "{payload}");
+}
+
+/// A check whose script ends while a writer holds the lock cannot stamp the
+/// generation again, so it is refused rather than reported.
+#[test]
+fn a_check_that_ends_while_a_writer_holds_the_lock_is_refused() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let held = std::fs::File::open(&dir).unwrap();
+    held.try_lock().unwrap();
+    release_guard.signal();
+    let first = child.finish();
+    held.unlock().unwrap();
+
+    assert_withheld(&first, "another operation holds the worktree lock");
 }
 
 /// The message of the error line, which must name the format found and the

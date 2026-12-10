@@ -26,6 +26,8 @@ mod probe;
 
 mod read;
 
+mod stamp;
+
 mod write;
 
 pub use error::Error;
@@ -45,6 +47,7 @@ pub(crate) use probe::{
     fail_dir_removal_when, fail_next_create_after_link, fail_sync_at, fail_undo_cleanup_when,
     install_after_compare, install_after_dir_rename, install_after_link, install_before_compare,
 };
+pub(crate) use stamp::Stamp;
 
 use crate::format::is_plain_segment;
 use error::classify;

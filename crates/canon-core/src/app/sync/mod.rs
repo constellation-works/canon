@@ -14,7 +14,7 @@ mod vendor;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use vendor::{Failure, Head, Located, head, locate};
+pub(crate) use vendor::{Failure, Head, Located, generation, head, locate};
 
 use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
