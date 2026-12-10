@@ -10,8 +10,9 @@
 )]
 
 use crate::app::amend::Input;
-use crate::app::inbox::import::cli_pickup;
-use crate::app::inbox::{self, Command, Imported, Outcome, Scribe};
+use crate::app::inbox::import::{cli_pickup, relay_unnoted};
+use crate::app::inbox::relay::Relay;
+use crate::app::inbox::{self, Command, Imported, Outcome, Scribe, Unnoted};
 use crate::script::Call;
 use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
@@ -176,11 +177,9 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
         .map(|filed| filed.entry.as_str())
         .collect();
     assert_eq!(filed, ["standard-1", "standard-2"]);
-    assert!(first.filed.iter().all(|filed| {
-        filed
-            .unnoted
-            .as_deref()
-            .is_some_and(|why| why.contains("spool locked") && !why.contains("outcome unknown"))
+    assert!(first.filed.iter().all(|filed| match &filed.unnoted {
+        Some(Unnoted::NotNoted(why)) => why.contains("spool locked"),
+        Some(Unnoted::OutcomeUnknown(_)) | None => false,
     }));
     assert_eq!(
         first.skipped.len(),
@@ -268,7 +267,9 @@ fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
     )
     .unwrap();
     std::fs::write(fake.root().join("sleep-pickup"), "").unwrap();
-    let why = cli_pickup(&call, "standard-1").unwrap_err();
+    let Unnoted::OutcomeUnknown(why) = cli_pickup(&call, "standard-1").unwrap_err() else {
+        panic!("a deadline stop must be OutcomeUnknown");
+    };
     assert!(
         why.contains("outcome unknown") && why.contains("deadline"),
         "{why}"
@@ -276,7 +277,9 @@ fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
 
     std::fs::remove_file(fake.root().join("sleep-pickup")).unwrap();
     std::fs::write(fake.root().join("fail-pickup"), "").unwrap();
-    let why = cli_pickup(&call, "standard-1").unwrap_err();
+    let Unnoted::NotNoted(why) = cli_pickup(&call, "standard-1").unwrap_err() else {
+        panic!("a non-zero exit must be NotNoted");
+    };
     assert!(
         why.contains("spool locked") && !why.contains("outcome unknown"),
         "an exit is a failure: {why}"
@@ -291,7 +294,9 @@ fn an_unreadable_pickup_reply_is_unknown_and_retry_does_not_file_again() {
 
     let first = fake.import().unwrap();
     assert_eq!(first.filed.len(), 1);
-    let why = first.filed[0].unnoted.as_deref().unwrap();
+    let Some(Unnoted::OutcomeUnknown(why)) = first.filed[0].unnoted.as_ref() else {
+        panic!("an unreadable pickup reply must be OutcomeUnknown");
+    };
     assert!(
         why.contains("outcome unknown") && why.contains("malformed JSON"),
         "{why}"
@@ -320,7 +325,9 @@ fn a_signaled_pickup_after_its_side_effect_is_unknown_in_unnoted() {
 
     let first = fake.import().unwrap();
     assert_eq!(first.filed.len(), 1);
-    let why = first.filed[0].unnoted.as_deref().unwrap();
+    let Some(Unnoted::OutcomeUnknown(why)) = first.filed[0].unnoted.as_ref() else {
+        panic!("a signaled pickup must be OutcomeUnknown");
+    };
     assert!(
         why.contains("outcome unknown") && why.contains("exited with a signal"),
         "{why}"
@@ -618,4 +625,56 @@ fn an_imported_entry_is_stored_without_a_credential_it_carried() {
     let said = item.said.as_ref().unwrap();
     assert_eq!(item.text.as_str(), "use *** here");
     assert!(!said.quote.as_str().contains(key));
+}
+
+fn refuse_every_undo(_path: &Path) -> bool {
+    true
+}
+
+/// A relay write that links its note and then fails, with its undo failing
+/// too, may have left the note in `outbox/`, so its outcome is unknown. A
+/// write whose undo succeeds leaves nothing queued, so its failure is a
+/// definite refusal.
+#[test]
+fn a_relay_pickup_whose_undo_fails_is_unknown_and_a_clean_failure_is_not() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let spool = temp.path().join("spool");
+    std::fs::create_dir(&spool).unwrap();
+    let relay = Relay::new(spool.clone());
+    let now = time::OffsetDateTime::UNIX_EPOCH;
+
+    crate::worktree::fail_next_create_after_link(Some(std::io::Error::other("fsync refused")));
+    crate::worktree::fail_undo_cleanup_when(Some(refuse_every_undo));
+    let stuck = relay.pickup("standard-1", now).unwrap_err();
+    crate::worktree::fail_undo_cleanup_when(None);
+    let Unnoted::OutcomeUnknown(why) = relay_unnoted(&stuck) else {
+        panic!("a write whose undo failed must be OutcomeUnknown: {stuck}");
+    };
+    assert!(
+        why.contains("outcome unknown") && why.contains("does not hold it"),
+        "{why}"
+    );
+
+    crate::worktree::fail_next_create_after_link(Some(std::io::Error::other("fsync refused")));
+    let undone = relay.pickup("standard-2", now).unwrap_err();
+    let Unnoted::NotNoted(why) = relay_unnoted(&undone) else {
+        panic!("a write whose undo succeeded must be NotNoted: {undone}");
+    };
+    assert!(
+        why.contains("fsync refused") && !why.contains("outcome unknown"),
+        "{why}"
+    );
+
+    let queued: Vec<String> = std::fs::read_dir(spool.join("outbox"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert!(
+        queued.iter().any(|note| note.contains("standard-1")),
+        "{queued:?}"
+    );
+    assert!(
+        queued.iter().all(|note| !note.contains("standard-2")),
+        "a definite refusal queues nothing: {queued:?}"
+    );
 }

@@ -191,10 +191,10 @@ pub struct Filed {
     pub entry: String,
     /// The item filed.
     pub item: Item,
-    /// Why its pickup could not be noted or queued, when it could not: a
-    /// later run retries it, without filing it again, while the entry stays
-    /// active and unpicked up.
-    pub unnoted: Option<String>,
+    /// Why its pickup could not be noted or queued, or why its outcome is
+    /// unknown; `None` when confirmed. A later run retries it, without filing
+    /// it again, while the entry stays active and unpicked up.
+    pub unnoted: Option<Unnoted>,
 }
 
 /// An entry an item already holds the source of, whose pickup was attempted
@@ -205,10 +205,33 @@ pub struct Linked {
     pub entry: String,
     /// The item filed from it.
     pub id: ItemId,
-    /// Why its pickup could not be noted or queued, when it could not: a
-    /// later run lists it under `already` again, with the same item, while
-    /// the entry stays active and unpicked up.
-    pub unnoted: Option<String>,
+    /// Why its pickup could not be noted or queued, or why its outcome is
+    /// unknown; `None` when confirmed. A later run lists it under `already`
+    /// again, with the same item, while the entry stays active and unpicked
+    /// up.
+    pub unnoted: Option<Unnoted>,
+}
+
+/// Why an entry's pickup did not end in a confirmed note or queue entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unnoted {
+    /// Scribe refused or failed before completing, or the relay could not
+    /// queue the pickup note.
+    NotNoted(String),
+    /// The pickup may have run, so scribe or the relay spool may or may not
+    /// hold its note: a CLI reply was lost or unreadable, or a relay write
+    /// whose undo failed was left in place (STD-03 R31).
+    OutcomeUnknown(String),
+}
+
+impl Unnoted {
+    /// The explanation carried in JSON and downstream diagnostics.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::NotNoted(why) | Self::OutcomeUnknown(why) => why,
+        }
+    }
 }
 
 /// An entry not filed.

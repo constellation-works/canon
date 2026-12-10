@@ -1013,13 +1013,32 @@ fn a_refused_cli_pickup_is_warned_and_retried_while_the_entry_stays_active() {
 
     let first = run();
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let first_err = text(&first.stderr);
     assert!(
-        text(&first.stderr).contains(UNNOTED),
-        "{}",
-        text(&first.stderr)
+        first_err.contains(UNNOTED) && first_err.contains("spool locked"),
+        "{first_err}"
     );
     let first: Value = serde_json::from_slice(&first.stdout).unwrap();
     let id = first["filed"][0]["item"]["id"].clone();
+
+    // Table output keeps the definite refusal diagnostic too.
+    let tabled = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(tabled.status.code(), Some(0), "{}", text(&tabled.stderr));
+    let table_out = text(&tabled.stdout);
+    assert!(
+        table_out.contains("filed before; pickup not noted:") && table_out.contains("spool locked"),
+        "{table_out}"
+    );
+    assert!(
+        text(&tabled.stderr).contains(UNNOTED),
+        "{}",
+        text(&tabled.stderr)
+    );
 
     // The entry is still active and unpicked up, so the next import retries
     // the pickup, is refused again, and files nothing twice.
@@ -1041,7 +1060,7 @@ fn a_refused_cli_pickup_is_warned_and_retried_while_the_entry_stays_active() {
         calls
             .matches("entry pickup standard-1 --author canon --json")
             .count(),
-        2,
+        3,
         "{calls}"
     );
 
@@ -1064,9 +1083,186 @@ fn a_refused_cli_pickup_is_warned_and_retried_while_the_entry_stays_active() {
         calls
             .matches("entry pickup standard-1 --author canon --json")
             .count(),
-        2,
+        3,
         "{calls}"
     );
+}
+
+/// A cli import whose scribe notes a pickup and loses its reply (malformed
+/// JSON, exit 0) reports an unknown outcome across CLI warnings, table
+/// output, logs and JSON, without claiming definite failure, and retries
+/// without filing twice until scribe confirms.
+#[test]
+fn a_lost_cli_pickup_reply_reports_unknown_outcome_across_every_surface() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let list = serde_json::json!({
+        "entries": [{
+            "id": "standard-1",
+            "content": "the owner's words",
+            "said": "#scribe standard",
+            "quote": null,
+            "project": "global",
+            "cite": {"session": "s-1"},
+            "author": {"kind": "user"},
+            "action": {"picked_up": false, "past_cancel_window": true}
+        }],
+        "truncated": false
+    });
+    let path = fx.fake_scribe(&list);
+    let bin_dir = path_of(&path);
+    let side_effect = bin_dir.join("pickup-side-effect");
+    let flag = bin_dir.join("lose-reply");
+    std::fs::write(&flag, "").unwrap();
+    std::fs::write(
+        bin_dir.join("scribe"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\")\n    echo noted > {side_effect:?}\n    if [ -e {flag:?} ]; then echo 'not JSON'; exit 0; fi\n    echo '{{}}' ;;\n  *) exit 2 ;;\nesac\n",
+            calls = bin_dir.join("calls").display().to_string(),
+            list = bin_dir.join("list.json").display().to_string(),
+        ),
+    )
+    .unwrap();
+
+    // First import: fresh entry filed, pickup recorded, reply malformed.
+    // Exercise table output and warning logs through the real CLI binary.
+    let first_table = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .env("CANON_LOG", "warn")
+        .output()
+        .unwrap();
+    assert_eq!(
+        first_table.status.code(),
+        Some(0),
+        "{}",
+        text(&first_table.stderr)
+    );
+    assert!(side_effect.exists(), "pickup ran before losing its reply");
+    let table_out = text(&first_table.stdout);
+    let table_err = text(&first_table.stderr);
+    assert!(
+        table_out.contains("filed; outcome unknown") && table_out.contains("malformed JSON"),
+        "{table_out}"
+    );
+    assert!(
+        !table_out.to_lowercase().contains("not noted"),
+        "table must not report definite failure: {table_out}"
+    );
+    assert!(
+        table_err.contains("scribe entry standard-1: outcome unknown")
+            && table_err.contains("malformed JSON")
+            && table_err.contains("scribe pickup outcome unknown"),
+        "{table_err}"
+    );
+    assert!(
+        !table_err.to_lowercase().contains("not noted"),
+        "stderr must not report definite failure: {table_err}"
+    );
+
+    // Second import (still listed as unpicked up): JSON and CLI warnings
+    // report the retry on `already` as outcome unknown too.
+    let second_json = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        second_json.status.code(),
+        Some(0),
+        "{}",
+        text(&second_json.stderr)
+    );
+    let json_err = text(&second_json.stderr);
+    assert!(
+        json_err.contains("scribe entry standard-1: outcome unknown")
+            && json_err.contains("malformed JSON"),
+        "{json_err}"
+    );
+    assert!(
+        !json_err.to_lowercase().contains("not noted"),
+        "stderr must not report definite failure: {json_err}"
+    );
+    let payload: Value = serde_json::from_slice(&second_json.stdout).unwrap();
+    assert!(payload["filed"].as_array().unwrap().is_empty(), "{payload}");
+    let unnoted = payload["already"][0]["unnoted"].as_str().unwrap();
+    assert!(
+        unnoted.contains("outcome unknown") && unnoted.contains("malformed JSON"),
+        "{unnoted}"
+    );
+    assert!(
+        !unnoted.to_lowercase().contains("not noted"),
+        "JSON must not report definite failure: {unnoted}"
+    );
+
+    // Table output for an `already` entry also reports unknown outcome.
+    let third_table = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--format", "table"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        third_table.status.code(),
+        Some(0),
+        "{}",
+        text(&third_table.stderr)
+    );
+    let third_out = text(&third_table.stdout);
+    let third_err = text(&third_table.stderr);
+    assert!(
+        third_out.contains("filed before; outcome unknown")
+            && !third_out.to_lowercase().contains("not noted"),
+        "{third_out}"
+    );
+    assert!(
+        third_err.contains("outcome unknown") && !third_err.to_lowercase().contains("not noted"),
+        "{third_err}"
+    );
+
+    // Default piped/plain output also reports unknown outcome.
+    let plain = fx
+        .cmd(&["inbox", "import", "--from", "scribe"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    let plain_out = text(&plain.stdout);
+    let plain_err = text(&plain.stderr);
+    assert!(
+        plain_out.contains("filed before; outcome unknown")
+            && !plain_out.to_lowercase().contains("not noted"),
+        "{plain_out}"
+    );
+    assert!(
+        plain_err.contains("outcome unknown") && !plain_err.to_lowercase().contains("not noted"),
+        "{plain_err}"
+    );
+
+    // Once scribe replies cleanly, the retry succeeds without filing twice.
+    std::fs::remove_file(&flag).unwrap();
+    let fourth = fx
+        .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(fourth.status.code(), Some(0), "{}", text(&fourth.stderr));
+    let fourth_err = text(&fourth.stderr);
+    assert!(
+        !fourth_err.contains("outcome unknown") && !fourth_err.to_lowercase().contains("not noted"),
+        "{fourth_err}"
+    );
+    let fourth_json: Value = serde_json::from_slice(&fourth.stdout).unwrap();
+    assert!(
+        fourth_json["already"][0]["unnoted"].is_null(),
+        "{fourth_json}"
+    );
+    let (_, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
 }
 
 /// A relay list pulled long ago is refused as stale, naming its age, so a
