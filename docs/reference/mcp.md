@@ -1,5 +1,7 @@
 ---
 type: guide
+reader: Developers and operators connecting an MCP client to canon.
+question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
 updated_date: 2026-12-10
@@ -7,29 +9,23 @@ updated_date: 2026-12-10
 
 # MCP server
 
-`canon mcp` serves every command as a Model Context Protocol tool on
-stdin and stdout, for an agent's MCP client, until the client closes its
-input:
+Run `canon mcp` to serve every `canon` command except `setup` (and `mcp` itself) as a Model Context Protocol tool over stdin and stdout until the client closes its input; this page lists each tool's access annotation and the three parameters that differ from the CLI.
 
 ```sh
 canon --root <DIR> mcp
 ```
 
-Each tool is named after its command, with `_` between the words
-(`lint`), takes the command's arguments as JSON fields, and returns what
-the command prints with `--json`. When a successful call has a warning (an
-outcome line that could not be written to the audit log), the tool result
-carries it in a `warnings` field. A mutating command whose started line cannot be written to the audit
-log runs nothing and fails with `audit_start_failed`. A failure is a
-tool error carrying the same `code` the command line reports. A change made
-through a tool is audited with the surface `mcp` and the client's name as
-the actor.
+Run `canon mcp` without `--root` to use the default data directory (`CANON_ROOT`, else `$HOME/.canon`). Point your MCP client at that command.
 
-Each tool is annotated as reading (`readOnlyHint: true`) or as one that
-may write; a tool that runs a program, as `check` runs the vendored
-`check.sh` and `inbox_import` runs scribe, counts as one that may write.
-The `status` tool writes files only when its `report` argument is supplied.
-The tools, in the order `tools/list` gives them:
+## Tools and access annotations
+
+Each tool is named after its command, with `_` between words (for example `lint` or `inbox_list`).
+
+Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). A tool that runs an external program counts as `writes`: `check` runs vendored `check.sh` and `inbox_import` runs `scribe`.
+
+The `status` tool writes files only when its `report` argument is supplied, so it is annotated as `writes`.
+
+The tools, in the order `tools/list` returns them:
 
 <!-- tools: checked against tools/list -->
 | Tool | Command | Access |
@@ -60,9 +56,20 @@ The tools, in the order `tools/list` gives them:
 | `inbox_resolve` | `canon inbox resolve` | writes |
 <!-- end tools -->
 
-A tool's parameters are its command's arguments, with three exceptions: a
-tool reads no file of the client's, so `amend` and `inbox_draft` take the
-change itself as `change` where the command line takes `--input FILE`;
-`inbox_import` uses the server's local scribe program and store. Its parameters
-exclude the CLI's `--scribe-source`, `--scribe-program` and `--scribe-root`.
-`canon mcp` starts the server.
+## Parameters and responses
+
+Each tool accepts its command's arguments as JSON fields and returns the same JSON object that `--json` prints. Three tools differ from the CLI so a client cannot point the server at arbitrary local files or programs:
+
+| Tool | Difference from CLI |
+|---|---|
+| `amend` | Takes the change inline as `change` instead of `--input FILE`. |
+| `inbox_draft` | Takes the change inline as `change` instead of `--input FILE`. |
+| `inbox_import` | Uses the server's local `scribe` program and store; omits `--scribe-source`, `--scribe-program`, and `--scribe-root`. |
+
+## Errors, warnings and auditing
+
+A mutating tool call is audited with `surface` set to `mcp` and the client's name as `self_reported_actor` ([Audit log](settings.md#audit-log)).
+
+- **Audit start failure:** if a mutating tool's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`.
+- **Audit outcome warning:** if a successful call's `outcome` line cannot be written, the tool result includes the warning in a `warnings` array.
+- **Tool errors:** a failed call returns an MCP tool error carrying the same `code` the CLI reports, along with `message`, `kind`, and `retryable` (`true` only for `busy` errors).
