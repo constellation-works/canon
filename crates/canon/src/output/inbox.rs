@@ -155,8 +155,9 @@ pub(crate) struct InboxLinked {
 pub(crate) enum InboxUnnoted {
     /// Scribe refused or failed, or the relay could not queue the note.
     NotNoted(String),
-    /// The pickup ran and its reply was lost or unreadable, so scribe may
-    /// or may not have noted it (STD-03 R31).
+    /// The pickup may have run, so scribe or the relay spool may or may not
+    /// hold its note: a CLI reply was lost or unreadable, or a relay write
+    /// whose undo failed was left in place (STD-03 R31).
     OutcomeUnknown(String),
 }
 

@@ -10,7 +10,8 @@
 )]
 
 use crate::app::amend::Input;
-use crate::app::inbox::import::cli_pickup;
+use crate::app::inbox::import::{cli_pickup, relay_unnoted};
+use crate::app::inbox::relay::Relay;
 use crate::app::inbox::{self, Command, Imported, Outcome, Scribe, Unnoted};
 use crate::script::Call;
 use crate::{Env, Origin, Runtime, State, Surface};
@@ -624,4 +625,56 @@ fn an_imported_entry_is_stored_without_a_credential_it_carried() {
     let said = item.said.as_ref().unwrap();
     assert_eq!(item.text.as_str(), "use *** here");
     assert!(!said.quote.as_str().contains(key));
+}
+
+fn refuse_every_undo(_path: &Path) -> bool {
+    true
+}
+
+/// A relay write that links its note and then fails, with its undo failing
+/// too, may have left the note in `outbox/`, so its outcome is unknown. A
+/// write whose undo succeeds leaves nothing queued, so its failure is a
+/// definite refusal.
+#[test]
+fn a_relay_pickup_whose_undo_fails_is_unknown_and_a_clean_failure_is_not() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let spool = temp.path().join("spool");
+    std::fs::create_dir(&spool).unwrap();
+    let relay = Relay::new(spool.clone());
+    let now = time::OffsetDateTime::UNIX_EPOCH;
+
+    crate::worktree::fail_next_create_after_link(Some(std::io::Error::other("fsync refused")));
+    crate::worktree::fail_undo_cleanup_when(Some(refuse_every_undo));
+    let stuck = relay.pickup("standard-1", now).unwrap_err();
+    crate::worktree::fail_undo_cleanup_when(None);
+    let Unnoted::OutcomeUnknown(why) = relay_unnoted(&stuck) else {
+        panic!("a write whose undo failed must be OutcomeUnknown: {stuck}");
+    };
+    assert!(
+        why.contains("outcome unknown") && why.contains("does not hold it"),
+        "{why}"
+    );
+
+    crate::worktree::fail_next_create_after_link(Some(std::io::Error::other("fsync refused")));
+    let undone = relay.pickup("standard-2", now).unwrap_err();
+    let Unnoted::NotNoted(why) = relay_unnoted(&undone) else {
+        panic!("a write whose undo succeeded must be NotNoted: {undone}");
+    };
+    assert!(
+        why.contains("fsync refused") && !why.contains("outcome unknown"),
+        "{why}"
+    );
+
+    let queued: Vec<String> = std::fs::read_dir(spool.join("outbox"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert!(
+        queued.iter().any(|note| note.contains("standard-1")),
+        "{queued:?}"
+    );
+    assert!(
+        queued.iter().all(|note| !note.contains("standard-2")),
+        "a definite refusal queues nothing: {queued:?}"
+    );
 }

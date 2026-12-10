@@ -218,8 +218,9 @@ pub enum Unnoted {
     /// Scribe refused or failed before completing, or the relay could not
     /// queue the pickup note.
     NotNoted(String),
-    /// The pickup ran and its reply was lost or unreadable, so scribe may
-    /// or may not have noted it (STD-03 R31).
+    /// The pickup may have run, so scribe or the relay spool may or may not
+    /// hold its note: a CLI reply was lost or unreadable, or a relay write
+    /// whose undo failed was left in place (STD-03 R31).
     OutcomeUnknown(String),
 }
 

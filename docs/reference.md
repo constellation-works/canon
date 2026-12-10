@@ -1398,7 +1398,11 @@ not, and notes it then.
 With `--scribe-source relay`, `--scribe-root` must name the local relay spool.
 Canon reads `relay.json` and `lists/standard.json` and queues pickup notes atomically
 in `outbox/`. It skips active entries whose pickup is already in the list, `outbox/`,
-or `sent/`. A missing, unreadable, malformed or truncated relay list is refused as
+or `sent/`. A queue write that links its note and then fails, when undoing that link also
+fails, may leave the note in `outbox/`: that pickup is reported in `unnoted` as
+`outcome unknown`, and the next import queues it again only if neither `outbox/` nor `sent/` holds it.
+Any other queue failure is reported in `unnoted` as not noted and leaves no note.
+A missing, unreadable, malformed or truncated relay list is refused as
 `scribe_relay_unavailable` before any entry is filed. The same code covers an
 unreadable manifest or pickup queue. A list whose `pulled_at` is more than ten minutes
 before the current time is refused as `scribe_relay_stale`, its message naming its age

@@ -9,11 +9,12 @@
 
 use super::backend::Inbox;
 use super::file::{canon_of, filed};
-use super::relay::Relay;
+use super::relay::{Relay, RelayError};
 use super::scribe::{self, Listing};
 use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped, Unnoted};
 use crate::composition::Ctx;
 use crate::script::{CALL_VARS, Call, CallError, Why};
+use crate::worktree::Error as WorktreeError;
 use canon_store::contract::ItemId;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -69,7 +70,7 @@ pub(super) fn import(
             file_entries(ctx, canon, dir, &listing, |entry| {
                 relay
                     .pickup(entry, ctx.now())
-                    .map_err(|err| Unnoted::NotNoted(err.to_string()))
+                    .map_err(|err| relay_unnoted(&err))
             })
         }
     }
@@ -201,6 +202,27 @@ fn call(ctx: &Ctx<'_>, program: &str, root: Option<&Path>) -> Result<Call, Error
         }
         None => call,
     })
+}
+
+/// Why a relay pickup did not reach the spool. A write that linked its note
+/// and then failed, whose undo also failed, may have left the note in
+/// `outbox/`, so its outcome is unknown (STD-03 R31). Any other failure left
+/// no note of this call in the spool.
+pub(super) fn relay_unnoted(err: &RelayError) -> Unnoted {
+    if matches!(
+        err,
+        RelayError::Access {
+            source: WorktreeError::Undo { .. },
+            ..
+        }
+    ) {
+        Unnoted::OutcomeUnknown(format!(
+            "outcome unknown, the spool may or may not have queued the pickup note: {err}; \
+             a later import queues it again only if the spool does not hold it"
+        ))
+    } else {
+        Unnoted::NotNoted(err.to_string())
+    }
 }
 
 /// Note the pickup of `entry` under canon's author. A deadline stop or a
