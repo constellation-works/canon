@@ -20,7 +20,9 @@ GitHub release and `install.sh`.
 
 1. Fetch `agent-main`, check out the exact reviewed commit, and check
    `git status --short` is empty and `git rev-parse HEAD` matches the approved
-   SHA. Confirm hosted Linux and macOS CI for that SHA.
+   SHA. Confirm hosted Linux and macOS CI for that SHA. A newer commit can
+   replace a waiting macOS run; start one with Actions → `ci macos` →
+   **Run workflow** on a branch or tag at that SHA.
 2. Check that `Cargo.toml` (`[workspace.package] version`), the three canon
    entries in `Cargo.lock`, `plugin/plugin.json`,
    `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json` and

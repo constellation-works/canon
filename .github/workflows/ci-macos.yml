@@ -1,0 +1,77 @@
+name: ci macos
+# The checks of ci.yml on macOS, where path handling and file locking differ.
+# The macOS runners are few and shared with other repositories, so this
+# workflow queues as little as it can.
+on:
+  push: { branches: [agent-main] }
+  pull_request: { types: [opened, synchronize, reopened, closed] }
+  # A chosen commit, such as a release candidate whose run was superseded.
+  workflow_dispatch:
+permissions:
+  contents: read
+# One run per pull request: a newer push, or closing it, cancels the run it
+# supersedes. agent-main shares one group that cancels no running job: one
+# run executes, one waits, and a newer push replaces the waiting one. So a
+# commit in a burst may get no macOS run, while the newest always does. A
+# run started by hand has a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # Whether a pull request changes documents alone: Markdown at the root or
+  # under docs/, which Linux checks. Its macOS job then shows as skipped, never
+  # as passed (STD-04 R15). Any other answer, an error included, runs macOS.
+  # A closed pull request's run only cancels the ones before it.
+  scope:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      documents: ${{ steps.files.outputs.documents }}
+    steps:
+      - id: files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          set -euo pipefail
+          changed=$(gh api --paginate "$FILES" --jq '.[] | .filename, (.previous_filename // empty)')
+          others=$(grep -vE '^([^/]+|docs/.+)\.md$' <<<"$changed" || true)
+          if [[ -n "$changed" && -z "$others" ]]; then
+            echo "documents=only" >>"$GITHUB_OUTPUT"
+          fi
+
+  ci:
+    name: ci (macos-latest)
+    needs: scope
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.scope.outputs.documents != 'only' }}
+    runs-on: macos-latest
+    # A hard wall-clock bound outside the process (STD-03 R22); nextest's
+    # per-test timeouts are the inner bound.
+    timeout-minutes: 30
+    env:
+      # In CI a missing docs/standards/ vendor is a failure, not a warning.
+      # (GitHub also sets CI=true, which makes a missing gate tool fail.)
+      STANDARDS_STRICT: "1"
+    # Every input is pinned to an immutable id (STD-05 R23): actions by full
+    # commit SHA (the tag in the comment is for humans and Dependabot), the
+    # toolchain by version in rust-toolchain.toml, and each tool by version;
+    # install-action checks every download against the SHA-256 recorded in
+    # its manifest.
+    steps:
+      # Full history, so make ci's template-version check finds
+      # origin/agent-main and its merge base on a pull request too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" >>"$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: "${{ steps.toolchain.outputs.channel }}", components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with: { tool: "cargo-nextest@0.9.136,cargo-deny@0.19.9" }
+      - run: make ci
