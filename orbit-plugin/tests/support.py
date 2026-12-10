@@ -236,7 +236,11 @@ class Child:
         return self._output()
 
     def _finish(self):
-        """Sweep the group while the child is unreaped, then reap it and end its readers."""
+        """Sweep the group while the child is unreaped, then reap it and end its readers.
+
+        A leader that the caller already reaped through `process.poll()` or `wait()` is neither
+        swept nor signalled, since its pid may be reused (STD-03 R14); only its readers end.
+        """
         if self._reaped:
             return
         if self.process.returncode is not None:
