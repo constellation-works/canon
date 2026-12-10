@@ -6,8 +6,9 @@
 # and changes nothing.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
-# changes as a patch in a reported directory (not deleted), then force-removes
-# the selected worktrees and force-deletes the selected local branches.
+# changes (staged and working-tree) as patch files in a reported directory
+# (not deleted), then force-removes the selected worktrees and force-deletes
+# the selected local branches.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -25,9 +26,10 @@ checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
               marking DIRTY, UNMERGED, and ORBIT items; change nothing.
-  --confirm   Save each dirty worktree's uncommitted changes as a patch in a
-              reported directory, then force-remove selected worktrees and
-              force-delete selected local branches (DESTRUCTIVE).
+  --confirm   Save each dirty worktree's uncommitted changes (staged and
+              working-tree) as patch files in a reported directory, then
+              force-remove selected worktrees and force-delete selected
+              local branches (DESTRUCTIVE).
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -102,6 +104,17 @@ is_merged_commit() {
 save_worktree_patch() {
     local wt_path=$1
     local patch_file=$2
+    local staged_patch_file=$3
+
+    local unmerged_list="$inventory_dir/unmerged"
+    if ! git -C "$wt_path" ls-files --unmerged -z </dev/null >"$unmerged_list"; then
+        return 1
+    fi
+    if [[ -s "$unmerged_list" ]]; then
+        echo "cleanup-branches: cannot capture unmerged index entries as patch: $wt_path" >&2
+        return 1
+    fi
+
     local base=""
     if git -C "$wt_path" rev-parse --verify -q HEAD </dev/null >/dev/null 2>&1; then
         base="HEAD"
@@ -109,7 +122,13 @@ save_worktree_patch() {
         base=$(git -C "$wt_path" hash-object -t tree /dev/null </dev/null) || return 1
     fi
 
-    if ! git -C "$wt_path" diff --binary "$base" </dev/null >"$patch_file"; then
+    local -a diff_cfg=(-c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false)
+
+    if ! git -C "$wt_path" "${diff_cfg[@]}" diff --cached --no-ext-diff --binary "$base" </dev/null >"$staged_patch_file"; then
+        return 1
+    fi
+
+    if ! git -C "$wt_path" "${diff_cfg[@]}" diff --no-ext-diff --binary </dev/null >"$patch_file"; then
         return 1
     fi
 
@@ -126,19 +145,13 @@ save_worktree_patch() {
             return 1
         fi
         local diff_rc=0
-        (cd "$wt_path" && git diff --no-index --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
+        (cd "$wt_path" && git "${diff_cfg[@]}" diff --no-index --no-ext-diff --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
         if [[ "$diff_rc" -gt 1 ]]; then
             return 1
         fi
     done <"$untracked_list"
 
-    if [[ ! -s "$patch_file" ]]; then
-        if ! git -C "$wt_path" diff --cached --binary "$base" </dev/null >"$patch_file"; then
-            return 1
-        fi
-    fi
-
-    [[ -s "$patch_file" ]]
+    [[ -s "$staged_patch_file" || -s "$patch_file" ]]
 }
 
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
@@ -374,16 +387,28 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         patch_idx=$((patch_idx + 1))
         label=${branch:-detached}
         safe_label=${label//[^A-Za-z0-9._-]/_}
-        patch_file="$patch_dir/$(printf '%03d' "$patch_idx")-${safe_label}.patch"
-        if ! save_worktree_patch "$wt_path" "$patch_file"; then
-            rm -f "$patch_file"
+        patch_prefix="$patch_dir/$(printf '%03d' "$patch_idx")-${safe_label}"
+        patch_file="${patch_prefix}.patch"
+        staged_patch_file="${patch_prefix}.staged.patch"
+        if ! save_worktree_patch "$wt_path" "$patch_file" "$staged_patch_file"; then
+            rm -f "$patch_file" "$staged_patch_file"
             echo "cleanup-branches: failed to save uncommitted changes; keeping dirty worktree: $wt_path" >&2
             failed_items+=("worktree: $wt_path")
             failures=$((failures + 1))
             continue
         fi
-        saved_patches=$((saved_patches + 1))
-        echo "Saved dirty worktree patch: $patch_file (worktree: $wt_path, branch: $label)"
+        if [[ -s "$staged_patch_file" ]]; then
+            saved_patches=$((saved_patches + 1))
+            echo "Saved dirty worktree staged patch: $staged_patch_file (worktree: $wt_path, branch: $label)"
+        else
+            rm -f "$staged_patch_file"
+        fi
+        if [[ -s "$patch_file" ]]; then
+            saved_patches=$((saved_patches + 1))
+            echo "Saved dirty worktree patch: $patch_file (worktree: $wt_path, branch: $label)"
+        else
+            rm -f "$patch_file"
+        fi
     fi
 
     echo "Removing worktree: $wt_path (branch: ${branch:-detached})"
