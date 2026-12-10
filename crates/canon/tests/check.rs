@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
 use support::pause::{Release, WAIT, pausing_shim, within_wait};
-use support::{ChildGuard, Fixture, tree};
+use support::{ChildGuard, CommandDeadline, Fixture, spawn_when_not_busy, tree};
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
@@ -151,11 +151,12 @@ fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
     assert!(!ready.exists(), "the shim has not started yet");
 
     let mut child = ChildGuard::new(
-        std::process::Command::new(&shim)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+        spawn_when_not_busy(
+            std::process::Command::new(&shim)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .unwrap(),
     );
     let deadline = Instant::now() + WAIT;
     let status = loop {
@@ -199,6 +200,35 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// `execve` refuses a script that is open for writing, as it is while another
+/// test thread's forked child holds the descriptor between its `fork` and its
+/// `exec`. Here the test holds the descriptor itself and closes it shortly
+/// after the spawn starts, so the spawn retries and the script runs.
+#[test]
+fn a_script_still_open_for_writing_runs_once_the_writer_closes() {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = Fixture::new();
+    let script = fx.elsewhere("bin/just-written.sh");
+    std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&script)
+        .unwrap();
+    let busy = fx.command(&script).spawn().unwrap_err();
+    assert_eq!(busy.kind(), ErrorKind::ExecutableFileBusy, "{busy}");
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(writer);
+    });
+
+    let out = fx.command(&script).output_with_deadline().unwrap();
+    closer.join().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 
 /// The goldens folder.
