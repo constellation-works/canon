@@ -42,7 +42,7 @@ const NOT_TOOLS: [&str; 1] = ["setup"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 23] = [
+const ANSWERS: [(&str, Setup, Args); 24] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -186,6 +186,27 @@ const ANSWERS: [(&str, Setup, Args); 23] = [
             ]),
         )
     }),
+    ("due", certifiable, |ready| {
+        (
+            json!({
+                "standard": ["STD-01"], "limit": 2, "lines": 100,
+                "skip": ["docs/**"], "dir": ready.dir()
+            }),
+            words(&[
+                "due",
+                "--standard",
+                "STD-01",
+                "--limit",
+                "2",
+                "--lines",
+                "100",
+                "--skip",
+                "docs/**",
+                "--dir",
+                ready.dir(),
+            ]),
+        )
+    }),
     (
         "gap",
         |fx| Ready::at(canon(fx)),
@@ -234,7 +255,7 @@ const ANSWERS: [(&str, Setup, Args); 23] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 23] = [
+const REFUSALS: [(&str, Setup, Args, &str); 24] = [
     (
         "init",
         nothing,
@@ -414,6 +435,18 @@ const REFUSALS: [(&str, Setup, Args, &str); 23] = [
             )
         },
         "path_not_bound",
+    ),
+    // The fixture adopts STD-01 alone.
+    (
+        "due",
+        certifiable,
+        |ready| {
+            (
+                json!({"standard": ["STD-07"], "dir": ready.dir()}),
+                words(&["due", "--standard", "STD-07", "--dir", ready.dir()]),
+            )
+        },
+        "standard_not_adopted",
     ),
     (
         "gap",

@@ -11,7 +11,7 @@ use crate::app::fetch::declared;
 use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::frontmatter::{self, Binds};
-use crate::format::index::{self, Check, Index as Facts, State};
+use crate::format::index::{self, Check, Index as Facts, Stamp, State};
 use crate::format::lint::adopter;
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
 use crate::format::vendor::lock::{Lock, Unreadable};
@@ -106,6 +106,11 @@ impl Loaded {
         &self.adopt.path
     }
 
+    /// The vendored version of the standard `id`, when it is read.
+    pub(super) fn version(&self, id: &str) -> Option<u32> {
+        self.vendored.get(id).map(|standard| standard.version)
+    }
+
     /// The first problem the read met with the standard `id`.
     pub(super) fn problem(&self, id: &str) -> Option<&Problem> {
         self.problems
@@ -140,19 +145,38 @@ impl Loaded {
             .standards
             .into_iter()
             .find(|bound| bound.id == id)?;
-        let rules = match bound.index {
+        let lines: Vec<Line> = match bound.index {
             Index::Full(clusters) => clusters
-                .iter()
-                .flat_map(|cluster| &cluster.rules)
+                .into_iter()
+                .flat_map(|cluster| cluster.rules)
                 .filter(|line| line.check == Some(Check::Review) || line.partial)
-                .map(|line| line.number)
                 .collect(),
             // `Reduce::Never` lists every index whole.
             Index::Headings(_) => Vec::new(),
         };
+        let facts = self
+            .vendored
+            .get(id)
+            .and_then(|standard| standard.facts.as_ref());
+        let touched = lines
+            .iter()
+            .map(|line| {
+                let entry = facts.and_then(|facts| facts.get(&line.number));
+                let added = match entry.map(|entry| &entry.added) {
+                    Some(Stamp::Known(dated)) => dated.version,
+                    Some(Stamp::Unknown(_)) | None => 0,
+                };
+                let changed = entry
+                    .and_then(|entry| entry.changed.as_ref())
+                    .map_or(0, |dated| dated.version);
+                (line.number, added.max(changed))
+            })
+            .collect();
         Some(RuleSet {
             version: bound.version,
-            rules,
+            rules: lines.iter().map(|line| line.number).collect(),
+            lines,
+            touched,
         })
     }
 }

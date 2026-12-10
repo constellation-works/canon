@@ -10,6 +10,7 @@ use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
 use crate::output::certify::CertifyPayload;
 use crate::output::check::CheckPayload;
+use crate::output::due::DuePayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
 use crate::output::health::HealthPayload;
@@ -117,6 +118,8 @@ pub(crate) enum Payload {
     Resolve(ResolvePayload),
     /// The ledger rows a certification wrote.
     Certify(CertifyPayload),
+    /// The ledgers' totals and a batch of due files.
+    Due(DuePayload),
     /// A reading of a canon and its adopters.
     Status(StatusPayload),
     /// One inbox item: filed, drafted, resolved or shown.
@@ -154,6 +157,7 @@ impl Payload {
             Self::Check(check) => Json::Check(check),
             Self::Resolve(resolve) => Json::Resolve(resolve),
             Self::Certify(certify) => Json::Certify(certify),
+            Self::Due(due) => Json::Due(due),
             Self::Status(status) => Json::Status(status),
             Self::Item(item) => Json::Item(item),
             Self::Inbox(list) => Json::Inbox(list),
@@ -195,6 +199,8 @@ pub(crate) enum Json<'a> {
     Resolve(&'a ResolvePayload),
     /// The ledger rows written and dropped.
     Certify(&'a CertifyPayload),
+    /// Each standard's totals and the batch.
+    Due(&'a DuePayload),
     /// A canon and its adopters, read.
     Status(&'a StatusPayload),
     /// One inbox item.

@@ -1,0 +1,71 @@
+{
+  "batch": [
+    {
+      "changed": "2026-01-05",
+      "lines": 3,
+      "path": "docs/guide.md",
+      "standards": [
+        {
+          "all": true,
+          "reason": "no_row",
+          "rules": [
+            "R2"
+          ],
+          "standard": "STD-01"
+        }
+      ]
+    },
+    {
+      "changed": "2026-01-05",
+      "lines": 2,
+      "path": "src/deep/x.rs",
+      "standards": [
+        {
+          "all": true,
+          "reason": "no_row",
+          "rules": [
+            "R2"
+          ],
+          "standard": "STD-01"
+        }
+      ]
+    },
+    {
+      "changed": "2026-03-01",
+      "lines": 1,
+      "path": "src/main.rs",
+      "standards": [
+        {
+          "all": true,
+          "reason": "no_row",
+          "rules": [
+            "R2"
+          ],
+          "standard": "STD-01"
+        }
+      ]
+    }
+  ],
+  "limit": 6,
+  "lines": 1500,
+  "root": ".",
+  "shallow": false,
+  "standards": [
+    {
+      "bound": 5,
+      "clean": 1,
+      "due": 3,
+      "id": "STD-01",
+      "open": 1,
+      "rules": [
+        {
+          "check": "review",
+          "id": "R2",
+          "partial": false,
+          "text": "A TODO SHOULD say what is left in one sentence."
+        }
+      ],
+      "version": 1
+    }
+  ]
+}

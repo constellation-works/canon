@@ -262,6 +262,14 @@ pub(crate) struct RuleSet {
     /// The live rules with `check = "review"` or `partial = true`, by
     /// number, in file order.
     pub(crate) rules: Vec<u32>,
+    /// Each rule of `rules` as the index lists it, with the adopter's
+    /// deviation on it, in the same order.
+    pub(crate) lines: Vec<Line>,
+    /// For each rule of `rules`, the last version that added or changed it,
+    /// as its `rules.toml` entry records: an `added` of `"unknown"` reads as
+    /// 0, so it never counts as newer than a row
+    /// (docs/design/certification-ledger/2_design.md §11).
+    pub(crate) touched: std::collections::BTreeMap<u32, u32>,
 }
 
 /// One read of an adopter's declaration and vendored copy, from which each
@@ -293,6 +301,18 @@ impl RuleSets {
     /// The declared vendored directory, relative to the root.
     pub(crate) fn vendored_path(&self) -> &str {
         self.loaded.path()
+    }
+
+    /// Whether `path` is the declared vendored directory or beneath it,
+    /// which holds the canon's bytes and is never certified.
+    pub(crate) fn is_vendored(&self, path: &str) -> bool {
+        rule::inside(path, self.loaded.path())
+    }
+
+    /// The vendored version of the standard `id`, when the copy holds it
+    /// and the profile applies it.
+    pub(crate) fn version(&self, id: &str) -> Option<u32> {
+        self.loaded.version(id)
     }
 
     /// Why the standard `id`'s vendored copy cannot be read whole, when it

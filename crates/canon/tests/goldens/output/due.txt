@@ -1,0 +1,12 @@
+STD-01@1  5 bound, 1 clean, 1 open, 3 due
+
+batch: 3 file(s), 6 line(s), within 6 file(s) and 1500 line(s)
+  docs/guide.md  3 line(s), changed 2026-01-05
+    STD-01: no row; read all
+  src/deep/x.rs  2 line(s), changed 2026-01-05
+    STD-01: no row; read all
+  src/main.rs  1 line(s), changed 2026-03-01
+    STD-01: no row; read all
+
+STD-01@1 rules
+  R2   review   A TODO SHOULD say what is left in one sentence.

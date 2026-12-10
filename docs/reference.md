@@ -2,7 +2,7 @@
 type: guide
 summary: "The full command reference for canon: every command, output mode, data directory, environment variable, refusal code and exit status."
 created_date: 2026-11-22
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # canon command reference
@@ -1326,6 +1326,96 @@ With `--json`, the result is `{"root", "standard", "file", "version",
 per file written, and a notice on stderr gives the count of rows written
 and dropped.
 
+## Due
+
+```sh
+canon due
+canon due --standard STD-01 --limit 6 --lines 1500 --skip 'src/store/**' --json
+```
+
+`due` reads how much of the repository each standard's ledger
+`canon.certified/STD-nn.tsv` ([format.md](format.md) §7) covers, and picks
+the batch of files a reader still owes. It reads every adopted standard,
+or only those `--standard` names (a comma separates them; `std-2` is
+`STD-02`). It writes nothing, takes no lock and is not audited.
+
+A standard **binds** a file for `due` when git's index tracks it as a
+regular file outside the vendored directory and its rule set, as
+[Certify](#certify) defines it, is not empty; a file whose rule set is
+empty has nothing for a reader and is not counted. A row **holds** while
+all of these are true:
+
+1. the git blob id of the file's bytes in the working tree, hashed as
+   `certify` hashes them (`git hash-object --no-filters`), is the row's;
+2. the standard still binds the path;
+3. the row's version is not above the vendored version;
+4. no rule of the file's rule set has an `added` or `changed` version in
+   its `rules.toml` above the row's version. An `added` of `"unknown"`
+   counts as no version, so it never makes a file due; a known `changed`
+   still does.
+
+A file is **due** when it has no row (`no_row`), its blob id differs or it
+is no longer a regular file in the working tree (`content`), or the row's
+version is above the pin (`version`): it owes its whole rule set. When
+only the fourth condition fails (`rules`), it owes the rules added or
+changed since the row's version. A row never expires by date, and a row
+for a path the standard does not bind is not counted.
+
+For each standard `due` prints the files bound, the rows that hold and are
+`clean`, the rows that hold and are `open:`, and the files due. `--skip`
+leaves paths out of the batch, never out of these totals.
+
+The **batch** takes the due files, less those a `--skip` glob matches
+(repeatable; [format.md](format.md) §3.1's glob grammar), in this order:
+coldest first by the UTC day of the newest commit reachable from `HEAD`
+that changed the path (one `git log` walk with renames not followed; a
+merge's own diff is not read), a file no commit changed last, ties by
+path bytes; then grouped so each directory's due files come together, the
+directories in the order of their coldest file. In a shallow clone no date
+is read: a warning says the clone is shallow and the order is by path,
+still grouped by directory.
+
+It takes files in that order until the batch holds `--limit` files
+(default 6) or `--lines` lines (default 1500), never more of either; a file
+that does not fit the lines left is passed over and the next one tried. The
+first file, when it alone is longer than `--lines`, is returned alone. A
+due file that cannot be read from the working tree (missing, not a regular
+file, behind a link or larger than the file cap) is passed over. A line is
+ended by a line feed, and text after the last line feed is one more line.
+
+Each file of the batch gives its path, its line count, the day it last
+changed (`null` in a shallow clone or when no commit changed it) and, for
+each standard it is due for, the reason and the rules to read. Each
+standard gives its rule set for the batch's files, the rules by number with
+their summary, `check`, `partial` and the adopter's deviation on each
+(`kind`, `scope`, `decision`) as `canon resolve` shows it, which is read
+from a format 2 declaration only.
+
+It refuses, reading no ledger further, when:
+
+- `--limit` or `--lines` is 0 (`limit_invalid`, `lines_invalid`), a
+  `--skip` glob is empty (`skip_invalid`), or a `--standard` is no id
+  (`standard_id_invalid`);
+- the declaration is one `canon lint` rejects (its code), or nothing is
+  vendored at `[adopt] path` (`not_synced`);
+- a named standard is not adopted (`standard_not_adopted`), or a standard
+  it reads has a problem `resolve` reports for it: `standard_not_vendored`,
+  `standard_ambiguous`, `standard_invalid`, `binds_invalid` or
+  `rules_invalid`;
+- a ledger is not valid UTF-8 or has a problem `canon lint` reports for a
+  ledger; the refusal gives the first problem's message, which names the
+  file and the line (`ledger_invalid`);
+- git cannot list the index, hash a file or walk the history (its code).
+
+With `--json`, the result is `{"root", "shallow", "limit", "lines",
+"standards", "batch"}`: each standard `{"id", "version", "bound", "clean",
+"open", "due", "rules"}`, each rule `{"id", "text", "check", "partial"}`
+with `"deviation"` when one applies; each file `{"path", "lines",
+"changed", "standards"}`, each entry `{"standard", "reason", "all",
+"rules"}`, where `all` is `false` only for `rules`. The text view prints
+the totals, the batch and each standard's rules; a notice on stderr says
+when no file is due outside the skipped paths.
+
 ## Inbox
 
 ```sh
@@ -1712,6 +1802,7 @@ The tools, in the order `tools/list` gives them:
 | `check` | `canon check` | writes |
 | `resolve` | `canon resolve` | reads |
 | `certify` | `canon certify` | writes |
+| `due` | `canon due` | reads |
 | `gap` | `canon gap` | writes |
 | `inbox_list` | `canon inbox list` | reads |
 | `inbox_show` | `canon inbox show` | reads |

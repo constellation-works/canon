@@ -60,15 +60,6 @@ pub(super) fn row_path(path: &str) -> Option<String> {
     plain.then(|| rest.to_owned())
 }
 
-/// Whether `path` is the vendored directory `vendored` or beneath it.
-pub(super) fn inside(path: &str, vendored: &str) -> bool {
-    let vendored = vendored.trim_matches('/');
-    path == vendored
-        || path
-            .strip_prefix(vendored)
-            .is_some_and(|rest| rest.starts_with('/'))
-}
-
 /// The ledger's rows after a write: each row of `written`, and each row of
 /// `earlier` for a path not written that `holds` keeps; with the paths of
 /// the earlier rows it drops, in path order.

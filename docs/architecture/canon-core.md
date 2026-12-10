@@ -2,7 +2,7 @@
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
 created_date: 2026-11-25
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 ---
 
 # canon-core
@@ -75,6 +75,11 @@ For the template's own example, start with
   with each file's rule set read as `resolve` reads it (`RuleSets`), every
   file checked before the ledger is written whole under the worktree lock
   `sync` takes;
+  `due` reads, without a lock and writing nothing, each standard's ledger
+  against git's index, the working tree's blob ids and the history, counts
+  the rows that hold, and picks the batch of due files coldest first, a
+  directory's files together, with each file's rule set read as `resolve`
+  reads it;
   `setup` installs the skill the binary embeds from `plugin/` into each
   agent harness's user-scope directories, keeping its receipt in the
   store's `setup` table, and removes what it installed;
@@ -97,7 +102,8 @@ For the template's own example, start with
   `.git`.
 - [git/](../../crates/canon-core/src/git/): `Repository`, the full id of a
   commit, one file at it and the files under a directory at it, the files
-  the index tracks and a blob id of bytes: canon's
+  the index tracks, a blob id of bytes or of working-tree files, and the
+  last commit time of each path in one history walk: canon's
   adapter over the kit's sealed `cw_git::Git`, keeping canon's names, size
   caps and error codes; and `mirror::Mirror`, a canon's clone under the data
   directory, the one `git` that runs with the operator's profile.
@@ -202,13 +208,17 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written; locate, head and generation, shared with check
   resolve/
-    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set for certify
+    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of; the loaded reading a rule set is asked of
-    rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering
+    rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering, a path inside the vendored directory
   certify/
     mod.rs           Command, Outcome, Refusal, Error, exec, as for init; CertifyApp (audited)
     write.rs         one flow: under the worktree lock, the declaration, the vendored copy, git's index and each file's blob id, then the ledger read, merged and written whole only while unchanged
-    rule.rs          pure: the reader label, the --open rules, a row's path, the vendored directory, and the merge of earlier and written rows
+    rule.rs          pure: the reader label, the --open rules, a row's path, and the merge of earlier and written rows
+  due/
+    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; DueApp (nothing audited); the default bounds
+    read.rs          one flow: the declaration, the vendored copy, git's index and each ledger, the blob ids of the files with rows in one git run, then the history walk and the batch's line counts
+    rule.rs          pure: whether a row holds (the four conditions), the skips, the coldest-first order grouped by directory, the batch within its bounds, a line count
   setup/
     mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
     flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
@@ -262,7 +272,7 @@ script/              Runs check.sh and configured programs under the kit's super
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
   mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error
-  read.rs            read, tree, names, exists, exists_unlinked, is_dir, exists_at and is_executable
+  read.rs            read, tree, names, exists, exists_unlinked, is_file, is_dir, exists_at and is_executable
   stamp.rs           Stamp and stamp: each entry's kind, size and change identity at and beneath some paths, compared to detect a write
   dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
   write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions

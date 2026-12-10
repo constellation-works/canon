@@ -604,6 +604,55 @@
   },
   {
     "annotations": {
+      "readOnlyHint": true
+    },
+    "description": "List the files a reader still owes, with each standard's totals",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "default": ".",
+          "description": "The repository's root, where canon.toml is [default: .]",
+          "type": "string"
+        },
+        "limit": {
+          "default": 6,
+          "description": "The most files the batch holds [default: 6]",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "default": 1500,
+          "description": "The most lines the batch holds; a file longer than this is returned\nalone [default: 1500]",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skip": {
+          "default": [],
+          "description": "Leave paths matching this glob out of the batch, not the totals;\nrepeat it, or in an MCP tool's array give one glob per element\n[default: none]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "standard": {
+          "default": [],
+          "description": "Only these standards, as STD-nn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one\nstandard [default: every adopted standard]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "due"
+  },
+  {
+    "annotations": {
       "readOnlyHint": false
     },
     "description": "File an inbox item: a gap, a miss or a correction",

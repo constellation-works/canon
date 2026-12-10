@@ -25,7 +25,7 @@
 
 use crate::cli::Cli;
 use crate::command::{
-    self, AdoptArgs, AmendArgs, CertifyArgs, CheckArgs, CloseArgs, Command, FetchArgs,
+    self, AdoptArgs, AmendArgs, CertifyArgs, CheckArgs, CloseArgs, Command, DueArgs, FetchArgs,
     ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs,
     InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs, KeepArgs, LintArgs, MigrateArgs,
     PassArgs, ReindexArgs, ResolveArgs, StatusArgs, SyncArgs, UpkeepAction, UpkeepArgs,
@@ -81,6 +81,7 @@ fn tools() -> Vec<Tool<State>> {
         tool::<CheckArgs>(&["check"], Access::Mutating, Command::Check),
         tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
         tool::<CertifyArgs>(&["certify"], Access::Mutating, Command::Certify),
+        tool::<DueArgs>(&["due"], Access::ReadOnly, Command::Due),
         tool::<GapArgs>(&["gap"], Access::Mutating, Command::Gap),
         tool::<InboxListArgs>(&["inbox", "list"], Access::ReadOnly, |args| {
             inbox(InboxCommand::List(args))
