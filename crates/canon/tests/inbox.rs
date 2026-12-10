@@ -1325,6 +1325,55 @@ fn a_relay_list_older_than_the_limit_is_refused_as_stale() {
     );
 }
 
+/// A relay list with a missing entry status stays malformed even when it is
+/// old enough to be stale; nothing is filed or queued.
+#[test]
+fn an_old_relay_list_missing_entry_status_is_unavailable() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let relay = relay_spool(&fx);
+    let relay_root = relay.to_str().unwrap();
+    let list = relay.join("lists/standard.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    snapshot["pulled_at"] = "2020-01-01T00:00:00Z".into();
+    snapshot["answer"]["entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("status");
+    std::fs::write(&list, snapshot.to_string()).unwrap();
+
+    let (code, refused) = json(
+        &fx,
+        &dir,
+        &[
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--scribe-source",
+            "relay",
+            "--scribe-root",
+            relay_root,
+        ],
+    );
+    assert_eq!(
+        (code, &refused["code"]),
+        (1, &"scribe_relay_unavailable".into()),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("an entry has no status"),
+        "{refused}"
+    );
+    assert!(!relay.join("outbox").exists(), "no pickup was queued");
+    let (code, listed) = json(&fx, &dir, &["inbox", "list"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["items"], serde_json::json!([]), "nothing was filed");
+}
+
 /// A relay import whose outbox cannot take a pickup note warns on each run,
 /// queues the note once the outbox takes it, and warns no more.
 #[test]

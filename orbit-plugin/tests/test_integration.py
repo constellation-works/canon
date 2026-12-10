@@ -567,7 +567,8 @@ class Adapter(support.Sandbox):
         self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "not_configured")
         self.config["scribe_root"] = os.path.join(self.tmp, "missing-spool")
         self.assertEqual(self.refused(self.canon_dir, "intake")["code"], "scribe_relay_unavailable")
-        for failure in ("missing-list", "unreadable", "malformed", "truncated"):
+        for failure in ("missing-list", "unreadable", "malformed", "truncated",
+                        "missing-status-stale"):
             with self.subTest(failure=failure):
                 spool = self.relay(failure)
                 if failure == "unreadable":
@@ -576,6 +577,10 @@ class Adapter(support.Sandbox):
                     self.write(spool, "lists/standard.json", "{")
                 elif failure == "truncated":
                     self.relay_list(spool, [relay_entry(45, author="user")], truncated=True)
+                elif failure == "missing-status-stale":
+                    entry = relay_entry(45, author="user")
+                    entry.pop("status")
+                    self.relay_list(spool, [entry], age=601)
                 self.assertEqual(self.refused(self.canon_dir, "intake")["code"],
                                  "scribe_relay_unavailable")
                 self.assertFalse(os.path.exists(os.path.join(spool, "outbox")))
