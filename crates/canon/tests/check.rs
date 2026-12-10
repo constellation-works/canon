@@ -926,6 +926,46 @@ fn a_check_whose_absent_instruction_file_became_an_unfollowable_link_is_supersed
     assert_withheld(&first, "AGENTS.md changed while check.sh ran");
 }
 
+/// A dangling instruction file link, `AGENTS.md` pointing at `target`, absent
+/// when the check stamped it: `unfollowable` becoming a link that cannot be
+/// followed (here, one pointing outside the root) while check.sh runs
+/// supersedes the check.
+fn a_check_whose_dangling_link_target_became_unfollowable_is_superseded(
+    target: &str,
+    unfollowable: &str,
+) {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, &canon);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink(target, dir.join("AGENTS.md")).unwrap();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = Release::new(&release);
+    let path = pausing_checksum(&fx, Checksum::Sha256sum, &ready, &release);
+    let child = paused_check(&fx, &dir, path, &ready);
+    let outside = fx.elsewhere("outside.md");
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join(unfollowable)).unwrap();
+    release_guard.signal();
+    let first = child.finish();
+
+    assert_withheld(
+        &first,
+        &format!("{unfollowable} changed while check.sh ran"),
+    );
+}
+
+#[test]
+fn a_check_whose_dangling_link_target_became_an_unfollowable_link_is_superseded() {
+    a_check_whose_dangling_link_target_became_unfollowable_is_superseded("CLAUDE.md", "CLAUDE.md");
+}
+
+#[test]
+fn a_check_whose_dangling_link_target_lost_its_directory_to_a_link_is_superseded() {
+    a_check_whose_dangling_link_target_became_unfollowable_is_superseded("sub/CLAUDE.md", "sub");
+}
+
 /// A sync that writes nothing during a check leaves the generation the
 /// script read, so its result stands.
 #[test]

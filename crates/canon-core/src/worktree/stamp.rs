@@ -122,7 +122,7 @@ impl Worktree {
     }
 
     /// The absolute path of `path`, its last component allowed to be a link.
-    fn located(&self, path: &str) -> Result<PathBuf, Error> {
+    pub(super) fn located(&self, path: &str) -> Result<PathBuf, Error> {
         match self.contained(path) {
             Ok(full) => Ok(full),
             Err(err @ Error::Link { .. }) => {
