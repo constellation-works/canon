@@ -935,3 +935,112 @@ fn untracked_only_worktree_is_dirty_and_recoverable_when_untracked_status_is_hid
         "brand new file\n"
     );
 }
+
+/// Runs `--confirm` with `tmpdir` as TMPDIR and checks that the reported backup
+/// survives the removal of every selected worktree and still applies.
+fn assert_backup_survives_tmpdir(fixture: &RepoFixture, tmpdir: &Path, label: &str) {
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", tmpdir)
+        .stdin(Stdio::null())
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+    assert!(!fixture.wt_dirty.exists(), "{label}: dirty worktree kept");
+    assert!(!fixture.wt_merged.exists(), "{label}: merged worktree kept");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let patch_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Dirty worktree patches saved in: "))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("{label}: missing reported patch dir in:\n{stdout}"));
+    assert!(
+        patch_dir.is_dir(),
+        "{label}: backup dir gone: {patch_dir:?}"
+    );
+    let patch_path = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    assert!(patch_path.is_file(), "{label}: patch gone: {patch_path:?}");
+    let leftovers: Vec<_> = fs::read_dir(&patch_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with('.'))
+        .collect();
+    assert!(leftovers.is_empty(), "{label}: scratch left: {leftovers:?}");
+
+    let verify_wt = fixture.temp.elsewhere("verify-surviving-backup");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &fixture.dirty_base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", patch_path.to_str().unwrap()],
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
+        "v2 uncommitted\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
+}
+
+#[test]
+fn backup_moves_out_of_a_selected_worktree_that_holds_tmpdir() {
+    let fixture = setup_repo_fixture();
+    // TMPDIR sits inside the dirty worktree, hidden from its Git status.
+    let inside = fixture.wt_dirty.join("scratch-tmp");
+    fs::create_dir_all(&inside).unwrap();
+    let git_dir = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.wt_dirty,
+            &["rev-parse", "--git-path", "info/exclude"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let exclude = fixture.wt_dirty.join(git_dir.trim());
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "scratch-tmp/\n").unwrap();
+    assert_backup_survives_tmpdir(&fixture, &inside, "direct");
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_moves_out_of_a_selected_worktree_reached_through_a_symlink() {
+    let fixture = setup_repo_fixture();
+    let inside = fixture.wt_merged.join("scratch-tmp");
+    fs::create_dir_all(&inside).unwrap();
+    let link = fixture.temp.elsewhere("tmp-link");
+    std::os::unix::fs::symlink(&inside, &link).unwrap();
+    // The clean worktree holds the link target; the dirty one is backed up.
+    let git_dir = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.wt_merged,
+            &["rev-parse", "--git-path", "info/exclude"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let exclude = fixture.wt_merged.join(git_dir.trim());
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "scratch-tmp/\n").unwrap();
+    assert_backup_survives_tmpdir(&fixture, &link, "symlink");
+}

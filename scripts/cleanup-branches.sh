@@ -8,7 +8,10 @@
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
 # (not deleted), then force-removes the selected worktrees and force-deletes
-# the selected local branches.
+# the selected local branches. The patch directory is created under TMPDIR,
+# /tmp or /var/tmp, whichever is the first whose canonical path lies outside
+# every selected worktree; when none does, the dirty worktree is kept and the
+# failure is reported.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -62,7 +65,14 @@ cd "${root%$'\n'}"
 # Capture both complete inventories before any destructive operation. A failed
 # producer can emit partial output, so process substitution is not safe here.
 inventory_dir=$(mktemp -d)
-trap 'rm -rf "$inventory_dir"' EXIT
+scratch_dir=""
+cleanup_exit() {
+    rm -rf "$inventory_dir"
+    if [[ -n "$scratch_dir" ]]; then
+        rm -rf "$scratch_dir"
+    fi
+}
+trap cleanup_exit EXIT
 if ! git worktree list --porcelain -z </dev/null >"$inventory_dir/before"; then
     echo "cleanup-branches: failed to enumerate worktrees" >&2
     exit 1
@@ -114,7 +124,7 @@ save_worktree_patch() {
     local patch_file=$2
     local staged_patch_file=$3
 
-    local unmerged_list="$inventory_dir/unmerged"
+    local unmerged_list="$scratch_dir/unmerged"
     if ! git -C "$wt_path" ls-files --unmerged -z </dev/null >"$unmerged_list"; then
         return 1
     fi
@@ -142,7 +152,7 @@ save_worktree_patch() {
         return 1
     fi
 
-    local untracked_list="$inventory_dir/untracked"
+    local untracked_list="$scratch_dir/untracked"
     if ! git -C "$wt_path" ls-files --others --exclude-standard -z </dev/null >"$untracked_list"; then
         return 1
     fi
@@ -162,6 +172,66 @@ save_worktree_patch() {
     done <"$untracked_list"
 
     [[ -s "$staged_patch_file" || -s "$patch_file" ]]
+}
+
+# True when the canonical path $1 is the canonical path $2 or lies below it.
+path_within() {
+    local path=$1
+    local base=$2
+    [[ "$path" == "$base" || "$path" == "${base%/}/"* ]]
+}
+
+# True when the canonical directory $1 lies within any selected worktree that
+# still exists. Removing such a worktree would delete everything inside $1,
+# whether $1 was reached through a symlink or not.
+within_selected_worktree() {
+    local dir=$1
+    local idx wt_real
+    for idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
+        [[ -e "${wt_paths[idx]}" ]] || continue
+        if wt_real=$(cd "${wt_paths[idx]}" 2>/dev/null && pwd -P && printf '\001'); then
+            wt_real=${wt_real%$'\001'}
+            wt_real=${wt_real%$'\n'}
+        else
+            # Cannot canonicalize: fall back to the registered path so an
+            # uncertain location is never trusted.
+            wt_real=${wt_paths[idx]}
+        fi
+        if path_within "$dir" "$wt_real" || path_within "$dir" "${wt_paths[idx]}"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Create the backup directory in the first candidate location that survives the
+# removal of every selected worktree and print its path. Fails when none does.
+make_surviving_patch_dir() {
+    local candidate base real dir
+    local -a candidates=("${TMPDIR:-/tmp}" /tmp /var/tmp)
+    for candidate in "${candidates[@]}"; do
+        base=${candidate%/}
+        [[ -n "$base" ]] || base=/
+        real=$(cd "$base" 2>/dev/null && pwd -P && printf '\001') || continue
+        real=${real%$'\001'}
+        real=${real%$'\n'}
+        if within_selected_worktree "$real"; then
+            echo "cleanup-branches: backup location is inside a selected worktree; skipping: $candidate" >&2
+            continue
+        fi
+        dir=$(mktemp -d "${base%/}/cleanup-branches-patches.XXXXXX" 2>/dev/null) || continue
+        # Re-check the created directory: it must still resolve outside.
+        real=$(cd "$dir" 2>/dev/null && pwd -P && printf '\001') || { rmdir "$dir" 2>/dev/null || true; continue; }
+        real=${real%$'\001'}
+        real=${real%$'\n'}
+        if within_selected_worktree "$real"; then
+            rmdir "$dir" 2>/dev/null || true
+            continue
+        fi
+        printf '%s\n' "$dir"
+        return 0
+    done
+    return 1
 }
 
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
@@ -385,9 +455,18 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
 
     if [[ -n "$status_out" ]]; then
         if [[ -z "$patch_dir" ]]; then
-            tmp_base=${TMPDIR:-/tmp}
-            tmp_base=${tmp_base%/}
-            if ! patch_dir=$(mktemp -d "$tmp_base/cleanup-branches-patches.XXXXXX"); then
+            if ! patch_dir=$(make_surviving_patch_dir); then
+                patch_dir=""
+                echo "cleanup-branches: no backup location outside the selected worktrees; keeping dirty worktree: $wt_path" >&2
+                failed_items+=("worktree: $wt_path")
+                failures=$((failures + 1))
+                continue
+            fi
+            scratch_dir="$patch_dir/.scratch"
+            if ! mkdir "$scratch_dir"; then
+                scratch_dir=""
+                rmdir "$patch_dir" 2>/dev/null || true
+                patch_dir=""
                 echo "cleanup-branches: failed to create patch directory; keeping dirty worktree: $wt_path" >&2
                 failed_items+=("worktree: $wt_path")
                 failures=$((failures + 1))
@@ -439,6 +518,10 @@ for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
     fi
 done
 
+if [[ -n "$scratch_dir" ]]; then
+    rm -rf "$scratch_dir"
+    scratch_dir=""
+fi
 if [[ "$saved_patches" -gt 0 ]]; then
     echo "Dirty worktree patches saved in: $patch_dir"
 elif [[ -n "$patch_dir" ]]; then
