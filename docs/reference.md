@@ -1348,7 +1348,10 @@ With the default `--scribe-source cli`, scribe runs as `--scribe-program`
 `--scribe-root` names its store, `--json` and no stdin,
 under a 60 s deadline, with only `PATH`, `HOME` and `SCRIBE_ROOT` of the
 environment. A scribe that fails, stalls or answers a cut or malformed
-list is `scribe_failed` or `scribe_timeout`, and nothing is imported.
+list is `scribe_failed` or `scribe_timeout`, and nothing is imported. A pickup
+that runs past the deadline or returns no readable JSON is reported in
+`unnoted` as `outcome unknown`, not as a failure: scribe may have noted it. The
+next import lists the entry again only if it did not, and notes it then.
 
 With `--scribe-source relay`, `--scribe-root` must name the local relay spool.
 Canon reads `relay.json` and `lists/standard.json` and queues pickup notes atomically
@@ -1394,13 +1397,18 @@ stdout, exit 0:
 
 | Request | Answer |
 |---|---|
-| `{"protocol": 1, "op": "add", "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
+| `{"protocol": 1, "op": "add", "key": KEY, "item": ITEM}`, the item without its `id` | `{"item": ITEM}`, with the id the command assigns |
 | `{"protocol": 1, "op": "list"}` | `{"items": [ITEM, ...], "bad": [{"id", "reason"}]}`, every item, in any order (canon lists them lowest id first); `bad` may be left out |
 | `{"protocol": 1, "op": "show", "id": ID}` | `{"item": ITEM}` |
 | `{"protocol": 1, "op": "draft", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 | `{"protocol": 1, "op": "resolve", "expect_state": STATE, "expect_updated": TIME, "item": ITEM}` | `{"item": ITEM}`, as stored |
 
-ITEM is an item as `inbox show --json` prints it. ID is the id the
+ITEM is an item as `inbox show --json` prints it. KEY is the add's idempotency
+key: 64 hex digits, the SHA-256 of the item as sent, and the same for a retry
+of the same filing. A command that may be retried after a lost reply must be
+idempotent on `key`: when it already stored an item under the key, it answers
+with that item and stores no second one. A command that ignores `key` may file
+a duplicate when a retry follows a lost reply. ID is the id the
 command assigned: a decimal, or a token of 1 to 64 letters, digits and
 `.`, `_`, `:` or `-` (digits with a leading zero, or past 2^63 - 1, are a
 token). `draft` and `resolve` replace the item, which canon has drafted
@@ -1418,9 +1426,13 @@ overtook `expect_state` or `expect_updated`) keep their meaning, and any other c
 `inbox_backend_refused`. A listed item the contract refuses is a bad row,
 including a `drafted` or `applied` item whose `draft` is `null`; `show` and
 `resolve` refuse the same item as `item_bad`, and no `resolve` call is sent.
-A command that cannot start, exits other than 0, is stopped at its
-deadline or answers what canon cannot read is `inbox_backend_failed` or
-`inbox_backend_timeout`, naming the command.
+A command that cannot start or exits other than 0 is `inbox_backend_failed`;
+one stopped at its deadline is `inbox_backend_timeout`; each names the command.
+For `add`, a request that may have stored the item has an unknown outcome when
+the command is stopped at its deadline, is interrupted, answers past the cap
+or answers what canon cannot read: that is `inbox_backend_outcome_unknown`, not
+a failure. The item may or may not be stored, so check `canon inbox list`
+before filing it again; a retry carries the same `key`.
 
 ## Agent plugin
 

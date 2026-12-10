@@ -396,7 +396,7 @@ impl Error {
             | Self::ImportBlocked { .. } => Kind::Refused,
             Self::HostConfig { .. } => Kind::Config,
             Self::Scribe(_) | Self::Relay(_) => Kind::Io,
-            Self::Backend(BackendError::Call(_)) => Kind::Io,
+            Self::Backend(BackendError::Call(_) | BackendError::OutcomeUnknown { .. }) => Kind::Io,
             Self::Backend(BackendError::Refused { code, .. }) => match code.as_str() {
                 "item_not_found" => Kind::NotFound,
                 _ => Kind::Refused,

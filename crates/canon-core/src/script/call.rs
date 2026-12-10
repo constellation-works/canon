@@ -124,6 +124,18 @@ impl CallError {
     pub fn timed_out(&self) -> bool {
         matches!(self.why, Why::TimedOut(_))
     }
+
+    /// Whether the program may have run to the end of its work and the reply
+    /// was lost or unreadable: a deadline stop, an answer cut or interrupted,
+    /// or one that is not the JSON owed. A program that could not start, or
+    /// exited other than 0, failed outright (STD-03 R31).
+    #[must_use]
+    pub fn reply_lost(&self) -> bool {
+        matches!(
+            self.why,
+            Why::TimedOut(_) | Why::TooLong | Why::Interrupted(_) | Why::Malformed(_)
+        )
+    }
 }
 
 /// What went wrong with a call.
