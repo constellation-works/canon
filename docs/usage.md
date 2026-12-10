@@ -31,6 +31,8 @@ Canon keeps your engineering standards in one git repository (a *canon*) and cop
 | A missing or wrong rule recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
 | Which repositories are behind | "canon status" | `canon status --clones <dir>` |
 | How many findings a repository has, per rule | "audit orbit" | `canon audit` |
+| The baseline lowered to what is left, or one deviated rule's findings recorded | "lower orbit's baseline", "baseline STD-02 §R5 in orbit" | `canon baseline`, or `canon baseline --admit 'STD-02 §R5'` |
+| CI to refuse a baseline raised by a change | "ratchet the baseline in CI" | `canon check --base <rev>` |
 | Whether the canon still earns its keep | "canon health and upkeep" | `canon health`, `canon upkeep` |
 
 ## Where decisions come back to you
@@ -92,6 +94,8 @@ canon inbox list --all
 | `health` | Each standard's rule count against its budget, how many rules a script checks, inbox readings, and (with `--clones`) adopter gate coverage. |
 | `audit` | Runs the repository's checks, like `check`, and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
 | `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
+
+`canon baseline` writes `canon.baseline` and is audited. It runs the checks as `audit` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
 
 Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.
 

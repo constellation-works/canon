@@ -627,6 +627,15 @@ finding line, the script failure takes precedence: `check.sh` exits 1 and still 
 baseline diagnostic. Otherwise, that baseline error exits 2, including when a script prints
 structured findings.
 
+#### Writing and ratcheting the baseline
+
+`canon baseline` writes the file whole, with its lines sorted by standard (`STD-2` before
+`STD-10`), then rule number, then path bytes, and removes it when no entry is left. It lowers an
+entry to the current count, removes an entry at zero, and adds or raises only the entries of the
+rule `--admit` names, which must have a deviation. `canon check --base <rev>` refuses an entry
+that is new or higher than at `<rev>` while its standard's pinned tree in `canon.lock` is the
+same as at `<rev>`; a sync that moves the pin admits the counts it brings.
+
 #### What `lint` reports for a baseline
 
 A format 2 record is an `[adopt]` declaration with `format = 2`. For one, `canon lint` reads the

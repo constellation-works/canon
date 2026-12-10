@@ -16,6 +16,8 @@ pub mod amend;
 
 pub mod audit;
 
+pub mod baseline;
+
 pub mod certify;
 
 pub mod due;

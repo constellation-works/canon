@@ -33,6 +33,18 @@ const HINTS: &[(&str, &str)] = &[
         "drop --canon-url when removing ids, or drop --remove to add ids",
     ),
     (
+        "base_unreadable",
+        "fix the file the message names at that commit, or pass --base a commit whose canon.toml and canon.lock canon reads",
+    ),
+    (
+        "baseline_invalid",
+        "fix or delete the line the message names in canon.baseline, then run the command again",
+    ),
+    (
+        "baseline_raised",
+        "lower each entry the message names back to its count at the base, or fix the findings; only a sync that moves the standard's pin may raise its entries",
+    ),
+    (
         "block_malformed",
         "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
     ),
@@ -77,8 +89,16 @@ const HINTS: &[(&str, &str)] = &[
         "fix each finding check.sh printed, or run 'canon sync' to restore a vendored file changed by hand, then run 'canon check' again",
     ),
     (
+        "check_output_cut",
+        "fix findings until the scripts print less than the 1 MiB output cap, and stop what holds their output open, then run 'canon baseline' again",
+    ),
+    (
         "concurrent_edit",
         "wait for any other operation to finish, review any intervening changes, then run the command again",
+    ),
+    (
+        "deviation_missing",
+        "record an [[adopt.deviation]] on the rule in canon.toml, citing the decision that allows it, then run 'canon baseline --admit' again",
     ),
     (
         "ledger_invalid",
@@ -165,6 +185,26 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "audit",
         "check_failed",
         "run 'canon sync' to restore a vendored file changed by hand, then run 'canon audit' again",
+    ),
+    (
+        "baseline",
+        "check_cannot_run",
+        "run 'canon sync' if check.sh is missing; otherwise install what the failing check needs (sh, sha256sum or shasum, and python3 for a Python script), then run 'canon baseline' again",
+    ),
+    (
+        "baseline",
+        "check_failed",
+        "run 'canon sync' to restore a vendored file changed by hand, then run 'canon baseline' again",
+    ),
+    (
+        "baseline",
+        "rule_invalid",
+        "pass --admit one rule as 'STD-nn §Rn', such as 'STD-12 §R13'",
+    ),
+    (
+        "check",
+        "rev_unknown",
+        "pass --base a commit or branch that exists in this repository, such as origin/main; in CI, fetch it first",
     ),
     (
         "reindex",

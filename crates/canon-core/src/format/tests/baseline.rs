@@ -1,6 +1,6 @@
 //! `canon.baseline`: its entries, malformed lines and repeated keys.
 
-use crate::format::baseline::{Fault, parse};
+use crate::format::baseline::{Entry, Fault, parse, render};
 
 #[test]
 fn each_line_is_a_rule_a_count_and_a_path() {
@@ -85,4 +85,30 @@ fn a_repeated_rule_and_path_is_a_duplicate_that_keeps_the_first() {
             path: "a".to_owned(),
         }]
     );
+}
+
+#[test]
+fn a_rendered_baseline_is_sorted_by_standard_rule_number_and_path_and_reads_back() {
+    let entry = |rule: &str, count: &str, path: &str| Entry {
+        line: 0,
+        rule: rule.to_owned(),
+        count: count.to_owned(),
+        path: path.to_owned(),
+    };
+    let text = render(&[
+        entry("STD-12 §R13", "4", "src/a.rs"),
+        entry("STD-12 §R2", "1", "src/b.rs"),
+        entry("STD-02 §R5", "10", "src/z.rs"),
+        entry("STD-12 §R2", "3", "src/a.rs"),
+    ]);
+
+    assert_eq!(
+        text,
+        "STD-02 §R5\t10\tsrc/z.rs\nSTD-12 §R2\t3\tsrc/a.rs\nSTD-12 §R2\t1\tsrc/b.rs\n\
+         STD-12 §R13\t4\tsrc/a.rs\n"
+    );
+    let (entries, faults) = parse(&text);
+    assert!(faults.is_empty(), "{faults:?}");
+    assert_eq!(entries.len(), 4);
+    assert_eq!(render(&[]), "");
 }

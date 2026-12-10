@@ -1,8 +1,8 @@
 ---
 type: guide
-summary: Command reference for canon check and canon audit, running the vendored integrity and rule checks, baseline comparison and pin distance reporting.
+summary: Command reference for canon check, canon audit and canon baseline, running the vendored integrity and rule checks, writing and comparing the baseline, and pin distance reporting.
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
-question: "How does canon check verify your vendored standards, compare findings against a baseline, and report pin distances?"
+question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
 updated_date: 2026-12-10
 ---
@@ -19,6 +19,8 @@ Run `canon check` to execute your vendored `check.sh` integrity and rule checks 
 - [Integrity checks and CI dependencies](#integrity-checks-and-ci-dependencies)
 - [Comparing findings with canon.baseline](#comparing-findings-with-canonbaseline)
 - [Counting findings with canon audit](#counting-findings-with-canon-audit)
+- [Writing canon.baseline with canon baseline](#writing-canonbaseline-with-canon-baseline)
+- [Refusing a raised baseline with --base](#refusing-a-raised-baseline-with---base)
 - [Pin distance reporting](#pin-distance-reporting)
 - [Locking and concurrent edits](#locking-and-concurrent-edits)
 - [Output, exit codes and refusals](#output-exit-codes-and-refusals)
@@ -36,6 +38,7 @@ canon check --canon . --to HEAD --json
 |---|---|---|
 | `--to <REV>` | Mirror's `origin/HEAD`, or `HEAD` of `--canon` | Canon commit to measure pins against |
 | `--canon <DIR>` | None (uses mirror from `canon fetch`) | Local canon clone to read instead of the mirror |
+| `--base <REV>` | None | Repository commit whose `canon.baseline` may not be exceeded ([Refusing a raised baseline](#refusing-a-raised-baseline-with---base)) |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
 `check` runs `sh ./<path>/check.sh` from the repository root, where `[adopt] path` (default `docs/standards`) names the vendored directory.
@@ -80,7 +83,7 @@ When a `canon.baseline` file sits beside `canon.toml` ([format.md §7.1](../form
 
 If a baseline read or parse error occurs alongside a script that exits 1 without printing a finding line, the script failure takes precedence: `check.sh` exits 1 while keeping the baseline diagnostic. Otherwise, the baseline error exits 2, even when a script prints structured findings.
 
-`canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). It does not yet write the file or verify that an entry was not raised.
+`canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). [`canon baseline`](#writing-canonbaseline-with-canon-baseline) writes the file, and [`canon check --base`](#refusing-a-raised-baseline-with---base) refuses an entry raised since a base commit.
 
 ## Counting findings with canon audit
 
@@ -150,6 +153,41 @@ stores nothing and is not in the audit log. Like `check`, the MCP `audit`
 tool is annotated as one that may write, because it runs code the client
 cannot see.
 
+## Writing canon.baseline with canon baseline
+
+```sh
+canon baseline
+canon baseline --json
+```
+
+To record one deviated rule's current counts, pass it: `canon baseline --admit 'STD-02 §R5'`.
+
+`baseline` runs the scripts exactly as [`canon audit`](#counting-findings-with-canon-audit) runs them, counts the finding lines by rule and path, and rewrites `canon.baseline` from those counts:
+
+- Each entry is lowered to the current count when that is lower, and removed when it is zero.
+- It never adds an entry and never raises one, so a new finding still fails `check.sh` until it is fixed or admitted.
+- `--admit <RULE>` (`STD-nn §Rn`, no version) also records that rule's current count for every path it has findings in, adding or raising its entries; its other entries are lowered and removed as above. The rule must have an `[[adopt.deviation]]` in `canon.toml` that names it (`deviation_missing`); a rule not spelled `STD-nn §Rn` is `rule_invalid`.
+
+The file is written whole, sorted by standard, rule number and path ([format.md §7.1](../format.md#71-canonbaseline)). Bytes that would not change are left alone, and a file with no entry left is removed. `--dir` names the repository's root. `baseline` never commits.
+
+Before the scripts run it stamps `canon.toml`, `canon.baseline` and the vendored directory, and reads the existing baseline; a malformed or repeated line refuses as `baseline_invalid` before anything runs. The scripts run without a lock. It then takes the exclusive repository lock (`concurrent_edit` when another command holds it), refuses with `concurrent_edit` when any stamped path changed, and writes or removes the file only while it still holds the bytes read.
+
+It refuses, writing nothing, every run `audit` refuses (`check_failed`, `check_cannot_run` and the rest), and a run whose output passed the cap or ended with a pipe open (`check_output_cut`), since its counts are only lower bounds. Both forms are audited ([Audit log](settings.md#audit-log)). The MCP `baseline` tool is a write tool.
+
+With `--json` the result is `{"root", "file", "admitted", "entries", "removed", "changed"}`: `entries` lists the file's `{"rule", "path", "count", "was"}`, `was` being the earlier count or `null` for an admitted new entry; `removed` lists `{"rule", "path", "was"}`; `changed` is false when the file was left as it was. The text view is one row per entry and per removed entry (count 0) with the columns `RULE`, `PATH`, `COUNT` and `WAS`.
+
+## Refusing a raised baseline with --base
+
+```sh
+canon check --base HEAD
+```
+
+With `--base <REV>`, `check` reads `canon.baseline` and `canon.lock` as the repository's commit `<REV>` holds them, from git objects, and compares that baseline with the working tree's. The base lock is read where the base commit's own `canon.toml` places it, or at the current `[adopt] path` when it has none.
+
+An entry that is new, or holds a higher count than at `<REV>`, is refused with `baseline_raised` (exit 1, no payload, `check.sh` not run) unless its standard's pinned tree in the current `canon.lock` differs from the one at `<REV>`: a moved pin admits the entries of its standard, and each admitted entry prints a warning. A missing base lock counts every pinned standard as moved; an unreadable current lock moves nothing. Lowered and removed entries pass.
+
+The base is read before the shared lock is taken, and the comparison runs under it, after the lock recheck and before `check.sh` is launched. A `<REV>` that names no commit refuses as `rev_unknown`, and a base whose `canon.toml` or `canon.lock` does not parse as `base_unreadable`; a directory outside a git repository refuses with git's error. Lines of the base baseline that do not parse are dropped, so their entries count as new.
+
 ## Pin distance reporting
 
 When a canon is reachable — either the mirror `canon fetch` filled or a local clone passed with `--canon <dir>`, at its default commit or `--to <rev>` — `check` reports each pin's distance from that commit. It never fetches.
@@ -205,6 +243,7 @@ With `--json`, `check` returns one object:
 | `lines` | Script stdout and stderr merged, one entry per line |
 | `canon` | `{"url", "commit"}` measured against, or `null` when unavailable |
 | `standards` | Array of `{"id", "pinned", "current", "distance"}` |
+| `base` | With `--base`, `{"rev", "commit", "admitted"}`, `admitted` listing the `{"rule", "path", "count", "was"}` a moved pin admitted; `null` without it |
 
 ### Exit codes and refusals
 
@@ -221,3 +260,6 @@ With `--json`, `check` returns one object:
 | 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
 | 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, or stamped files changed while `check.sh` ran |
 | 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
+| 1 | `baseline_raised` | no | With `--base`, a `canon.baseline` entry new or higher than at the base while its standard's pinned tree is unchanged |
+| 1 | `base_unreadable` | no | With `--base`, the base commit's `canon.toml` or `canon.lock` does not parse |
+| 1 | `rev_unknown` | no | With `--base`, the revision names no commit |

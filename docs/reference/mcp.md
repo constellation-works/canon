@@ -48,6 +48,7 @@ The tools, in the order `tools/list` returns them:
 | `resolve` | `canon resolve` | reads |
 | `certify` | `canon certify` | writes |
 | `audit` | `canon audit` | writes |
+| `baseline` | `canon baseline` | writes |
 | `due` | `canon due` | reads |
 | `gap` | `canon gap` | writes |
 | `inbox_list` | `canon inbox list` | reads |

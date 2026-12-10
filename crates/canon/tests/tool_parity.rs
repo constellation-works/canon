@@ -42,7 +42,7 @@ const NOT_TOOLS: [&str; 1] = ["setup"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 25] = [
+const ANSWERS: [(&str, Setup, Args); 26] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -166,6 +166,12 @@ const ANSWERS: [(&str, Setup, Args); 25] = [
             words(&["audit", "--standard", "STD-01", "--dir", ready.dir()]),
         )
     }),
+    ("baseline", baselined, |ready| {
+        (
+            json!({"dir": ready.dir()}),
+            words(&["baseline", "--dir", ready.dir()]),
+        )
+    }),
     ("resolve", synced, |ready| {
         (
             json!({"standard": "STD-01", "dir": ready.dir()}),
@@ -261,7 +267,7 @@ const ANSWERS: [(&str, Setup, Args); 25] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 25] = [
+const REFUSALS: [(&str, Setup, Args, &str); 26] = [
     (
         "init",
         nothing,
@@ -418,6 +424,18 @@ const REFUSALS: [(&str, Setup, Args, &str); 25] = [
             )
         },
         "standard_not_adopted",
+    ),
+    // The fixture records no deviation on STD-01 §R1.
+    (
+        "baseline",
+        synced,
+        |ready| {
+            (
+                json!({"admit": "STD-01 §R1", "dir": ready.dir()}),
+                words(&["baseline", "--admit", "STD-01 §R1", "--dir", ready.dir()]),
+            )
+        },
+        "deviation_missing",
     ),
     (
         "resolve",
@@ -873,6 +891,20 @@ fn synced(fx: &Fixture) -> Ready {
         .output_with_deadline()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    ready
+}
+
+/// [`synced`], with one finding in `src/a.rs` and a baseline that records
+/// two there, which a baseline lowers.
+fn baselined(fx: &Fixture) -> Ready {
+    let ready = synced(fx);
+    std::fs::create_dir_all(ready.dir.join("src")).unwrap();
+    std::fs::write(ready.dir.join("src/a.rs"), "// TODO one\n").unwrap();
+    std::fs::write(
+        ready.dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\n",
+    )
+    .unwrap();
     ready
 }
 

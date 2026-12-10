@@ -107,3 +107,32 @@ fn entry(line: usize, text: &str) -> Result<Entry, &'static str> {
         path: path.to_owned(),
     })
 }
+
+/// The text of a baseline holding `entries`: one line each, in [`key`]
+/// order, each ended by a line feed; empty for none. Each entry's `line` is
+/// ignored.
+#[must_use]
+pub fn render(entries: &[Entry]) -> String {
+    let mut sorted: Vec<&Entry> = entries.iter().collect();
+    sorted.sort_by(|left, right| key(&left.rule, &left.path).cmp(&key(&right.rule, &right.path)));
+    sorted
+        .into_iter()
+        .map(|entry| format!("{}\t{}\t{}\n", entry.rule, entry.count, entry.path))
+        .collect()
+}
+
+/// Where the entry for `rule` and `path` sorts in the file: by standard
+/// (`STD-9` before `STD-10`), by the rule's number, then by path, byte by
+/// byte.
+#[must_use]
+pub fn key<'entry>(
+    rule: &'entry str,
+    path: &'entry str,
+) -> (usize, &'entry str, u32, &'entry [u8]) {
+    let (standard, number) = rule
+        .split_once(" §R")
+        .map_or((rule, 0), |(standard, number)| {
+            (standard, number.parse().unwrap_or(u32::MAX))
+        });
+    (standard.len(), standard, number, path.as_bytes())
+}
