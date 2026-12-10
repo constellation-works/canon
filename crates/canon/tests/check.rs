@@ -183,11 +183,12 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     let shim = fx.elsewhere("bin/shim");
     pausing_shim(&shim, TRUE, &ready, &release, &marker);
     let mut child = ChildGuard::new(
-        std::process::Command::new(&shim)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+        spawn_when_not_busy(
+            std::process::Command::new(&shim)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .unwrap(),
     );
     within_wait(&mut child, &ready).unwrap();
     drop(Release::new(&release));
