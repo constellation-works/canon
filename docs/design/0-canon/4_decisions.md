@@ -496,7 +496,9 @@ need a clone of the canon there, and the canon may be private.
   `--canon` clone (no ref, tag or `FETCH_HEAD`), so a refusal can leave new objects there.
 - `check.sh` embeds the digest of the `canon.lock` it was generated with, and fails when the
   lock differs. `canon check` and the integrity in `canon status` apply the same rule. The
-  check needs no network and runs no git, so nothing in adopter CI clones or fetches.
+  integrity stage needs no network and runs no git, so it clones and fetches nothing. The
+  selected portable scripts run after it and keep their own dependencies (the STD-11 script
+  calls `git` when it is available), so only the integrity stage carries the offline guarantee.
 - `canon status` reports, per adopter, whether its locked commit is reachable from the
   canon's `origin` remote-tracking refs, offline, as of the canon's last fetch.
 - In a shallow clone a graft can cut off the ancestry that would reach the commit, so only

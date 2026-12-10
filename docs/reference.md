@@ -1065,10 +1065,14 @@ names no mirror (`canon_url_unsupported`, `canon_url_invalid`): it exits 2, as a
 `check.sh` does, and prints no payload. The MCP `check` tool runs the same
 script with the server's access, so the same trust applies.
 
-The check needs no network and no `git`, so it runs in an adopter's CI
-without access to the canon, which may be private: `sh <path>/check.sh`
-(or `canon check` with no mirror and no `--canon`) uses only POSIX `sh`,
-`sha256sum` or `shasum`, and the usual text tools. An adopter of a standard
+The check's integrity stage (the manifest, the lock binding and the managed block)
+needs no network and no `git`, so it runs in an adopter's CI without access to the
+canon, which may be private: `sh <path>/check.sh` (or `canon check` with no mirror and
+no `--canon`) uses only POSIX `sh`, `sha256sum` or `shasum`, and the usual text tools.
+The selected scripts run after it and keep their own dependencies: a script may call
+`git` (the STD-11 script does when `git` is available, with a fallback) or reach a
+network, and `check.sh` neither provides nor blocks that, so the whole run is offline
+and git-free only when the selected scripts are. An adopter of a standard
 that holds a Python script (`checks/<name>.py`) also needs `python3` on the
 `PATH` where `check.sh` runs: it runs the script as `python3 -I -B <script>`,
 and a missing `python3` is a check that cannot run, exit 2, never findings.

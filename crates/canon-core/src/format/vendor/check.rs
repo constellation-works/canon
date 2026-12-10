@@ -5,14 +5,18 @@
 //! file is unlisted (`.DS_Store` aside, as a sync's tree read skips it),
 //! `canon.lock` is the lock the script was generated with (its SHA-256 is
 //! in the script's `# canon-lock-sha256:` line), and the instruction file
-//! holds the generated managed block. It needs no network and runs no `git`:
-//! whether the locked commit is on the canon's source is decided by `sync`,
-//! which refuses to write a lock that pins one it is not, and audited by
-//! `status`.
+//! holds the generated managed block. That integrity stage needs no network
+//! and runs no `git`: whether the locked commit is on the canon's source is
+//! decided by `sync`, which refuses to write a lock that pins one it is not,
+//! and audited by `status`.
 //! Only when that holds does it run the selected portable scripts
 //! from the repository root: a `.sh` script with `sh`, a `.py` script as
 //! `python3 -I -B`, each under a cleared environment (a missing `python3` is
-//! "cannot run", exit 2). A script changed without its `SHA256SUMS` entry
+//! "cannot run", exit 2). The scripts keep their own dependencies: one may
+//! call `git` (as a vendored STD-11 script does when it is available) or
+//! reach a network, and the wrapper neither provides nor blocks that, so the
+//! whole run is offline and git-free only when the selected scripts are.
+//! A script changed without its `SHA256SUMS` entry
 //! never runs; one changed together with its entry runs, because the manifest
 //! is local and unauthenticated, so the caller must trust the checkout and
 //! its manifest for provenance. It exits 0 (intact and clean), 1 (tampered,
@@ -40,7 +44,9 @@ const TEMPLATE: &str = r#"#!/bin/sh
 #   2. canon.lock is the lock this script was generated with;
 #   3. the instruction file holds the generated canon managed block;
 # and only when all hold runs @CHECKS@ from the
-# repository root. It needs no network and runs no git. Run it from
+# repository root. Steps 1 to 3 need no network and run no git. The scripts run
+# after them and keep their own dependencies: a script may call git or reach a
+# network, and this file neither provides nor blocks that. Run it from
 # anywhere, for example in CI:
 #   sh @PATH@/check.sh
 # Exit status: 0 = intact and clean, 1 = tampered or findings, 2 = cannot run.
