@@ -525,3 +525,350 @@ fn unreadable_worktree_is_marked_in_dry_run_and_kept_on_confirm() {
     assert!(!fixture.wt_merged.exists());
     assert!(!fixture.wt_detached.exists());
 }
+
+fn reported_patch_for(stdout: &str, prefix: &str, worktree_hint: &str) -> PathBuf {
+    stdout
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(prefix)?;
+            let (path, meta) = rest.split_once(" (worktree:")?;
+            meta.contains(worktree_hint).then(|| PathBuf::from(path))
+        })
+        .unwrap_or_else(|| panic!("missing `{prefix}` for {worktree_hint} in:\n{stdout}"))
+}
+
+fn head_rev(temp: &cw_testkit::TempRoot, dir: &Path) -> String {
+    let out = git_in(temp, dir, &["rev-parse", "HEAD"]);
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn index_blob(temp: &cw_testkit::TempRoot, dir: &Path, path: &str) -> String {
+    let spec = format!(":{path}");
+    let out = git_in(temp, dir, &["show", &spec]);
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn confirm_preserves_staged_unstaged_and_untracked_changes_together() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    // Reset the default dirty setup on wt-dirty so we have a clean base with multiple files.
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+    commit_file(
+        &fixture.temp,
+        wt,
+        "staged_matching_head.txt",
+        "head copy\n",
+        "add staged_matching_head",
+    );
+    commit_file(
+        &fixture.temp,
+        wt,
+        "staged_and_unstaged.txt",
+        "base both\n",
+        "add staged_and_unstaged",
+    );
+    commit_file(&fixture.temp, wt, "unstaged.txt", "u1\n", "add unstaged");
+    let base_rev = head_rev(&fixture.temp, wt);
+
+    // 1. Staged edit whose working-tree file is restored to match HEAD.
+    fs::write(wt.join("staged_matching_head.txt"), "staged only text\n").unwrap();
+    git_in(&fixture.temp, wt, &["add", "staged_matching_head.txt"]);
+    fs::write(wt.join("staged_matching_head.txt"), "head copy\n").unwrap();
+
+    // 2. Same file with distinct staged and unstaged edits.
+    fs::write(wt.join("staged_and_unstaged.txt"), "staged both\n").unwrap();
+    git_in(&fixture.temp, wt, &["add", "staged_and_unstaged.txt"]);
+    fs::write(wt.join("staged_and_unstaged.txt"), "unstaged both\n").unwrap();
+
+    // 3. Staged new file.
+    fs::write(wt.join("staged_new.txt"), "brand new staged\n").unwrap();
+    git_in(&fixture.temp, wt, &["add", "staged_new.txt"]);
+
+    // 4. Unstaged-only edit and unrelated untracked file.
+    fs::write(wt.join("unstaged.txt"), "u2\n").unwrap();
+    fs::write(wt.join("untracked.txt"), "brand new file\n").unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let staged_patch =
+        reported_patch_for(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    let worktree_patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    assert!(staged_patch.is_file(), "{staged_patch:?}");
+    assert!(worktree_patch.is_file(), "{worktree_patch:?}");
+
+    let verify_wt = fixture.temp.elsewhere("verify-staged-and-worktree");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", "--index", staged_patch.to_str().unwrap()],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", worktree_patch.to_str().unwrap()],
+    );
+
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "staged_matching_head.txt"),
+        "staged only text\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("staged_matching_head.txt")).unwrap(),
+        "head copy\n"
+    );
+
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "staged_and_unstaged.txt"),
+        "staged both\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("staged_and_unstaged.txt")).unwrap(),
+        "unstaged both\n"
+    );
+
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "staged_new.txt"),
+        "brand new staged\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("staged_new.txt")).unwrap(),
+        "brand new staged\n"
+    );
+
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "unstaged.txt"),
+        "u1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("unstaged.txt")).unwrap(),
+        "u2\n"
+    );
+
+    let tracked_untracked = git_in(&fixture.temp, &verify_wt, &["ls-files", "untracked.txt"]);
+    assert!(
+        tracked_untracked.stdout.is_empty(),
+        "untracked.txt should not be staged"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
+}
+
+#[test]
+fn confirm_preserves_staged_only_worktree_in_index() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+    let base_rev = head_rev(&fixture.temp, wt);
+
+    fs::write(wt.join("tracked.txt"), "only staged\n").unwrap();
+    git_in(&fixture.temp, wt, &["add", "tracked.txt"]);
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let patch_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Dirty worktree patches saved in: "))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing reported patch dir in:\n{stdout}"));
+    let staged_patch =
+        reported_patch_for(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    assert!(staged_patch.is_file(), "{staged_patch:?}");
+    let entries: Vec<_> = fs::read_dir(&patch_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries, vec![staged_patch.clone()]);
+
+    let verify_wt = fixture.temp.elsewhere("verify-staged-only");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", "--index", staged_patch.to_str().unwrap()],
+    );
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "tracked.txt"),
+        "only staged\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
+        "only staged\n"
+    );
+}
+
+#[test]
+fn unmerged_worktree_cannot_be_saved_and_is_kept_on_confirm() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+
+    // Create a diverging branch from agent-main and merge it to leave UU conflict markers.
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["branch", "conflict-side", "refs/heads/agent-main"],
+    );
+    let wt_side = fixture.temp.elsewhere("wt-conflict-side");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt_side.to_str().unwrap(),
+            "conflict-side",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &wt_side,
+        "tracked.txt",
+        "side\n",
+        "side work",
+    );
+
+    let merge_out = fixture
+        .temp
+        .command("git")
+        .arg("-C")
+        .arg(wt)
+        .args(["merge", "--no-commit", "conflict-side"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .unwrap();
+    assert!(!merge_out.status.success(), "expected merge conflict");
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("wt-dirty"), "{stderr}");
+    assert!(wt.exists(), "unmerged worktree must be retained");
+    assert!(!fixture.wt_merged.exists());
+    assert!(!fixture.wt_detached.exists());
+}
+
+#[test]
+fn saved_patches_stay_applicable_under_color_and_textconv_config() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+    commit_file(
+        &fixture.temp,
+        wt,
+        ".gitattributes",
+        "tracked.txt diff=rot\n",
+        "add attributes",
+    );
+    let base_rev = head_rev(&fixture.temp, wt);
+
+    fs::write(wt.join("tracked.txt"), "staged text\n").unwrap();
+    git_in(&fixture.temp, wt, &["add", "tracked.txt"]);
+    fs::write(wt.join("tracked.txt"), "worktree text\n").unwrap();
+
+    // The user's own config must not leak color codes or textconv output into
+    // the saved patches; both would make `git apply` reject them.
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_KEY_0", "color.ui")
+        .env("GIT_CONFIG_VALUE_0", "always")
+        .env("GIT_CONFIG_KEY_1", "color.diff")
+        .env("GIT_CONFIG_VALUE_1", "always")
+        .env("GIT_CONFIG_KEY_2", "diff.rot.textconv")
+        .env("GIT_CONFIG_VALUE_2", "rev")
+        .stdin(Stdio::null())
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let staged_patch =
+        reported_patch_for(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    let worktree_patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+
+    let verify_wt = fixture.temp.elsewhere("verify-color-textconv");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            &base_rev,
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", "--index", staged_patch.to_str().unwrap()],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", worktree_patch.to_str().unwrap()],
+    );
+
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_wt, "tracked.txt"),
+        "staged text\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
+        "worktree text\n"
+    );
+}
