@@ -41,10 +41,10 @@ canon  ->  canon-core  ->  canon-store
 
 Each crate's allowed internal dependencies, allowed `cw-kit` dependencies, dev-only dependencies, and banned crates are enforced from Cargo's package graph:
 
-| Crate | Kind | Owns | Normal internal and kit deps | Dev-only deps (policy / declared) | Banned |
+| Crate | Kind | Owns | Normal internal and kit deps | Dev deps and test-only features (policy / declared) | Banned |
 |---|---|---|---|---|---|
-| `canon` | binary `canon` | CLI and MCP surfaces | `canon-core`, `cw-cli`, `cw-mcp` | `cw-testkit`, `cw-mcp` (`test-support`) | `canon-store`, every other `cw-*` crate, `rusqlite`, `libsqlite3-sys`, `tracing-subscriber`, any terminal crate, `rustix` |
-| `canon-core` | library | Apps and composition | `canon-store`, `cw-base`, `cw-app`, `cw-git`, `cw-supervise` | `cw-testkit`, `canon-store` (`test-support`); `cw-fs` allowed in policy, not declared | `cw-fs` (normal), `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `libsqlite3-sys`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, path-finding crates |
+| `canon` | binary `canon` | CLI and MCP surfaces | `canon-core`, `cw-cli`, `cw-mcp` | `cw-testkit`; dev feature `cw-mcp` (`test-support`) | `canon-store`, every other `cw-*` crate, `rusqlite`, `libsqlite3-sys`, `tracing-subscriber`, any terminal crate, `rustix` |
+| `canon-core` | library | Apps and composition | `canon-store`, `cw-base`, `cw-app`, `cw-git`, `cw-supervise` | `cw-testkit`; dev feature `canon-store` (`test-support`); `cw-fs` allowed in policy, not declared | `cw-fs` (normal), `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `libsqlite3-sys`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, path-finding crates |
 | `canon-store` | library | Storage and record shapes | `cw-base`, `cw-fs`, `cw-sqlite` | `cw-testkit` | `cw-cli`, `cw-mcp`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, `rusqlite` directly, `libsqlite3-sys`, path-finding crates |
 
 The banned path-finding crates on `canon-store` and `canon-core` are `dirs`, `dirs-next`, `directories`, and `home`. The banned terminal crates are `anstream`, `anstyle`, `termcolor`, `terminal_size`, `crossterm`, `owo-colors`, and `colored`.
@@ -94,10 +94,10 @@ Three mechanisms enforce module and boundary rules, each where it is exact:
 
 Non-test source scans and companion scripts in `make structure` hold the rules Clippy cannot state. `scripts/check-module-cycles.sh` parses `crate::`, `super::`, and `self::` imports (including grouped `use` trees) and fails on any import cycle (STD-02 R6, R39); shared code moves to the lower module.
 
-- **`canon-store`:** No `std::net`, `tempfile`, or `rustix`; `rusqlite` only via `cw_sqlite::rusqlite`. No `db` module and no file-system driver. No public item names a `rusqlite` or `cw_sqlite` type, and nothing names the audit log, its lock, or `cw_app`.
+- **`canon-store`:** No `std::net`, `tempfile`, or `rustix`; `rusqlite` only via `cw_sqlite::rusqlite`. No `db` module and no file-system driver. No public item names a `rusqlite` or `cw_sqlite` type, and no source names `cw_app`, the audit log, or its lock.
 - **`canon-store` schema and contracts:** Schema-changing statements (`CREATE`, `ALTER`, `DROP` on tables, indexes, views, or triggers, `PRAGMA user_version`, or `Step`) live only under `driver/sqlite/schema/`, and only `schema/mod.rs` lists steps. `contract/` imports no `driver`, `repository`, `Store`, file access, or SQLite, defines no `check_*`, and reads no clock.
 - **`canon-core`:** No `std::net`, `tempfile`, `rustix`, `cw_fs`, `cw_sqlite`, or `rusqlite` anywhere (`rusqlite` and `cw_sqlite` are refused outside `canon-store` in tests too). `cw_supervise` is named only in `script/`. The store's `repository` module is private, so records are reached only via `snapshot.<record>()` or `tx.<record>()`.
-- **`canon-core` apps:** Every app's `mod.rs` forwards to `cw_app::exec::<`. There is no `common`, `shared`, or `util` app. An app's `rule` names no `composition`, `cw_app`, `Ctx`, `Store`, `Snapshot`, or `Tx`.
+- **`canon-core` apps:** Every app's `mod.rs` forwards to `cw_app::exec::<`. An app's `rule` module imports no `composition`, `cw_app`, `Ctx`, `Store`, `Snapshot`, or `Tx`. There is no `common`, `shared`, or `util` app.
 - **`canon`:** Nothing names `canon_store`, `cw_base`, `cw_fs`, `cw_sqlite`, `cw_app`, or `rusqlite`. `command/` names no `Env`, `Store`, `Ctx`, `Runtime::`, or `start(` (it receives the runtime). `output/` imports no `cli` or `command`.
 - **Streams and terminals:** Only `crates/canon/src/output/` touches stdout, stderr, `IsTerminal`, or presentation variables (`scripts/check-terminal-guard.sh`), and only via `cw-cli`. `mcp/` never writes outside `cw-mcp`'s stdio protocol.
 - **Chokepoint, naming, and style (every crate):** No source calls `…App::run` directly or writes the audit log (`AuditLog::new`, `.append(`, `cw_app::Pending`). Module, directory, and file names are singular (`scripts/check-singular-names.sh`, STD-12 R1), and non-rustfmt style rules are checked by `scripts/check-source-style.sh` (STD-12 R12, R13, R16, R19, R21, R22, R26).

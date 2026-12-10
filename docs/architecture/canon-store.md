@@ -45,7 +45,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 |---|---|
 | `Store::open(root)` | Creates a `Store` handle for `root` without doing I/O |
 | `store.read()` | Opens a strict read-only `Snapshot` (creates and changes no file, STD-01 R31) |
-| `store.read_before_write()` | Opens an ordinary read-only `Snapshot` for pre-write checks (may rebuild `-wal`/`-shm`) |
+| `store.read_before_write()` | Opens an ordinary read-only `Snapshot` for pre-write checks (may create missing `-wal`/`-shm` or rebuild `-shm`) |
 | `store.write(\|tx\| …)` | Creates the directory/database if needed, runs `IMMEDIATE` transaction `tx`, and commits or rolls back |
 | `store.try_hold(name)` | Acquires a non-blocking exclusive advisory lock (`<root>/<name>.lock`), released when `Hold` drops |
 | `store.host_config()` | Reads `<root>/config.toml` (up to 64 KiB, owner-only) without creating anything |

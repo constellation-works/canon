@@ -9,7 +9,7 @@ updated_date: 2026-12-10
 
 # Architecture overview
 
-Every canon invocation enters through `canon`, builds a runtime and runs an app in `canon-core`, accesses persistent records through `canon-store`, and renders output back in `canon`; each crate has its own page below.
+Every canon invocation enters through `canon`, builds a runtime and runs an app in `canon-core`, then renders output back in `canon`; when an app needs persistent records, it accesses them through `canon-store`. Each crate has its own page below.
 
 This folder describes the code as it is now. The enforced layering rules and dependency table live in one place only: the root [ARCHITECTURE.md](../../ARCHITECTURE.md).
 
@@ -25,14 +25,15 @@ For why the code is shaped this way, see the feature design docs on the [feature
 
 ## Data flow
 
-One CLI invocation runs through six stages, from process arguments to bytes on stdout:
+One CLI invocation runs through seven stages, from process arguments to bytes on stdout:
 
 1. **Entry.** `main` in [canon](canon.md) asks [canon-core](canon-core.md) to capture the process environment once (`capture_env`), reads the arguments once, and hands both to `canon::run`.
 2. **Parse and decide.** `run` probes the streams, parses arguments with clap, lets `cw-cli` decide output mode, colour, and width from the probe and captured environment, opens the output sink, checks global flag conflicts, and starts logging.
 3. **Compose.** `canon_core::start` resolves the data directory from `--root` and the environment, prepares a `Store` handle in [canon-store](canon-store.md) without doing I/O yet, and builds the `Runtime` (store, `PATH`, mirror and check settings, captured environment, clock, and audit log).
 4. **Execute.** The command handler maps parsed arguments to its app's `Command` and calls `app::<app>::exec`, forwarding to the kit's chokepoint, `cw_app::exec`. The chokepoint writes the audit start line for a mutating command, runs the app's flow, and returns the outcome with its pending audit record.
-5. **Store and repository work.** Store-backed flows (`inbox`, `setup`) read through a `Store::read` (or `read_before_write`) snapshot, decide with pure rules, and commit in one `Store::write` transaction using private record repositories. Repository flows read and write working trees, git objects, and scripts, using `Store` only for named locks or host config.
-6. **Render and settle.** The handler turns the outcome into a payload, renders it through the sink (a table, tab-separated lines, or JSON), and then settles the audit record (printing any `AuditWarning`). Failures go to stderr through the kit's error report, with the exit code their kind calls for.
+5. **Store work.** `inbox` uses either `canon-store` or a configured command backend; `setup` records installation receipts in `canon-store`. Store-backed flows read through `Store::read` (or `read_before_write`), decide with pure rules, and commit in one `Store::write` transaction using private record repositories.
+6. **Repository work.** Repository-focused flows read and write working trees, git objects, and scripts; they use `Store` for named locks or host config. `status`, `upkeep`, and `health` also read inbox data through the inbox app.
+7. **Render and settle.** The handler turns the outcome into a payload, renders it through the sink (a table, tab-separated lines, or JSON), and then settles the audit record (printing any `AuditWarning`). Failures go to stderr through the kit's error report, with the exit code their kind calls for.
 
 ### MCP server invocations
 

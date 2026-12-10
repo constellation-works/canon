@@ -28,7 +28,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | Module | Role |
 |---|---|
 | [main.rs](../../crates/canon/src/main.rs) | Captures the environment via `canon-core`, reads process arguments once, and calls `run` |
-| [build.rs](../../crates/canon/build.rs) | Embeds the source commit in `CANON_VERSION` (`0.1.0 (a3f8e3f)`, `-dirty` if modified, or version alone without git) |
+| [build.rs](../../crates/canon/build.rs) | Embeds the source commit in `CANON_VERSION` (for example, `0.1.0 (<short commit>)`, with `-dirty` for a modified tree, or the version alone without git metadata) |
 | [lib.rs](../../crates/canon/src/lib.rs) | `run`, wiring argument parsing, terminal decision, logging, runtime startup, dispatch, and rendering |
 | [cli.rs](../../crates/canon/src/cli.rs) | Root command, global flags (`--root`, `--format`, `--json`), conflict checks, and grouped root help |
 | [command/](../../crates/canon/src/command/) | One module per noun for arguments and handlers, plus `change.rs` for shared change input and output |
