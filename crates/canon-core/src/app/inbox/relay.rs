@@ -52,6 +52,14 @@ pub enum RelayError {
         /// Why it was refused.
         detail: &'static str,
     },
+    /// The list was pulled longer ago than the relay's freshness limit. An
+    /// expected state while the relay's host is off, so surfaces tell it
+    /// apart from a spool that is broken.
+    #[error("{LIST}: the snapshot is {} old, past the {} limit", span(*age), span(MAX_AGE))]
+    Stale {
+        /// How long ago the list was pulled.
+        age: Duration,
+    },
 }
 
 #[derive(Deserialize)]
@@ -99,7 +107,7 @@ impl Relay {
         let pulled = OffsetDateTime::parse(&snapshot.pulled_at, &Rfc3339)
             .map_err(|_| invalid_list("pulled_at must be an RFC 3339 timestamp"))?;
         if now - pulled > MAX_AGE {
-            return Err(invalid_list("the snapshot is older than ten minutes"));
+            return Err(RelayError::Stale { age: now - pulled });
         }
         let mut listing = snapshot.answer;
         if listing.entries.iter().any(|entry| entry.status.is_none()) {
@@ -186,4 +194,24 @@ fn check_format(path: &'static str, format: u64) -> Result<(), RelayError> {
 
 fn invalid_list(detail: &'static str) -> RelayError {
     RelayError::Invalid { path: LIST, detail }
+}
+
+/// `span` as `1d 2h 3m` or `45s`: its largest units, whole, down to the minute.
+fn span(length: Duration) -> String {
+    let seconds = length.whole_seconds().max(0);
+    let (days, hours, minutes) = (
+        seconds / 86_400,
+        seconds % 86_400 / 3_600,
+        seconds % 3_600 / 60,
+    );
+    let parts: Vec<String> = [(days, 'd'), (hours, 'h'), (minutes, 'm')]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, unit)| format!("{count}{unit}"))
+        .collect();
+    if parts.is_empty() {
+        format!("{seconds}s")
+    } else {
+        parts.join(" ")
+    }
 }

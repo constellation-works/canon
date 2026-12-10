@@ -1362,9 +1362,12 @@ next import lists the entry again only if it did not, and notes it then.
 With `--scribe-source relay`, `--scribe-root` must name the local relay spool.
 Canon reads `relay.json` and `lists/standard.json` and queues pickup notes atomically
 in `outbox/`. It skips active entries whose pickup is already in the list, `outbox/`,
-or `sent/`. A missing, unreadable, malformed or truncated relay list, or one older
-than ten minutes, is refused as `scribe_relay_unavailable` before any entry is filed.
-The same code covers an unreadable manifest or pickup queue.
+or `sent/`. A missing, unreadable, malformed or truncated relay list is refused as
+`scribe_relay_unavailable` before any entry is filed. The same code covers an
+unreadable manifest or pickup queue. A list pulled more than ten minutes ago is
+refused as `scribe_relay_stale`, its message naming its age (`the snapshot is 3h 2m
+old, past the 10m limit`): the relay's host being off is an expected state, which a
+caller can skip where it cannot skip a broken spool.
 
 With `--json` the import is `{"canon", "filed": [{"entry", "item",
 "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped":

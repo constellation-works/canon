@@ -10,6 +10,10 @@ by it. The owner's answer on the decision task is the approval; the amend task d
 in the canon's own words and writes it with the `canon amend` command in its own checkout, as
 ordinary agent work that needs no plugin tool (RB-22 step 2b). Filed pairs are recorded under plugin
 state, and the tasks are found again by title, so a lost reply files nothing twice.
+
+A relay spool older than its freshness limit means the relay's host is off, which is expected: the
+call then succeeds with a one-line `skipped` naming the spool's age and files nothing. A missing,
+unreadable or malformed spool still fails.
 """
 
 import hashlib
@@ -25,6 +29,8 @@ LIST_LIMIT = 500
 QUOTE_LIMIT = 2000
 TEXT_LIMIT = 4000
 STATE_DIRECTORY = "intake"
+# canon's code for a relay list pulled longer ago than its freshness limit.
+STALE_RELAY = "scribe_relay_stale"
 DECIDE = "Canon correction %s: decide"
 AMEND = "Canon correction %s: amend"
 _TITLE = re.compile(r"^Canon correction (\S+): (decide|amend)$")
@@ -69,7 +75,13 @@ def run(request, ctx):
     canon_root = ctx.canon_root()
     _require_canon_workspace(ctx, canon_root)
     with ctx.lock("intake"):
-        imported = _import(ctx, canon_root)
+        try:
+            imported = _import(ctx, canon_root)
+        except ToolError as error:
+            if error.code != STALE_RELAY:
+                raise
+            return {"canon": None, "imported": None, "filed": [], "already": [], "waiting": [],
+                    "skipped": _one_line("intake skipped, " + error.message)}
         listed, _ = ctx.canon.call(["inbox", "list", canon_root, "--kind=correction",
                                     "--state=open"], cwd=canon_root)
         items = [item for item in listed.get("items") or () if item.get("kind") == "correction"]
@@ -79,6 +91,10 @@ def run(request, ctx):
         finally:
             _save(ctx, canon_root, state)
     return dict(result, canon=listed.get("canon"), imported=imported)
+
+
+def _one_line(text):
+    return " ".join(text.split())
 
 
 def _require_canon_workspace(ctx, canon_root):

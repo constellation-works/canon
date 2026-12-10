@@ -374,6 +374,7 @@ impl Error {
             Self::Backend(err) => err.code(),
             Self::Scribe(err) if err.timed_out() => "scribe_timeout",
             Self::Scribe(_) => "scribe_failed",
+            Self::Relay(RelayError::Stale { .. }) => "scribe_relay_stale",
             Self::Relay(_) => "scribe_relay_unavailable",
             Self::Amend(err) => err.code(),
             Self::Worktree(err) => err.code(),

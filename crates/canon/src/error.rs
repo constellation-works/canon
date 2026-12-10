@@ -101,6 +101,10 @@ const HINTS: &[(&str, &str)] = &[
         "pass --rev a commit or branch that exists in this repository, such as HEAD; 'git log --oneline' lists the commits, or commit first if there are none",
     ),
     (
+        "scribe_relay_stale",
+        "wait for the relay to pull a fresh list (its host may be off), then run the import again",
+    ),
+    (
         "scribe_relay_unavailable",
         "check the relay spool and timer, then retry when the relay has pulled a fresh, complete list",
     ),
