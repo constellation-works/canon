@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.certify response",
+  "type": "object",
+  "required": [
+    "root",
+    "standard",
+    "file",
+    "version",
+    "result",
+    "date",
+    "reader",
+    "rows",
+    "dropped"
+  ],
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "standard": {
+      "type": "string"
+    },
+    "file": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "result": {
+      "type": "string"
+    },
+    "date": {
+      "type": "string"
+    },
+    "reader": {
+      "type": "string"
+    },
+    "rows": {
+      "type": "array"
+    },
+    "dropped": {
+      "type": "array"
+    }
+  }
+}

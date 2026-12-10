@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "canon.due response",
+  "type": "object",
+  "required": [
+    "root",
+    "shallow",
+    "limit",
+    "lines",
+    "standards",
+    "batch"
+  ],
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "shallow": {
+      "type": "boolean"
+    },
+    "limit": {
+      "type": "integer"
+    },
+    "lines": {
+      "type": "integer"
+    },
+    "standards": {
+      "type": "array"
+    },
+    "batch": {
+      "type": "array"
+    }
+  }
+}

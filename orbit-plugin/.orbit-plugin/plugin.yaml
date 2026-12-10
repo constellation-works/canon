@@ -38,11 +38,12 @@ spec:
         - "{{workspace}}"
         - "{{config.scribe_root}}"
       # canon.sync writes the workspace's docs/standards/ and stages its run under plugin state;
+      # canon.certify writes only inside the existing canon.certified/ directory;
       # canon.amend writes one standard's directory under docs/standards/ of the canon checkout it
       # is called in; canon.intake's import writes pickups to scribe or its relay spool. Orbit refuses a
       # root holding the workspace's .git, so AGENTS.md is granted as a single file and written in
       # place (README.md, Sync).
-      write: ["{{workspace}}/docs/standards", "{{plugin_state}}", "{{config.scribe_root}}"]
+      write: ["{{workspace}}/docs/standards", "{{workspace}}/canon.certified", "{{plugin_state}}", "{{config.scribe_root}}"]
       write_files: ["{{workspace}}/AGENTS.md"]
     # The callbacks, bound to the calling workspace. canon.drift lists, files and refreshes its one
     # sync task; canon.bind reads, lists and notes tasks; canon.misses reads review-report.json
@@ -102,6 +103,22 @@ spec:
       mcp_scope: workspace
       input_schema: { $ref: schemas/resolve.request.json }
       output_schema: { $ref: schemas/resolve.response.json }
+
+    - name: due
+      description: >-
+        Read certification totals and the next due batch in the calling workspace.
+      execution_kind: read_only
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/due.request.json }
+      output_schema: { $ref: schemas/due.response.json }
+
+    - name: certify
+      description: >-
+        Record files read against a standard in the workspace's certification ledger.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema: { $ref: schemas/certify.request.json }
+      output_schema: { $ref: schemas/certify.response.json }
 
     - name: amend
       description: >-
