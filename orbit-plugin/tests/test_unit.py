@@ -526,18 +526,32 @@ class NativeChild(unittest.TestCase):
                 except ProcessLookupError:
                     pass
 
+    def _track_reap(self, child):
+        """Log the first reap of `child.process` via wait or poll in `self.events`."""
+        real_wait, real_poll = child.process.wait, child.process.poll
+
+        def reaped_wait(*args, **kwargs):
+            already = child.process.returncode is not None
+            result = real_wait(*args, **kwargs)
+            if not already and child.process.returncode is not None:
+                self.events.append(("reap", child.pid, None))
+            return result
+
+        def reaped_poll(*args, **kwargs):
+            already = child.process.returncode is not None
+            result = real_poll(*args, **kwargs)
+            if not already and result is not None:
+                self.events.append(("reap", child.pid, None))
+            return result
+
+        child.process.wait = reaped_wait
+        child.process.poll = reaped_poll
+
     def stand_in(self, mode, grace=2):
         """The stand-in as a Child, with every signal and the reap logged in order."""
         child = support.Child([sys.executable, "-I", "-c", self.STAND_IN, self.pid_file, mode],
                               grace=grace)
-        real_wait = child.process.wait
-
-        def reaped(*args, **kwargs):
-            result = real_wait(*args, **kwargs)
-            self.events.append(("reap", child.pid, None))
-            return result
-
-        child.process.wait = reaped
+        self._track_reap(child)
         self.addCleanup(child._finish)
         return child
 
@@ -561,9 +575,13 @@ class NativeChild(unittest.TestCase):
         """Wait until the stand-in's backend is up; its pids, noted for cleanup."""
         deadline = time.monotonic() + 30
         while not os.path.exists(self.pid_file):
-            self.assertIsNone(child.process.poll(), "the stand-in exited before its backend started")
+            table = child.observe()
+            if child.process.returncode is not None or (
+                table is not None
+                and (child.pid not in table or not support._live(table[child.pid]))
+            ):
+                self.fail("the stand-in exited before its backend started")
             self.assertLess(time.monotonic(), deadline, "the backend never started")
-            child.observe()
             time.sleep(0.02)
         with open(self.pid_file, encoding="utf-8") as handle:
             backend, member = [int(field) for field in handle.read().split()]
@@ -574,12 +592,29 @@ class NativeChild(unittest.TestCase):
         return backend, member
 
     def test_a_stand_in_that_exits_before_starting_its_backend_fails_promptly(self):
+        self.logging_signals()
         child = support.Child([sys.executable, "-I", "-c", "import sys; sys.exit(7)"])
+        self._track_reap(child)
         started = time.monotonic()
         with child:
             with self.assertRaisesRegex(AssertionError, "exited before its backend started"):
                 self.await_backend(child)
         self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(child.returncode, 7)
+        self.assertSignalsBeforeReap()
+        self.assertEqual(self.events, [("reap", child.pid, None)])
+
+    def test_finish_and_signal_do_not_signal_when_process_returncode_is_already_set(self):
+        self.logging_signals()
+        child = support.Child([sys.executable, "-I", "-c", "import sys; sys.exit(7)"])
+        with mock.patch.object(support, "_process_table", side_effect=OSError("no ps")):
+            with child:
+                self.assertEqual(child.process.wait(timeout=5), 7)
+                self.assertFalse(child._reaped)
+                child._signal(child.pid, signal.SIGTERM, group=True)
+                child._signal(child.pid, signal.SIGKILL)
+        self.assertEqual(self.events, [])
+        self.assertTrue(child._reaped)
         self.assertEqual(child.returncode, 7)
 
     def assertSignalsBeforeReap(self):
@@ -631,9 +666,7 @@ class NativeChild(unittest.TestCase):
     def test_a_clean_exit_with_nothing_left_sends_no_signal(self):
         self.logging_signals()
         with support.Child([sys.executable, "-I", "-c", "print('ok')"]) as child:
-            real_wait = child.process.wait
-            child.process.wait = lambda *a, **k: (real_wait(*a, **k), self.events.append(
-                ("reap", child.pid, None)))[0]
+            self._track_reap(child)
             self.assertEqual(child.collect(timeout=30), ("ok\n", ""))
         self.assertEqual(child.returncode, 0)
         self.assertEqual(self.events, [("reap", child.pid, None)])
