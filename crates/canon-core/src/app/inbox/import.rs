@@ -195,13 +195,26 @@ fn call(ctx: &Ctx<'_>, program: &str, root: Option<&Path>) -> Result<Call, Error
     })
 }
 
-/// Note the pickup of `entry` under canon's author.
-fn cli_pickup(call: &Call, entry: &str) -> Result<(), CallError> {
+/// Note the pickup of `entry` under canon's author. A deadline stop or a
+/// reply that cannot be read leaves it unknown whether scribe noted it
+/// (STD-03 R31): the next import lists the entry again if it did not, and
+/// not at all if it did, so the pickup is safe to retry.
+pub(super) fn cli_pickup(call: &Call, entry: &str) -> Result<(), String> {
     call.run(
         &args(&["entry", "pickup", entry, "--author", scribe::AUTHOR]),
         &[],
-    )?;
-    Ok(())
+    )
+    .map(drop)
+    .map_err(|err| {
+        if err.reply_lost() {
+            format!(
+                "outcome unknown, scribe may or may not have noted the pickup: {err}; \
+                 the next import notes it again unless scribe already did"
+            )
+        } else {
+            err.to_string()
+        }
+    })
 }
 
 /// The ids of the items already filed from scribe, by their source. A bad

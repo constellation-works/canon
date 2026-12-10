@@ -329,6 +329,47 @@ fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
 }
 
 #[test]
+fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() {
+    let fake = Fake::new(1);
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+
+    // A deadline stop: the backend may have stored the item.
+    std::fs::write(fake.dir().join("sleep"), "").unwrap();
+    let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(err.code(), "inbox_backend_outcome_unknown");
+    assert_eq!(err.kind(), cw_base::Kind::Io);
+    let message = err.to_string();
+    assert!(
+        message.contains("outcome unknown") && message.contains("deadline"),
+        "{message}"
+    );
+    std::fs::remove_file(fake.dir().join("sleep")).unwrap();
+
+    // A reply that is not JSON is lost as well.
+    fake.answer("add", &json!("not an object"));
+    let garbled = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(garbled.code(), "inbox_backend_outcome_unknown");
+
+    // The retry carries the first attempt's key, and a different item another.
+    fake.answer("add", &json!({"item": item("7", "open", None)}));
+    fake.run(Command::File(new(Kind::Gap))).unwrap();
+    let (first, retry) = (fake.request(0), fake.request(2));
+    let key = first["key"].as_str().unwrap();
+    assert_eq!(key.len(), 64, "{first}");
+    assert_eq!(first["key"], retry["key"]);
+    assert!(first["item"].get("filed").is_none(), "{first}");
+    let mut other = new(Kind::Gap);
+    other.text.push_str(" and more");
+    fake.run(Command::File(other)).unwrap();
+    assert_ne!(fake.request(3)["key"], first["key"]);
+
+    // A backend that exits non-zero failed outright: no write is in doubt.
+    std::fs::write(fake.dir().join("exit"), "").unwrap();
+    let failed = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
+    assert_eq!(failed.code(), "inbox_backend_failed");
+}
+
+#[test]
 fn a_config_that_does_not_parse_is_refused_by_its_code() {
     let fake = Fake::new(30);
     let config = fake.temp.path().join("data").join("config.toml");

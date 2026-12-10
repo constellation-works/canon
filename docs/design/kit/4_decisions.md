@@ -326,10 +326,10 @@ STD-03@3:
   its digest (`app/setup/rule.rs:65`). A failed clone withdraws only the mirror,
   a fetch cache that holds no operator work (`git/mirror.rs:484`). `sync`
   refuses before it writes anything (`app/sync/vendor.rs:312–316`).
-- **§R31: gap, canon backlog *inbox backend outcome unknown*.** The inbox
-  backend call (`app/inbox/backend.rs:186–195`) reports a timeout as the code
-  `inbox_backend_timeout` (:151), which reads as a failure. No request id appears
-  in the inbox code, so a retry cannot be recognized as a repeat.
+- **§R31: met.** An inbox backend `add` whose reply is lost reports
+  `inbox_backend_outcome_unknown` (`app/inbox/backend.rs`, `add`), and the request
+  carries a `key` the backend must be idempotent on. A scribe pickup whose reply is
+  lost is reported `outcome unknown` (`app/inbox/import.rs`, `cli_pickup`).
 - **§R32: gap for `status`; met for `fetch` and `sync`.** `fetch` runs
   `git fetch --prune origin` (`git/mirror.rs:110–123`), and the publication probe
   fetches each advertised tip's history before it judges containment

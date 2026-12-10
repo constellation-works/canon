@@ -426,7 +426,12 @@ onto an item.
 - The command runs through the core's `script/` module, the one that runs a child other
   than `git`: a fixed argv, no shell, its own process group, a deadline, stdout capped and an
   environment of `PATH`, `HOME` and the names `[inbox] env` allows. Its failures are typed and
-  name it: `inbox_backend_failed`, `inbox_backend_timeout`, `inbox_backend_refused`.
+  name it: `inbox_backend_failed`, `inbox_backend_timeout`, `inbox_backend_refused`. An `add`
+  whose reply is lost (a deadline stop, an interruption, an answer cut or unreadable) is
+  `inbox_backend_outcome_unknown`, because the command assigns the id and canon cannot tell
+  whether it stored the item (STD-03 §R31); the request carries a `key`, a digest of the item
+  as sent, and the command must be idempotent on it. A scribe pickup lost the same way is
+  reported `outcome unknown` in `unnoted`.
 - An imported correction's quote is the verbatim words the entry holds: scribe's `quote`
   when set (a spoken instruction under an agent's statement, or a turn scribe checked), else
   an owner's entry's `content`. An owner's `said` is the `#scribe` line, only `#scribe approve

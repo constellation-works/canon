@@ -10,15 +10,20 @@
 )]
 
 use crate::app::amend::Input;
+use crate::app::inbox::import::cli_pickup;
 use crate::app::inbox::{self, Command, Imported, Outcome, Scribe};
+use crate::script::Call;
 use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
+use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A scribe that logs each call and answers `entry list` from `list.json`
-/// in its root; `entry pickup` fails while `fail-pickup` exists.
+/// in its root; `entry pickup` fails while `fail-pickup` exists and stalls
+/// while `sleep-pickup` does.
 const FAKE_SCRIBE: &str = r#"#!/bin/sh
 root="$SCRIBE_ROOT"
 case "$1" in --root=*) root="${1#--root=}"; shift ;; esac
@@ -26,6 +31,7 @@ printf '%s\n' "$*" >> "$root/calls"
 case "$1 $2" in
   "entry list") cat "$root/list.json" ;;
   "entry pickup")
+    if [ -e "$root/sleep-pickup" ]; then sleep 5; fi
     if [ -e "$root/fail-pickup" ]; then echo "spool locked" >&2; exit 1; fi
     echo '{"entry": "ok"}' ;;
   *) echo "unknown call" >&2; exit 2 ;;
@@ -164,7 +170,7 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
         filed
             .unnoted
             .as_deref()
-            .is_some_and(|why| why.contains("spool locked"))
+            .is_some_and(|why| why.contains("spool locked") && !why.contains("outcome unknown"))
     }));
     assert_eq!(
         first.skipped.len(),
@@ -233,6 +239,37 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
     assert_eq!(
         fake.calls().first().unwrap(),
         "entry list --tag standard --status active --json"
+    );
+}
+
+#[test]
+fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
+    let fake = Fake::new();
+    let Scribe::Cli { program, .. } = &fake.scribe else {
+        panic!("not a cli scribe");
+    };
+    let call = Call::new(
+        vec![program.clone()],
+        Duration::from_secs(1),
+        vec![
+            (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
+            (OsString::from("SCRIBE_ROOT"), fake.root().into_os_string()),
+        ],
+    )
+    .unwrap();
+    std::fs::write(fake.root().join("sleep-pickup"), "").unwrap();
+    let why = cli_pickup(&call, "standard-1").unwrap_err();
+    assert!(
+        why.contains("outcome unknown") && why.contains("deadline"),
+        "{why}"
+    );
+
+    std::fs::remove_file(fake.root().join("sleep-pickup")).unwrap();
+    std::fs::write(fake.root().join("fail-pickup"), "").unwrap();
+    let why = cli_pickup(&call, "standard-1").unwrap_err();
+    assert!(
+        why.contains("spool locked") && !why.contains("outcome unknown"),
+        "an exit is a failure: {why}"
     );
 }
 
