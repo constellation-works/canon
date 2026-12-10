@@ -2,7 +2,7 @@
 type: guide
 summary: How to set up a checkout of canon, the checks a change must pass, and how agents may work on it.
 created_date: 2026-11-22
-updated_date: 2026-11-25
+updated_date: 2026-12-10
 ---
 
 # Contributing
