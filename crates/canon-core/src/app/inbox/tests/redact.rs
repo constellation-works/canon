@@ -263,6 +263,91 @@ fn drafting_stores_no_secret_in_the_change() {
     assert_database_clean(&temp);
 }
 
+/// A correction, as its owner files it, whose quote holds [`VALUE`]: filing
+/// masks the quote, so the stored item holds `see ***`.
+fn redacted_correction() -> NewItem {
+    let mut item = new(Kind::Correction);
+    item.quote = Some(format!("see {VALUE}"));
+    item
+}
+
+/// A change whose `why` repeats the quote with the secret unmasked.
+fn change_quoting_the_secret() -> serde_json::Value {
+    let mut change: serde_json::Value = serde_json::from_str(CHANGE).unwrap();
+    change["why"] = serde_json::Value::String(format!("Asked to see {VALUE}."));
+    change
+}
+
+#[test]
+fn drafting_refuses_the_unredacted_quote_of_a_redacted_correction() {
+    let (_temp, runtime, origin) = secret_runtime();
+    let filed = inbox::exec(&runtime, &origin, Command::File(redacted_correction()))
+        .into_parts()
+        .0;
+    assert!(matches!(filed, Ok(Outcome::Changed { .. })), "{filed:?}");
+    assert_eq!(
+        stored(&runtime, &origin)[0]
+            .said
+            .as_ref()
+            .unwrap()
+            .quote
+            .as_str(),
+        "see ***"
+    );
+
+    let drafted = inbox::exec(
+        &runtime,
+        &origin,
+        Command::Draft {
+            id: ItemId::FIRST,
+            input: Input::Json(change_quoting_the_secret().to_string().into_bytes()),
+        },
+    )
+    .into_parts()
+    .0;
+
+    assert_eq!(drafted.unwrap_err().code(), "item_quote_in_draft");
+    let items = stored(&runtime, &origin);
+    assert!(items[0].draft.is_none());
+}
+
+#[test]
+fn writing_refuses_a_stored_draft_whose_redaction_holds_the_quote() {
+    let (temp, runtime, origin) = secret_runtime();
+    let item = rule::item(
+        {
+            let mut item = redacted_correction();
+            item.quote = Some(String::from("see ***"));
+            item
+        },
+        "house",
+        ItemId::FIRST,
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .unwrap();
+    let draft = Draft::try_from(change_quoting_the_secret()).unwrap();
+    let item = rule::drafted(item, draft, OffsetDateTime::UNIX_EPOCH).unwrap();
+    Store::open(temp.path().join("data"))
+        .write(|tx| {
+            tx.inbox().put(&item)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let written = inbox::exec(
+        &runtime,
+        &origin,
+        Command::Write {
+            id: ItemId::FIRST,
+            dir: temp.path().join("canon"),
+        },
+    )
+    .into_parts()
+    .0;
+
+    assert_eq!(written.unwrap_err().code(), "item_quote_in_draft");
+}
+
 #[test]
 fn resolving_stores_no_secret_in_the_reason() {
     let (temp, runtime, origin) = secret_runtime();

@@ -20,7 +20,12 @@ pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, 
     let redactor = Redactor::from_env(ctx.state().env());
     let (input, expected) = {
         let item = rule::found(inbox.get(&id)?, &id, inbox.path())?;
-        let draft = redactor.draft(rule::draft_of(&item)?)?;
+        // The quote guard runs on the draft as stored and again on what
+        // amend is given: a redacted quote and an unredacted draft meet
+        // only after the draft is masked.
+        rule::draft_of(&item)?;
+        let redacted = redactor.item(item.clone())?;
+        let draft = rule::draft_of(&redacted)?;
         // A draft is for its canon: another canon with the same standard
         // at the same version would take it silently.
         if let Some(held) = canon_of(&dir)?
