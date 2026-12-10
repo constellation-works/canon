@@ -1308,3 +1308,71 @@ fn confirm_keeps_a_checkout_whose_branch_changed_after_discovery() {
     assert!(fixture.wt_merged.exists());
     assert!(!fixture.wt_detached.exists());
 }
+
+#[test]
+fn confirm_keeps_dirty_worktree_with_untracked_symlink_to_directory() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    // A clean base, then an untracked symlink to an existing directory beside
+    // another uncommitted change. Git cannot save the link to a directory as a
+    // patch, so the worktree must be kept rather than deleted without it.
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+    fs::write(wt.join("tracked.txt"), "v2 uncommitted\n").unwrap();
+    fs::create_dir(wt.join("sub")).unwrap();
+    fs::write(wt.join("sub").join("f.txt"), "in sub\n").unwrap();
+    std::os::unix::fs::symlink("sub", wt.join("dir_link")).unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("dir_link"), "{stderr}");
+    assert!(wt.exists(), "dirty worktree was removed: {stderr}");
+    assert_eq!(
+        fs::read_link(wt.join("dir_link")).unwrap(),
+        PathBuf::from("sub")
+    );
+    assert_eq!(
+        fs::read_to_string(wt.join("tracked.txt")).unwrap(),
+        "v2 uncommitted\n"
+    );
+
+    // Other selected worktrees are still removed.
+    assert!(!fixture.wt_merged.exists());
+    assert!(!fixture.wt_detached.exists());
+}
+
+#[test]
+fn confirm_saves_untracked_symlink_to_file_as_a_symlink() {
+    let fixture = setup_repo_fixture();
+    let wt = &fixture.wt_dirty;
+
+    git_in(&fixture.temp, wt, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt.join("untracked.txt")).unwrap();
+    fs::write(wt.join("tracked.txt"), "v2 uncommitted\n").unwrap();
+    std::os::unix::fs::symlink("tracked.txt", wt.join("file_link")).unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let patch_path = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let base = reported_base(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let verify_wt = restore_detached(&fixture, "verify-file-symlink", &base);
+    git_in(
+        &fixture.temp,
+        &verify_wt,
+        &["apply", patch_path.to_str().unwrap()],
+    );
+    assert_eq!(
+        fs::read_link(verify_wt.join("file_link")).unwrap(),
+        PathBuf::from("tracked.txt")
+    );
+    assert_eq!(
+        fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
+        "v2 uncommitted\n"
+    );
+}

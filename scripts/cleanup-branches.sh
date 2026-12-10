@@ -15,7 +15,8 @@
 # reports the base commit it applies to. The patch directory is created under TMPDIR,
 # /tmp or /var/tmp, whichever is the first whose canonical path lies outside
 # every selected worktree; when none does, the dirty worktree is kept and the
-# failure is reported.
+# failure is reported. A dirty worktree whose changes cannot all be captured as a
+# patch, such as an untracked symlink to a directory, is kept and reported.
 # A selected worktree is rechecked against Git's current registration before
 # it is removed; one that is no longer registered, now holds main or agent-main,
 # or holds a different branch is kept and reported as changed since discovery.
@@ -168,17 +169,25 @@ save_worktree_patch() {
     fi
 
     local rel_path=""
+    local one_patch="$scratch_dir/untracked-one.patch"
     while IFS= read -r -d '' rel_path; do
         [[ -n "$rel_path" ]] || continue
-        if [[ -d "$wt_path/$rel_path" && ! -L "$wt_path/$rel_path" ]]; then
-            echo "cleanup-branches: cannot capture untracked directory as patch: $wt_path/$rel_path" >&2
+        # `[[ -d ]]` follows links, so a symlink to a directory is refused too.
+        # `git diff --no-index` cannot read one: it writes nothing and fails.
+        if [[ -d "$wt_path/$rel_path" ]]; then
+            echo "cleanup-branches: cannot capture untracked directory (or symlink to one) as patch: $wt_path/$rel_path" >&2
             return 1
         fi
         local diff_rc=0
-        (cd "$wt_path" && git "${diff_cfg[@]}" diff --no-index --no-ext-diff --no-textconv --no-color --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
-        if [[ "$diff_rc" -gt 1 ]]; then
+        (cd "$wt_path" && git "${diff_cfg[@]}" diff --no-index --no-ext-diff --no-textconv --no-color --binary -- /dev/null "$rel_path" </dev/null) >"$one_patch" || diff_rc=$?
+        # Exit 1 means the file differs from /dev/null, which is the normal
+        # result for a new file. A path whose diff writes nothing is not saved,
+        # whatever the exit code.
+        if [[ "$diff_rc" -gt 1 || ! -s "$one_patch" ]]; then
+            echo "cleanup-branches: cannot capture untracked path as patch: $wt_path/$rel_path" >&2
             return 1
         fi
+        cat "$one_patch" >>"$patch_file"
     done <"$untracked_list"
 
     [[ -s "$staged_patch_file" || -s "$patch_file" ]]
