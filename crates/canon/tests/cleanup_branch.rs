@@ -31,7 +31,6 @@ struct RepoFixture {
     wt_dirty: PathBuf,
     wt_merged: PathBuf,
     wt_detached: PathBuf,
-    dirty_base_rev: String,
 }
 
 fn git_in(temp: &cw_testkit::TempRoot, dir: &Path, args: &[&str]) -> Output {
@@ -139,10 +138,6 @@ fn setup_repo_fixture() -> RepoFixture {
         ],
     );
     commit_file(&temp, &wt_dirty, "tracked.txt", "v1\n", "orbit work");
-    let dirty_base_rev = String::from_utf8(git_in(&temp, &wt_dirty, &["rev-parse", "HEAD"]).stdout)
-        .unwrap()
-        .trim()
-        .to_string();
     fs::write(wt_dirty.join("tracked.txt"), "v2 uncommitted\n").unwrap();
     fs::write(wt_dirty.join("untracked.txt"), "brand new file\n").unwrap();
 
@@ -190,7 +185,6 @@ fn setup_repo_fixture() -> RepoFixture {
         wt_dirty,
         wt_merged,
         wt_detached,
-        dirty_base_rev,
     }
 }
 
@@ -230,6 +224,73 @@ fn run_cleanup(fixture: &RepoFixture, cwd: &Path, args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output_with_deadline()
         .unwrap()
+}
+
+/// Drops every reflog entry and unreachable object, so that only what a ref
+/// still reaches survives. A tip that outlived cleanup by luck would not.
+fn expire_unreachable(fixture: &RepoFixture) {
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["reflog", "expire", "--expire=now", "--all"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["gc", "-q", "--prune=now"],
+    );
+}
+
+/// The base a saved patch line reports, as the operator reads it from stdout.
+fn reported_base(stdout: &str, prefix: &str, worktree_hint: &str) -> String {
+    stdout
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix(prefix)?;
+            let (_, meta) = rest.split_once(" (worktree:")?;
+            if !meta.contains(worktree_hint) {
+                return None;
+            }
+            let base = meta.split_once("base: ")?.1.trim_end_matches(')');
+            Some(base.to_string())
+        })
+        .unwrap_or_else(|| panic!("missing reported base for {worktree_hint} in:\n{stdout}"))
+}
+
+/// The ref and SHA a `Preserved unmerged tip:` line reports for `hint`.
+fn reported_tip(stdout: &str, hint: &str) -> (String, String) {
+    stdout
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("Preserved unmerged tip: ")?;
+            let (pair, meta) = rest.split_once(" (")?;
+            if !meta.contains(hint) {
+                return None;
+            }
+            let (git_ref, sha) = pair.split_once(' ')?;
+            Some((git_ref.to_string(), sha.to_string()))
+        })
+        .unwrap_or_else(|| panic!("missing preserved tip for {hint} in:\n{stdout}"))
+}
+
+/// Checks out `rev` detached in a fresh worktree after every unreachable object
+/// is gone, using only what the operator was told.
+fn restore_detached(fixture: &RepoFixture, name: &str, rev: &str) -> PathBuf {
+    expire_unreachable(fixture);
+    let verify_wt = fixture.temp.elsewhere(name);
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            verify_wt.to_str().unwrap(),
+            rev,
+        ],
+    );
+    verify_wt
 }
 
 #[test]
@@ -373,20 +434,10 @@ fn confirm_saves_dirty_worktree_patches_and_removes_selected_items() {
         ]
     );
 
-    // Verify the saved patch restores both tracked and untracked changes on top of the base commit.
-    let verify_wt = fixture.temp.elsewhere("verify-patch");
-    git_in(
-        &fixture.temp,
-        &fixture.primary,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            verify_wt.to_str().unwrap(),
-            &fixture.dirty_base_rev,
-        ],
-    );
+    // Verify the saved patch restores both tracked and untracked changes on top
+    // of the base commit the output reported, with no SHA taken before cleanup.
+    let base = reported_base(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let verify_wt = restore_detached(&fixture, "verify-patch", &base);
     git_in(
         &fixture.temp,
         &verify_wt,
@@ -603,19 +654,9 @@ fn confirm_preserves_staged_unstaged_and_untracked_changes_together() {
     assert!(staged_patch.is_file(), "{staged_patch:?}");
     assert!(worktree_patch.is_file(), "{worktree_patch:?}");
 
-    let verify_wt = fixture.temp.elsewhere("verify-staged-and-worktree");
-    git_in(
-        &fixture.temp,
-        &fixture.primary,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            verify_wt.to_str().unwrap(),
-            &base_rev,
-        ],
-    );
+    let base = reported_base(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    assert_eq!(base, base_rev, "reported base must be the checkout's HEAD");
+    let verify_wt = restore_detached(&fixture, "verify-staged-and-worktree", &base);
     git_in(
         &fixture.temp,
         &verify_wt,
@@ -706,19 +747,9 @@ fn confirm_preserves_staged_only_worktree_in_index() {
         .collect();
     assert_eq!(entries, vec![staged_patch.clone()]);
 
-    let verify_wt = fixture.temp.elsewhere("verify-staged-only");
-    git_in(
-        &fixture.temp,
-        &fixture.primary,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            verify_wt.to_str().unwrap(),
-            &base_rev,
-        ],
-    );
+    let base = reported_base(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    assert_eq!(base, base_rev, "reported base must be the checkout's HEAD");
+    let verify_wt = restore_detached(&fixture, "verify-staged-only", &base);
     git_in(
         &fixture.temp,
         &verify_wt,
@@ -839,19 +870,9 @@ fn saved_patches_stay_applicable_under_color_and_textconv_config() {
         reported_patch_for(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
     let worktree_patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
 
-    let verify_wt = fixture.temp.elsewhere("verify-color-textconv");
-    git_in(
-        &fixture.temp,
-        &fixture.primary,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            verify_wt.to_str().unwrap(),
-            &base_rev,
-        ],
-    );
+    let base = reported_base(&stdout, "Saved dirty worktree staged patch: ", "wt-dirty");
+    assert_eq!(base, base_rev, "reported base must be the checkout's HEAD");
+    let verify_wt = restore_detached(&fixture, "verify-color-textconv", &base);
     git_in(
         &fixture.temp,
         &verify_wt,
@@ -912,19 +933,8 @@ fn untracked_only_worktree_is_dirty_and_recoverable_when_untracked_status_is_hid
     let patch_path = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
     assert!(patch_path.is_file(), "{patch_path:?}");
 
-    let verify_wt = fixture.temp.elsewhere("verify-untracked-only");
-    git_in(
-        &fixture.temp,
-        &fixture.primary,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            verify_wt.to_str().unwrap(),
-            &fixture.dirty_base_rev,
-        ],
-    );
+    let base = reported_base(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let verify_wt = restore_detached(&fixture, "verify-untracked-only", &base);
     git_in(
         &fixture.temp,
         &verify_wt,
@@ -972,19 +982,8 @@ fn assert_backup_survives_tmpdir(fixture: &RepoFixture, tmpdir: &Path, label: &s
         .collect();
     assert!(leftovers.is_empty(), "{label}: scratch left: {leftovers:?}");
 
-    let verify_wt = fixture.temp.elsewhere("verify-surviving-backup");
-    git_in(
-        &fixture.temp,
-        &fixture.primary,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            verify_wt.to_str().unwrap(),
-            &fixture.dirty_base_rev,
-        ],
-    );
+    let base = reported_base(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    let verify_wt = restore_detached(fixture, "verify-surviving-backup", &base);
     git_in(
         &fixture.temp,
         &verify_wt,
@@ -1043,4 +1042,162 @@ fn backup_moves_out_of_a_selected_worktree_reached_through_a_symlink() {
     fs::create_dir_all(exclude.parent().unwrap()).unwrap();
     fs::write(&exclude, "scratch-tmp/\n").unwrap();
     assert_backup_survives_tmpdir(&fixture, &link, "symlink");
+}
+
+#[test]
+fn confirm_pins_unmerged_branch_tips_so_removed_commits_can_be_restored() {
+    let fixture = setup_repo_fixture();
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    // A branch with no checkout, and one that was checked out in a removed worktree.
+    let (local_ref, local_sha) = reported_tip(&stdout, "branch: unmerged-local");
+    let (orbit_ref, orbit_sha) = reported_tip(&stdout, "branch: orbit/task-1");
+    assert!(
+        local_ref.starts_with("refs/cleanup-backups/"),
+        "{local_ref}"
+    );
+    assert!(
+        stdout.contains("Unmerged tips preserved under: refs/cleanup-backups/"),
+        "{stdout}"
+    );
+    // The worktree and branch steps report the checked-out branch once.
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("Preserved unmerged tip: "))
+            .filter(|line| line.contains(&orbit_ref))
+            .count(),
+        1,
+        "{stdout}"
+    );
+    // Merged branches stay reachable from agent-main and need no pin.
+    let pinned: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with("Preserved unmerged tip: "))
+        .collect();
+    assert!(
+        pinned
+            .iter()
+            .all(|line| !line.contains("merged-topic") && !line.contains("orbit/branch-only")),
+        "{stdout}"
+    );
+    assert!(!list_branches(&fixture.temp, &fixture.primary).contains(&"unmerged-local".into()));
+
+    expire_unreachable(&fixture);
+    for (git_ref, sha, subject) in [
+        (&local_ref, &local_sha, "unmerged local"),
+        (&orbit_ref, &orbit_sha, "orbit work"),
+    ] {
+        let resolved = String::from_utf8(
+            git_in(
+                &fixture.temp,
+                &fixture.primary,
+                &["rev-parse", &format!("{git_ref}^{{commit}}")],
+            )
+            .stdout,
+        )
+        .unwrap();
+        assert_eq!(resolved.trim(), sha);
+        let log = String::from_utf8(
+            git_in(
+                &fixture.temp,
+                &fixture.primary,
+                &["log", "-1", "--format=%s", git_ref],
+            )
+            .stdout,
+        )
+        .unwrap();
+        assert_eq!(log.trim(), subject);
+    }
+
+    // The operator restores a branch from the reported ref alone.
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["branch", "restored-local", &local_ref],
+    );
+    let restored = fixture.temp.elsewhere("restored-local");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            restored.to_str().unwrap(),
+            "restored-local",
+        ],
+    );
+    assert_eq!(
+        fs::read_to_string(restored.join("local.txt")).unwrap(),
+        "local\n"
+    );
+}
+
+#[test]
+fn confirm_pins_detached_worktree_tip_so_it_can_be_restored() {
+    let fixture = setup_repo_fixture();
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!fixture.wt_detached.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (git_ref, sha) = reported_tip(&stdout, "detached HEAD");
+    assert!(git_ref.contains("/detached/"), "{git_ref}");
+
+    let restored = restore_detached(&fixture, "restored-detached", &sha);
+    assert_eq!(
+        fs::read_to_string(restored.join("detach.txt")).unwrap(),
+        "d\n"
+    );
+    let via_ref =
+        String::from_utf8(git_in(&fixture.temp, &fixture.primary, &["rev-parse", &git_ref]).stdout)
+            .unwrap();
+    assert_eq!(via_ref.trim(), sha);
+}
+
+#[test]
+fn confirm_keeps_unmerged_items_when_their_tips_cannot_be_pinned() {
+    let fixture = setup_repo_fixture();
+    // A regular file where the recovery namespace must be created blocks every pin.
+    let common = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", "--git-common-dir"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let refs_dir = fixture.primary.join(common.trim()).join("refs");
+    fs::write(refs_dir.join("cleanup-backups"), "not a directory\n").unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("failed to pin unmerged tip"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("Preserved unmerged tip"), "{stdout}");
+
+    // Unmerged work stays put; merged work is still cleaned up.
+    assert!(fixture.wt_dirty.exists());
+    assert!(fixture.wt_detached.exists());
+    let branches = list_branches(&fixture.temp, &fixture.primary);
+    assert!(
+        branches.contains(&"unmerged-local".to_string()),
+        "{branches:?}"
+    );
+    assert!(
+        branches.contains(&"orbit/task-1".to_string()),
+        "{branches:?}"
+    );
+    assert!(
+        !branches.contains(&"merged-topic".to_string()),
+        "{branches:?}"
+    );
+    assert!(!fixture.wt_merged.exists());
 }

@@ -262,7 +262,7 @@ ci:
 		echo "ci: passed; no gate skipped for a missing tool" >&2; \
 	fi
 
-# Destructive with CONFIRM=1: discards in-progress task branches and worktrees (uncommitted work is saved as patches first).
+# Destructive with CONFIRM=1: discards in-progress task branches and worktrees (uncommitted work is saved as patches and unmerged tips are pinned under refs/cleanup-backups/ first).
 cleanup-branches:
 ifeq ($(CONFIRM),1)
 	./scripts/cleanup-branches.sh --confirm
