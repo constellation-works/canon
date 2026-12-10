@@ -116,3 +116,65 @@ fn certify_writes_one_row_per_file_and_drops_unbound_rows() {
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
     goldens().assert("output/certify.txt", &text(&again.stdout));
 }
+
+#[test]
+fn certify_refuses_a_format_two_subgroup_with_malformed_binds_and_writes_nothing() {
+    let fx = Fixture::new();
+    let canon = fx.elsewhere("canon");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    let url = "https://example.invalid/canon";
+    fx.serve(url, &canon);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\nformat = 2\ncanon = \"{url}\"\nstandards = [\"STD-02\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/code.rs"), "fn main() {}\n").unwrap();
+    fx.git(&dir, &["init", "-q", "-b", "main"]);
+    let synced = run_in(&fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopt"]);
+    let args = [
+        "certify",
+        "--standard",
+        "STD-02",
+        "--by",
+        "a-reader",
+        "src/code.rs",
+    ];
+    let first = run_in(&fx, &dir, &args);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let ledger = dir.join("canon.certified/STD-02.tsv");
+    let before = std::fs::read_to_string(&ledger).unwrap();
+    // The subgroup the file binds through is read in place of the canon's.
+    let rules = dir.join("docs/standards/STD-02-todo-comments/rust/rules.md");
+    let written = std::fs::read_to_string(&rules).unwrap();
+    assert!(written.contains("globs: [\"**/*.rs\"]"));
+    std::fs::write(
+        &rules,
+        written.replacen("globs: [\"**/*.rs\"]", "colours: [red]", 1),
+    )
+    .unwrap();
+
+    let resolved = run_in(&fx, &dir, &["resolve", "--paths", "src/code.rs", "--json"]);
+    let payload: Value = serde_json::from_slice(&resolved.stdout).unwrap();
+    assert_eq!(payload["errors"][0]["code"], "binds_invalid", "{payload}");
+    let out = run_in(&fx, &dir, &[&args[..], &["--json"]].concat());
+
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("binds_invalid"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), before);
+}

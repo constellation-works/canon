@@ -318,7 +318,7 @@ impl RuleSets {
     /// Why the standard `id`'s vendored copy cannot be read whole, when it
     /// cannot: not vendored, ambiguous, invalid, or its `binds` or
     /// `rules.toml` unreadable.
-    pub(crate) fn problem(&self, id: &str) -> Option<&Problem> {
+    pub(crate) fn problem(&self, id: &str) -> Option<Problem> {
         self.loaded.problem(id)
     }
 

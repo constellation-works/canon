@@ -111,11 +111,35 @@ impl Loaded {
         self.vendored.get(id).map(|standard| standard.version)
     }
 
-    /// The first problem the read met with the standard `id`.
-    pub(super) fn problem(&self, id: &str) -> Option<&Problem> {
-        self.problems
+    /// The first problem the read met with the standard `id`, or, for a
+    /// format 2 copy, the first applicable subgroup whose `binds` is
+    /// malformed, as `canon resolve` reports it.
+    pub(super) fn problem(&self, id: &str) -> Option<Problem> {
+        if let Some(found) = self
+            .problems
             .iter()
             .find(|problem| problem.standard.as_deref() == Some(id))
+        {
+            return Some(found.clone());
+        }
+        if !self.second {
+            return None;
+        }
+        let standard = self.vendored.get(id)?;
+        standard
+            .parts
+            .iter()
+            .skip(1)
+            .filter(|part| part::applies(part, id, &self.adopt, &self.profile))
+            .find_map(|part| {
+                frontmatter::binds(&part.text).err().map(|message| Problem {
+                    code: "binds_invalid",
+                    standard: Some(id.to_owned()),
+                    rule: None,
+                    pin: Some(standard.version),
+                    message,
+                })
+            })
     }
 
     /// The live rules a reader checks in the file `path` for the standard
