@@ -41,7 +41,11 @@ fn commit(root: &Path) -> Option<String> {
         return None;
     }
     let hash = git(root, &["rev-parse", SHORT_HASH, "HEAD"])?;
-    let changes = git(root, &["status", "--porcelain"])?;
+    // `--no-optional-locks` keeps status from refreshing and writing `index`
+    // under `index.lock`: a build beside a concurrent `git add` or `commit`
+    // must not fail on that lock, and the write must not bump the index mtime
+    // that `watch` reruns on.
+    let changes = git(root, &["--no-optional-locks", "status", "--porcelain"])?;
     let dirty = if changes.is_empty() { "" } else { "-dirty" };
     Some(format!("{hash}{dirty}"))
 }
