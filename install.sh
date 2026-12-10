@@ -36,6 +36,10 @@ case "$(uname -s)" in
         # The Linux release binaries are GNU builds, which cannot start on musl.
         # A musl loader may also be installed on a glibc host, so require a
         # positive glibc report instead of treating that loader's presence as proof.
+        # A distribution replaces the `GNU libc` pkgversion in glibc's banner
+        # (Gentoo, Buildroot, Yocto), so the report is glibc if the banner names
+        # it, or if the banner has glibc's `ldd (...) N.N` shape and its copyright
+        # block names the Free Software Foundation and glibc ldd's authors.
         ldd_version=
         if command -v ldd >/dev/null 2>&1; then
             ldd_version=$(ldd --version 2>&1 || true)
@@ -44,6 +48,9 @@ case "$(uname -s)" in
             fail "the Linux release binaries need glibc and this system uses musl; build canon from source"
         fi
         printf '%s\n' "$ldd_version" | grep -qiE 'glibc|gnu libc' ||
+            { printf '%s\n' "$ldd_version" | grep -qE '^ldd \(.+\) [0-9]+\.[0-9]+' &&
+                printf '%s\n' "$ldd_version" | grep -qi 'free software foundation' &&
+                printf '%s\n' "$ldd_version" | grep -qi 'Roland McGrath and Ulrich Drepper'; } ||
             fail "could not confirm glibc from ldd; GNU Linux binaries require glibc, so install a working glibc ldd or build canon from source"
         target="$arch-unknown-linux-gnu"
         ;;

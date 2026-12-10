@@ -107,6 +107,24 @@ if [ "${FAKE_LDD:-}" = glibc ]; then
     printf 'ldd (GNU libc) 2.39\n'
     exit 0
 fi
+# glibc built with a distribution's pkgversion in place of `GNU libc`; the
+# copyright block after the banner is the same in every glibc build.
+if [ "${FAKE_LDD:-}" = glibc-vendor ]; then
+    printf 'ldd (Gentoo 2.39-r6 (patchset 4)) 2.39\n'
+    printf 'Copyright (C) 2024 Free Software Foundation, Inc.\n'
+    printf 'This is free software; see the source for copying conditions.  There is NO\n'
+    printf 'warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n'
+    printf 'Written by Roland McGrath and Ulrich Drepper.\n'
+    exit 0
+fi
+# A banner of glibc's shape and generic FSF notice from a tool that is not
+# glibc: the banner and notice alone must not select the GNU asset.
+if [ "${FAKE_LDD:-}" = vendor-other ]; then
+    printf 'ldd (Acme Tools 1.0) 1.0\n'
+    printf 'Copyright (C) 2024 Free Software Foundation, Inc.\n'
+    printf 'Written by the Acme Tools maintainers.\n'
+    exit 0
+fi
 printf 'ldd: unrecognized libc report\n' >&2
 exit 1
 LDD
@@ -138,6 +156,13 @@ cmp "$binary" "$installed"
 export EXPECTED_ASSET="$gnu_asset"
 FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc \
     FAKE_MUSL_LOADER_PATH="$musl_loader" sh install.sh "$version"
+test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
+cmp "$binary" "$installed"
+
+# A glibc whose distribution replaced the `GNU libc` pkgversion still selects
+# the GNU asset: the fake curl refuses any other URL.
+FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc-vendor \
+    sh install.sh "$version"
 test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
 cmp "$binary" "$installed"
 
@@ -173,6 +198,17 @@ fi
 grep -F 'could not confirm glibc from ldd' "$fixture/error" > /dev/null ||
     fail "no actionable error for an unrecognized libc report"
 [ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded with an unrecognized libc report"
+cmp "$binary" "$installed"
+
+# A non-glibc banner shaped like glibc's is still insufficient evidence for GNU.
+: > "$FIXTURE_LOG"
+if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=vendor-other \
+    sh install.sh "$version" > "$fixture/error" 2>&1; then
+    fail "installer accepted a non-glibc vendor banner"
+fi
+grep -F 'could not confirm glibc from ldd' "$fixture/error" > /dev/null ||
+    fail "no actionable error for a non-glibc vendor banner"
+[ ! -s "$FIXTURE_LOG" ] || fail "installer downloaded with a non-glibc vendor banner"
 cmp "$binary" "$installed"
 
 # A malformed tag fails before any download.
