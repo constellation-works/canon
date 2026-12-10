@@ -28,7 +28,7 @@ use cw_testkit::Goldens;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::{ChildGuard, Fixture, tree};
+use support::{ChildGuard, Fixture, pause, tree};
 
 /// The vendored directory's files a sync of STD-01 and STD-02 writes.
 const VENDORED: [&str; 22] = [
@@ -1998,11 +1998,13 @@ fn sync_refuses_an_instruction_file_overlapping_vendored_output_before_writing_a
 #[test]
 fn busy_sync_reports_holder_and_retry_hint() {
     let fx = Fixture::new();
-    let dir = adopter_of(&fx, "busy", "https://example.invalid/canon", &["STD-01"]);
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "busy", &canon, &["STD-01"]);
     let before = files(&dir);
     let held = std::fs::File::open(&dir).unwrap();
     held.try_lock().unwrap();
-    let out = run_in(&fx, &dir, &["sync", "--json"]);
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
     let stderr = text(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
@@ -2023,6 +2025,101 @@ fn busy_sync_reports_holder_and_retry_hint() {
     support::assert_lock_holder(&stderr, &dir, std::process::id());
     assert_eq!(files(&dir), before);
     held.unlock().unwrap();
+}
+
+/// Start `canon sync --canon <canon> --to <rev> --json` in `dir` with a
+/// `git` that pauses on its first call, and return once it is paused: the
+/// sync has read the declaration and stamped what it writes, and reads the
+/// canon next, without the worktree lock.
+fn paused_sync(
+    fx: &Fixture,
+    dir: &Path,
+    canon: &Path,
+    rev: &str,
+    ready: &Path,
+    release: &Path,
+) -> ChildGuard {
+    use std::process::Stdio;
+
+    let path = pause::pausing_git(fx, ready, release);
+    let at = canon.display().to_string();
+    let mut child = ChildGuard::new(
+        fx.cmd(&["sync", "--canon", &at, "--to", rev, "--json"])
+            .current_dir(dir)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    pause::within_wait(&mut child, ready).unwrap();
+    child
+}
+
+/// Commit STD-01 at version 2 in `canon`, returning the commit.
+fn bump(fx: &Fixture, canon: &Path) -> String {
+    let rules = canon.join("standards/STD-01-todo-comments/STD-01.md");
+    let original = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, original.replace("version: 1", "version: 2")).unwrap();
+    commit(fx, canon, "version 2")
+}
+
+/// Two syncs of one adopter cannot interleave their writes: a sync paused in
+/// its canon reads, which hold no lock, sees another sync write the copy
+/// meanwhile and refuses under the lock, writing nothing over it.
+#[test]
+fn a_sync_whose_adopter_another_sync_wrote_meanwhile_writes_nothing() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    let second = bump(&fx, &canon);
+    let dir = adopter(&fx, "interleave", &canon, &["STD-01"]);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = pause::Release::new(&release);
+    let child = paused_sync(&fx, &dir, &canon, &second, &ready, &release);
+    let (code, done) = sync_to(&fx, &dir, &canon, &first);
+    let after = files(&dir);
+    release_guard.signal();
+    let out = child.finish();
+
+    assert_eq!(code, Some(0), "{done}");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit", "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("changed since it was read; nothing was written"),
+        "{error}"
+    );
+    assert_eq!(files(&dir), after, "the refused sync wrote");
+    let lock = std::fs::read_to_string(dir.join("docs/standards/canon.lock")).unwrap();
+    assert!(lock.contains(&first), "{lock}");
+}
+
+/// A sync reading the canon holds no lock (STD-03 R1), so a check runs
+/// meanwhile; with nothing written in between, the sync then writes.
+#[test]
+fn a_check_runs_while_a_sync_reads_the_canon() {
+    let fx = Fixture::new();
+    let (canon, first) = canon(&fx);
+    let dir = adopter(&fx, "reading", &canon, &["STD-01"]);
+    let (code, done) = sync_to(&fx, &dir, &canon, &first);
+    assert_eq!(code, Some(0), "{done}");
+    let second = bump(&fx, &canon);
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = pause::Release::new(&release);
+    let child = paused_sync(&fx, &dir, &canon, &second, &ready, &release);
+    let checked = run_in(&fx, &dir, &["check", "--json"]);
+    release_guard.signal();
+    let out = child.finish();
+
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(synced["commit"], second, "{synced}");
 }
 
 /// `canon sync --json` in `dir` against `canon`, its exit code and its error line.

@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 status: Accepted
 feature: 0-canon
 type: design
@@ -573,3 +573,51 @@ moved read as `current`.
   when the clone last fetched, and the operator runs `git fetch` in the clone to refresh it.
 - `fetched` can read older than the true last fetch, so it can look stale for a clone that is
   current.
+
+## Check and sync hold the worktree lock only around reads and writes, never slow work
+
+**Recorded:** 2026-12-10 · found auditing STD-03@3 §R1 (no lock across slow work); applies §R6
+(compare-and-set)
+
+**Code anchors:** `crates/canon-core/src/app/check/run.rs` (`check`),
+`crates/canon-core/src/app/sync/vendor.rs` (`vendor`, `generation`),
+`crates/canon-core/src/worktree/stamp.rs` (`Worktree::stamp`)
+
+### Context
+
+`canon check` held the adopter's worktree lock, shared, while `check.sh` ran, up to its
+600-second deadline. `canon sync` held it, exclusive, across the sealed git reads of the canon
+and the publication probe, which asks the canon's URL over the network. STD-03@3 §R1 forbids a
+lock across a subprocess or network I/O unless the lock only serializes that work, and this
+lock's job is to keep a check or a second sync from seeing half of a sync's writes.
+
+### Decision
+
+- A **stamp** records what a sync writes (`canon.toml`, the vendored directory and everything
+  beneath it, the instruction file as declared and as its links resolve): each entry's kind,
+  size, modification time and, on Unix, its device, inode and change time, without its bytes.
+  Every worktree write renames a new file into place, so any write, creation or removal changes
+  the stamp, a rewrite back to the same bytes included.
+- `sync` reads the declaration, stamps, and then reads the adopter and the canon, computes every
+  file and asks the source for the commit, all without the lock. It then takes the exclusive
+  lock, refuses with `concurrent_edit` if `canon.toml` changed or the stamp differs, and writes
+  under the lock as before. A writer already holding the lock is refused with `concurrent_edit`
+  at that point, after the canon reads, not before them.
+- `check` takes the shared lock, rechecks the pins and the generated list, stamps and releases
+  it; `check.sh` runs without the lock. It then takes the shared lock again and stamps. If the
+  stamps differ, or a writer holds the lock then, the run is refused with `concurrent_edit`
+  (exit 1) and no payload, so no result describes two vendor generations. A sync that writes
+  nothing leaves the stamp, and the check's result, as they were.
+- Rejected: keeping the lock across `check.sh` with a recorded §R1 deviation. Rejected: a stamp
+  of the files' bytes, which would read the vendored tree twice under the lock and miss a
+  generation replaced and restored during one run.
+
+### Consequences
+
+- A sync may now run, and finish, while a check's script runs; that check is then refused and
+  must be run again. A check refused this way already ran its script.
+- A stamp also changes when anything else writes or touches those paths during a run (an editor,
+  `git checkout`, a `chmod`), which refuses the run just as a sync would.
+- On a platform without inode numbers the stamp falls back to size and modification time.
+- A sync's profile detection reads the repository's file names without the lock, as nothing
+  locks those files against other writers anyway.

@@ -21,6 +21,9 @@
 
 pub(crate) mod mcp;
 
+#[cfg(unix)]
+pub(crate) mod pause;
+
 pub(crate) mod script;
 
 use cw_testkit::TempRoot;

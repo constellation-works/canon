@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -268,14 +268,16 @@ its follow-up, or an open point with no decision and no follow-up.
 
 STD-03@3:
 
-- **§R1, slow-work clause: gap, FR-0216** (constellation inbox), which covers
-  both holds. `check` takes the shared worktree lock at
-  `app/check/run.rs:111` and runs `check.sh` under it (`Script::run` at :142),
-  so a subprocess runs under a lock. `sync` holds the exclusive worktree lock
-  from `app/sync/vendor.rs:158` to the end of the function, across the sealed
-  Git reads (:187) and the publication probe `git ls-remote`
-  (:316, `git/mirror.rs:316`). The exception for a lock whose only job is to
-  serialize that work is not claimed for either hold.
+- **§R1, slow-work clause: met** for both holds that the gap FR-0216
+  (constellation inbox) named; see [Check and sync hold the worktree lock only
+  around reads and writes, never slow work](../0-canon/4_decisions.md#check-and-sync-hold-the-worktree-lock-only-around-reads-and-writes-never-slow-work).
+  `check` takes the shared worktree lock to recheck the pins and stamp the
+  vendor generation, drops it before `check.sh` runs (`Script::run` in
+  `app/check/run.rs`), and takes it again after to stamp once more, refusing a
+  run whose stamps differ. `sync` reads the canon with sealed Git and runs the
+  publication probe `git ls-remote` (`git/mirror.rs`) before it takes the
+  exclusive worktree lock in `app/sync/vendor.rs`; under the lock it compares
+  the stamp and writes. Neither hold spans a subprocess or network I/O.
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
   child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
   rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`

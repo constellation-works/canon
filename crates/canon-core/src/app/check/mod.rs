@@ -118,6 +118,12 @@ pub enum Refusal {
     ChecksStale,
     /// The pins changed while the canon was being measured.
     Changed,
+    /// A write replaced part of the vendor generation while `check.sh`
+    /// ran, so its result may describe two generations; it is not reported.
+    Superseded {
+        /// The first path, in order, found changed.
+        path: String,
+    },
     /// A canon commit was asked for and the canon has no mirror.
     NotFetched {
         /// The canon's URL.
@@ -136,7 +142,7 @@ impl Refusal {
             Self::NotSynced { .. } => "check_cannot_run",
             Self::ChecksStale => "checks_stale",
             Self::LockFormat(_) => "format_unsupported",
-            Self::Changed => "concurrent_edit",
+            Self::Changed | Self::Superseded { .. } => "concurrent_edit",
             Self::NotFetched { .. } => "canon_not_fetched",
             Self::Canon(refusal) => refusal.code(),
         }
@@ -157,6 +163,10 @@ impl Refusal {
             Self::Changed => {
                 "the vendored pins changed during check; run canon check again".to_owned()
             }
+            Self::Superseded { path } => format!(
+                "{path} changed while check.sh ran, so its result may mix two vendor \
+                 generations and is not reported; run canon check again"
+            ),
             Self::NotFetched { url } => {
                 format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
             }
@@ -171,7 +181,7 @@ impl Refusal {
             Self::Declaration(refusal) => refusal.kind(),
             Self::NotSynced { .. } => Kind::Usage,
             Self::LockFormat(_) | Self::ChecksStale => Kind::Refused,
-            Self::Changed => Kind::Busy,
+            Self::Changed | Self::Superseded { .. } => Kind::Busy,
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(refusal) => refusal.kind(),
         }
@@ -182,7 +192,9 @@ impl Refusal {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// The check is refused; nothing ran.
+    /// The check is refused: nothing ran, or, for
+    /// [`Refusal::Superseded`], the script ran across a write and its result
+    /// is withheld.
     #[error("{root}: {message}", root = root.display(), message = refusal.message())]
     Refused {
         /// The root, as given.

@@ -863,14 +863,18 @@ nonblocking attempt to take an exclusive lock on the repository directory
 before it reads `canon.toml`, and holds the lock through the write. It fails
 immediately with `concurrent_edit` if that attempt finds the lock held.
 Holders can include another `adopt` on the same repository (even when the
-operations use different Canon data directories), a `sync` from its
-declaration read through its write, or a `check` during its locked pin recheck
-and `check.sh` run. A `check` reads `canon.toml` and measures its pins before
-taking a shared repository lock, so the pin measurement holds no repository
-lock. If `adopt` overlaps that measurement, command start time alone does not
-determine the outcome: `check` can acquire its shared lock before `adopt` makes
-its exclusive attempt. The check then rechecks only `canon.lock`, which
-`adopt` does not change, and it does not read `canon.toml` again.
+operations use different Canon data directories), a `sync` while it compares
+and writes (it reads the canon without the lock), or a `check` during its
+locked pin recheck and stamp, before or after `check.sh` runs; the script
+itself runs without the lock. A `check` reads `canon.toml` and measures its
+pins before taking a shared repository lock, so the pin measurement holds no
+repository lock. If `adopt` overlaps that measurement, command start time
+alone does not determine the outcome: `check` can acquire its shared lock
+before `adopt` makes its exclusive attempt. The check then rechecks
+`canon.lock`, which `adopt` does not change, and, for a format 2 lock,
+compares `canon.toml` with the bytes it measured from. An `adopt` that writes
+`canon.toml` while `check.sh` runs makes that check refuse with
+`concurrent_edit` once the script ends.
 A final byte check before rename also returns `concurrent_edit` if it
 detects an outside edit. Run the command again after the edit completes.
 
@@ -984,19 +988,23 @@ that is not https, ssh or git (`canon_url_unsupported`), a mirror cloned
 from another URL (`mirror_mismatch`), a canon file name that is
 not plain, such as one holding a control character (`path_outside_root`),
 a `canon.toml` changed while it ran, and another operation holds the worktree lock
-(`concurrent_edit`: a sync holds an exclusive advisory lock on the repository
-directory from before it reads the declaration until after it writes the files,
-even across different data directories, so overlapping syncs never mix pins;
-a check holds it shared while `check.sh` runs, so checks overlap but a sync is refused until they finish;
-the refused one writes nothing, run it again once the other
-finishes). On Linux the error includes one shared or exclusive holder's process
+(`concurrent_edit`: a sync stamps what it writes, `canon.toml`, the vendored
+directory and the instruction file, by each entry's kind, size and change
+identity, then reads the canon and asks its source without a lock; it then
+takes an exclusive advisory lock on the repository directory, even across
+different data directories, and writes only when the lock is free and nothing
+it stamped changed since, so overlapping syncs never mix pins; a check takes
+the lock shared only to read and stamp, so a sync may write while `check.sh`
+runs, and that check is then refused; the refused sync writes nothing, run it
+again once the other finishes). On Linux the error includes one shared or exclusive holder's process
 ID when the kernel exposes it; the identity is diagnostic and can be unavailable or change as
 the lock is released. Then run `sh docs/standards/check.sh`:
 format.md §7 says what it checks and how it exits.
 
 A sync never writes a `canon.lock` that pins a commit the canon's declared
-URL does not have. After the refusals above are checked and before anything
-is written to the adopter, while it holds the worktree lock, sync asks the `[adopt] canon`
+URL does not have. After the refusals above are checked, except
+`concurrent_edit`, which sync checks once it holds the worktree lock, and
+before it takes that lock or writes anything, sync asks the `[adopt] canon`
 URL whether the commit is on it: one of the commits its branches
 (`refs/heads/*`) or tags (`refs/tags/*`) advertise, or an ancestor of one; a
 commit only on another ref, such as a pull request's, is not. Its `git` runs
@@ -1105,8 +1113,14 @@ stage nor the `canon check` reading clones or fetches the canon; a selected scri
 above).
 
 A concurrent sync can make check return `concurrent_edit`; wait for the writer
-to finish and run `canon check` again. Check holds the repository lock while
-the script runs and refuses if the pins changed during measurement.
+to finish and run `canon check` again. Check takes the repository lock, shared,
+to recheck the pins and stamp what a sync writes (`canon.toml`, the vendored
+directory and the instruction file), runs the script without it, and takes it
+again to stamp once more. It refuses if the pins changed during measurement,
+if a writer holds the lock at either point, or if the two stamps differ,
+because a sync, an `adopt` or anything else wrote, created or removed one of
+those files while the script ran; that refusal withholds the script's result
+and prints no payload. A sync that writes nothing leaves the result standing.
 
 With a canon to read, the mirror `canon fetch` fills or a local clone
 `--canon <dir>`, at its default commit or `--to <rev>`, it also says how far
@@ -1120,7 +1134,8 @@ the mirror may be older than `canon.lock`. It never fetches: with no mirror,
 or a mirror or canon it cannot read (a URL that names no mirror, no
 `origin/HEAD`, a `canon.toml` the format rejects), it leaves the distance
 out, says why in a notice, and continues toward the script. The later lock
-and pin recheck can still refuse with `concurrent_edit` before launch. If
+and pin recheck can still refuse with `concurrent_edit` before launch, and
+the stamp after the script can refuse with it too. If
 `--to` or `--canon` is explicit, the selected revision or local clone must be
 readable; otherwise the check refuses before the script runs with no payload:
 exit 1, including `canon_not_fetched` when `--to` is used without a mirror, or
