@@ -6,6 +6,12 @@ use crate::format::adopt::parse_citation;
 use crate::format::baseline::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The prefix of the line `check.sh` prints for a script it could not run.
+const CANNOT_RUN: &str = "canon check: cannot run";
+
+/// The prefix of the line `check.sh` prints when it refuses the run itself.
+const REFUSED: &str = "canon check: FAIL: ";
+
 /// The rows being counted, by standard (in [`order`]) and rule.
 type Rows = BTreeMap<((usize, String), u32), Row>;
 
@@ -69,6 +75,21 @@ pub(super) fn findings(lines: &[String]) -> Vec<Finding> {
             ))
     });
     found
+}
+
+/// Why `check.sh` says a script could not run, from its first such line:
+/// the script's name and the reason, as the line gives them.
+pub(super) fn cannot_run(lines: &[String]) -> Option<String> {
+    lines.iter().find_map(|line| {
+        line.strip_prefix(CANNOT_RUN)
+            .map(|rest| rest.trim_start_matches(':').trim().to_owned())
+    })
+}
+
+/// Whether `check.sh` refused the run before any script ran, as it does for
+/// a vendored file changed by hand: each such refusal prints a `FAIL` line.
+pub(super) fn refused_run(lines: &[String]) -> bool {
+    lines.iter().any(|line| line.starts_with(REFUSED))
 }
 
 /// A standard id as a sort key: `STD-9` before `STD-10`.

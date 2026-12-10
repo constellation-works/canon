@@ -1,6 +1,6 @@
 //! The finding line's grammar, the counts per rule and the bounded list.
 
-use crate::app::audit::rule::{bounded, finding, findings, tally};
+use crate::app::audit::rule::{bounded, cannot_run, finding, findings, refused_run, tally};
 use crate::app::audit::{Finding, Rule};
 use crate::format::baseline::Entry;
 use std::collections::BTreeSet;
@@ -53,6 +53,27 @@ fn a_path_with_a_colon_keeps_it_unless_digits_follow() {
     assert_eq!((kept.path.as_str(), kept.line), ("a:b/c.rs", None));
     let split = finding("STD-12 §R1 a:b/c.rs:7: x").expect("a finding");
     assert_eq!((split.path.as_str(), split.line), ("a:b/c.rs", Some(7)));
+}
+
+#[test]
+fn a_script_check_sh_could_not_run_is_read_beside_its_findings() {
+    let beside = [
+        "STD-12 §R13 a.rs: long".to_owned(),
+        "canon check: cannot run scripts/b.sh (exit 2)".to_owned(),
+    ];
+    assert_eq!(
+        cannot_run(&beside),
+        Some("scripts/b.sh (exit 2)".to_owned())
+    );
+    assert_eq!(cannot_run(&beside[..1]), None);
+    assert!(!refused_run(&beside));
+    assert_eq!(
+        cannot_run(&["canon check: cannot run: canon.baseline is not a regular file".to_owned()]),
+        Some("canon.baseline is not a regular file".to_owned())
+    );
+    assert!(refused_run(&[
+        "canon check: FAIL: vendored files do not match".to_owned()
+    ]));
 }
 
 #[test]

@@ -130,7 +130,8 @@ canon audit --standard STD-12 --json
 A read. It runs the selected scripts under the same containment as `canon check`, reads their
 finding lines, and prints for each rule: findings, files with findings, and the baseline's
 total for that rule. With `--json` it also lists the findings, bounded. It never fails on
-findings: exit 1 is kept for a script that could not run.
+findings: exit 2 is kept for a script that could not run, and exit 1 for a run `check.sh`
+refused before any script ran.
 
 As built, it runs the generated `check.sh` as `canon check` runs it, not each script
 alone, so the integrity stage, the freshness refusals and the containment are `check`'s; it

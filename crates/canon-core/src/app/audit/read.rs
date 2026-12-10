@@ -36,10 +36,15 @@ pub(super) fn audit(ctx: &Ctx<'_>, root: PathBuf, standards: &[String]) -> Resul
     let executed = execute(ctx, &root)?;
     let (path, ran) = (executed.path, executed.ran);
     let found = rule::findings(&ran.lines);
+    // check.sh exits 1 when a script found something even if another could
+    // not run, so its own line is read before the exit code.
+    if let Some(stuck) = rule::cannot_run(&ran.lines) {
+        return Err(refused(Refusal::CannotRun { why: stuck, path }));
+    }
     match ran.ended {
         Ended::Exited(0) => {}
         Ended::Exited(1) if !found.is_empty() => {}
-        Ended::Exited(1) => {
+        Ended::Exited(1) if rule::refused_run(&ran.lines) => {
             return Err(refused(Refusal::Failed {
                 detail: first_failure(&ran.lines),
                 path,
