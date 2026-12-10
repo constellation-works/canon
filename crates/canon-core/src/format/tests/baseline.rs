@@ -20,7 +20,7 @@ fn each_line_is_a_rule_a_count_and_a_path() {
 #[test]
 fn a_rules_total_sums_its_paths_in_the_files_order() {
     let (entries, faults) = parse(
-        "STD-9 §R2\t1\ta.rs\nSTD-12 §R13\t4\ta.rs\nSTD-12 §R13\t3\tb.rs\nSTD-12 §R1\t2\ta.rs\n\
+        "STD-09 §R2\t1\ta.rs\nSTD-12 §R13\t4\ta.rs\nSTD-12 §R13\t3\tb.rs\nSTD-12 §R1\t2\ta.rs\n\
          STD-12 §R2\t18446744073709551615\ta.rs\nSTD-12 §R2\t1\tb.rs\n",
     );
 
@@ -32,7 +32,7 @@ fn a_rules_total_sums_its_paths_in_the_files_order() {
     assert_eq!(
         found,
         [
-            ("STD-9 §R2".to_owned(), 1),
+            ("STD-09 §R2".to_owned(), 1),
             ("STD-12 §R1".to_owned(), 2),
             ("STD-12 §R2".to_owned(), u64::MAX),
             ("STD-12 §R13".to_owned(), 7),
