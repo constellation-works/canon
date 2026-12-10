@@ -7,14 +7,15 @@ status: Accepted
 feature: certification-ledger
 type: design
 doc_role: decisions
-summary: "Decisions for the certification ledger: it lives in the adopter's repository, anyone may write a row, canon stores no findings, only files are certified, and a new version voids rows rule by rule."
+summary: "Decisions for the certification ledger: it lives in the adopter's repository, anyone may write a row, canon stores no findings, only files are certified, a new version voids rows rule by rule, and the ledger's directory is fixed."
 ---
 
 # Decisions: certification ledger
 
 A decision is recorded here by title, with what forced it, what was chosen and what it costs.
-The owner approved the design and these five choices together on 2026-12-10, each as the draft
-recommended. The mechanisms are in [2_design.md](2_design.md).
+The owner approved the design and the first five choices together on 2026-12-10, each as the
+draft recommended. The sixth was made as the build started. The mechanisms are in
+[2_design.md](2_design.md).
 
 ## The ledger lives in the adopter's repository
 
@@ -124,6 +125,28 @@ A row stops holding when a reader-checked rule that binds its file was added or 
 - A version that changes only mechanical rules costs no reading.
 - Cost: the test trusts `added` and `changed`, so a rule whose `added` is `unknown` never
   makes a file due.
+
+## The ledger's directory is fixed
+
+**Recorded:** 2026-12-10 · no public task · changes the approved design before it was built
+**Principles:** CP-3 over CP-2: the ledger is found the way `canon.baseline` is, and a name of the adopter's choosing waits for one who needs it.
+
+### Context
+
+The approved design named the ledger's directory by a new `[adopt] certified` key. The
+[format](../../format.md) lets only a later format add a key, so the key needed format 3 or a
+broken promise, and no adopter has asked for another name.
+
+### Decision
+
+The directory is `canon.certified/` beside `canon.toml`, and no key names it. A later format
+may add one.
+
+### Consequences
+
+- The ledger ships without a new format version, and one path is the ledger in every
+  repository.
+- Cost: an adopter that already uses that name for something else cannot move the ledger.
 
 ## Task References
 
