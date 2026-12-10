@@ -4,6 +4,7 @@
 
 use super::backend::Inbox;
 use super::file::canon_of;
+use super::redact::Redactor;
 use super::rule;
 use super::{Error, Outcome};
 use crate::app::amend::{self, Input};
@@ -16,9 +17,10 @@ use std::path::PathBuf;
 /// the amend app as its input.
 pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, Error> {
     let inbox = Inbox::open(ctx.state())?;
+    let redactor = Redactor::from_env(ctx.state().env());
     let (input, expected) = {
         let item = rule::found(inbox.get(&id)?, &id, inbox.path())?;
-        let draft = rule::draft_of(&item)?;
+        let draft = redactor.draft(rule::draft_of(&item)?)?;
         // A draft is for its canon: another canon with the same standard
         // at the same version would take it silently.
         if let Some(held) = canon_of(&dir)?

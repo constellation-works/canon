@@ -14,6 +14,25 @@ const MASK: &str = "***";
 /// masking it would mask every ordinary use of the word (STD-05 R14).
 const MIN_VALUE_CHARS: usize = 8;
 
+/// Common words that are not credential values even when an environment
+/// variable with a secret-bearing name holds one (STD-05 R14).
+const ORDINARY_VALUES: [&str; 14] = [
+    "authentication",
+    "authorization",
+    "credential",
+    "credentials",
+    "definitely",
+    "development",
+    "example",
+    "password",
+    "passwords",
+    "placeholder",
+    "production",
+    "secret",
+    "secrets",
+    "token",
+];
+
 /// The variables whose live values are masked wherever they appear: the
 /// credentials an operator's agent and git tooling keep in the environment.
 /// A secret under another name is caught only when it has a known shape.
@@ -104,6 +123,7 @@ impl Redactor {
             .iter()
             .filter_map(|name| env.var(name)?.to_str())
             .filter(|value| value.chars().count() >= MIN_VALUE_CHARS)
+            .filter(|value| !ordinary_value(value))
             .map(str::to_owned);
         Self::with_values(values)
     }
@@ -154,10 +174,19 @@ impl Redactor {
             item.state = State::Rejected(self.long("reason", reason)?);
         }
         if let Some(draft) = &item.draft {
-            let object = self.json(Value::Object(draft.as_map().clone()));
-            item.draft = Some(Draft::try_from(object).map_err(|err| invalid(&err))?);
+            item.draft = Some(self.draft(draft)?);
         }
         Ok(item)
+    }
+
+    /// `draft` with every string value redacted before amend persists it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] if the value no longer has the draft's object shape.
+    pub(super) fn draft(&self, draft: &Draft) -> Result<Draft, Error> {
+        let object = self.json(Value::Object(draft.as_map().clone()));
+        Draft::try_from(object).map_err(|err| invalid(&err))
     }
 
     fn line(&self, field: &'static str, value: &Line) -> Result<Line, Error> {
@@ -192,6 +221,14 @@ fn invalid(err: &InboxError) -> Error {
 /// Whether `ch` can be part of an identifier or a word.
 fn word(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
+}
+
+/// Whether `value` is a common ordinary word, rather than a credential.
+fn ordinary_value(value: &str) -> bool {
+    value.chars().all(char::is_alphabetic)
+        && ORDINARY_VALUES
+            .iter()
+            .any(|ordinary| value.eq_ignore_ascii_case(ordinary))
 }
 
 /// Whether `ch` can be part of a provider key.
@@ -238,11 +275,18 @@ fn mask_bearer(text: &str) -> String {
         if start < last || text[..start].chars().next_back().is_some_and(word) {
             continue;
         }
+        let authorization_header = lower[..start]
+            .trim_end()
+            .strip_suffix("authorization:")
+            .is_some_and(|prefix| prefix.chars().next_back().is_none_or(|ch| !word(ch)));
         let len = text[from..]
             .find(|ch: char| !(ch.is_ascii_alphanumeric() || "._~+/=-".contains(ch)))
             .unwrap_or(text.len() - from);
         let secret = &text[from..from + len];
-        if len >= MIN_VALUE_CHARS && secret.bytes().any(|byte| byte.is_ascii_digit()) {
+        if len > 0
+            && (authorization_header
+                || len >= MIN_VALUE_CHARS && secret.bytes().any(|byte| byte.is_ascii_digit()))
+        {
             out.push_str(&text[last..from]);
             out.push_str(MASK);
             last = from + len;

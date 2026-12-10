@@ -14,7 +14,7 @@ use crate::app::inbox::rule;
 use crate::app::inbox::{self, Command, Filter, NewItem, Outcome, Resolution};
 use crate::{Env, Origin, Runtime, State};
 use canon_store::Store;
-use canon_store::contract::{Item, ItemId, Kind};
+use canon_store::contract::{Draft, Item, ItemId, Kind};
 use cw_testkit::TempRoot;
 use time::OffsetDateTime;
 
@@ -25,7 +25,7 @@ const VALUE: &str = "hunter2-hunter2-live";
 const GITHUB_KEY: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
 
 /// The writers `inbox` has, each tested here or in `import.rs`.
-const WRITERS: [&str; 4] = ["file", "draft", "resolve", "import"];
+const WRITERS: [&str; 5] = ["file", "draft", "resolve", "import", "write"];
 
 fn redactor() -> Redactor {
     Redactor::from_env(&Env::from_vars([
@@ -55,11 +55,23 @@ fn a_short_value_and_an_unlisted_variable_mask_nothing() {
 }
 
 #[test]
+fn an_ordinary_word_in_a_secret_variable_is_not_masked() {
+    let env = Env::from_vars([("GITHUB_TOKEN", "credential")]);
+    let redactor = Redactor::from_env(&env);
+    let text = "the credential is stored here";
+    assert_eq!(redactor.text(text), text);
+}
+
+#[test]
 fn a_bearer_token_and_a_provider_key_are_masked() {
     let masked = redactor().text(&format!(
-        "curl -H 'Authorization: Bearer abc123.def456-ghi' and {GITHUB_KEY}; AKIAABCDEFGHIJKLMNOP"
+        "curl -H 'Authorization: Bearer abc123.def456-ghi' and {GITHUB_KEY}; \
+         AKIAABCDEFGHIJKLMNOP; Authorization: Bearer alphabetic-token"
     ));
-    assert_eq!(masked, "curl -H 'Authorization: Bearer ***' and ***; ***");
+    assert_eq!(
+        masked,
+        "curl -H 'Authorization: Bearer ***' and ***; ***; Authorization: Bearer ***"
+    );
 }
 
 #[test]
@@ -122,7 +134,8 @@ fn writer(command: &Command) -> Option<&'static str> {
         Command::Draft { .. } => Some("draft"),
         Command::Resolve { .. } => Some("resolve"),
         Command::Import { .. } => Some("import"),
-        Command::List(_) | Command::Show(_) | Command::Write { .. } => None,
+        Command::Write { .. } => Some("write"),
+        Command::List(_) | Command::Show(_) => None,
     }
 }
 
@@ -271,4 +284,89 @@ fn resolving_stores_no_secret_in_the_reason() {
     let items = stored(&runtime, &origin);
     assert_eq!(items[0].state.outcome().as_deref(), Some("see *** and ***"));
     assert_database_clean(&temp);
+}
+
+#[test]
+fn writing_a_legacy_draft_redacts_it_before_amend_persists() {
+    let (temp, runtime, origin) = secret_runtime();
+    let data = temp.path().join("data");
+    let store = Store::open(&data);
+    let mut change: serde_json::Value = serde_json::from_str(CHANGE).unwrap();
+    change["text"] = serde_json::Value::String(leaky());
+    let draft = Draft::try_from(change).unwrap();
+    let item = rule::item(
+        new(Kind::Gap),
+        "example",
+        ItemId::FIRST,
+        time::OffsetDateTime::UNIX_EPOCH,
+    )
+    .unwrap();
+    let item = rule::drafted(item, draft, time::OffsetDateTime::UNIX_EPOCH).unwrap();
+    store
+        .write(|tx| {
+            tx.inbox().put(&item)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let dir = temp.path().join("canon");
+    copy_fixture(
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/canon")),
+        &dir,
+    );
+    for args in [
+        &(["init", "-q"][..]),
+        &(["add", "-A"][..]),
+        &([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        ][..]),
+    ] {
+        assert!(
+            temp.command("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    let written = inbox::exec(
+        &runtime,
+        &origin,
+        Command::Write {
+            id: ItemId::FIRST,
+            dir: dir.clone(),
+        },
+    )
+    .into_parts()
+    .0;
+    assert!(
+        matches!(written, Ok(Outcome::Written { .. })),
+        "{written:?}"
+    );
+    let standard =
+        std::fs::read_to_string(dir.join("standards/STD-02-todo-comments/STD-02.md")).unwrap();
+    assert!(standard.contains("***"), "{standard}");
+    assert!(!standard.contains(VALUE) && !standard.contains(GITHUB_KEY));
+}
+
+fn copy_fixture(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let source = entry.unwrap().path();
+        let target = to.join(source.file_name().unwrap());
+        if source.is_dir() {
+            copy_fixture(&source, &target);
+        } else {
+            std::fs::copy(source, target).unwrap();
+        }
+    }
 }
