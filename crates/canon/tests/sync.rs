@@ -496,10 +496,14 @@ fn fetch_fills_the_mirror_and_sync_reports_what_changed_between_pins() {
     )
     .unwrap();
     std::fs::write(one.join("checks/ran.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::remove_file(one.join("checks/broken.sh")).unwrap();
+    std::fs::write(one.join("checks/new.py"), "print('new')\n").unwrap();
     let second = commit(&fx, &canon, "STD-01 v2");
     let stale = run_in(&fx, &dir, &["sync", "--json"]);
     let refetched = run_in(&fx, &dir, &["fetch", "--json"]);
     let updated = run_in(&fx, &dir, &["sync", "--json"]);
+    let resynced = run_in(&fx, &dir, &["sync"]);
+    let reverted = run_in(&fx, &dir, &["sync", "--to", &first]);
     let pinned = run_in(&fx, &dir, &["sync", "--to", &first, "--json"]);
 
     let error: serde_json::Value = serde_json::from_slice(&unfetched.stderr).unwrap();
@@ -524,7 +528,31 @@ fn fetch_fills_the_mirror_and_sync_reports_what_changed_between_pins() {
     assert_eq!(updated["changelog"][0]["version"], 2);
     assert_eq!(
         updated["scripts"],
-        serde_json::json!([{"path": "STD-01-todo-comments/checks/ran.sh", "change": "changed"}])
+        serde_json::json!([
+            {"path": "STD-01-todo-comments/checks/broken.sh", "change": "removed"},
+            {"path": "STD-01-todo-comments/checks/new.py", "change": "added"},
+            {"path": "STD-01-todo-comments/checks/ran.sh", "change": "changed"},
+        ])
+    );
+    let resynced = text(&resynced.stderr);
+    assert!(
+        !resynced.contains("check script"),
+        "a sync that changes no script says nothing about scripts: {resynced}"
+    );
+    let reverted: String = text(&reverted.stderr)
+        .lines()
+        .filter(|line| line.contains("check script"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    goldens().assert("output/sync-scripts.txt", &reverted);
+    assert!(
+        at_first["scripts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|script| script["change"] == "added"),
+        "a standard's first sync adds its scripts: {}",
+        at_first["scripts"]
     );
     assert_eq!(updated["deviations"][0]["rule"], "STD-01@1 §R1");
     assert_eq!(updated["deviations"][0]["version"], 2);

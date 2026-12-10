@@ -9,6 +9,7 @@ use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored
 use crate::app::lint::{answers, missing};
 use crate::composition::Ctx;
 use crate::format::Tree;
+use crate::format::baseline;
 use crate::format::config::{self, Adopt, Canon, Refusal};
 use crate::format::lint::{self, Report};
 use crate::format::vendor::integrity::{self, Integrity, State};
@@ -16,7 +17,7 @@ use crate::format::vendor::lock::{Lock, PrinciplesPin, Unreadable};
 use crate::format::vendor::{CHECK, LOCK, block, report};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,9 @@ pub(crate) struct Located {
 
 struct Comparison<'a> {
     repository: &'a Repository,
+    /// The canon's tree under its `path`, whose scripts an adopter's are
+    /// compared with.
+    tree: &'a Tree,
     current: Option<&'a Tree>,
     view: Option<lint::View>,
     principles: Option<PrinciplesPin>,
@@ -94,6 +98,7 @@ pub(super) fn read(
     };
     let comparison = Comparison {
         repository: &repository,
+        tree: &tree,
         current,
         view: current.map(|tree| lint::view(&canon, tree)),
         principles,
@@ -489,6 +494,12 @@ fn vendored(
             }
         }
     }
+    let known: BTreeSet<String> = standards
+        .iter()
+        .map(|standard| standard.id.clone())
+        .filter(|id| pins.iter().any(|pin| pin.id == *id))
+        .collect();
+    let scripts = report::drift(&files, comparison.tree, &known);
     Ok(Vendored {
         adopt: Box::new(adopt.clone()),
         findings,
@@ -499,7 +510,25 @@ fn vendored(
         pins,
         integrity,
         block,
+        scripts,
+        baseline: baseline_at(repository, commit),
     })
+}
+
+/// The total `canon.baseline` at `commit` records for each rule, from git
+/// objects; none when the repository has no such file. A file that cannot
+/// be read is the reader's error code, so it is never taken for none.
+fn baseline_at(
+    repository: &Repository,
+    commit: &str,
+) -> Result<Vec<baseline::Total>, &'static str> {
+    match repository.read(commit, baseline::FILE) {
+        Ok(bytes) => Ok(baseline::totals(
+            &baseline::parse(&String::from_utf8_lossy(&bytes)).0,
+        )),
+        Err(GitError::NotFound { .. }) => Ok(Vec::new()),
+        Err(err) => Err(err.code()),
+    }
 }
 
 /// The path, beneath the repository root, of the file in the copy at

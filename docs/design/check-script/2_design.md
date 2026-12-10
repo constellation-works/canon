@@ -16,7 +16,8 @@ The owner approved this design on 2026-12-08. Built: the cleared environment, wh
 `cd31031` (section 3), the Python script contract (section 2), which shipped in `b5f4d21`,
 and the count comparison against the baseline (section 5), which shipped in `7a7abc9`.
 `canon audit` (section 4) is built, and so are the `canon baseline` writer and the `canon check --base`
-ratchet (section 5). Not built: the rest of the build order in
+ratchet (section 5). Naming changed scripts in `canon sync` and `canon status --clones`, and
+reading each adopter's baseline totals from git objects there (sections 3 and 4), are built too. Not built: the rest of the build order in
 [1_overview.md section 5](1_overview.md#5-build-order). Command names, flags, file names and
 error codes are settled by the build with goldens. Section 1 says what existed and where it
 was read; section 11 lists what was measured and what was not.
@@ -106,7 +107,7 @@ nothing and makes no network request (STD-05 R20).
 | `check.sh` starts every script under `env -i` with the five variables, as `canon check` already did (shipped in `cd31031`) | Secrets in CI variables (STD-05 R10) | Files under `HOME`, the checkout's own credentials |
 | `python3 -I -B`, one file, standard library | A module planted in the adopter's tree or the user's site; writes beside vendored files | What the standard library itself can do |
 | The integrity check runs before any script | A vendored script edited without its checksum | One edited with it |
-| `canon sync` and `canon status` name each script whose bytes differ between the pin and the target. New | A script that changes with no version change: the reviewer is told code changed | A reviewer who does not read it |
+| `canon sync` and `canon status` name each script whose bytes differ between the pin and the target, added and removed ones included. Built | A script that changes with no version change: the reviewer is told code changed | A reviewer who does not read it |
 | Deadline and output cap | A script that hangs or floods | Only under `canon check`; `check.sh` alone relies on the CI job's limit |
 
 **What nothing enforces.** A script can read any file the CI user can read and open a

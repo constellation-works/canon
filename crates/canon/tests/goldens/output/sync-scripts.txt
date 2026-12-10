@@ -1,0 +1,3 @@
+warning: check script added: docs/standards/STD-01-todo-comments/checks/broken.sh; review it before CI runs it
+warning: check script removed: docs/standards/STD-01-todo-comments/checks/new.py; CI no longer runs it
+warning: check script changed: docs/standards/STD-01-todo-comments/checks/ran.sh; review it before CI runs it

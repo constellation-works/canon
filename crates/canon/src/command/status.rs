@@ -4,8 +4,9 @@
 //! payload (STD-02 R2).
 
 use crate::output::{
-    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusInbox, StatusIntegrity,
-    StatusLint, StatusOldest, StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
+    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusBaseline, StatusInbox,
+    StatusIntegrity, StatusLint, StatusOldest, StatusPayload, StatusPin, StatusScript,
+    StatusStandard, StatusUpkeep,
 };
 use canon_core::app::inbox::{Unresolved, timestamp};
 use canon_core::app::status::{self, Adopter, Outcome, Reading, Upkeep};
@@ -24,9 +25,11 @@ Examples:
 
 It reads the canon at one commit, and each [[canon.adopter]] from its clone
 <clones>/<name> at origin/<branch>, from git objects: nothing is fetched
-or run. --report writes pages to the named directory. An adopter with no
-clone or ref is listed as unread, with the reason. Exits 0 whatever is out
-of step.";
+or run. For each adopter it names the check scripts of its pinned
+standards that differ from the canon's, and the total its canon.baseline
+records per rule. --report writes pages to the named directory. An
+adopter with no clone or ref is listed as unread, with the reason. Exits
+0 whatever is out of step.";
 
 /// Arguments to `status`, and the `status` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -134,6 +137,7 @@ fn output(outcome: Outcome) -> Output {
                     )
                 })
                 .collect();
+            let recorded: Vec<String> = adopters.iter().flat_map(recorded).collect();
             let shadowed = inbox
                 .as_ref()
                 .ok()
@@ -177,6 +181,7 @@ fn output(outcome: Outcome) -> Output {
             output.warnings.extend(shadowed);
             output.warnings.extend(unsupported);
             output.warnings.extend(unpublished);
+            output.warnings.extend(recorded);
             output.notice = Some(notice);
             output
         }
@@ -213,6 +218,9 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
             pins: Vec::new(),
             integrity: None,
             block: None,
+            scripts: Vec::new(),
+            baseline: Vec::new(),
+            baseline_error: None,
         },
         Reading::Read(vendored) => {
             let state = match vendored.integrity.state {
@@ -220,6 +228,10 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                 State::Tampered => "tampered",
                 State::NotChecked => "not_checked",
                 State::LegacyLayout => "legacy_layout",
+            };
+            let (baseline, baseline_error) = match vendored.baseline {
+                Ok(totals) => (totals, None),
+                Err(code) => (Vec::new(), Some(code)),
             };
             let mut paths = vendored.integrity.paths;
             let paths_omitted = paths.len().saturating_sub(PATHS_SHOWN);
@@ -258,8 +270,76 @@ fn adopter(adopter: Adopter) -> StatusAdopter {
                     paths_omitted,
                 }),
                 block: Some(vendored.block),
+                scripts: vendored
+                    .scripts
+                    .into_iter()
+                    .map(|script| StatusScript {
+                        path: script.path,
+                        change: script.change.as_str(),
+                    })
+                    .collect(),
+                baseline: baseline
+                    .into_iter()
+                    .map(|total| StatusBaseline {
+                        rule: total.rule,
+                        count: total.count,
+                    })
+                    .collect(),
+                baseline_error,
             }
         }
+    }
+}
+
+/// What an adopter's copy holds that the owner should see without running
+/// anything: the check scripts that differ from the canon's, and the
+/// findings its baseline tolerates per rule. Each list is cut at
+/// [`PATHS_SHOWN`]; `--json` has them whole.
+fn recorded(adopter: &StatusAdopter) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !adopter.scripts.is_empty() {
+        let shown: Vec<String> = adopter
+            .scripts
+            .iter()
+            .take(PATHS_SHOWN)
+            .map(|script| format!("{} ({})", script.path, script.change))
+            .collect();
+        lines.push(format!(
+            "adopter {}: {} check script(s) differ from the canon's: {}{}",
+            adopter.name,
+            adopter.scripts.len(),
+            shown.join(", "),
+            more(adopter.scripts.len())
+        ));
+    }
+    if !adopter.baseline.is_empty() {
+        let shown: Vec<String> = adopter
+            .baseline
+            .iter()
+            .take(PATHS_SHOWN)
+            .map(|total| format!("{} {}", total.rule, total.count))
+            .collect();
+        lines.push(format!(
+            "adopter {}: canon.baseline records {}{}",
+            adopter.name,
+            shown.join(", "),
+            more(adopter.baseline.len())
+        ));
+    }
+    if let Some(code) = adopter.baseline_error {
+        lines.push(format!(
+            "adopter {}: canon.baseline could not be read ({code})",
+            adopter.name
+        ));
+    }
+    lines
+}
+
+/// `, and N more` for the entries a list cut at [`PATHS_SHOWN`] leaves out.
+fn more(total: usize) -> String {
+    match total.checked_sub(PATHS_SHOWN) {
+        Some(left) if left > 0 => format!(", and {left} more"),
+        Some(_) | None => String::new(),
     }
 }
 

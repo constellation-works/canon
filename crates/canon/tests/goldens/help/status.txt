@@ -25,6 +25,8 @@ Examples:
 
 It reads the canon at one commit, and each [[canon.adopter]] from its clone
 <clones>/<name> at origin/<branch>, from git objects: nothing is fetched
-or run. --report writes pages to the named directory. An adopter with no
-clone or ref is listed as unread, with the reason. Exits 0 whatever is out
-of step.
+or run. For each adopter it names the check scripts of its pinned
+standards that differ from the canon's, and the total its canon.baseline
+records per rule. --report writes pages to the named directory. An
+adopter with no clone or ref is listed as unread, with the reason. Exits
+0 whatever is out of step.

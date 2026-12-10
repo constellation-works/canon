@@ -90,7 +90,7 @@ pub enum Outcome {
         written: usize,
         /// The changelog entries between the old pins and the new.
         changelog: Vec<Entry>,
-        /// The check scripts added or changed.
+        /// The check scripts added, changed or removed.
         scripts: Vec<Script>,
         /// The deviations whose rule changed since they were decided.
         deviations: Vec<Changed>,

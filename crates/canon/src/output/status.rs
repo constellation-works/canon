@@ -104,6 +104,35 @@ pub(crate) struct StatusAdopter {
     /// Whether the instruction file holds the managed block; `null` when
     /// unread.
     pub(crate) block: Option<bool>,
+    /// The check scripts of its pinned standards that differ between its
+    /// pin and the canon; empty when none does, or when unread.
+    pub(crate) scripts: Vec<StatusScript>,
+    /// The total its `canon.baseline` records for each rule, read from git
+    /// objects; empty without a baseline, or when unread.
+    pub(crate) baseline: Vec<StatusBaseline>,
+    /// The error code when its `canon.baseline` could not be read; absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) baseline_error: Option<&'static str>,
+}
+
+/// One check script that differs between an adopter's pin and the canon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusScript {
+    /// Its path under the adopter's vendored directory.
+    pub(crate) path: String,
+    /// `added` (the canon has it, the pin does not), `changed` or `removed`
+    /// (the pin has it, the canon does not).
+    pub(crate) change: &'static str,
+}
+
+/// The findings an adopter's baseline tolerates for one rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusBaseline {
+    /// `STD-nn §Rn`.
+    pub(crate) rule: String,
+    /// The count, summed over its paths.
+    pub(crate) count: u64,
 }
 
 /// One pin against the canon.

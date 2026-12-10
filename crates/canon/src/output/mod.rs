@@ -85,8 +85,8 @@ pub(crate) use resolve::{
 };
 pub(crate) use setup::{SetupFile, SetupPayload, SetupProvider};
 pub(crate) use status::{
-    PATHS_SHOWN, StatusAdopter, StatusInbox, StatusIntegrity, StatusLint, StatusOldest,
-    StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
+    PATHS_SHOWN, StatusAdopter, StatusBaseline, StatusInbox, StatusIntegrity, StatusLint,
+    StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard, StatusUpkeep,
 };
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};
 pub(crate) use upkeep::{
