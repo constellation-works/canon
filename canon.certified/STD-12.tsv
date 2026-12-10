@@ -1,0 +1,19 @@
+# canon certified 1 STD-12
+crates/canon-core/src/composition.rs	6f8f83a62036f846eb365734e36d9e855ecaa682	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-core/src/environment.rs	335cef6da64acd24a92bb08cd0fa62c453ae8bc1	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-core/src/lib.rs	0ec5fe31328b177b1bd76e50d7203948d7e1dc4e	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-core/tests/fixture/canon/standards/STD-02-todo-comments/checks/todo-item.sh	685792a35a42ec153711c92c8f79e8d2d312c6ad	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-store/src/driver/mod.rs	46dfa14e7e328802076eb479bc23583c75bee3b6	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-store/src/driver/sqlite/damage.rs	f0a1ea3b5c3ef316424270a7ee88f8d8928be266	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-store/src/driver/sqlite/mod.rs	98fb28287e0563da605a78e71e438250cd456f4b	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-store/src/tests/mod.rs	0228a630b74aeda95d395f6588a0a1050a7d0d92	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon-store/src/tests/store.rs	07f8943833eca1b1533c2c0c88580f6ebe0202ce	9	open:R6,R17	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/cli.rs	b6fb65dd85b420cd9714bc9b596e96368f372e12	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/lib.rs	1a5f0426cd6fa1c0d9f7c2165501796851710044	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/main.rs	204683a712c83071904f489a5a2279f1a72100f4	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/output/common/error.rs	b93de3cff6a9e503dde8ade0c32644c003c556bd	9	open:R17	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/output/common/mod.rs	feb4a37f1573cd43129c6afea97611d48ad11bc2	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/output/common/payload.rs	cb2ebbc99da7f0fffa174e126e7af47926fd6087	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/output/common/render.rs	10cb706679c8e26eec4a0e0fddca140ee5524dd0	9	open:R17	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/output/common/terminal.rs	ddb0b2e4f7830d42114e313b27e4f27452bec0c2	9	clean	2026-12-10	gemini-4-hydrogen-high
+crates/canon/src/tests/cli.rs	f2089c17b16e35758ead2916d031a25a037650cd	9	clean	2026-12-10	gemini-4-hydrogen-high
