@@ -1307,7 +1307,8 @@ AWS credentials; a value under 8 characters, a common word such as
 `credential`, or inside a longer word is left), `Bearer` tokens and provider
 key shapes (`ghp_`, `github_pat_`, `sk-ant-`, `AKIA` and the like). A secret
 under another variable name is masked only when it has such a shape, so do
-not file one.
+not file one. A `Bearer` token of one or two characters after `Authorization:`
+is replaced with as many `*` instead, so the field does not grow.
 
 `inbox list [DIR]` lists the open and drafted items of the canon DIR names,
 or of every canon when it names none; `--canon`, `--kind`, `--state` and
