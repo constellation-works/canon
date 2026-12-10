@@ -147,3 +147,18 @@ tests:
   expect:
     error:
       code: adopt_not_declared
+- name: due_in_an_unadopted_workspace_is_refused
+  tool: due
+  input: {}
+  expect:
+    error:
+      code: adopt_not_declared
+- name: certify_a_path_outside_the_workspace_is_refused
+  tool: certify
+  input:
+    standard: STD-01
+    by: reader
+    paths: [/etc/passwd]
+  expect:
+    error:
+      code: path_outside_workspace

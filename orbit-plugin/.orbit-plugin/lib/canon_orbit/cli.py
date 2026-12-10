@@ -8,11 +8,13 @@ import traceback
 from . import inbox_backend, schema
 from .context import Context, resolve_config, workspace_root
 from .errors import ToolError
-from .tools import amend, bind, drift, gap, intake, misses, resolve, status, sync
+from .tools import amend, bind, certify, drift, due, gap, intake, misses, resolve, status, sync
 
 TOOLS = {
     "status": status.run,
     "resolve": resolve.run,
+    "due": due.run,
+    "certify": certify.run,
     "amend": amend.run,
     "sync": sync.run,
     "drift": drift.run,

@@ -158,6 +158,23 @@ class Adapter(support.Sandbox):
         out = self.ok(self.app, "resolve", {"paths": [os.path.join(self.app, "README.md")]})
         self.assertEqual(out["standards"], [])
 
+    def test_due_returns_the_command_payload_with_filters(self):
+        filters = {"standard": ["STD-01"], "limit": 2, "lines": 100, "skip": ["other/**"]}
+        expected = self.canon("due", "--dir=" + self.app, "--standard=STD-01",
+                              "--limit=2", "--lines=100", "--skip=other/**")
+        self.assertEqual(self.ok(self.app, "due", filters), expected)
+
+    def test_certify_records_a_row_and_keeps_canon_refusals(self):
+        os.mkdir(os.path.join(self.app, "canon.certified"))
+        request = {"standard": "STD-01", "by": "reader", "paths": ["src/main.rs"]}
+        result = self.ok(self.app, "certify", request)
+        self.assertEqual([row["path"] for row in result["rows"]], ["src/main.rs"])
+        self.assertIn("src/main.rs\t", self.read(self.app, "canon.certified/STD-01.tsv"))
+        before = self.read(self.app, "canon.certified/STD-01.tsv")
+        error = self.refused(self.app, "certify", dict(request, paths=["missing.rs"]))
+        self.assertEqual(error["code"], "path_not_tracked")
+        self.assertEqual(self.read(self.app, "canon.certified/STD-01.tsv"), before)
+
     # sync, drift
 
     def test_sync_rewrites_only_docs_standards_and_agents_and_is_idempotent(self):
