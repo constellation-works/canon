@@ -1,148 +1,99 @@
 ---
 type: architecture
 summary: "The canon-core library as it is: the apps, their flows and rules, composition and the environment capture."
+reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
+question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
 updated_date: 2026-12-10
 ---
 
 # canon-core
 
-The library that holds what the program does. The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates)
-apply to this component; its module tree is [below](#canon-core-library).
-Why it is shaped this way is in the feature design docs listed on the
-[feature board](../design/FEATURES.md).
-For the template's own example, start with
-[2_design.md](../design/_archived/scaffold/2_design.md).
+The `canon-core` library holds all 18 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
+
+The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-core-library). For design intent, see the [feature board](../design/FEATURES.md) or the scaffold [design](../design/_archived/scaffold/2_design.md).
+
+## Contents
+
+- [What it owns](#what-it-owns)
+- [Main modules](#main-modules)
+- [Dependencies](#dependencies)
+- [Entry points](#entry-points)
+- [`canon-core` (library)](#canon-core-library)
 
 ## What it owns
 
-- The apps: one per subject a user names on the command line, each a
-  `cw_app::App` with its `Command`, `Outcome`, typed `Error`, flows and
-  pure rules.
-- Composition: the runtime every command runs against (the data
-  directory, the `State` of the store and the search path `git` is found
-  on, the clock and the audit log), built from the captured environment.
-- The canon format, versions 1 and 2, and its lint, as pure functions over a file tree.
-- A repository's files: its working tree, read and written beneath a root,
-  and its commits, read from git objects through a `git` child.
-- The one read of the process environment (`capture_env`).
-- The re-exports a surface needs, so a surface names only this crate: the
-  store's record shapes, the kit's error type, and the `cw-app` types.
+- **Apps:** One module per command subject (`app/<app>/`), each implementing `cw_app::App` with its `Command`, `Outcome`, typed `Error`, flows, and pure rules.
+- **Composition:** The `Runtime` every command runs against — `State` (store, `PATH`, mirror directory with fetch variables, `check.sh` variables, and captured `Env`), the clock, and the audit log.
+- **Canon format and lint:** Formats 1 and 2, plus foresight and adopter lint checks, as pure functions over an in-memory file `Tree`.
+- **Repository access:** Working-tree reads and writes beneath a contained root (`worktree/`), and commit/history reads from git objects (`git/`).
+- **Subprocess execution:** Supervised runs of an adopter's `check.sh` and configured JSON programs (`script/`).
+- **Environment capture and re-exports:** The single read of process environment (`capture_env`), plus re-exports of store shapes, `cw-base` errors, and `cw-app` types so surfaces depend only on `canon-core`.
 
 ## Main modules
 
-- [app/](../../crates/canon-core/src/app/): one directory per app;
-  `adopt` edits the standards an adopter declares in `canon.toml` under an
-  advisory lock on the repository directory;
-  `check` runs an adopter's `check.sh` without a lock, between two stamps of
-  the vendor generation taken under a shared advisory lock on the repository
-  directory, so checks overlap, a sync may write meanwhile, and a run whose
-  stamps differ is refused; it measures each pin against the canon;
-  `fetch` clones or updates the mirror of the declared canon, and holds the
-  reading of the declaration `sync` shares;
-  `init` starts a canon (its `canon.toml` and the shipped template);
-  `lint` reads a canon from its working tree or a commit and lints it, and
-  holds the missing-directory problem `status` shares;
-  `status` reads a canon at one commit and each adopter's clone at its ref,
-  for the pins' distance, the copy's integrity, the block and the upkeep,
-  and the inbox's unresolved items, and with `--report` the pages written from it;
-  `inbox` files, lists, shows, drafts and resolves inbox items in the
-  store or the command backend the data directory's config.toml names,
-  with bad rows isolated and refused by id, imports scribe's `standard`
-  entries as corrections, and writes a drafted change through `amend`
-  (`canon amend --item`);
-  `migrate` gives a canon in the old layout its `canon.toml` and each
-  standard its `rules.toml`, read from the prose by its pure `rule.rs`;
-  `reindex` rewrites a format 2 canon's generated `INDEX.md` files from the
-  current rules, through `amend`'s lock and guarded write, with no version
-  bump;
-  `amend` writes one change (create, add, change, retire, merge or editorial,
-  and in a format 2 canon convert, place, transfer, split, subgroup, status,
-  principle, retire-standard or the one renumber) to the canon's files in the
-  working tree, linted first, under a lock in the data directory; its pure
-  `text/` writers edit the prose;
-  `sync` vendors the declared standards at one canon commit: it reads and
-  computes without a lock, then writes under an exclusive advisory lock on the
-  repository directory, shared across data directories, only while the stamp
-  of what it writes is unchanged; it holds the reading of a canon commit and
-  the generation stamp `check` shares;
-  `foresight` lists each shipped foresight question with the canon's
-  answer from its foresight.toml;
-  `resolve` says which adopted standards bind a change, read from the
-  declaration and the vendored copy, its pure `rule.rs` matching globs
-  and summarising rules;
-  `certify` writes one row per file to a standard's certification ledger,
-  with each file's rule set read as `resolve` reads it (`RuleSets`), every
-  file checked before the ledger is written whole under the worktree lock
-  `sync` takes;
-  `due` reads, without a lock and writing nothing, each standard's ledger
-  against git's index, the working tree's blob ids and the history, counts
-  the rows that hold, and picks the batch of due files coldest first, a
-  directory's files together, with each file's rule set read as `resolve`
-  reads it;
-  `setup` installs the skill the binary embeds from `plugin/` into each
-  agent harness's user-scope directories, keeping its receipt in the
-  store's `setup` table, and removes what it installed;
-  `upkeep` computes an upkeep pass's candidates from the canon at one
-  commit, read as `status` reads it, with the inbox's items through the
-  inbox app's list read, and writes `kept` and the line that
-  closes a pass under `amend`'s lock and through its guarded write;
-  `health` reports the readings of design §10 at one commit, read as
-  `status` reads it, with the history of each `rules.toml`, each
-  adopter's `[adopt.gates]` and the inbox's items; a reading whose source
-  is missing is unavailable with its reason.
-- [format/](../../crates/canon-core/src/format/): `canon.toml`, the rules
-  file's frontmatter and bullets, `rules.toml`, the `YYYY-MM-DD` date form
-  (`date`, a leaf the others share), the one-line-per-block rule,
-  foresight.toml, its shipped questions and the lint of its answers, `lint::canon`, which reports
-  every problem as a stable code, and `vendor`, every byte a sync writes.
-- [worktree/](../../crates/canon-core/src/worktree/): `Worktree`, the one
-  module that touches a file (STD-02 R47): reads, mode-keeping writes,
-  `tree` and `stamp`, refusing a path that leaves the root, crosses a link or names
-  `.git`.
-- [git/](../../crates/canon-core/src/git/): `Repository`, the full id of a
-  commit, one file at it and the files under a directory at it, the files
-  the index tracks, a blob id of bytes or of working-tree files, and the
-  last commit time of each path in one history walk: canon's
-  adapter over the kit's sealed `cw_git::Git`, keeping canon's names, size
-  caps and error codes; and `mirror::Mirror`, a canon's clone under the data
-  directory, the one `git` that runs with the operator's profile.
-- [script/](../../crates/canon-core/src/script/): `Script`, an adopter's
-  `check.sh` run under the kit's supervisor `cw_supervise::Run`: from the
-  root, in its own process group, with a deadline, capped output and the
-  allow-listed environment `VARS`; and `Call`, a configured program (an
-  inbox backend, scribe) given one JSON request on stdin, with a fixed argv,
-  no shell, a deadline and only the variables its caller allows. The only
-  children of the core that are not `git`.
-- [composition.rs](../../crates/canon-core/src/composition.rs): `start`,
-  the `Runtime`, and the data-directory resolution.
-- [environment.rs](../../crates/canon-core/src/environment.rs):
-  `capture_env`.
+| Module | Role |
+|---|---|
+| [app/](../../crates/canon-core/src/app/) | One directory per domain app (18 apps, listed below) |
+| [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
+| [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links, and `.git` |
+| [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, index, blob ids, history walks) plus `mirror::Mirror` (operator-profile canon clones under the data dir) |
+| [script/](../../crates/canon-core/src/script/) | `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (fixed-argv JSON stdin/stdout for inbox backends and scribe) |
+| [composition.rs](../../crates/canon-core/src/composition.rs) | `start`, `Runtime`, `State`, and data-directory resolution (`--root` > `CANON_ROOT` > `$HOME/.canon`) |
+| [environment.rs](../../crates/canon-core/src/environment.rs) | `capture_env`, the single process-environment snapshot |
+
+### Apps in `app/`
+
+| App | Audited | What it does |
+|---|---|---|
+| `adopt` | yes | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
+| `amend` | yes | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
+| `certify` | yes | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole under `sync`'s worktree lock |
+| `check` | no | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance |
+| `due` | no | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
+| `fetch` | yes | Clones or updates the declared canon's mirror, and owns the declaration reader shared with `sync` |
+| `foresight` | no | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
+| `health` | no | Computes design §10 readings at one commit from `rules.toml` history, adopter `[adopt.gates]`, and inbox items; missing sources report unavailable |
+| `inbox` | mutating | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
+| `init` | yes | Initializes a new canon with `canon.toml` and the shipped standard template |
+| `lint` | no | Reads a canon from its working tree or a git commit and lints it; owns the missing-directory check shared with `status` |
+| `migrate` | yes | Gives a pre-format-1 canon its `canon.toml` and each standard its `rules.toml`, derived from prose by pure `rule.rs` |
+| `reindex` | yes | Rewrites a format 2 canon's generated `INDEX.md` files from current rules via `amend`'s lock and guarded write, without bumping versions |
+| `resolve` | no | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` matches globs and summarises rules |
+| `setup` | yes | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
+| `status` | `--report` | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items; writes `--report` |
+| `sync` | yes | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds |
+| `upkeep` | `keep`, `close` | Computes upkeep candidates from canon commit and `inbox::list`; writes `kept` and closing UPKEEP.md lines via `amend`'s lock and guarded write |
+
+Additional per-app details:
+
+- **`amend` operations:** Supports `create`, `add`, `change`, `retire`, `merge`, and `editorial`, plus format 2 operations `convert`, `place`, `transfer`, `split`, `subgroup`, `status`, `principle`, `retire-standard`, and the single `renumber`.
+- **`check` and `sync` concurrency:** `check` holds a shared advisory lock only while taking generation stamps before and after `check.sh`, so checks overlap and a concurrent `sync` is detected and refused. `sync` owns the canon-commit reader and generation stamp shared with `check`.
+- **`inbox` backends and isolation:** Uses either `canon-store` or the command named by `<root>/config.toml`, never both; bad rows are isolated and refused by id. `inbox` exports `unresolved()` for `status`, `list()` for `upkeep` and `health`, and `unused()` for `health`.
+- **`certify` and `due`:** Both resolve each file's rule set through `resolve`'s `RuleSets`. `due` writes nothing, counts rows that still hold, and groups the coldest-first due batch by directory.
+- **Format leaf (`date`):** `format/date.rs` holds the `YYYY-MM-DD` date parser shared as a leaf by the other `format/` modules.
 
 ## Dependencies
 
-`canon-store`, and the kit's `cw-base` (the one error type), `cw-app`
-(the chokepoint, the environment and the audit log), `cw-git` (running
-`git`) and `cw-supervise` (running an adopter's `check.sh`); `serde` and `toml` for the format, and `sha2` for the
-`SHA256SUMS` a sync writes. It parses no argument
-and touches no terminal; the full list is the table in
-[ARCHITECTURE.md](../../ARCHITECTURE.md#crates).
+`canon-core` depends on `canon-store` and the kit's `cw-base` (shared error type), `cw-app` (chokepoint, environment, audit log), `cw-git` (running `git`), and `cw-supervise` (running `check.sh` and configured JSON programs).
+
+It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sha2` for `SHA256SUMS`, `thiserror`, `time`, and `tracing`. It parses no CLI arguments and touches no terminal; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full table.
 
 ## Entry points
 
-- `capture_env()`: the process environment, once, for `main`.
-- `format::lint::canon(config, tree)`: the lint of a canon, in format 1 or 2,
-  `format::lint::view(canon, tree)` what a format 2 canon says to an adopter's
-  record, the checks of `format::lint::adopter` over that record, and
-  `format::foresight::lint(text, canon, tree)` the lint of its answers, and
-  `format::foresight::citing(text, canon, tree, standard)` the citation errors for one
-  standard's rules, which `amend` checks before it writes.
-- `format::foresight::question::questions()`: the shipped questions, in order.
-- `worktree::Worktree::new(root)` and `git::Repository::new(root, path)`:
-  a repository's files, from a root composition resolved.
-- `start(env, root)`: the runtime for a surface.
-- `app::<app>::exec(runtime, origin, command)`: each app's one entry,
-  forwarding to `cw_app::exec`.
+| Entry point | Purpose |
+|---|---|
+| `capture_env()` | Captures the process environment once, called by `main` |
+| `start(env, root)` | Builds the `Runtime` for a surface from captured `Env` and optional `--root` |
+| `app::<app>::exec(runtime, origin, command)` | Single entry point per app, forwarding to `cw_app::exec` |
+| `format::lint::canon(config, tree)` | Lints a format 1 or 2 canon in memory, returning stable problem codes |
+| `format::lint::view(canon, tree)` | Builds the format 2 canon view checked against an adopter's record |
+| `format::lint::adopter` | Runs format 2 checks over an adopter's declaration, profile, baseline, ledgers, and citations |
+| `format::foresight::lint(text, canon, tree)` | Lints foresight.toml answers against a canon's rules |
+| `format::foresight::citing(text, canon, tree, standard)` | Checks foresight citations for one standard before `amend` writes |
+| `format::foresight::question::questions()` | Returns the shipped foresight questions in order |
+| `worktree::Worktree::new(root)` | Opens a contained working-tree handle for a resolved root |
+| `git::Repository::new(root, path)` | Opens a sealed git-object reader for a resolved root and search path |
 
 ## `canon-core` (library)
 
@@ -165,6 +116,10 @@ app/                 Defines one app per subject; imports composition, format, g
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
     canon.rs         one flow: a canon's canon.toml, standards and foresight.toml, from its working tree or a commit, linted
+  migrate/
+    mod.rs           Command, Outcome, Error, exec, as for init; MigrateApp: cw_app::App (audited)
+    convert.rs       one flow: standards read, each rules.toml and canon.toml built and linted in memory, then written (indexes first, canon.toml last)
+    rule.rs          pure: derives each rule's state, cluster, check kind, origin, and versions from the standard's prose
   amend/
     mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
     change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with
@@ -181,12 +136,12 @@ app/                 Defines one app per subject; imports composition, format, g
     renumber.rs      one flow: the canon's one renumbering, refused while a readable adopter cites a reissued number unversioned
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
-    text/            pure writers of a standard's prose: rule bullets, why.md, checks.md, exemplars, changelog, template
+    text/            pure writers of a standard's prose: standard, subgroup, why.md, checks.md, exemplars, changelog, template
   reindex/
     mod.rs           Command, Outcome, Status, exec, as for init; ReindexApp (audited); its Error is amend's
     write.rs         one flow: the canon opened through amend's reader, each standard's INDEX.md rendered, the result linted, then the files that differ written
   inbox/
-    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() (crate-private) for status; transition(), the existing-item move draft and resolve share
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status, list() for upkeep/health, unused() for health; transition() shared by draft and resolve
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve
     host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write
@@ -240,6 +195,7 @@ app/                 Defines one app per subject; imports composition, format, g
     list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
 format/              Defines the canon format, versions 1 and 2, and its lint; imports no sibling modules.
   config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
+  date.rs            the YYYY-MM-DD date parser and validator shared across format modules
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   baseline.rs        canon.baseline: its entries, malformed lines and repeated keys
   ledger.rs          canon.certified/STD-nn.tsv: its rows, the faults of a header, a row, an order and a repeat, and the file rendered from rows
@@ -286,63 +242,31 @@ environment.rs       Captures the process environment once; imports no sibling m
 composition.rs       Builds the runtime from the captured environment; imports script.
 ```
 
-- An app's public surface is `Command`, `Outcome`, its typed `Error` and
-  `exec(runtime, origin, command) -> Finished<Outcome>`. `exec` is one line:
-  it forwards to the kit's chokepoint, `cw_app::exec`, which starts the
-  audit record of a mutating command (as a failure until the command reports
-  otherwise), runs it, translates its error once and returns the result with
-  the pending record. The surface renders the result, then settles the
-  record. The app supplies what differs by implementing `cw_app::App` on a
-  crate-private marker: its state (the `Store`), whether a command is
-  audited, its dispatch (`run`), and its outcome's record id for the audit
-  line. Nothing calls `run` but the chokepoint
-  (`scripts/check-dependency-direction.sh`). A flow receives the kit's
-  `Ctx` over the store, and reads the clock and the actor from it.
-- A flow loads from one `store.read()`, decides with the app's pure `rule`,
-  and commits in one `store.write(|tx| …)`, re-checking inside the closure
-  anything that must be atomic with the write.
-- An app may call another only through what its `mod.rs` exports. There is
-  no common, shared or util app: code two apps need goes to the lower app.
-- Errors: each unit keeps a typed enum for its own matching (the app's
-  `Error`, composition's, the store's) and translates it into
-  `cw_base::Error` in one `From` impl beside the enum, naming its `Kind` and
-  its stable code. `exec` returns that type, whatever the app; `run` returns the app's typed one. An
-  app's enum holds its own refusals and one `Store(#[from] cw_base::Error)`
-  variant, so a flow uses `?` on a store call with no hand-written
-  conversion. What crosses a crate boundary is `cw_base::Error`: every public
-  store operation returns it, translated at the store's edge, and a caller
-  that needs the store's variant gets it back with `downcast_ref`.
-- `format/` is the canon format ([docs/format.md](../../docs/format.md)) as pure
-  functions over bytes: a caller hands in a `Tree` of a canon's files, so a
-  working tree and a git commit are linted alike. It reads no file and
-  names no store type.
-- `composition.rs` builds the runtime from the captured `Env`: the data
-  directory is the kit's pure function of it (`--root` > `CANON_ROOT` >
-  `$HOME/.canon`). Nothing in the core but `environment.rs` reads the
-  process environment, and nothing discovers a path: the records are reached
-  through the store and the audit log through the kit.
-- `worktree/` is the one module of the core that touches a file: a canon's
-  or an adopter's working tree is the core's subject, so finding, reading and
-  parsing it live together (STD-02@11 §R47). It takes the root from its
-  caller, reads no environment, never imports `app/`, and refuses a path that
-  leaves the root or crosses a link (STD-05). The data directory stays the
-  store's, through `cw_fs`.
-- `git/` reads a commit's files from git objects, as canon's adapter over the
-  kit's `cw_git::Git::sealed` (the child, its cleared environment, deadline,
-  capped output and discovery confined to the root are the kit's). It takes
-  the root and the search path from its caller and keeps canon's rules: the
-  working tree's names, `.DS_Store` skipped, the size caps checked before any
-  blob is read, the mapping to `Tree` and canon's error codes.
-- `script/` is the one module of the core that runs a child other than
-  `git`, and the only one that names `cw_supervise`
-  (`scripts/check-dependency-direction.sh` enforces it). It runs
-  `<path>/check.sh` from the adopter's working tree — expected to be the copy
-  a sync generated, which the launcher does not verify; it refuses only a
-  link at the script or on the way to it. The child's process group,
-  deadline, output cap and allow-listed environment (`VARS`) bound the run
-  without authenticating the script: the integrity checks happen inside the
-  script before it runs any canon check, so the caller must trust that script
-  and the checkout. A sync runs nothing. `Call` runs a program the
-  operator configured (an inbox backend in config.toml, or scribe) the
-  same way, with no shell and an environment of `PATH`, `HOME` and the
-  names its caller allows, and refuses an answer past its cap.
+### App surface and command lifecycle
+
+An app's public surface is `Command`, `Outcome`, its typed `Error`, and `exec(runtime, origin, command) -> Finished<Outcome>`. `exec` is a one-line forward to `cw_app::exec`, which writes the start audit line for mutating commands (recorded as failed until settled), runs the app, translates its error once, and returns the pending record for the surface to settle after rendering.
+
+Each app implements `cw_app::App` on a crate-private marker naming its runtime state (`State`), which commands are audited, its `run` dispatch, and the audit target id. `scripts/check-dependency-direction.sh` forbids calling `run` outside the chokepoint.
+
+A flow receives `Ctx` (`cw_app::Ctx<'_, State>`) for `State`, the clock, and the actor. Store-backed flows load from `store.read()` (or `read_before_write()`), decide with pure `rule` functions, and commit in `store.write(|tx| …)`, re-checking atomic invariants inside the closure.
+
+An app may call another app only through what the other app's `mod.rs` exports. There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
+
+### Error translation
+
+Each unit keeps a typed error enum for internal matching (an app's `Error`, composition's `Error`, the store's `Error`) and translates it into `cw_base::Error` in one `From` impl beside the enum, pairing a `Kind` with a stable code.
+
+`run` returns the app's typed `Error`; `exec` returns `cw_base::Error`. An app enum holds its own refusals plus `Store(#[from] cw_base::Error)` so flows propagate store calls with `?`. Every public store call returns `cw_base::Error`, and callers needing a specific store variant recover it with `downcast_ref`.
+
+### Format, composition, and environment
+
+`format/` implements the [canon format](../../docs/format.md) as pure functions over bytes. Callers hand in an in-memory `Tree` of files so working trees and git commits are linted identically; `format/` reads no files and names no store types.
+
+`composition.rs` builds `Runtime` from the captured `Env`, resolving the data directory purely (`--root` > `CANON_ROOT` > `$HOME/.canon`). Only `environment.rs` reads the process environment, and nothing discovers paths on its own: records go through `Store`, and the audit log goes through `cw-app`.
+
+### Working tree, git, and subprocess boundaries
+
+- **`worktree/`:** The core's one file-access module (STD-02 R47), because a canon's or adopter's working tree is the core's subject. It takes the root from its caller, reads no environment, never imports `app/`, and refuses paths leaving the root or crossing links (STD-05); the data directory stays `canon-store`'s through `cw-fs`.
+- **`git/`:** Canon's adapter over `cw_git::Git::sealed` (cleared env, deadline, capped output, discovery confined to root). It takes the root and search path from its caller, skips `.DS_Store`, checks size caps before reading blobs, maps trees to `Tree`, and assigns canon error codes. `mirror::Mirror` is the one `git` using the operator's profile.
+- **`script/` (`<path>/check.sh`):** The only core module that names `cw_supervise` (`scripts/check-dependency-direction.sh` enforces this). It expects the sync-generated copy but does not verify it, and refuses links along the path. `cw-supervise` bounds process group, deadline, output cap, and `VARS`; integrity checks run inside the script, so callers must trust the checkout. `sync` runs nothing.
+- **`script/` (`Call`):** Runs an operator-configured program (an inbox backend in `<root>/config.toml`, or scribe) under `cw-supervise` with no shell, a fixed argv, JSON on stdin, an environment limited to `PATH`, `HOME`, and caller-allowed variables, and an answer size cap.

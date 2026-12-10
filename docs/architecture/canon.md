@@ -1,65 +1,50 @@
 ---
 type: architecture
 summary: "The canon binary crate as it is: the command line, each command's view, and the MCP server."
+reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
+question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
 updated_date: 2026-12-10
 ---
 
 # canon
 
-The binary crate. The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates)
-apply to this component; its module tree is [below](#canon-binary).
-Why it is shaped this way is in the feature design docs listed on the
-[feature board](../design/FEATURES.md).
-For the template's own example, start with
-[2_design.md](../design/_archived/scaffold/2_design.md).
+The `canon` binary crate owns the CLI command tree, payload rendering, error remedies, and MCP server, delegating all domain rules and persistence to `canon-core`.
+
+The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-binary). For design intent, see the [feature board](../design/FEATURES.md) or the scaffold [design](../design/_archived/scaffold/2_design.md).
 
 ## What it owns
 
-- The one read of the arguments, in `main`.
-- The command tree: every command's arguments, help and examples, declared
-  once with clap.
-- The mapping from parsed arguments to an app's `Command`, and from its
-  `Outcome` to a payload.
-- Each command's human view (a table or a detail text) and its JSON.
-- The remedy printed for an error, and the surface's own failures.
-- The MCP server: one tool per command, with protocol output handled by
-  `cw-mcp`.
-- CLI payloads and error output go through the kit's `cw-cli` sink.
-  `cw-cli` initializes logging separately, outside the sink.
+- The single read of process arguments, in `main`.
+- The command tree: every command's arguments, help, and examples, declared once with clap.
+- The mapping from parsed arguments to an app's `Command`, and from its `Outcome` to a payload.
+- Each command's human view (a table or detail text) and its JSON representation.
+- Surface-owned failures and the user-facing remedy printed for an error code.
+- The MCP server: 24 tools (every command except `setup` and `mcp`), with stdio protocol handled by `cw-mcp`.
+- CLI payload and error output through `cw-cli`'s sink, with `cw-cli` initializing logging separately outside the sink.
 
 ## Main modules
 
-- [main.rs](../../crates/canon/src/main.rs): reads the arguments, has
-  the core capture the environment, calls `run`.
-- [build.rs](../../crates/canon/build.rs): names the source commit in the
-  version the command line and the MCP server report (`0.1.0 (a3f8e3f)`,
-  `-dirty` for a modified tree, the version alone without git metadata).
-- [lib.rs](../../crates/canon/src/lib.rs): `run`, the wiring from the
-  arguments to the rendered result.
-- [cli.rs](../../crates/canon/src/cli.rs): the root command, the global
-  flags and the grouped root help.
-- [command/](../../crates/canon/src/command/): one module per noun, its
-  arguments and its handlers.
-- [mcp/](../../crates/canon/src/mcp/): the tool list and the server.
-- [output/](../../crates/canon/src/output/): the payloads and each
-  command's view.
-- [error.rs](../../crates/canon/src/error.rs): the remedies and the
-  surface's own error codes.
+| Module | Role |
+|---|---|
+| [main.rs](../../crates/canon/src/main.rs) | Captures the environment via `canon-core`, reads process arguments once, and calls `run` |
+| [build.rs](../../crates/canon/build.rs) | Embeds the source commit in `CANON_VERSION` (for example, `0.1.0 (<short commit>)`, with `-dirty` for a modified tree, or the version alone without git metadata) |
+| [lib.rs](../../crates/canon/src/lib.rs) | `run`, wiring argument parsing, terminal decision, logging, runtime startup, dispatch, and rendering |
+| [cli.rs](../../crates/canon/src/cli.rs) | Root command, global flags (`--root`, `--format`, `--json`), conflict checks, and grouped root help |
+| [command/](../../crates/canon/src/command/) | One module per noun for arguments and handlers, plus `change.rs` for shared change input and output |
+| [mcp/](../../crates/canon/src/mcp/) | Tool registry (`tools()`), command-to-tool bridge, and stdio MCP server |
+| [output/](../../crates/canon/src/output/) | Payloads, shared terminal/render/error helpers, and each command's human and JSON views |
+| [error.rs](../../crates/canon/src/error.rs) | Surface-own error codes (`SurfaceError`) and code-keyed remedies (`HINTS` and `COMMAND_HINTS`) |
 
 ## Dependencies
 
-`canon-core`, and the kit's `cw-cli` (the terminal, the sink, error
-rendering, logging and help) and `cw-mcp` (the MCP server). It names no
-store, database or file primitive; the full list of what it may and may not
-depend on is the table in [ARCHITECTURE.md](../../ARCHITECTURE.md#crates).
+`canon` depends on `canon-core` plus the kit's `cw-cli` (terminal probe and decision, output sink, error rendering, logging, and grouped help) and `cw-mcp` (MCP server). It names no store, database, or file primitive; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
 
 ## Entry points
 
-- The `canon` executable: `main`, then `canon::run`.
-- `canon mcp`: the MCP server on stdin and stdout.
-- For tests, the library exports `run`, `every_command` (the command tree)
-  and `mcp_server` (the server over a runtime).
+- **CLI executable (`canon`):** `main`, then `canon::run`.
+- **MCP server (`canon mcp`):** `mcp::serve`, speaking MCP on stdin and stdout.
+- **Library exports (for tests):** `run`, `every_command` (the clap command tree), `mcp_server` (the server over a `Runtime`), and `env_table` (the Markdown environment-variable table checked against `docs/reference.md`).
 
 ## `canon` (binary)
 
@@ -69,8 +54,9 @@ lib.rs               Wires parsing, output, runtime and dispatch; imports cli, c
 cli.rs               Declares the root command and global flags; imports command and error.
 command/             Maps command arguments to apps and payloads; imports error and output.
   <noun>.rs          arguments -> app::<app>::Command; exec; Outcome -> payload; render, then settle
+  change.rs          shared change-input reader (file, stdin `-`, or tool JSON) and written-change payload for amend and inbox
 mcp/                 Serves commands as MCP tools; imports cli, command, error and output.
-  mod.rs             tools(): each command's Args as the input, its summary as the description, its handler as the call; server, serve
+  mod.rs             tools(): each exposed command's Args as the input, its summary as the description, its handler as the call; server, serve
 output/              Renders payloads and command views through the kit; imports error.
   mod.rs             module wiring and re-exports only
   common/            output machinery two or more commands share
@@ -88,37 +74,24 @@ output/              Renders payloads and command views through the kit; imports
 error.rs             Defines surface failures and remedies; imports no sibling modules.
 ```
 
-A command handler maps the parsed arguments to the app's `Command`, calls
-`canon_core::app::<app>::exec` with the runtime and the `Origin`, turns
-the `Outcome` into an output payload, has it rendered, and then settles the
-audit record, handing back any `AuditWarning`. It opens no store, resolves
-no path, reads no environment variable and decides nothing about a record.
-`main` reads the arguments and has the core capture the environment once
-(`canon_core::capture_env()`, over the kit's `Env::capture()`), the only
-read of the process environment; no read of it lives in this crate
-(STD-02 R7). The presentation variables
-(`CANON_FORMAT`, `CANON_LOG`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`,
-`COLUMNS`) are interpreted by `cw-cli` alone: `lib.rs` probes the streams
-once and the kit's `Terminal::decide` makes the one decision about colour,
-width and mode from that probe and the captured `Env`. The template keeps no
-terminal detection, colour decision, sink, table layout or logging setup of
-its own. Errors reach stderr and the exit code only through the kit's
-`Sink::report`, which returns the `Exit` the error's kind calls for; the
-template supplies only the remedy (`error.rs`).
+### Command dispatch and terminal output
 
-The MCP surface is a second mapping onto the same commands, not a second
-set. A tool's input is its command's clap `Args` struct, which also derives
-`Deserialize` and `JsonSchema`, so the parser, `--help` and the tool's
-schema come from one declaration (STD-01 R25); its description is the
-command's summary. The tool's function wraps the input in the CLI's
-`Command` and calls the same handler as the command line, so both reach the
-core through `app::<app>::exec` and the kit's `cw_app::exec`; a tool holds
-no rule, store call or file access. Its result is the value `--json` prints
-(`Payload::json`), and a failure is the command's own error and code, which
-`cw-mcp` answers as a tool error. The server runs against the runtime `run`
-started from the captured `Env`, reads no environment of its own, and never
-writes to stdout outside the protocol. Each call's `Origin` is the `mcp`
-surface and the client's name, so the audit log tells the surfaces apart.
-To add a tool for a new command, give its `Args` the same derives and add
-one line to `tools()` in `mcp/mod.rs`; a test fails while a command has no
-tool or a tool's parameters differ from its command's arguments.
+A command handler maps parsed arguments to an app's `Command`, calls `canon_core::app::<app>::exec` with the runtime and `Origin`, converts the `Outcome` into a payload, renders it, and settles the audit record (returning any `AuditWarning`). It opens no store, resolves no path, reads no environment variable, and enforces no domain rule.
+
+`main` asks `canon-core` to capture the process environment once (`canon_core::capture_env()`, over `cw_app::Env::capture()`), then reads process arguments once; no environment read lives in this crate (STD-02 R7). `lib.rs` probes streams once and lets `cw-cli`'s `Terminal::decide` interpret `CANON_FORMAT`, `CANON_LOG`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and `COLUMNS` to pick colour, width, and output mode.
+
+`canon` keeps no terminal detection, colour logic, sink, table layout, or logging setup of its own. Errors reach stderr and their exit codes only through `cw-cli`'s `Sink::report`, which returns the `Exit` for the error's `Kind`; `error.rs` supplies only the remedy text and surface-own error codes.
+
+### MCP surface
+
+The MCP surface is a second mapping onto the same commands, not a separate set. Each tool's input is its command's clap `Args` struct deriving `Deserialize` and `JsonSchema`, so the CLI parser, `--help`, and the tool's JSON schema share one declaration (STD-01 R25); its description is the command's clap summary.
+
+Each tool wraps its input in `Command` and calls `command::run`, reaching `app::<app>::exec` and `cw_app::exec` with no rules, store calls, or file access of its own. It returns `Payload::json` (the same value `--json` prints), attaches audit warnings under `warnings`, and reports command errors through `cw-mcp`.
+
+The server runs against the `Runtime` that `run` started from the captured `Env`, reads no environment itself, and never writes outside `cw-mcp`'s stdio protocol. Each call sets `Origin` to the `mcp` surface and the client's name so the audit log distinguishes CLI and MCP invocations.
+
+### Adding a command or MCP tool
+
+To expose a new command as an MCP tool, give its `Args` struct the same `Deserialize` and `JsonSchema` derives and add one entry to `tools()` in `mcp/mod.rs`.
+
+The parity test (`crates/canon/tests/tool_parity.rs`) fails if any command lacks a tool or if tool parameters diverge from CLI arguments. One command is intentionally excluded (`NOT_TOOLS`): `setup`, because it writes files loaded by an agent's own harness (STD-05).
