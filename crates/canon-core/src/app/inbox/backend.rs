@@ -212,19 +212,27 @@ fn call(state: &State, backend: Backend) -> Option<Call> {
     Call::new(backend.command, deadline, vars)
 }
 
-/// `add`: store `item` under an id the command assigns. The request carries
+/// `add`: store `item` under an id the command assigns. The item goes without
+/// its id and with its `filed` and `updated`, which the command stores and
+/// echoes. The request carries
 /// a `key` that is the same for the same item, so a command can recognise a
 /// retry of an `add` whose reply was lost. A deadline stop or a reply that
 /// cannot be read is an unknown outcome, not a failure (STD-03 R31).
 pub(super) fn add(call: &Call, item: &Item) -> Result<Item, Error> {
     let mut wire =
         serde_json::to_value(WireItem::from(item)).map_err(|err| internal(call, &err))?;
-    if let Value::Object(map) = &mut wire {
-        for field in ["id", "filed", "updated"] {
-            map.remove(field);
+    let mut keyed = wire.clone();
+    for (value, fields) in [
+        (&mut wire, &["id"][..]),
+        (&mut keyed, &["id", "filed", "updated"][..]),
+    ] {
+        if let Value::Object(map) = value {
+            for field in fields {
+                map.remove(*field);
+            }
         }
     }
-    let key = key(&wire).map_err(|err| internal(call, &err))?;
+    let key = key(&keyed).map_err(|err| internal(call, &err))?;
     let request = json!({"protocol": PROTOCOL, "op": "add", "key": key, "item": wire});
     let stored = one(call, &request)
         .and_then(|stored| same(call, item, &stored, false).map(|()| stored))
@@ -246,7 +254,8 @@ fn unknown_outcome(err: Error) -> Error {
 /// The idempotency key of an `add`: the SHA-256 of the item's fields as
 /// sent, so the retry of one filing carries the key of the first. It leaves
 /// out the id, which the command assigns, and the filing times, which differ
-/// between attempts.
+/// between attempts (the request still carries them: a command stores and
+/// echoes the item whole).
 fn key(wire: &Value) -> Result<String, serde_json::Error> {
     let bytes = serde_json::to_vec(wire)?;
     let mut key = String::with_capacity(64);

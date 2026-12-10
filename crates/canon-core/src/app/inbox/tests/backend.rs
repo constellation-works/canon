@@ -110,6 +110,8 @@ fn the_backend_gets_every_call_and_the_store_is_never_written() {
     let add = fake.request(0);
     assert_eq!((&add["protocol"], &add["op"]), (&json!(1), &json!("add")));
     assert!(add["item"].get("id").is_none(), "{add}");
+    assert!(add["item"]["filed"].is_string(), "{add}");
+    assert!(add["item"]["updated"].is_string(), "{add}");
     assert_eq!(add["item"]["text"], "the rule did not say which");
 
     // Only PATH, HOME and the allowed name reach it.
@@ -357,7 +359,10 @@ fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() 
     let key = first["key"].as_str().unwrap();
     assert_eq!(key.len(), 64, "{first}");
     assert_eq!(first["key"], retry["key"]);
-    assert!(first["item"].get("filed").is_none(), "{first}");
+    // The item goes with its times, which a backend stores and echoes, but the key leaves them out.
+    for field in ["filed", "updated"] {
+        assert!(first["item"][field].is_string(), "{field}: {first}");
+    }
     let mut other = new(Kind::Gap);
     other.text.push_str(" and more");
     fake.run(Command::File(other)).unwrap();

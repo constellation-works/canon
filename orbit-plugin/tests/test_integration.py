@@ -341,7 +341,14 @@ class Adapter(support.Sandbox):
         self.assertEqual(friction["title"], "[canon] gap…")
         self.assertIn(rule, friction["body"])
         self.assertIn("Nothing covers this rule.", friction["body"])
-        self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["rule"], rule)
+        shown = self.canon_inbox("show", friction["canonical_id"])
+        self.assertEqual(shown["rule"], rule)
+        # The item reads back whole: the adapter stores and echoes the times canon sent.
+        for field in ("filed", "updated"):
+            self.assertRegex(shown[field], r"^\d{4}-\d\d-\d\dT")
+        listed = self.canon_inbox("list", "--all")
+        self.assertEqual([item["id"] for item in listed["items"]], [friction["canonical_id"]])
+        self.assertEqual(listed["bad"], [])
 
     def test_the_fake_orbit_refuses_a_friction_title_past_the_limit(self):
         request = os.path.join(self.tmp, "friction.json")
