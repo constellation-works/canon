@@ -140,7 +140,7 @@ it imports or files anything.
 - The `ps` requirement belongs to the test fixtures, not to the shipped adapter. The native-child
   tests (`NativeChild` in `tests/test_unit.py`) start real child processes and read the process
   table through `tests/support.py`, which runs `ps -A -o pid=,ppid=,pgid=,stat=,lstart=`. Without a
-  compatible `ps` those tests fail; none of them skips. The shipped adapter in `.orbit-plugin/`
+  compatible `ps` the tests that read the process table fail; none of them skips. The shipped adapter in `.orbit-plugin/`
   runs on Python 3.9 or later and starts only `canon` and `orbit`, so it needs no `ps`.
 - `make orbit-plugin-test` builds canon and runs every tool against fixture repositories, with a
   fake `orbit` that keeps tasks, frictions and artifacts in a file. It runs in `make ci`.
