@@ -56,10 +56,13 @@ Canon reads its `relay.json` and `lists/standard.json`, skips entries whose pick
 in the list, `outbox/` or `sent/`, and publishes new pickup notes atomically in `outbox/`.
 The relay forwards those notes to scribe. Relay mode requires a configured root. A
 configured source that fails to provide a readable, complete list stops intake with an
-error. A relay list older than ten minutes means the relay's host is off, which is expected:
-`canon.intake` then succeeds with a one-line `skipped` naming the list's age, imports and files
-nothing, and does not count as a failure of the routine. A missing, unreadable or malformed list
-still fails.
+error. A relay list whose `pulled_at` is more than ten minutes before this host's clock is stale:
+the relay has published no fresh list in that time. A powered-off relay is one possible cause,
+expected when its owner is away. A live relay whose list publishing has stalled gives the same
+result, and canon reads only the timestamp, so it cannot tell the two apart. Staleness is checked
+last: a missing, unreadable, malformed or truncated list still fails, even when it is also old.
+For a stale list, `canon.intake` then succeeds with a one-line `skipped` naming the list's age,
+imports and files nothing, and does not count as a failure of the routine.
 
 ## Grants
 

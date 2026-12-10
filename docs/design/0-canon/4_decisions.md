@@ -473,10 +473,11 @@ onto an item.
   See [The MCP surface](#the-mcp-surface) for the CLI options it excludes.
 - A relay list pulled more than ten minutes ago is `scribe_relay_stale`, apart from the
   other relay failures (`scribe_relay_unavailable`), and its message names the list's age.
-  The relay's host is off when the owner is away, which is expected, so a caller can skip on
-  that code where a missing, unreadable or malformed spool must still fail. `canon.intake`
-  does: it succeeds with a one-line `skipped` naming the age and imports and files nothing,
-  so the routine's breaker does not count the hour. `canon inbox import` itself still refuses.
+  The relay's host may be off when the owner is away, which is expected; a live relay whose list
+  publishing has stalled gives the same result, and the timestamp cannot tell these apart. A
+  caller can skip on that code where a missing, unreadable or malformed spool must still fail.
+  `canon.intake` does: it succeeds with a one-line `skipped` naming the age and imports and files
+  nothing, so the routine's breaker does not count the hour. `canon inbox import` itself still refuses.
 - The pickup is noted with `--author canon` and no `--result`: scribe takes no reference to
   a canon item, and the item's source already points back to the entry. No cursor file is
   kept; an item holding an entry's source is the record that it was filed.
