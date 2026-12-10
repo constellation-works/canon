@@ -56,7 +56,25 @@ fn audit(fx: &Fixture, dir: &Path, args: &[&str]) -> (Option<i32>, Value, Value)
 /// holding two untracked TODOs and `src/b.rs` one. STD-01 R1 is enforced by
 /// a script that prints one finding per untracked TODO.
 fn adopter(fx: &Fixture) -> PathBuf {
+    adopter_with_silent_rule(fx, false)
+}
+
+/// An adopter whose R2 script exits 1 without printing a finding, while
+/// R1 can still print findings.
+fn adopter_with_silent_rule(fx: &Fixture, silent_rule: bool) -> PathBuf {
     let canon = fx.canon("canon");
+    if silent_rule {
+        let rules = canon.join("standards/STD-01-todo-comments/rules.toml");
+        let source = std::fs::read_to_string(&rules).unwrap();
+        let source = source.replace(
+            "check = \"review\"\n",
+            "check = \"portable\"\nscript = \"checks/silent.sh\"\n",
+        );
+        std::fs::write(rules, source).unwrap();
+        let script = canon.join("standards/STD-01-todo-comments/checks/silent.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(script, "#!/bin/sh\nexit 1\n").unwrap();
+    }
     fx.git(&canon, &["init", "-q", "-b", "main"]);
     fx.git(&canon, &["add", "-A"]);
     fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
@@ -201,6 +219,25 @@ fn a_check_that_cannot_run_or_a_tampered_copy_is_a_typed_error_with_no_counts() 
     assert_eq!(tampered, Some(1), "{tampered_error}");
     assert_eq!(payload, Value::Null);
     assert_eq!(tampered_error["code"], "check_failed");
+}
+
+#[test]
+fn a_silent_script_failure_is_not_hidden_by_findings_from_another_script() {
+    let fx = Fixture::new();
+    let dir = adopter_with_silent_rule(&fx, true);
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n").unwrap();
+
+    let (code, payload, error) = audit(&fx, &dir, &[]);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, Value::Null);
+    assert_eq!(error["code"], "check_cannot_run");
+    assert!(
+        error
+            .to_string()
+            .contains("checks/silent.sh (exit 1 without a finding line)"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -135,7 +135,9 @@ refused before any script ran.
 
 As built, it runs the generated `check.sh` as `canon check` runs it, not each script
 alone, so the integrity stage, the freshness refusals and the containment are `check`'s; it
-counts the finding lines that run printed. `--standard` narrows the rows, not the run. The list
+counts the finding lines that run printed. A script that exits 1 without a finding line is
+marked `cannot run`, even beside another script's findings, so `audit` never reports an
+incomplete count as clean. `--standard` narrows the rows, not the run. The list
 under `--json` is cut at 200 findings, with `total` counting all. Its MCP tool is annotated as
 one that may write, as `check`'s is, because it runs code the client cannot see
 ([decision](../0-canon/4_decisions.md#the-mcp-surface)).

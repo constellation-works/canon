@@ -136,17 +136,19 @@ over the baseline included. It fails only when the scripts did not run to a
 count: `check.sh` missing or not generated for this declaration, a lock of
 a format this tool does not read, or a write to the vendored files while it
 ran (the refusals of `check`, with its codes); a script or `check.sh` that
-could not run, exit 2, a signal or the deadline, and a script that exits 1
-with no finding line (`check_cannot_run`, exit 2), including one that could
-not run while another printed findings, which makes `check.sh` exit 1; or
+could not run (exit 2, a signal or the deadline), including a script that
+could not run while another printed findings (in that mixed case, `check.sh`
+exits 1); a script that exits 1 without a finding line, which `check.sh`
+marks with a `canon check: cannot run` line (`check_cannot_run`, exit 2)
+even when another script printed findings and `check.sh` itself exits 1; or
 `check.sh` refusing the run before any script ran, which prints a
 `canon check: FAIL:` line, as for a vendored file changed by hand or a
-missing managed block (`check_failed`, exit 1). An
-unreadable declaration or vendored copy is refused as `resolve` refuses it,
-before any script runs. A script that exits 1 without a finding line among
-others that print some is not seen. It writes nothing, stores nothing and is
-not in the audit log. Like `check`, the MCP `audit` tool is annotated as one
-that may write, because it runs code the client cannot see.
+missing managed block (`check_failed`, exit 1). An unreadable
+declaration or vendored copy is refused as `resolve` refuses it, before any
+script runs. It writes nothing,
+stores nothing and is not in the audit log. Like `check`, the MCP `audit`
+tool is annotated as one that may write, because it runs code the client
+cannot see.
 
 ## Pin distance reporting
 
