@@ -455,6 +455,33 @@ class Process(unittest.TestCase):
         self.assertEqual(caught.exception.code, "program_unavailable")
 
 
+class ProcessTable(unittest.TestCase):
+    """The `ps` probe fails closed: a stalled probe is killed and reaped, never waited on."""
+
+    def test_a_stalled_ps_probe_is_killed_and_reaped_promptly(self):
+        real_popen = subprocess.Popen
+        spawned = []
+
+        def stall(*args, **kwargs):
+            proc = real_popen([sys.executable, "-I", "-c", "import time; time.sleep(10)"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            spawned.append(proc)
+            return proc
+
+        with mock.patch("subprocess.Popen", stall):
+            with mock.patch.object(support, "CHILD_TIMEOUT", 0.2):
+                started = time.monotonic()
+                with self.assertRaisesRegex(OSError, "ps did not answer"):
+                    support._process_table()
+                elapsed = time.monotonic() - started
+        # The 10s sleeper would hold a naive `Popen.__exit__` wait for the full 10s.
+        self.assertLess(elapsed, 5)
+        (probe,) = spawned
+        # Terminated by SIGKILL and reaped: no zombie is left behind.
+        self.assertEqual(probe.returncode, -signal.SIGKILL)
+        self.assertIsNotNone(probe.poll())
+
+
 class NativeChild(unittest.TestCase):
     """The runner of a native canon call: a timeout or an exit ends it and the backend it started,
     and nothing is signalled once the child is reaped."""

@@ -48,13 +48,17 @@ def _process_table():
     recycled pid reads as another. Raises OSError when ps cannot answer, so a failed probe is
     never read as an empty table.
     """
-    try:
-        with subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}) as listing:
+    with subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                          env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}) as listing:
+        try:
             out = listing.communicate(timeout=CHILD_TIMEOUT)[0]
-    except subprocess.TimeoutExpired as error:
-        raise OSError("ps did not answer") from error
+        except subprocess.TimeoutExpired as error:
+            # `Popen.__exit__` waits with no timeout and without killing the child, so a
+            # stalled `ps` would hang there: terminate and reap the probe first (STD-03 R12).
+            listing.kill()
+            listing.wait()
+            raise OSError("ps did not answer") from error
     if listing.returncode != 0:
         raise OSError("ps exited with status %s" % listing.returncode)
     table = {}
