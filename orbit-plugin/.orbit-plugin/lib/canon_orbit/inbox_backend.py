@@ -11,6 +11,11 @@ Frictions are listed through `orbit.search` in the workspace, or across the work
 shares (`CANON_ORBIT_INBOX_SCOPE`), so items filed on one host are read on another. The
 compare-and-write is guarded by a lock on this host only: two hosts writing one item in the same
 moment can both pass the compare, a limit the friction store sets.
+
+`add` carries canon's idempotency `key`. `orbit.friction` has no such field, so the key is kept in
+the friction's body, on the line before the marker, and an `add` first looks for a friction that
+holds the key (under the same host lock) and answers with the first one stored instead of filing a
+second. A request without a key, and a friction stored without one, stay readable and supported.
 """
 
 import fcntl
@@ -34,8 +39,11 @@ STATUS = {"open": "open", "drafted": "triaged", "applied": "resolved", "rejected
           "covered": "resolved"}
 # The authoritative block ends the body, and `body` writes it after the text, which may quote a
 # marker-like fence. So a match may not have a later marker block after it.
-_BLOCK = re.compile(r"^" + re.escape(MARKER) + r"\n```json\n(?!.*^" + re.escape(MARKER)
-                    + r"\n```json\n)(.*)\n```\s*\Z", re.S | re.M)
+KEY_LABEL = "Add key: "
+_KEY = re.compile(r"^[0-9a-f]{64}\Z")
+_BLOCK = re.compile(r"^(?:" + re.escape(KEY_LABEL) + r"([0-9a-f]{64})\n)?" + re.escape(MARKER)
+                    + r"\n```json\n(?!.*^" + re.escape(MARKER) + r"\n```json\n)(.*)\n```\s*\Z",
+                    re.S | re.M)
 
 
 def main():
@@ -69,7 +77,7 @@ class Backend:
     def handle(self, request):
         op = request.get("op")
         if op == "add":
-            return {"item": self.add(_item(request))}
+            return {"item": self.add(_item(request), _key(request.get("key")))}
         if op == "list":
             items, bad = self.list()
             return {"items": items, "bad": bad}
@@ -80,9 +88,25 @@ class Backend:
                 return {"item": self.replace(request, op)}
         raise ToolError("op_unknown", "inbox protocol 1 has no op %r" % op)
 
-    def add(self, item):
-        stored = {key: value for key, value in item.items() if key != "id"}
-        payload = {"action": "add", "title": title(stored), "body": body(stored), "tags": [TAG]}
+    def add(self, item, key=None):
+        """File the item, or answer with the one already stored under `key`.
+
+        A keyed add reads before it writes, under this host's lock, so a retry after a lost reply
+        (or a second caller on this host) finds the first friction. Two hosts filing one key in the
+        same moment can both write, the limit the friction store sets.
+        """
+        if key is None:
+            return self._file(item, None)
+        with _lock():
+            for found in self._entries():
+                if found["key"] == key and found["item"] is not None:
+                    return dict(found["item"], id=found["id"])
+            return self._file(item, key)
+
+    def _file(self, item, key):
+        stored = {key_: value for key_, value in item.items() if key_ != "id"}
+        payload = {"action": "add", "title": title(stored), "body": body(stored, key),
+                   "tags": [TAG]}
         try:
             created = self.orbit.call("orbit.friction", payload)
         except ToolError as error:
@@ -95,13 +119,13 @@ class Backend:
             raise ToolError("orbit_callback_failed", "orbit.friction add answered without an id")
         return dict(stored, id=friction_id)
 
-    def list(self):
-        """Every item this backend stored and the frictions whose block does not read."""
+    def _entries(self):
+        """Each friction this backend stored, lowest id first: id, item (None if unread), key."""
         query = {"kind": "friction", "query": QUERY, "all": True, "limit": SEARCH_LIMIT}
         if self.scope == "shared":
             query["scope"] = "shared"
         found = self.orbit.call("orbit.search", query)
-        items, bad, seen = [], [], set()
+        entries, seen = [], set()
         for result in found.get("results") or ():
             record, text = hit(result)
             if record is None or MARKER not in text:
@@ -110,34 +134,46 @@ class Backend:
             if not friction_id or friction_id in seen:
                 continue
             seen.add(friction_id)
-            item = parse(text)
-            if item is None:
-                bad.append({"id": friction_id, "reason": "the friction's item block does not read"})
+            item, key = parse_keyed(text)
+            entries.append({"id": friction_id, "item": item, "key": key})
+        return sorted(entries, key=lambda entry: _order(entry["id"]))
+
+    def list(self):
+        """Every item this backend stored and the frictions whose block does not read."""
+        items, bad = [], []
+        for entry in self._entries():
+            if entry["item"] is None:
+                bad.append({"id": entry["id"],
+                            "reason": "the friction's item block does not read"})
             else:
-                items.append(dict(item, id=friction_id))
+                items.append(dict(entry["item"], id=entry["id"]))
         return items, bad
 
     def show(self, item_id):
-        items, bad = self.list()
-        for item in items:
-            if item["id"] == item_id:
-                return item
-        if any(entry["id"] == item_id for entry in bad):
-            raise ToolError("item_bad", "item %s does not read" % item_id)
+        item, _ = self._lookup(item_id)
+        return dict(item, id=item_id)
+
+    def _lookup(self, item_id):
+        """The current item and its stored add key, or the same refusals `show` gives."""
+        for entry in self._entries():
+            if entry["id"] == item_id:
+                if entry["item"] is None:
+                    raise ToolError("item_bad", "item %s does not read" % item_id)
+                return entry["item"], entry["key"]
         raise ToolError("item_not_found", "no inbox item %s" % item_id)
 
     def replace(self, request, op):
         item = _item(request)
         item_id = _id(item.get("id"))
-        current = self.show(item_id)
+        current, key = self._lookup(item_id)
         if current.get("state") in ("applied", "rejected", "covered"):
             raise ToolError("item_closed", "item %s is %s" % (item_id, current.get("state")))
         if (current.get("state") != request.get("expect_state")
                 or current.get("updated") != request.get("expect_updated")):
             raise ToolError("item_changed", "item %s changed since canon read it" % item_id)
-        stored = {key: value for key, value in item.items() if key != "id"}
+        stored = {key_: value for key_, value in item.items() if key_ != "id"}
         self.orbit.call("orbit.friction", {
-            "action": "update", "id": item_id, "title": title(stored), "body": body(stored),
+            "action": "update", "id": item_id, "title": title(stored), "body": body(stored, key),
             "status": STATUS.get(stored.get("state"), "open"),
         })
         return dict(stored, id=item_id)
@@ -148,6 +184,21 @@ def _item(request):
     if not isinstance(item, dict):
         raise ToolError("invalid_request", "the request carries no item object")
     return item
+
+
+def _key(value):
+    """The add's idempotency key: 64 lowercase hex digits, or None when the request has none."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _KEY.match(value):
+        raise ToolError("invalid_request", "the add key is not 64 lowercase hex digits")
+    return value
+
+
+def _order(friction_id):
+    """Sort ids by their number (`FR-0002` before `FR-0010`), then as text."""
+    digits = re.search(r"(\d+)\D*$", friction_id)
+    return (int(digits.group(1)) if digits else 0, friction_id)
 
 
 def _id(value):
@@ -196,8 +247,12 @@ def title(item):
     return full[:space] + "…"
 
 
-def body(item):
-    """A readable account, then the item as canon gave it after the marker line."""
+def body(item, key=None):
+    """A readable account, then the item as canon gave it after the marker line.
+
+    A keyed add writes `Add key: <key>` on the line before the marker; only that position, at the
+    final block, is read as the key, so a quoted line in the text cannot claim one.
+    """
     lines = [
         "A canon inbox item (%s, %s) for the canon %s, filed %s by canon."
         % (item.get("kind"), item.get("rule"), item.get("canon"), item.get("filed")),
@@ -209,6 +264,7 @@ def body(item):
         "",
         "Kept by the canon Orbit adapter; change it through canon inbox, not by hand.",
         "",
+        *(["%s%s" % (KEY_LABEL, key)] if key else []),
         MARKER,
         "```json",
         json.dumps(item, sort_keys=True, ensure_ascii=False),
@@ -219,14 +275,22 @@ def body(item):
 
 def parse(text):
     """The item in a friction body's final block, or None when that block does not read."""
+    return parse_keyed(text)[0]
+
+
+def parse_keyed(text):
+    """(item, add key) of a friction body's final block; (None, None) when it does not read.
+
+    The key is None for a friction stored without one.
+    """
     match = _BLOCK.search(text or "")
     if not match:
-        return None
+        return None, None
     try:
-        item = json.loads(match.group(1))
+        item = json.loads(match.group(2))
     except ValueError:
-        return None
-    return item if isinstance(item, dict) else None
+        return None, None
+    return (item, match.group(1)) if isinstance(item, dict) else (None, None)
 
 
 class _lock:
