@@ -2,25 +2,24 @@ name: ci
 on:
   # main receives only releases of commits that already passed here.
   push: { branches: [agent-main] }
-  pull_request:
+  pull_request: { types: [opened, synchronize, reopened, closed] }
 permissions:
   contents: read
-# One run per branch or pull request: a newer push cancels the run it
+# One run per pull request: a newer push, or closing it, cancels the run it
 # supersedes. On agent-main every merged commit keeps its run, so each
 # commit gets its own group: a shared group holds only one pending run, and
 # GitHub cancels a pending run when a newer one queues, even with
-# cancel-in-progress off.
+# cancel-in-progress off. macOS runners are few, so ci-macos.yml shares one
+# group there instead.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/agent-main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/agent-main' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   ci:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Both: path handling and file locking differ between them.
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: ci (ubuntu-latest)
+    # A closed pull request's run only cancels the ones before it.
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
     # per-test timeouts are the inner bound.
     timeout-minutes: 30
@@ -51,6 +50,7 @@ jobs:
   # The oldest Rust the code supports (`rust-version` in Cargo.toml) still
   # builds every target; the pinned toolchain above is newer.
   msrv:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -6,6 +6,7 @@ name: release binaries
 # nothing.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     paths:
       - '.github/workflows/release.yml'
       - 'Cargo.toml'
@@ -22,9 +23,18 @@ on:
 permissions:
   contents: read
 
+# One run per pull request: a newer push, or closing it, cancels the run it
+# supersedes. A tag's run and a manual one have a group each, so nothing
+# cancels them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Build ${{ matrix.target }}
+    # A closed pull request's run only cancels the ones before it.
+    if: github.event.action != 'closed'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
