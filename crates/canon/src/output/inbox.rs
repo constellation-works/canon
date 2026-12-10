@@ -2,7 +2,7 @@
 //! listing as a table the kit's sink renders in table mode and as
 //! tab-separated lines otherwise.
 
-use canon_core::app::inbox::timestamp;
+use canon_core::app::inbox::{Unnoted, timestamp};
 use canon_core::contract::Item;
 use canon_core::{BadRecord, RecordLocator};
 use cw_cli::{Cell, Column, Role, Table};
@@ -127,8 +127,9 @@ pub(crate) struct InboxImported {
     pub(crate) entry: String,
     /// The item filed from it.
     pub(crate) item: InboxItem,
-    /// Why its pickup could not be noted or queued; `null` when it was.
-    pub(crate) unnoted: Option<String>,
+    /// Why its pickup could not be noted or queued, or why its outcome is
+    /// unknown; `null` when confirmed.
+    pub(crate) unnoted: Option<InboxUnnoted>,
 }
 
 /// An entry an item already holds the source of, whose pickup was attempted
@@ -139,10 +140,42 @@ pub(crate) struct InboxLinked {
     pub(crate) entry: String,
     /// The item's id.
     pub(crate) id: String,
-    /// Why its pickup could not be noted or queued; `null` when it was. A
-    /// later run lists it under `already` again, with the same item, while
-    /// the entry stays active and unpicked up.
-    pub(crate) unnoted: Option<String>,
+    /// Why its pickup could not be noted or queued, or why its outcome is
+    /// unknown; `null` when confirmed. A later run lists it under `already`
+    /// again, with the same item, while the entry stays active and unpicked
+    /// up.
+    pub(crate) unnoted: Option<InboxUnnoted>,
+}
+
+/// Why an entry's pickup did not end in a confirmed note or queue entry.
+/// Serializes as its message string so `--json` preserves the `unnoted`
+/// string contract while human views classify from the variant
+/// (STD-01 R6, STD-02 R10, R27).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum InboxUnnoted {
+    /// Scribe refused or failed, or the relay could not queue the note.
+    NotNoted(String),
+    /// The pickup ran and its reply was lost or unreadable, so scribe may
+    /// or may not have noted it (STD-03 R31).
+    OutcomeUnknown(String),
+}
+
+impl From<Unnoted> for InboxUnnoted {
+    fn from(value: Unnoted) -> Self {
+        match value {
+            Unnoted::NotNoted(why) => Self::NotNoted(why),
+            Unnoted::OutcomeUnknown(why) => Self::OutcomeUnknown(why),
+        }
+    }
+}
+
+impl Serialize for InboxUnnoted {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let text = match self {
+            Self::NotNoted(why) | Self::OutcomeUnknown(why) => why,
+        };
+        serializer.serialize_str(text)
+    }
 }
 
 /// An entry not filed.
@@ -171,11 +204,14 @@ pub(super) fn import_table(imported: &InboxImportPayload) -> Table {
         Column::new("ITEM"),
         Column::new("RESULT").truncatable(),
     ]);
-    let noted = |unnoted: &Option<String>, done: &str| {
-        unnoted.as_ref().map_or_else(
-            || Cell::new(done.to_owned()),
-            |why| Cell::new(format!("{done}; pickup not noted: {why}")).role(Role::Warn),
-        )
+    let noted = |unnoted: &Option<InboxUnnoted>, done: &str| match unnoted {
+        None => Cell::new(done.to_owned()),
+        Some(InboxUnnoted::NotNoted(why)) => {
+            Cell::new(format!("{done}; pickup not noted: {why}")).role(Role::Warn)
+        }
+        Some(InboxUnnoted::OutcomeUnknown(why)) => {
+            Cell::new(format!("{done}; {why}")).role(Role::Warn)
+        }
     };
     for filed in &imported.filed {
         table.push([

@@ -11,7 +11,7 @@
 
 use crate::app::amend::Input;
 use crate::app::inbox::import::cli_pickup;
-use crate::app::inbox::{self, Command, Imported, Outcome, Scribe};
+use crate::app::inbox::{self, Command, Imported, Outcome, Scribe, Unnoted};
 use crate::script::Call;
 use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
@@ -176,11 +176,9 @@ fn each_new_entry_is_filed_once_and_its_pickup_noted() {
         .map(|filed| filed.entry.as_str())
         .collect();
     assert_eq!(filed, ["standard-1", "standard-2"]);
-    assert!(first.filed.iter().all(|filed| {
-        filed
-            .unnoted
-            .as_deref()
-            .is_some_and(|why| why.contains("spool locked") && !why.contains("outcome unknown"))
+    assert!(first.filed.iter().all(|filed| match &filed.unnoted {
+        Some(Unnoted::NotNoted(why)) => why.contains("spool locked"),
+        Some(Unnoted::OutcomeUnknown(_)) | None => false,
     }));
     assert_eq!(
         first.skipped.len(),
@@ -268,7 +266,9 @@ fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
     )
     .unwrap();
     std::fs::write(fake.root().join("sleep-pickup"), "").unwrap();
-    let why = cli_pickup(&call, "standard-1").unwrap_err();
+    let Unnoted::OutcomeUnknown(why) = cli_pickup(&call, "standard-1").unwrap_err() else {
+        panic!("a deadline stop must be OutcomeUnknown");
+    };
     assert!(
         why.contains("outcome unknown") && why.contains("deadline"),
         "{why}"
@@ -276,7 +276,9 @@ fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
 
     std::fs::remove_file(fake.root().join("sleep-pickup")).unwrap();
     std::fs::write(fake.root().join("fail-pickup"), "").unwrap();
-    let why = cli_pickup(&call, "standard-1").unwrap_err();
+    let Unnoted::NotNoted(why) = cli_pickup(&call, "standard-1").unwrap_err() else {
+        panic!("a non-zero exit must be NotNoted");
+    };
     assert!(
         why.contains("spool locked") && !why.contains("outcome unknown"),
         "an exit is a failure: {why}"
@@ -291,7 +293,9 @@ fn an_unreadable_pickup_reply_is_unknown_and_retry_does_not_file_again() {
 
     let first = fake.import().unwrap();
     assert_eq!(first.filed.len(), 1);
-    let why = first.filed[0].unnoted.as_deref().unwrap();
+    let Some(Unnoted::OutcomeUnknown(why)) = first.filed[0].unnoted.as_ref() else {
+        panic!("an unreadable pickup reply must be OutcomeUnknown");
+    };
     assert!(
         why.contains("outcome unknown") && why.contains("malformed JSON"),
         "{why}"
@@ -320,7 +324,9 @@ fn a_signaled_pickup_after_its_side_effect_is_unknown_in_unnoted() {
 
     let first = fake.import().unwrap();
     assert_eq!(first.filed.len(), 1);
-    let why = first.filed[0].unnoted.as_deref().unwrap();
+    let Some(Unnoted::OutcomeUnknown(why)) = first.filed[0].unnoted.as_ref() else {
+        panic!("a signaled pickup must be OutcomeUnknown");
+    };
     assert!(
         why.contains("outcome unknown") && why.contains("exited with a signal"),
         "{why}"
