@@ -117,6 +117,20 @@ if [ "${FAKE_LDD:-}" = glibc-vendor ]; then
     printf 'Written by Roland McGrath and Ulrich Drepper.\n'
     exit 0
 fi
+# The same vendor-banner glibc, but with its authors line translated as glibc's
+# bash ldd renders it outside the C locale (TEXTDOMAIN=libc): the installer
+# must probe ldd in the C locale, so only a C-locale probe sees English.
+if [ "${FAKE_LDD:-}" = glibc-vendor-translated ]; then
+    printf 'ldd (Gentoo 2.39-r6 (patchset 4)) 2.39\n'
+    printf 'Copyright (C) 2024 Free Software Foundation, Inc.\n'
+    printf 'This is free software; see the source for copying conditions.  There is NO\n'
+    printf 'warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n'
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+        C | POSIX) printf 'Written by Roland McGrath and Ulrich Drepper.\n' ;;
+        *) printf 'Geschrieben von Roland McGrath und Ulrich Drepper.\n' ;;
+    esac
+    exit 0
+fi
 # A banner of glibc's shape and generic FSF notice from a tool that is not
 # glibc: the banner and notice alone must not select the GNU asset.
 if [ "${FAKE_LDD:-}" = vendor-other ]; then
@@ -165,6 +179,23 @@ FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc-vendor \
     sh install.sh "$version"
 test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
 cmp "$binary" "$installed"
+
+# The same vendor-banner glibc still selects the GNU asset when the caller's
+# locale would translate its authors line: the installer probes ldd in the C
+# locale. The fake curl refuses any other URL. First show the fixture really
+# is translated outside the C locale and English inside it.
+FAKE_LDD=glibc-vendor-translated \
+    LANGUAGE=de LC_ALL=de_DE.UTF-8 ldd --version | grep -Fq 'Geschrieben von'
+FAKE_LDD=glibc-vendor-translated \
+    LC_ALL=C ldd --version | grep -Fq 'Written by Roland McGrath and Ulrich Drepper'
+for caller_locale in 'LANGUAGE=de LC_ALL=de_DE.UTF-8' 'LC_ALL=de_DE.UTF-8' 'LANG=de_DE.UTF-8'; do
+    # shellcheck disable=SC2086
+    env -u LC_ALL -u LC_MESSAGES -u LANGUAGE -u LANG $caller_locale \
+        FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc-vendor-translated \
+        sh install.sh "$version"
+    test "$("$installed" --version | cut -d ' ' -f 1,2)" = "canon ${version#v}"
+    cmp "$binary" "$installed"
+done
 
 # A Linux host with a musl loader but no ldd must be refused before download.
 # Keep only the commands needed to get as far as the fake download, with no
