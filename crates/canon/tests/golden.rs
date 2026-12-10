@@ -62,6 +62,41 @@ fn help_matches_goldens() {
 }
 
 #[test]
+fn version_matches_a_golden() {
+    let fx = Fixture::new();
+    let out = fx.ok(&["--version"]);
+    assert!(out.stderr.is_empty());
+    let printed = support::text(&out.stdout);
+    let line = printed
+        .strip_suffix('\n')
+        .expect("one newline-terminated line");
+    assert!(!line.contains('\n'), "{printed}");
+    let rest = line
+        .strip_prefix("canon ")
+        .expect("the program's name first");
+    let (golden, name) = match rest.split_once(' ') {
+        Some((version, commit)) => {
+            let hash = commit
+                .strip_prefix('(')
+                .and_then(|inner| inner.strip_suffix(')'))
+                .expect("the commit in parentheses");
+            let hash = hash.strip_suffix("-dirty").unwrap_or(hash);
+            assert!(
+                hash.len() >= 7 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{printed}"
+            );
+            (format!("canon {version} (<commit>)\n"), "with-commit")
+        }
+        None => (printed, "without-commit"),
+    };
+    report(
+        &check(&goldens(), &format!("version/{name}.txt"), &golden)
+            .into_iter()
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[test]
 fn command_summaries_fit_on_one_line_and_root_commands_are_listed_once() {
     const MAX_SUMMARY_CHARS: usize = 70;
     let commands = canon::every_command();

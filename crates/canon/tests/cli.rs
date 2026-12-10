@@ -52,6 +52,7 @@ fn version_is_one_line_naming_the_semver_and_the_build_commit() {
     let rest = line
         .strip_prefix("canon ")
         .expect("the program's name first");
+    assert_eq!(rest, env!("CANON_VERSION"), "{printed}");
     let (version, commit) = match rest.split_once(' ') {
         Some((version, commit)) => (version, Some(commit)),
         None => (rest, None),
