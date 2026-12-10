@@ -170,14 +170,14 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
             Error::Worktree(err)
         }
     })?;
-    unchanged(&worktree, &declaration, config::FILE)?;
-    if let Some(path) = &vendored_at {
-        unchanged(&worktree, &vendored, path)?;
+    unchanged(&worktree, &declaration)?;
+    if vendored_at.is_some() {
+        unchanged(&worktree, &vendored)?;
     }
     for one in &read {
-        unchanged(&worktree, &one.seen, &one.path)?;
+        unchanged(&worktree, &one.seen)?;
     }
-    unchanged(&worktree, &ledger_seen, &file)?;
+    unchanged(&worktree, &ledger_seen)?;
     store(&worktree, &file, earlier.as_deref(), text.as_bytes())?;
     Ok(Outcome::Certified {
         root,
@@ -198,14 +198,10 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
     })
 }
 
-/// Refuse with [`WorktreeError::Changed`] when `path` is not as `seen`
-/// stamped it.
-fn unchanged(worktree: &Worktree, seen: &Stamp, path: &str) -> Result<(), Error> {
-    if worktree.stamp(&[path])?.changed_since(seen).is_some() {
-        return Err(WorktreeError::Changed {
-            path: path.to_owned(),
-        }
-        .into());
+/// Refuse with [`WorktreeError::Changed`] when any captured entry has changed.
+fn unchanged(worktree: &Worktree, seen: &Stamp) -> Result<(), Error> {
+    if let Some(path) = worktree.changed_since(seen)? {
+        return Err(WorktreeError::Changed { path }.into());
     }
     Ok(())
 }

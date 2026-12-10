@@ -14,18 +14,21 @@ use std::path::PathBuf;
 /// written in between. An absent path has no entry; a link is stamped, not
 /// followed; `.git` and `.DS_Store` are skipped, as [`Worktree::tree`] skips them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Stamp(BTreeMap<String, Mark>);
+pub(crate) struct Stamp {
+    entries: BTreeMap<String, Mark>,
+    directories: BTreeMap<String, DirectoryMark>,
+}
 
 impl Stamp {
     /// The first path, in order, whose entry differs between `self` and
     /// `earlier`, or that only one of them holds; `None` when they are equal.
     #[must_use]
     pub(crate) fn changed_since(&self, earlier: &Self) -> Option<String> {
-        let mut paths: Vec<&String> = self.0.keys().chain(earlier.0.keys()).collect();
+        let mut paths: Vec<&String> = self.entries.keys().chain(earlier.entries.keys()).collect();
         paths.sort();
         paths
             .into_iter()
-            .find(|path| self.0.get(*path) != earlier.0.get(*path))
+            .find(|path| self.entries.get(*path) != earlier.entries.get(*path))
             .cloned()
     }
 }
@@ -78,8 +81,29 @@ impl Mark {
     }
 }
 
-/// An entry's kind; a directory's size and times are left out, so a file
-/// created and removed inside it again leaves its stamp as it was.
+/// A directory's change identity, used when comparing a captured stamp
+/// without walking its children again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DirectoryMark {
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl DirectoryMark {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        Self {
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+/// An entry's kind; ordinary directory marks omit size and times, so a child
+/// made and removed again leaves the tree's entry marks as they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     File,
@@ -113,12 +137,37 @@ impl Worktree {
                 Err(source) => return Err(classify(path, source)),
             };
             let directory = meta.is_dir();
-            stamp.0.insert((*path).to_owned(), Mark::of(&meta));
+            stamp.entries.insert((*path).to_owned(), Mark::of(&meta));
             if directory {
+                stamp
+                    .directories
+                    .insert((*path).to_owned(), DirectoryMark::of(&meta));
                 beneath(path, full, &mut stamp)?;
             }
         }
         Ok(stamp)
+    }
+
+    /// Compare a captured stamp with current entry metadata without
+    /// traversing any directory. Directory change markers detect additions
+    /// and removals; captured entries detect replacement or content writes.
+    pub(crate) fn changed_since(&self, earlier: &Stamp) -> Result<Option<String>, Error> {
+        for (path, mark) in &earlier.entries {
+            let current = metadata(self, path)?;
+            if current.as_ref().map(Mark::of) != Some(*mark) {
+                return Ok(Some(path.clone()));
+            }
+        }
+        for (path, mark) in &earlier.directories {
+            let current = metadata(self, path)?
+                .filter(std::fs::Metadata::is_dir)
+                .as_ref()
+                .map(DirectoryMark::of);
+            if current != Some(*mark) {
+                return Ok(Some(path.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// The absolute path of `path`, its last component allowed to be a link.
@@ -136,6 +185,28 @@ impl Worktree {
             }
             Err(err) => Err(err),
         }
+    }
+}
+
+/// Metadata of a path held by the worktree, without following a link at its
+/// last component. A missing or newly linked parent compares as a change.
+fn metadata(worktree: &Worktree, path: &str) -> Result<Option<std::fs::Metadata>, Error> {
+    let full = match worktree.located(path) {
+        Ok(full) => full,
+        Err(Error::Link { .. }) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    match std::fs::symlink_metadata(&full) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(source) => Err(classify(path, source)),
     }
 }
 
@@ -168,8 +239,11 @@ fn beneath(path: &str, full: PathBuf, stamp: &mut Stamp) -> Result<(), Error> {
             };
             if meta.is_dir() {
                 pending.push((child.clone(), entry.path()));
+                stamp
+                    .directories
+                    .insert(child.clone(), DirectoryMark::of(&meta));
             }
-            stamp.0.insert(child, Mark::of(&meta));
+            stamp.entries.insert(child, Mark::of(&meta));
         }
     }
     Ok(())
