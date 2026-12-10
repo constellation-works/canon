@@ -80,7 +80,8 @@ FAKE
 chmod +x "$fixture/bin/uname"
 
 # `ldd --version` answers as musl's ldd when FAKE_LDD is musl, and as glibc's
-# otherwise, so the host's own libc never decides the test.
+# otherwise, so the host's own libc never decides the test. The installer
+# determines libc from this output and does not inspect host loader paths.
 cat > "$fixture/bin/ldd" <<'LDD'
 #!/bin/sh
 if [ "${FAKE_LDD:-}" = musl ]; then
@@ -103,7 +104,7 @@ fail() {
 }
 
 # An install writes the verified binary, version-pinned.
-sh install.sh "$version"
+FAKE_LDD=glibc sh install.sh "$version"
 installed="$CANON_INSTALL_DIR/canon"
 test "$("$installed" --version)" = "canon ${version#v}"
 cmp "$binary" "$installed"
@@ -127,6 +128,7 @@ if FAKE_UNAME_M=riscv64 sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an unsupported CPU"
 fi
 grep -F 'unsupported CPU architecture' "$fixture/error" > /dev/null || fail "no CPU error"
+: > "$FIXTURE_LOG"
 if FAKE_UNAME_S=Linux FAKE_LDD=musl sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted a musl Linux system"
 fi
