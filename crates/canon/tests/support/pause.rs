@@ -45,13 +45,26 @@ impl Drop for Release {
 /// The release lives in the fixture's folder, which a teardown removes with the
 /// release in it; a shim still waiting then exits rather than poll forever.
 pub(crate) fn pausing_shim(path: &Path, real: &str, ready: &Path, release: &Path, marker: &Path) {
+    pausing_shim_when(path, real, "true", ready, release, marker);
+}
+
+/// [`pausing_shim`] for the calls that `when` accepts: `when` is a shell
+/// condition over the call's arguments (`"$@"`), tested before the marker.
+pub(crate) fn pausing_shim_when(
+    path: &Path,
+    real: &str,
+    when: &str,
+    ready: &Path,
+    release: &Path,
+    marker: &Path,
+) {
     use std::os::unix::fs::PermissionsExt;
 
     let folder = release.parent().expect("the release has a folder");
     std::fs::write(
         path,
         format!(
-            "#!/bin/sh\nif [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
+            "#!/bin/sh\nif {when} && [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
              while [ ! -e {release:?} ]; do [ -d {folder:?} ] || exit 1; sleep 0.05; done\n\
              fi\nexec {real:?} \"$@\"\n",
             marker = marker.display().to_string(),
@@ -94,11 +107,35 @@ pub(crate) fn within_wait(child: &mut ChildGuard, ready: &Path) -> Result<(), St
 /// host's `git` in its own folder, ahead of the fixture's inherited `PATH`.
 /// The shim signals `ready` and waits for `release`.
 pub(crate) fn pausing_git(fx: &Fixture, ready: &Path, release: &Path) -> OsString {
+    pausing_git_when(fx, "true", ready, release)
+}
+
+/// [`pausing_git`] for the first call whose arguments name `subcommand`. The
+/// binary runs `git -C <root> ... <subcommand>`, so the shim scans every
+/// argument rather than testing the first one.
+pub(crate) fn pausing_git_on(
+    fx: &Fixture,
+    subcommand: &str,
+    ready: &Path,
+    release: &Path,
+) -> OsString {
+    let when = format!("case \" $* \" in *\" {subcommand} \"*) true ;; *) false ;; esac");
+    pausing_git_when(fx, &when, ready, release)
+}
+
+fn pausing_git_when(fx: &Fixture, when: &str, ready: &Path, release: &Path) -> OsString {
     let shim = fx.elsewhere("bin/git");
     let real = fx.command("which").arg("git").output().expect("run which");
     assert!(real.status.success(), "which git failed");
     let marker = fx.elsewhere("paused");
-    pausing_shim(&shim, text(&real.stdout).trim(), ready, release, &marker);
+    pausing_shim_when(
+        &shim,
+        text(&real.stdout).trim(),
+        when,
+        ready,
+        release,
+        &marker,
+    );
     let inherited = fx
         .command("true")
         .get_envs()

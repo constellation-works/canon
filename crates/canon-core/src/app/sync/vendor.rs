@@ -432,21 +432,28 @@ pub(super) fn vendor(
 
 /// The stamp of what a sync writes in the adopter at `worktree`:
 /// `canon.toml`, the vendored directory, and the instruction file both as
-/// declared and as its links resolve. An instruction file whose links cannot
-/// be followed is left out; the sync that writes it refuses it on its own.
+/// declared and as its links resolve. The declared path is stamped whether
+/// or not its links can be followed: an instruction file that is absent, or
+/// a link that cannot be followed, has an entry of its own, so a file that
+/// appears there between two stamps changes the stamp instead of leaving it
+/// equal. The sync that writes an unfollowable instruction file refuses it on
+/// its own.
 ///
 /// # Errors
 ///
-/// [`WorktreeError`] when the vendored directory crosses a link or an entry
-/// cannot be read.
+/// [`WorktreeError`] when the vendored directory, or the directory the
+/// instruction file lives in, crosses a link, or an entry cannot be read.
 pub(crate) fn generation(
     worktree: &Worktree,
     adopt: &config::Adopt,
 ) -> Result<Stamp, WorktreeError> {
     let resolved = worktree.follow(&adopt.instruction_file).ok();
-    let mut paths = vec![config::FILE, adopt.path.as_str()];
+    let mut paths = vec![
+        config::FILE,
+        adopt.path.as_str(),
+        adopt.instruction_file.as_str(),
+    ];
     if let Some(resolved) = &resolved {
-        paths.push(&adopt.instruction_file);
         paths.push(resolved);
     }
     worktree.stamp(&paths)

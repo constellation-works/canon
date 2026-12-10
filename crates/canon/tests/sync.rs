@@ -2098,6 +2098,55 @@ fn a_sync_whose_adopter_another_sync_wrote_meanwhile_writes_nothing() {
     assert!(lock.contains(&first), "{lock}");
 }
 
+/// An instruction file absent when the sync stamped it, which becomes a link
+/// that cannot be followed (here, one pointing outside the root) while the
+/// sync is unlocked, is a concurrent edit: the sync refuses under the lock
+/// before it removes or writes anything under `[adopt] path`.
+#[test]
+fn a_sync_whose_absent_instruction_file_became_an_unfollowable_link_writes_nothing() {
+    use std::process::Stdio;
+
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = adopter(&fx, "unfollowable", &canon, &["STD-01"]);
+    std::fs::remove_file(dir.join("AGENTS.md")).unwrap();
+    let ready = fx.elsewhere("ready");
+    let release = fx.elsewhere("release");
+    let mut release_guard = pause::Release::new(&release);
+    // The sync follows the instruction file before `ls-remote` (its last git
+    // call before the lock) and stamps it again under the lock.
+    let path = pause::pausing_git_on(&fx, "ls-remote", &ready, &release);
+    let at = canon.display().to_string();
+    let mut child = ChildGuard::new(
+        fx.cmd(&["sync", "--canon", &at, "--json"])
+            .current_dir(&dir)
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    pause::within_wait(&mut child, &ready).unwrap();
+    let outside = fx.elsewhere("outside.md");
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("AGENTS.md")).unwrap();
+    let before = files(&dir);
+    release_guard.signal();
+    let out = child.finish();
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "concurrent_edit", "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("changed since it was read; nothing was written"),
+        "{error}"
+    );
+    assert_eq!(files(&dir), before, "the refused sync wrote");
+}
+
 /// A sync reading the canon holds no lock (STD-03 R1), so a check runs
 /// meanwhile; with nothing written in between, the sync then writes.
 #[test]
