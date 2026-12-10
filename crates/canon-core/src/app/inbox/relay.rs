@@ -52,9 +52,10 @@ pub enum RelayError {
         /// Why it was refused.
         detail: &'static str,
     },
-    /// The list was pulled longer ago than the relay's freshness limit. An
-    /// expected state while the relay's host is off, so surfaces tell it
-    /// apart from a spool that is broken.
+    /// The list was pulled longer ago than the relay's freshness limit, so the
+    /// relay has published no fresh list. An expected state while the relay's
+    /// host is off; a live relay whose publishing has stalled looks the same,
+    /// so surfaces tell it apart from a spool that is broken.
     #[error("{LIST}: the snapshot is {} old, past the {} limit", span(*age), span(MAX_AGE))]
     Stale {
         /// How long ago the list was pulled.

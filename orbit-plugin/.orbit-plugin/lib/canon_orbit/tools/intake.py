@@ -11,9 +11,11 @@ in the canon's own words and writes it with the `canon amend` command in its own
 ordinary agent work that needs no plugin tool (RB-22 step 2b). Filed pairs are recorded under plugin
 state, and the tasks are found again by title, so a lost reply files nothing twice.
 
-A relay spool older than its freshness limit means the relay's host is off, which is expected: the
-call then succeeds with a one-line `skipped` naming the spool's age and files nothing. A missing,
-unreadable or malformed spool still fails.
+A relay list whose `pulled_at` is older than its freshness limit is stale: the relay has
+published no fresh list in that time. A powered-off relay is one cause, expected when its owner is
+away; a live relay whose list publishing has stalled gives the same result, and the timestamp cannot
+tell them apart. The call then succeeds with a one-line `skipped` naming the list's age and files
+nothing. A missing, unreadable, malformed or truncated list still fails.
 """
 
 import hashlib

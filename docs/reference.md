@@ -1398,10 +1398,14 @@ Canon reads `relay.json` and `lists/standard.json` and queues pickup notes atomi
 in `outbox/`. It skips active entries whose pickup is already in the list, `outbox/`,
 or `sent/`. A missing, unreadable, malformed or truncated relay list is refused as
 `scribe_relay_unavailable` before any entry is filed. The same code covers an
-unreadable manifest or pickup queue. A list pulled more than ten minutes ago is
-refused as `scribe_relay_stale`, its message naming its age (`the snapshot is 3h 2m
-old, past the 10m limit`): the relay's host being off is an expected state, which a
-caller can skip where it cannot skip a broken spool.
+unreadable manifest or pickup queue. A list whose `pulled_at` is more than ten minutes
+before the current time is refused as `scribe_relay_stale`, its message naming its age
+(`the snapshot is 3h 2m old, past the 10m limit`). Staleness is checked last, after the
+manifest, pickup queue and list are read and validated, so a truncated, malformed or
+wrong-tag list is refused as `scribe_relay_unavailable` even when it is also old. A stale
+list means the relay has published no fresh one: its host being off is an expected state,
+and a live relay whose list publishing has stalled gives the same result, which the timestamp
+cannot tell apart. A caller can skip on that code where it cannot skip a broken spool.
 
 With `--json` the import is `{"canon", "filed": [{"entry", "item",
 "unnoted"}], "already": [{"entry", "id", "unnoted"}], "skipped":
