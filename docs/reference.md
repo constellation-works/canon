@@ -1345,7 +1345,7 @@ With the default `--scribe-source cli`, scribe runs as `--scribe-program`
 under a 60 s deadline, with only `PATH`, `HOME` and `SCRIBE_ROOT` of the
 environment. A scribe that fails, stalls or answers a cut or malformed
 list is `scribe_failed` or `scribe_timeout`, and nothing is imported. A pickup
-that runs past the deadline or whose reply cannot be read is reported in
+that runs past the deadline or returns no readable JSON is reported in
 `unnoted` as `outcome unknown`, not as a failure: scribe may have noted it. The
 next import lists the entry again only if it did not, and notes it then.
 

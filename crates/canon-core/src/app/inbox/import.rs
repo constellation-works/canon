@@ -200,12 +200,20 @@ fn call(ctx: &Ctx<'_>, program: &str, root: Option<&Path>) -> Result<Call, Error
 /// (STD-03 R31): the next import lists the entry again if it did not, and
 /// not at all if it did, so the pickup is safe to retry.
 pub(super) fn cli_pickup(call: &Call, entry: &str) -> Result<(), String> {
-    call.run(
-        &args(&["entry", "pickup", entry, "--author", scribe::AUTHOR]),
-        &[],
-    )
-    .map(drop)
-    .map_err(|err| {
+    let result = call
+        .run(
+            &args(&["entry", "pickup", entry, "--author", scribe::AUTHOR]),
+            &[],
+        )
+        .and_then(|answer| {
+            serde_json::from_slice::<serde_json::Value>(&answer)
+                .map(drop)
+                .map_err(|err| CallError {
+                    program: call.program().to_owned(),
+                    why: Why::Malformed(err.to_string()),
+                })
+        });
+    result.map_err(|err| {
         if err.reply_lost() {
             format!(
                 "outcome unknown, scribe may or may not have noted the pickup: {err}; \

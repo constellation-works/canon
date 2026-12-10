@@ -33,6 +33,11 @@ case "$1 $2" in
   "entry pickup")
     if [ -e "$root/sleep-pickup" ]; then sleep 5; fi
     if [ -e "$root/fail-pickup" ]; then echo "spool locked" >&2; exit 1; fi
+    if [ -e "$root/unreadable-pickup" ]; then
+      echo "noted" > "$root/pickup-side-effect"
+      echo "not JSON"
+      exit 0
+    fi
     echo '{"entry": "ok"}' ;;
   *) echo "unknown call" >&2; exit 2 ;;
 esac
@@ -270,6 +275,35 @@ fn a_pickup_that_runs_past_its_deadline_is_an_unknown_outcome_not_a_failure() {
     assert!(
         why.contains("spool locked") && !why.contains("outcome unknown"),
         "an exit is a failure: {why}"
+    );
+}
+
+#[test]
+fn an_unreadable_pickup_reply_is_unknown_and_retry_does_not_file_again() {
+    let fake = Fake::new();
+    fake.list(&[entry("standard-1", "user", false)]);
+    std::fs::write(fake.root().join("unreadable-pickup"), "").unwrap();
+
+    let first = fake.import().unwrap();
+    assert_eq!(first.filed.len(), 1);
+    let why = first.filed[0].unnoted.as_deref().unwrap();
+    assert!(
+        why.contains("outcome unknown") && why.contains("malformed JSON"),
+        "{why}"
+    );
+    assert!(fake.root().join("pickup-side-effect").exists());
+
+    std::fs::remove_file(fake.root().join("unreadable-pickup")).unwrap();
+    let retry = fake.import().unwrap();
+    assert!(retry.filed.is_empty());
+    assert_eq!(retry.already.len(), 1);
+    assert!(retry.already[0].unnoted.is_none());
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.starts_with("entry pickup"))
+            .count(),
+        2
     );
 }
 
