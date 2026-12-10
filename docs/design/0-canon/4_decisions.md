@@ -495,18 +495,22 @@ need a clone of the canon there, and the canon may be private.
 ### Decision
 
 - `canon sync` asks the canon's declared URL, with the operator's git credentials, whether a
-  branch or tag there reaches the commit it would pin. It is asked last, after every other
-  refusal and before any write. A commit none reaches is `canon_commit_unpublished`; a URL
-  that cannot be read is `canon_source_unreadable`. Either refusal writes nothing to the
-  adopter. The check's `git` may still fetch the advertised objects into the mirror or the
-  `--canon` clone (no ref, tag or `FETCH_HEAD`), so a refusal can leave new objects there.
+  branch or tag there reaches the commit it would pin, with or without `--canon`. It is asked
+  last, after every other refusal and before any write. A commit none reaches is
+  `canon_commit_unpublished`; a URL that cannot be read is `canon_source_unreadable`. Either
+  refusal writes nothing to the adopter. The check's `git` may still fetch the advertised
+  objects into the mirror or the `--canon` clone (no ref, tag or `FETCH_HEAD`), so a refusal
+  can leave new objects there. No other command asks whether a commit is published: `status`
+  and `check` read only the clones and mirror they hold.
 - `check.sh` embeds the digest of the `canon.lock` it was generated with, and fails when the
   lock differs. `canon check` and the integrity in `canon status` apply the same rule. The
   integrity stage needs no network and runs no git, so it clones and fetches nothing. The
   selected portable scripts run after it and keep their own dependencies (the STD-11 script
   calls `git` when it is available), so only the integrity stage carries the offline guarantee.
 - `canon status` reports, per adopter, whether its locked commit is reachable from the
-  canon's `origin` remote-tracking refs, offline, as of the canon's last fetch.
+  canon's `origin` remote-tracking refs, offline, as of the canon's last fetch. It does not ask
+  the URL, so a commit pushed since the last fetch reads `false` until `canon fetch` moves the
+  refs. Only the sync check above asks the URL.
 - In a shallow clone a graft can cut off the ancestry that would reach the commit, so only
   a positive is proven there: when no branch or tag reaches it, `sync` refuses with
   `shallow_clone` instead of `canon_commit_unpublished`, and `status` reports `published`
@@ -543,7 +547,8 @@ moved read as `current`.
 
 - `status` fetches nothing. The clones are the operator's; a fetch would write their refs, need
   their credentials and a network, and make a reading that changes nothing slow and able to fail
-  on one unreachable remote. It stays offline, as `canon sync` and `canon check` do.
+  on one unreachable remote. It queries no remote, as `canon check` does; only `canon sync`
+  asks the canon's URL, and only before it writes (the sync decision above).
 - Each adopter in `status` states the ref it compared (`ref`) and `fetched`: when the clone last
   set that ref by a fetch or clone, RFC 3339 UTC, from the ref's newest reflog entry
   (`git reflog show`): the time the entry was written, not the committer date of the commit it

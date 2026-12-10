@@ -330,13 +330,18 @@ STD-03@3:
   `inbox_backend_outcome_unknown` (`app/inbox/backend.rs`, `add`), and the request
   carries a `key` the backend must be idempotent on. A scribe pickup whose reply is
   lost is reported `outcome unknown` (`app/inbox/import.rs`, `cli_pickup`).
-- **§R32: gap for `status`; met for `fetch` and `sync`.** `fetch` runs
-  `git fetch --prune origin` (`git/mirror.rs:110–123`), and the publication probe
-  fetches each advertised tip's history before it judges containment
-  (`git/mirror.rs:357`). `canon status` judges a pin "published" or "behind" from
-  refs as of the last fetch, and it never fetches (`app/status/read.rs:418–427`;
-  `app/status/mod.rs:169`). Gap: canon backlog *status fetch before judging*. The
-  compare-and-set push clause is unexercised, since canon pushes nothing.
+- **§R32: deviation for `status`; met for `fetch` and `sync`.** `fetch` runs
+  `git fetch --prune origin` (`git/mirror.rs:110–123`). `sync`'s publication probe
+  lists the advertised refs live with `git ls-remote` (`git/mirror.rs:316–335`) and
+  fetches only those whose objects the repository lacks (`git/mirror.rs:357`) before
+  it judges containment. `canon status` judges a pin "published" or "behind" from the
+  refs as of the last fetch, and it never fetches: `published` reads
+  `refs/remotes/origin/*` through `on_origin` (`git/mod.rs:459`, called at
+  `app/status/read.rs:440`), and `locate` reads `origin/<branch>` or `origin/HEAD`
+  (`app/status/read.rs:264`). That is the deviation recorded against STD-03@3 §R32 in
+  `canon.toml`, decided in [Status reads each clone as of its last fetch and says when
+  that was](../0-canon/4_decisions.md#status-reads-each-clone-as-of-its-last-fetch-and-says-when-that-was).
+  The compare-and-set push clause is unexercised, since canon pushes nothing.
 
 STD-05@1:
 

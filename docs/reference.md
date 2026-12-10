@@ -1024,7 +1024,8 @@ that cannot be read (no network, no access, no repository there, a deadline
 passed, or a URL that is empty, starts with `-`, holds a control character or
 names a remote helper) is a separate refusal that also writes nothing to the
 adopter (the check may still have fetched objects as above) and
-never passes (`canon_source_unreadable`). The managed block tells an agent
+never passes (`canon_source_unreadable`). Without `--canon`, the mirror refuses an unsupported
+form before this check, as `canon_url_unsupported`. The managed block tells an agent
 the same: "If a vendored standards file is wrong, attach a patch for the canon
 to the task and stop; never sync from a local canon clone." `canon status`
 audits the pins already written (see [Status](#status)).
@@ -1099,8 +1100,9 @@ missing or differs from it (`<path>/canon.lock differs from the lock this
 check.sh was generated for`), even when `SHA256SUMS` was edited to match. It
 does not ask whether the locked commit is on the canon's URL: `canon sync`
 refuses to write such a lock, and `canon status` audits the pins written
-([Fetch and sync](#fetch-and-sync), [Status](#status)). Nothing in the
-check clones or fetches the canon.
+([Fetch and sync](#fetch-and-sync), [Status](#status)). Neither the integrity
+stage nor the `canon check` reading clones or fetches the canon; a selected script may (see
+above).
 
 A concurrent sync can make check return `concurrent_edit`; wait for the writer
 to finish and run `canon check` again. Check holds the repository lock while
