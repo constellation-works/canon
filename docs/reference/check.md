@@ -1,6 +1,6 @@
 ---
 type: guide
-summary: Command reference for canon check, running the vendored integrity and rule checks, baseline comparison and pin distance reporting.
+summary: Command reference for canon check and canon audit, running the vendored integrity and rule checks, baseline comparison and pin distance reporting.
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, compare findings against a baseline, and report pin distances?"
 created_date: 2026-12-10
@@ -18,6 +18,7 @@ Run `canon check` to execute your vendored `check.sh` integrity and rule checks 
 - [Running a check](#running-a-check)
 - [Integrity checks and CI dependencies](#integrity-checks-and-ci-dependencies)
 - [Comparing findings with canon.baseline](#comparing-findings-with-canonbaseline)
+- [Counting findings with canon audit](#counting-findings-with-canon-audit)
 - [Pin distance reporting](#pin-distance-reporting)
 - [Locking and concurrent edits](#locking-and-concurrent-edits)
 - [Output, exit codes and refusals](#output-exit-codes-and-refusals)
@@ -80,6 +81,72 @@ When a `canon.baseline` file sits beside `canon.toml` ([format.md §7.1](../form
 If a baseline read or parse error occurs alongside a script that exits 1 without printing a finding line, the script failure takes precedence: `check.sh` exits 1 while keeping the baseline diagnostic. Otherwise, the baseline error exits 2, even when a script prints structured findings.
 
 `canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). It does not yet write the file or verify that an entry was not raised.
+
+## Counting findings with canon audit
+
+```sh
+canon audit
+canon audit --standard STD-01 --json
+```
+
+`audit` counts the findings a repository has, per rule. It runs the
+repository's generated `check.sh`, and so each portable script selected for
+it, exactly as [`canon check`](#running-a-check) runs it (the same refusals, the same
+stamps of the vendor generation, and the same process group, 600-second
+deadline, 1 MiB output cap and allow-listed environment), and reads the
+finding lines the scripts print, `STD-nn §Rn <path>[:<line>]: <what>`. Lines
+that are not of that form, such as `check.sh`'s own notices, are not
+findings. It does not run a script on its own: the integrity stage runs
+first, so a vendored file changed by hand stops it. It never fetches and
+never reads the canon.
+
+For each rule it prints, one row per rule that has a script or a finding:
+
+| Column | Meaning |
+|---|---|
+| `RULE` | `STD-nn §Rn` |
+| `FINDINGS` | the finding lines printed for the rule |
+| `FILES` | the distinct paths among them, a trailing `:<line>` dropped |
+| `BASELINE` | the sum of the counts `canon.baseline` holds for the rule, over every path; 0 with no entry or no file |
+
+A rule has a script when it is live, `check = "portable"` with a `script`
+in the vendored `rules.toml`, and the profile in effect applies its part,
+as a sync selects the scripts `check.sh` runs. A rule with a script and no
+finding is a row of zeros. A rule that has a finding but no such script (a
+script printing a rule it does not enforce) is a row too. A rule with
+baseline entries but neither is not shown. The text view is the rows, one
+per line, with no header when piped. `--standard STD-nn` (repeatable, or
+comma-separated) keeps the rows and findings of those standards, which must
+be adopted (`standard_not_adopted`) and spelled as an id
+(`standard_id_invalid`); every script still runs, so it narrows the output,
+not the work. `--dir` names the repository's root.
+
+With `--json` the result is `{"root", "path", "rules", "findings",
+"total", "limit", "cut", "output_cut"}`: `rules` is a list of `{"rule",
+"findings", "files", "baseline"}`; `findings` lists `{"rule", "path",
+"line", "message"}` by standard, rule, path and line, at most `limit` (200)
+of them; `total` counts every finding of the rows, listed or not; `cut` is
+true when `total` is above `limit`, and a notice on stderr says so;
+`output_cut` is true when the scripts printed past the output cap or ended
+with a pipe still open, so each count is a lower bound, and a warning says
+so. The MCP tool always returns that JSON.
+
+Findings never fail it: it exits 0 whatever the scripts found, a finding
+over the baseline included. It fails only when the scripts did not run to a
+count: `check.sh` missing or not generated for this declaration, a lock of
+a format this tool does not read, or a write to the vendored files while it
+ran (the refusals of `check`, with its codes); a script or `check.sh` that
+could not run, exit 2, a signal or the deadline, and a script that exits 1
+with no finding line (`check_cannot_run`, exit 2), including one that could
+not run while another printed findings, which makes `check.sh` exit 1; or
+`check.sh` refusing the run before any script ran, which prints a
+`canon check: FAIL:` line, as for a vendored file changed by hand or a
+missing managed block (`check_failed`, exit 1). An
+unreadable declaration or vendored copy is refused as `resolve` refuses it,
+before any script runs. A script that exits 1 without a finding line among
+others that print some is not seen. It writes nothing, stores nothing and is
+not in the audit log. Like `check`, the MCP `audit` tool is annotated as one
+that may write, because it runs code the client cannot see.
 
 ## Pin distance reporting
 

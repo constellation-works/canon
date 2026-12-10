@@ -6,6 +6,7 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
+use crate::output::audit;
 use crate::output::certify;
 use crate::output::check;
 use crate::output::due;
@@ -90,6 +91,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Check(checked) => sink.emit_text(&json, |_| check::to_text(checked)),
         Payload::Resolve(resolved) => sink.emit_text(&json, |_| resolve::to_text(resolved)),
         Payload::Certify(certified) => sink.emit(&json, |_| certify::to_table(certified)),
+        Payload::Audit(audited) => sink.emit(&json, |_| audit::to_table(audited)),
         Payload::Due(listed) => sink.emit_text(&json, |_| due::to_text(listed)),
         Payload::Status(read) => sink.emit(&json, |_| status::to_table(read)),
         Payload::Item(item) => sink.emit_text(&json, |_| inbox::to_text(item)),

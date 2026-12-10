@@ -13,6 +13,8 @@
 
 mod run;
 
+pub(crate) use run::execute;
+
 use crate::app::fetch::Refusal as Declaration;
 use crate::app::sync::Refusal as CanonRefusal;
 use crate::composition::{Ctx, Runtime, State};

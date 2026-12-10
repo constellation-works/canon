@@ -34,7 +34,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 | Module | Role |
 |---|---|
-| [app/](../../crates/canon-core/src/app/) | One directory per domain app (18 apps, listed below) |
+| [app/](../../crates/canon-core/src/app/) | One directory per domain app (19 apps, listed below) |
 | [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links, and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, index, blob ids, history walks) plus `mirror::Mirror` (operator-profile canon clones under the data dir) |
@@ -48,6 +48,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 |---|---|---|
 | `adopt` | yes | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
 | `amend` | yes | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
+| `audit` | no | Runs the generated `check.sh` through `check`'s run (same guards, stamps and containment), reads the finding lines and `canon.baseline`, and counts findings, files and the baseline's total per rule; writes and stores nothing |
 | `certify` | yes | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked between generation stamps, and `sync`'s worktree lock is held only to compare them and write |
 | `check` | no | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance |
 | `due` | no | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
@@ -103,8 +104,12 @@ app/                 Defines one app per subject; imports composition, format, g
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
+  audit/
+    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; AuditApp (nothing audited); the bound on the listed findings
+    read.rs          one flow: the standards asked for, the declaration and vendored copy, check.sh run as check runs it, its finding lines and the baseline read, then the counts
+    rule.rs          pure: the finding line's grammar, the counts per rule with the baseline's total, the bounded list
   check/
-    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited)
+    mod.rs           Command, Outcome, Error, exec, as for init; CheckApp (nothing audited); execute, the run audit shares
     run.rs           one flow: declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked, then the stamp again under the lock (refused as concurrent_edit if changed)
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
@@ -163,7 +168,7 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
     vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written; locate, head and generation, shared with check
   resolve/
-    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due
+    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due, and the rules a portable script enforces, for audit
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of; the loaded reading a rule set is asked of
     rule.rs          pure: path selectors, bind globs, rule summaries, rule ranges, a citation as written before the renumbering, a path inside the vendored directory
   certify/

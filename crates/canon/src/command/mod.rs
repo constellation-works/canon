@@ -12,6 +12,8 @@ mod adopt;
 
 mod amend;
 
+mod audit;
+
 mod certify;
 
 mod change;
@@ -54,6 +56,7 @@ use clap::Subcommand;
 
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
+pub(crate) use audit::AuditArgs;
 pub(crate) use certify::CertifyArgs;
 pub(crate) use check::CheckArgs;
 pub(crate) use due::DueArgs;
@@ -120,6 +123,9 @@ pub(crate) enum Command {
     /// Say which adopted standards bind a change, with their rule indexes
     #[command(after_help = resolve::RESOLVE_EXAMPLES)]
     Resolve(ResolveArgs),
+    /// Count the repository's findings per rule
+    #[command(after_help = audit::AUDIT_EXAMPLES)]
+    Audit(AuditArgs),
     /// Record in the ledger that a reader read files against a standard
     #[command(after_help = certify::CERTIFY_EXAMPLES)]
     Certify(CertifyArgs),
@@ -155,6 +161,7 @@ impl Command {
             Self::Foresight(_) => "foresight",
             Self::Check(_) => "check",
             Self::Resolve(_) => "resolve",
+            Self::Audit(_) => "audit",
             Self::Certify(_) => "certify",
             Self::Due(_) => "due",
             Self::Gap(_) => "gap",
@@ -188,6 +195,7 @@ pub(crate) fn run<R>(
         Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
         Command::Check(args) => check::run(args, runtime, origin, finish),
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
+        Command::Audit(args) => audit::run(args, runtime, origin, finish),
         Command::Certify(args) => certify::run(args, runtime, origin, finish),
         Command::Due(args) => due::run(args, runtime, origin, finish),
         Command::Gap(args) => gap::run(args, runtime, origin, finish),

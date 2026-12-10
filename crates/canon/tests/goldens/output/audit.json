@@ -1,0 +1,36 @@
+{
+  "cut": false,
+  "findings": [
+    {
+      "line": 1,
+      "message": "TODO names no tracked item",
+      "path": "src/a.rs",
+      "rule": "STD-01 §R1"
+    },
+    {
+      "line": 2,
+      "message": "TODO names no tracked item",
+      "path": "src/a.rs",
+      "rule": "STD-01 §R1"
+    },
+    {
+      "line": 1,
+      "message": "TODO names no tracked item",
+      "path": "src/b.rs",
+      "rule": "STD-01 §R1"
+    }
+  ],
+  "limit": 200,
+  "output_cut": false,
+  "path": "docs/standards",
+  "root": ".",
+  "rules": [
+    {
+      "baseline": 7,
+      "files": 2,
+      "findings": 3,
+      "rule": "STD-01 §R1"
+    }
+  ],
+  "total": 3
+}

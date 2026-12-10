@@ -21,7 +21,7 @@ Run `canon mcp` without `--root` to use the default data directory (`CANON_ROOT`
 
 Each tool is named after its command, with `_` between words (for example `lint` or `inbox_list`).
 
-Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). A tool that runs an external program counts as `writes`: `check` runs vendored `check.sh` and `inbox_import` runs `scribe`.
+Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). A tool that runs an external program counts as `writes`: `check` and `audit` run vendored `check.sh` and `inbox_import` runs `scribe`.
 
 The `status` tool writes files only when its `report` argument is supplied, so it is annotated as `writes`.
 
@@ -47,6 +47,7 @@ The tools, in the order `tools/list` returns them:
 | `check` | `canon check` | writes |
 | `resolve` | `canon resolve` | reads |
 | `certify` | `canon certify` | writes |
+| `audit` | `canon audit` | writes |
 | `due` | `canon due` | reads |
 | `gap` | `canon gap` | writes |
 | `inbox_list` | `canon inbox list` | reads |

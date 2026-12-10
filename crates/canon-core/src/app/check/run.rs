@@ -7,7 +7,7 @@
 //! never fetched.
 
 use super::{Canon, Error, Outcome, Refusal, Standard};
-use crate::app::fetch::declared;
+use crate::app::fetch::{Declared, declared};
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
 use crate::composition::Ctx;
 use crate::format::config::Adopt;
@@ -16,8 +16,8 @@ use crate::format::vendor::distance::{self, Distance, Found};
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
 use crate::git::{Error as GitError, Repository};
-use crate::script::Script;
-use crate::worktree::{Error as WorktreeError, Worktree};
+use crate::script::{Ran, Script};
+use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
 use std::path::Path;
 
 /// Why the canon could not be measured against.
@@ -58,6 +58,14 @@ impl From<Failure> for Unreachable {
     }
 }
 
+/// What [`execute`] ran: the vendored directory and how its `check.sh` ended.
+pub(crate) struct Executed {
+    /// The vendored directory, relative to the root.
+    pub(crate) path: String,
+    /// How the script ended and what it printed.
+    pub(crate) ran: Ran,
+}
+
 /// Run the `check.sh` that `canon.toml` at `root` places, measuring the
 /// pins against `to` or the default commit of the local clone `canon` or
 /// the mirror.
@@ -89,12 +97,7 @@ pub(super) fn check(
         }
         Err(err) => return Err(err.into()),
     };
-    let names = if pins.as_ref().is_some_and(|lock| lock.format == 2) && adopt.profile.is_some() {
-        worktree.file_names()?
-    } else {
-        Vec::new()
-    };
-    let state = ctx.state();
+    let names = file_names(&worktree, adopt, pins.as_ref())?;
     let explicit = to.is_some() || canon.is_some();
     let (canon, standards, unreachable) =
         match measured(ctx, adopt, pins.as_ref(), &names, to, canon) {
@@ -121,40 +124,10 @@ pub(super) fn check(
         }
         (_, Err(err)) => return Err(err.into()),
     }
-    if pins.as_ref().is_some_and(|lock| lock.format == 2) {
-        let script = worktree.read(&format!("{}/{CHECK}", adopt.path))?;
-        let vocabulary = worktree.read(&format!(
-            "{}/{}",
-            adopt.path,
-            crate::format::vocabulary::FILE
-        ))?;
-        let (vocabulary, _) =
-            crate::format::vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
-        let effective = crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, &names);
-        let expected = vendor::check::effective_record(&effective);
-        let script = String::from_utf8_lossy(&script);
-        if !script.lines().any(|line| line == expected)
-            || crate::format::lint::adopter::checks_stale(adopt, &script).is_some()
-        {
-            return Err(refused(Refusal::ChecksStale));
-        }
-        if worktree.read(crate::format::config::FILE)? != declared.bytes {
-            return Err(refused(Refusal::Changed));
-        }
-    }
+    fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    // The script is slow work, so it runs without the lock (STD-03 R1): a
-    // writer may replace the generation meanwhile. The stamp is taken again
-    // under the shared lock afterwards, and a run that spans a write is
-    // refused rather than reported, so no result describes two generations.
-    let ran = Script::new(root.to_path_buf(), state.check_vars().to_vec()).run(&adopt.path)?;
-    let hold = worktree.hold_root_shared()?;
-    let changed = generation(&worktree, adopt)?.changed_since(&observed);
-    drop(hold);
-    if let Some(path) = changed {
-        return Err(refused(Refusal::Superseded { path }));
-    }
+    let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
     Ok(Outcome::Checked {
         root: root.to_path_buf(),
         path: adopt.path.clone(),
@@ -171,6 +144,125 @@ pub(super) fn check(
             (None, None) => None,
         },
     })
+}
+
+/// Run the `check.sh` that `canon.toml` at `root` places, as `check` runs
+/// it and without measuring the pins: the same refusals (no script, a lock
+/// format this tool does not read, a script generated for another
+/// declaration), the same containment, and a run that spans a write to the
+/// vendor generation is refused rather than reported.
+pub(crate) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
+    let refused = |refusal| Error::Refused {
+        root: root.to_path_buf(),
+        refusal,
+    };
+    let worktree = Worktree::new(root.to_path_buf());
+    let declared =
+        declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
+    let adopt = &declared.adopt;
+    if !worktree.exists_unlinked(&format!("{}/{CHECK}", adopt.path))? {
+        return Err(refused(Refusal::NotSynced {
+            path: adopt.path.clone(),
+        }));
+    }
+    let hold = worktree.hold_root_shared()?;
+    let pins = match pins(&worktree, &adopt.path) {
+        Ok(Ok(pins)) => pins,
+        Ok(Err(found)) => return Err(refused(Refusal::LockFormat(found))),
+        Err(WorktreeError::TooLarge { .. }) => None,
+        Err(err) => return Err(err.into()),
+    };
+    let names = file_names(&worktree, adopt, pins.as_ref())?;
+    fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
+    let observed = generation(&worktree, adopt)?;
+    drop(hold);
+    let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
+    Ok(Executed {
+        path: adopt.path.clone(),
+        ran,
+    })
+}
+
+/// The names of the repository's files, read when the profile in effect
+/// depends on them: a format 2 lock with a declared profile.
+fn file_names(
+    worktree: &Worktree,
+    adopt: &Adopt,
+    pins: Option<&Lock>,
+) -> Result<Vec<String>, WorktreeError> {
+    if pins.is_some_and(|lock| lock.format == 2) && adopt.profile.is_some() {
+        worktree.file_names()
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// Whether `check.sh` was generated for this declaration, with the
+/// worktree's shared lock held: in format 2 its recorded profile and decline
+/// list are the ones in effect, and `canon.toml` is still the text
+/// `declared` read.
+fn fresh(
+    worktree: &Worktree,
+    root: &Path,
+    declared: &Declared,
+    pins: Option<&Lock>,
+    names: &[String],
+) -> Result<(), Error> {
+    if pins.is_none_or(|lock| lock.format != 2) {
+        return Ok(());
+    }
+    let refused = |refusal| Error::Refused {
+        root: root.to_path_buf(),
+        refusal,
+    };
+    let adopt = &declared.adopt;
+    let script = worktree.read(&format!("{}/{CHECK}", adopt.path))?;
+    let vocabulary = worktree.read(&format!(
+        "{}/{}",
+        adopt.path,
+        crate::format::vocabulary::FILE
+    ))?;
+    let (vocabulary, _) = crate::format::vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
+    let effective = crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, names);
+    let expected = vendor::check::effective_record(&effective);
+    let script = String::from_utf8_lossy(&script);
+    if !script.lines().any(|line| line == expected)
+        || crate::format::lint::adopter::checks_stale(adopt, &script).is_some()
+    {
+        return Err(refused(Refusal::ChecksStale));
+    }
+    if worktree.read(crate::format::config::FILE)? != declared.bytes {
+        return Err(refused(Refusal::Changed));
+    }
+    Ok(())
+}
+
+/// Run `check.sh` without the worktree's lock, then refuse the run when the
+/// vendor generation is not the one `observed`.
+///
+/// The script is slow work, so it runs without the lock (STD-03 R1): a
+/// writer may replace the generation meanwhile. The stamp is taken again
+/// under the shared lock afterwards, and a run that spans a write is
+/// refused rather than reported, so no result describes two generations.
+fn run_unlocked(
+    ctx: &Ctx<'_>,
+    worktree: &Worktree,
+    adopt: &Adopt,
+    root: &Path,
+    observed: &Stamp,
+) -> Result<Ran, Error> {
+    let ran =
+        Script::new(root.to_path_buf(), ctx.state().check_vars().to_vec()).run(&adopt.path)?;
+    let hold = worktree.hold_root_shared()?;
+    let changed = generation(worktree, adopt)?.changed_since(observed);
+    drop(hold);
+    match changed {
+        Some(path) => Err(Error::Refused {
+            root: root.to_path_buf(),
+            refusal: Refusal::Superseded { path },
+        }),
+        None => Ok(ran),
+    }
 }
 
 /// The canon commit and each pin measured against it; `None` when no canon

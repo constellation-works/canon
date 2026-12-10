@@ -30,6 +30,7 @@ Canon keeps your engineering standards in one git repository (a *canon*) and cop
 | To know which rules apply to a change | Nothing: agents look this up before they edit | `canon resolve --paths <files>` |
 | A missing or wrong rule recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
 | Which repositories are behind | "canon status" | `canon status --clones <dir>` |
+| How many findings a repository has, per rule | "audit orbit" | `canon audit` |
 | Whether the canon still earns its keep | "canon health and upkeep" | `canon health`, `canon upkeep` |
 
 ## Where decisions come back to you
@@ -76,11 +77,12 @@ When a repository cannot follow a rule, record a *deviation*: a short design dec
 
 ## Looking for yourself
 
-Run these read-only commands directly whenever you want to inspect the canon yourself:
+Run these commands directly (none writes to your repository; `audit` runs the repository's own check script) whenever you want to inspect the canon yourself:
 
 ```sh
 canon status --clones ..
 canon health
+canon audit
 canon inbox list --all
 ```
 
@@ -88,6 +90,7 @@ canon inbox list --all
 | --- | --- |
 | `status` | Each adopter's pinned standards, versions, and drift. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
 | `health` | Each standard's rule count against its budget, how many rules a script checks, inbox readings, and (with `--clones`) adopter gate coverage. |
+| `audit` | Runs the repository's checks, like `check`, and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
 | `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
 
 Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.

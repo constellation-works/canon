@@ -23,7 +23,7 @@ For day-to-day use start with the [guide](../usage.md), or browse all documentat
 
 ## Checking a repository
 
-- [Check](check.md): `canon check`, integrity checks, baselines and pin distance.
+- [Check](check.md): `canon check` and `canon audit`, integrity checks, baselines, findings per rule and pin distance.
 - [Resolve](resolve.md): `canon resolve`, rule bindings, citations and renumbering history.
 - [Certification ledger](ledger.md): `canon certify` and `canon due`.
 

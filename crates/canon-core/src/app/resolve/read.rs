@@ -142,6 +142,39 @@ impl Loaded {
             })
     }
 
+    /// The live rules of the standard `id` that a portable script enforces
+    /// here, by number: those `rules.toml` marks `check = "portable"` with a
+    /// `script`, in the parts the profile in effect applies, as a sync
+    /// selects the scripts `check.sh` runs.
+    pub(super) fn scripted(&self, id: &str) -> Vec<u32> {
+        let Some(standard) = self.vendored.get(id) else {
+            return Vec::new();
+        };
+        let Some(facts) = &standard.facts else {
+            return Vec::new();
+        };
+        let numbers: BTreeSet<u32> = if self.second {
+            standard
+                .parts
+                .iter()
+                .filter(|part| part::applies(part, id, &self.adopt, &self.profile))
+                .flat_map(|part| part.rules.iter().map(|bullet| bullet.number))
+                .collect()
+        } else {
+            facts.keys().copied().collect()
+        };
+        numbers
+            .into_iter()
+            .filter(|number| {
+                facts.get(number).is_some_and(|entry| {
+                    entry.state == State::Live
+                        && entry.check == Check::Portable
+                        && entry.script.is_some()
+                })
+            })
+            .collect()
+    }
+
     /// The live rules a reader checks in the file `path` for the standard
     /// `id`, with its vendored version: the rules marked `check = "review"`
     /// or `partial = true` in the index `canon resolve --paths <path>` gives
