@@ -1,7 +1,8 @@
 //! `baseline`: stamp the declaration, the baseline and the vendored copy,
 //! read them, run the scripts as `audit` runs them without a lock, then take
 //! the worktree lock only to compare the stamps and write the file whole, or
-//! remove it when no entry is left.
+//! remove it when no entry is left. A path read after it was stamped absent
+//! is refused even when it is absent again at the comparison.
 
 use super::{Error, Outcome, Refusal, rule};
 use crate::app::audit::scan;
@@ -75,8 +76,11 @@ pub(super) fn baseline(
             Error::Worktree(err)
         }
     })?;
-    unchanged(&worktree, &seen)?;
-    unchanged(&worktree, &vendored)?;
+    unchanged_read(&worktree, &seen, config::FILE)?;
+    if earlier.is_some() {
+        unchanged_read(&worktree, &seen, baseline::FILE)?;
+    }
+    unchanged_read(&worktree, &vendored, &declared.adopt.path)?;
     let changed = store(&worktree, earlier.as_deref(), text.as_bytes())?;
     Ok(Outcome::Written {
         root,
@@ -107,6 +111,20 @@ fn read(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             "{file}: line {line}: {rule} for {path} repeats line {first}"
         )),
     }
+}
+
+/// Refuse with [`WorktreeError::Changed`] when any captured entry has changed,
+/// or when `path` was absent at `seen` despite having been read: it appeared
+/// before the read and was removed again before the comparison.
+fn unchanged_read(worktree: &Worktree, seen: &Stamp, path: &str) -> Result<(), Error> {
+    unchanged(worktree, seen)?;
+    if seen.is_absent(path) {
+        return Err(WorktreeError::Changed {
+            path: path.to_owned(),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 /// Refuse with [`WorktreeError::Changed`] when any captured entry has changed.
