@@ -62,7 +62,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `canons/` | Bare git mirrors created by `canon fetch`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status` without `--report`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31).
+Reading commands (`lint`, `status` without `--report`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `audit`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31).
 
 ## Audit log
 
