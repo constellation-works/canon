@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-11
 status: Accepted
 feature: 0-canon
 type: design
@@ -688,6 +688,9 @@ its sandbox could not authenticate to the canon's private HTTPS source, after a 
 **Code anchors:** `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
 `staged_sync`, `hold`, `redact`), `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
 (`reconcile`, `_hold`, `_current`, `render`)
+**Principles:** CP-1, CP-3 and CP-5 over CP-4: the credential stays with the owner,
+sandboxed work re-vendors through one path on proved readiness, at the price of a staged
+sync on each drift call while behind.
 
 ### Context
 
@@ -720,8 +723,8 @@ failure showed only once a worker was running.
 
 ### Consequences
 
-- Each `canon.drift` call while behind runs one staged sync, up to 60 seconds, beside its
-  `canon status` call.
+- Cost: each `canon.drift` call while behind runs one staged sync, up to 60 seconds, beside
+  its `canon status` call.
 - Orbit's admission does not read the preflight. What keeps a held `canon.drift` task from
   starting is its `no-drain` hold, which automatic admission and drains skip; an explicit ship
   still starts it. Work filed by hand, not by `canon.drift`, is checked only if its operator runs
