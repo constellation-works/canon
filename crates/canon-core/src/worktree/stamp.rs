@@ -3,7 +3,7 @@
 
 use super::error::classify;
 use super::{Error, Worktree};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// What every entry at and beneath some paths was when stamped: its kind,
@@ -11,12 +11,15 @@ use std::path::PathBuf;
 /// through [`Worktree`] renames a new file into place, which gives the entry
 /// a new inode and change time, and a removal or a creation changes the set,
 /// so a stamp that compares equal to an earlier one means nothing was
-/// written in between. An absent path has no entry; a link is stamped, not
-/// followed; `.git` and `.DS_Store` are skipped, as [`Worktree::tree`] skips them.
+/// written in between. Absent requested paths are recorded separately so
+/// [`Worktree::changed_since`] detects when one appears; a link is stamped,
+/// not followed; `.git` and `.DS_Store` are skipped, as [`Worktree::tree`]
+/// skips them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Stamp {
     entries: BTreeMap<String, Mark>,
     directories: BTreeMap<String, DirectoryMark>,
+    absent: BTreeSet<String>,
 }
 
 impl Stamp {
@@ -30,6 +33,12 @@ impl Stamp {
             .into_iter()
             .find(|path| self.entries.get(*path) != earlier.entries.get(*path))
             .cloned()
+    }
+
+    /// Whether `path` was absent when this stamp was taken.
+    #[must_use]
+    pub(crate) fn is_absent(&self, path: &str) -> bool {
+        self.absent.contains(path)
     }
 }
 
@@ -132,6 +141,7 @@ impl Worktree {
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                     ) =>
                 {
+                    stamp.absent.insert((*path).to_owned());
                     continue;
                 }
                 Err(source) => return Err(classify(path, source)),
@@ -145,25 +155,33 @@ impl Worktree {
                 beneath(path, full, &mut stamp)?;
             }
         }
+        super::probe::after_stamp(&self.root, paths);
         Ok(stamp)
     }
 
     /// Compare a captured stamp with current entry metadata without
     /// traversing any directory. Directory change markers detect additions
-    /// and removals; captured entries detect replacement or content writes.
+    /// and removals; captured entries detect replacement or content writes;
+    /// absent paths detect entries or linked parents that appear.
     pub(crate) fn changed_since(&self, earlier: &Stamp) -> Result<Option<String>, Error> {
         for (path, mark) in &earlier.entries {
-            let current = metadata(self, path)?;
-            if current.as_ref().map(Mark::of) != Some(*mark) {
+            let EntryState::Present(current) = entry_state(self, path)? else {
+                return Ok(Some(path.clone()));
+            };
+            if Mark::of(&current) != *mark {
                 return Ok(Some(path.clone()));
             }
         }
         for (path, mark) in &earlier.directories {
-            let current = metadata(self, path)?
-                .filter(std::fs::Metadata::is_dir)
-                .as_ref()
-                .map(DirectoryMark::of);
-            if current != Some(*mark) {
+            let EntryState::Present(current) = entry_state(self, path)? else {
+                return Ok(Some(path.clone()));
+            };
+            if !current.is_dir() || DirectoryMark::of(&current) != *mark {
+                return Ok(Some(path.clone()));
+            }
+        }
+        for path in &earlier.absent {
+            if !matches!(entry_state(self, path)?, EntryState::Absent) {
                 return Ok(Some(path.clone()));
             }
         }
@@ -188,23 +206,30 @@ impl Worktree {
     }
 }
 
+/// Current state of a stamped path in the worktree.
+enum EntryState {
+    Absent,
+    Changed,
+    Present(std::fs::Metadata),
+}
+
 /// Metadata of a path held by the worktree, without following a link at its
-/// last component. A missing or newly linked parent compares as a change.
-fn metadata(worktree: &Worktree, path: &str) -> Result<Option<std::fs::Metadata>, Error> {
+/// last component. A newly linked or non-directory parent compares as a change.
+fn entry_state(worktree: &Worktree, path: &str) -> Result<EntryState, Error> {
     let full = match worktree.located(path) {
         Ok(full) => full,
-        Err(Error::Link { .. }) => return Ok(None),
+        Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(EntryState::Changed),
         Err(err) => return Err(err),
     };
     match std::fs::symlink_metadata(&full) {
-        Ok(meta) => Ok(Some(meta)),
+        Ok(meta) => Ok(EntryState::Present(meta)),
         Err(source)
             if matches!(
                 source.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
             ) =>
         {
-            Ok(None)
+            Ok(EntryState::Absent)
         }
         Err(source) => Err(classify(path, source)),
     }

@@ -14,6 +14,10 @@ pub(crate) type UndoCleanupProbe = fn(&Path) -> bool;
 #[cfg(test)]
 type DirRenameProbe = fn(&Path, &Path);
 
+/// Test hook after [`super::Worktree::stamp`] captures its paths.
+#[cfg(test)]
+type AfterStampProbe = Box<dyn FnMut(&Path, &[&str])>;
+
 // A unit test on this thread replaces the linked target after the link and
 // before rollback unlinks it, or supplies the post-link failure. Production
 // builds omit both. They are thread-local so another test cannot observe
@@ -25,6 +29,7 @@ thread_local! {
     static UNDO_CLEANUP_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
     static BEFORE_COMPARE: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
     pub(super) static AFTER_COMPARE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static AFTER_STAMP: Cell<Option<AfterStampProbe>> = const { Cell::new(None) };
     static SYNC_FAILS_AT: Cell<Option<u32>> = const { Cell::new(None) };
     static DIR_REMOVAL_FAILURE: Cell<Option<UndoCleanupProbe>> = const { Cell::new(None) };
     static AFTER_DIR_RENAME: Cell<Option<DirRenameProbe>> = const { Cell::new(None) };
@@ -111,6 +116,33 @@ pub(crate) fn install_before_compare(probe: Option<fn(&Path)>) {
 #[cfg(test)]
 pub(crate) fn install_after_compare(probe: impl FnOnce() + 'static) {
     AFTER_COMPARE.with(|slot| slot.set(Some(Box::new(probe))));
+}
+
+/// Invoke this thread's post-stamp probe, if installed. Empty in production.
+pub(super) fn after_stamp(root: &Path, paths: &[&str]) {
+    #[cfg(test)]
+    if let Some(mut probe) = AFTER_STAMP.with(Cell::take) {
+        probe(root, paths);
+        AFTER_STAMP.with(|slot| {
+            let replacement = slot.take();
+            slot.set(replacement.or(Some(probe)));
+        });
+    }
+    #[cfg(not(test))]
+    let _ = (root, paths);
+}
+
+/// Install `probe` to run after [`super::Worktree::stamp`] on this thread.
+/// Only a test calls this.
+#[cfg(test)]
+pub(crate) fn install_after_stamp(probe: impl FnMut(&Path, &[&str]) + 'static) {
+    AFTER_STAMP.with(|slot| slot.set(Some(Box::new(probe))));
+}
+
+/// Clear any [`install_after_stamp`] hook on this thread.
+#[cfg(test)]
+pub(crate) fn clear_after_stamp() {
+    AFTER_STAMP.with(|slot| slot.set(None));
 }
 
 /// The post-link failure a test injected for the next link, if any.

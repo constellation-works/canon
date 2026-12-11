@@ -245,9 +245,9 @@ worktree/            Reads and writes a repository's working tree beneath a root
   dir.rs             make and remove the root, and whether others may write to it; create, rename, remove and prune a directory
   write.rs           write, replace_unchanged, create, remove_file and remove_unchanged: staged temporaries, the rollback of a failed create, permissions
   lock.rs            the root's advisory lock, its key and its holder
-  probe.rs           test-only failure injection for the write path, with its no-op production twins
+  probe.rs           test-only failure injection for the write and stamp paths, with its no-op production twins
   tests/mod.rs       the test modules, one per source file
-  tests/stamp.rs     the tests of stamp: equal until a write, changed by a same-bytes rewrite, a creation or a removal, a link stamped not followed
+  tests/stamp.rs     the tests of stamp: equal until a write, changed by a same-bytes rewrite, a creation, an absent-path arrival or a removal, a link stamped not followed
   tests/worktree.rs  the test of follow: a link at the last component is followed within the root
   tests/write.rs     the four tests of create and replace_unchanged, with their fixtures
 environment.rs       Captures the process environment once; imports no sibling modules.
