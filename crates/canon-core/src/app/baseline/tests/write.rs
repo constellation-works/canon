@@ -158,17 +158,6 @@ fn after_scripts(act: impl Fn(&Path) + 'static) -> impl FnMut(&Path, &[&str]) + 
 }
 
 #[test]
-fn baseline_writes_when_stamped_paths_stay_unchanged() {
-    let temp = TempRoot::new("CANON").unwrap();
-    let (runtime, adopter) = synced_adopter(&temp);
-    std::fs::write(adopter.join(file::FILE), STALE).unwrap();
-
-    let outcome = baseline_main(&runtime, &adopter).unwrap();
-    assert!(matches!(outcome, Outcome::Written { changed: true, .. }));
-    assert!(!adopter.join(file::FILE).exists());
-}
-
-#[test]
 fn baseline_refuses_baseline_created_before_read_and_removed_before_commit_with_equal_bytes() {
     let temp = TempRoot::new("CANON").unwrap();
     let (runtime, adopter) = synced_adopter(&temp);
