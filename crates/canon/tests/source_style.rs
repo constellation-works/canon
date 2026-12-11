@@ -234,3 +234,14 @@ fn check_source_style_accepts_mod_blocks_and_the_trailing_test_module() {
         assert_eq!(code, Some(0), "{stderr}\n{source}");
     }
 }
+
+#[test]
+fn check_source_style_rejects_a_blank_line_before_a_nontrailing_test_module() {
+    let source = "//! Module.\n\nmod first;\n\n#[cfg(test)]\nmod middle;\nmod second;\n";
+    let (code, stderr) = source_style(source);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("src/lib.rs:4: R12: blank line inside a mod block"),
+        "{stderr}"
+    );
+}

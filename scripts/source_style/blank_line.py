@@ -74,6 +74,7 @@ def scan_units(path, lines, begin, end, depth, mode, report):
     """The items at `depth` in lines[begin:end], in `mode` module, impl or nested."""
     row = begin
     previous = None
+    test_tail_gap = None
     while row < end:
         line = lines[row]
         if line.is_blank():
@@ -122,17 +123,25 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             kind = "method"
         else:
             kind = "item"
+        if test_tail_gap is not None and kind == "mod":
+            report(path, test_tail_gap + 1, "R12", "blank line inside a mod block")
+        test_tail_gap = None
         if previous is not None:
             gap_start = previous[1] + 1
             blanks = [index for index in range(gap_start, unit_start) if lines[index].is_blank()]
             same_mod_block = previous[0] == kind == "mod"
             same_use_block = previous[0] == kind == "use"
             grouped_members = mode == "impl" and "method" not in (previous[0], kind)
-            if same_mod_block:
+            if same_mod_block and blanks:
                 attributes = " ".join(line.code_text for line in lines[unit_start : head_row + 1])
-                if blanks and not (len(blanks) == 1 and TEST_CFG.search(attributes)):
+                if len(blanks) == 1 and TEST_CFG.search(attributes):
+                    # A separated test declaration can only end this run.
+                    test_tail_gap = blanks[0]
+                else:
                     report(path, blanks[0] + 1, "R12", "blank line inside a mod block")
-            elif mode != "nested" and not blanks and not same_use_block and not grouped_members:
+            elif mode != "nested" and not blanks and not (
+                same_mod_block or same_use_block or grouped_members
+            ):
                 if mode == "impl":
                     where = "member of an impl"
                 elif "use" in (kind, previous[0]):
