@@ -94,7 +94,7 @@ Each adopter with `published: false` prints a stderr warning naming the commit a
 For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running anything:
 
 - `scripts` lists each file under `checks/` of a standard the adopter pins that differs between its vendored copy and the canon at `--rev`, as `{"path", "change"}`: `added` (the canon has it, the copy does not), `changed` (other bytes) or `removed` (the copy has it, the canon does not). A script can change with no version change, so a pin that reads `current` can still list one. A standard the canon does not hold is not compared.
-- `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}` in the file's order, summed over every path. An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
+- `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}`, sorted by standard ID (shorter IDs first, then lexicographically) and numeric rule number, summed over every path. This order is independent of line order in a valid baseline. An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
 
 Both lists are empty for an unread adopter. In table and auto modes they print as warnings on stderr, one line per adopter for each list, cut at 20 entries; `--json` has them whole.
 
