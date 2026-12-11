@@ -268,6 +268,17 @@ class Adapter(support.Sandbox):
         """Serve the canon as a private host at the adopter's declared URL; with `credentials`,
         HOME's git configuration answers them through a credential helper, as a host account
         set up by its owner does. Returns the served directory and the server."""
+        askpass = os.path.join(self.tmp, "system-askpass")
+        self.system_askpass_marker = os.path.join(self.tmp, "system-askpass-called")
+        self.write(self.tmp, "system-askpass",
+                   '#!/bin/sh\nprintf x >> "%s"\n'
+                   'case "$1" in *Username*) printf "canon-reader";; '
+                   '*Password*) printf "%s";; esac\n' %
+                   (self.system_askpass_marker, PRIVATE_SECRET))
+        # If the test subprocess reads system Git config, this helper can authenticate the
+        # fixture. The marker also makes an accidental invocation visible in either branch.
+        os.chmod(askpass, 0o700)
+        self.write(self.tmp, ".gitconfig-system", "[core]\n\taskPass = %s\n" % askpass)
         served = self.mkdir("served")
         git(self.tmp, "clone", "-q", "--bare", self.canon_dir, os.path.join(served, "canon.git"))
         server = support.AuthGitServer(served, "canon-reader", PRIVATE_SECRET)
@@ -307,6 +318,7 @@ class Adapter(support.Sandbox):
         self.assertEqual(self.load_db()["tasks"], [])
         self.assertNotIn("orbit.task.add", [call["tool"] for call in self.calls()])
         self.assertNotIn(PRIVATE_SECRET, json.dumps(out))
+        self.assertFalse(os.path.exists(self.system_askpass_marker), "system askpass was invoked")
         self.assertTrue(hold["reason"].startswith(self.app + ": "), hold["reason"])
         self.assertEqual(git(self.app, "status", "--porcelain", "--untracked-files=all"), "")
         self.assertEqual(os.listdir(os.path.join(self.state, "sync")), [])
@@ -325,6 +337,7 @@ class Adapter(support.Sandbox):
         record = preflight["preflight"]
         self.assertEqual((record["ready"], record["commit"], record["hold"]), (True, v2, None))
         self.assertEqual(record["url"], "https://example.invalid/canon")
+        self.assertFalse(os.path.exists(self.system_askpass_marker), "system askpass was invoked")
         self.assertIn("docs/standards/canon.lock", record["changed"])
         self.assertEqual(git(self.app, "status", "--porcelain", "--untracked-files=all"), "")
         drifted = self.ok(self.app, "drift")
