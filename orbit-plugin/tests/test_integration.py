@@ -275,13 +275,16 @@ class Adapter(support.Sandbox):
         self.addCleanup(server.__exit__)
         config = '[url "%s"]\n\tinsteadOf = https://example.invalid/canon\n' % server.url(
             "canon.git")
+        # Git accumulates helpers across config scopes. Clear the host list so
+        # requests in both cases can use only the credentials the fixture sets.
+        config += "[credential]\n\thelper =\n"
         if credentials:
             helper = os.path.join(self.tmp, "credential-helper")
             self.write(self.tmp, "credential-helper",
                        '#!/bin/sh\n[ "$1" = get ] || exit 0\n'
                        'printf "username=canon-reader\\npassword=%s\\n"\n' % PRIVATE_SECRET)
             os.chmod(helper, 0o700)
-            config += "[credential]\n\thelper = %s\n" % helper
+            config += "\thelper = %s\n" % helper
         self.write(self.tmp, ".gitconfig", config)
         return served, server
 
