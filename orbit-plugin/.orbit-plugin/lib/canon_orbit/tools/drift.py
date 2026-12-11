@@ -8,8 +8,10 @@ is bound to the calling workspace; Orbit, not this tool, dispatches the task and
 
 Before it files or refreshes a task, or while an unstarted one waits, it runs canon.sync's
 preflight at the target commit: the sync task's own fetch path. A ready preflight's proof goes
-into the task's description. A hold files and refreshes nothing: the call answers `held` with the
-hold's code, reason and owner route, and the next call checks again.
+into the task's description. A hold files nothing. It holds an unstarted task instead: `no-drain`
+keeps Orbit's automatic admission off it, and the `canon-preflight-hold` tag marks the hold as this
+tool's, so only a later ready call releases it. The call answers `held` with the hold's code,
+reason and owner route, and the next call checks again.
 """
 
 import os
@@ -25,6 +27,9 @@ REFRESHABLE = ("proposed", "backlog")
 OPEN = ("proposed", "backlog", "in-progress", "review", "blocked", "someday")
 BEHIND = ("behind", "unreadable")
 TITLE_PREFIX = "Sync vendored standards: "
+NO_DRAIN = "no-drain"
+HOLD_TAG = "canon-preflight-hold"
+HOLD_UNTIL = "canon.drift releases this hold on the first ready preflight of the target"
 _TARGET_LINE = re.compile(r"^Target: (.+)$", re.MULTILINE)
 _TARGET_ITEM = re.compile(r"(STD-\d+)@(\d+)")
 
@@ -110,8 +115,10 @@ def _adopter(payload, root):
 def reconcile(ctx, commit, behind, preflight):
     """The decision table. Returns `(action, task or None, preflight record or None)`.
 
-    `preflight` runs only when work is behind and no task has started: a hold answers `held`
-    and files or refreshes nothing.
+    `preflight` runs only when work is behind and no task has started. A hold answers `held`:
+    with no task it files nothing, and an unstarted task is held (`hold`, `no-drain`, marked) with
+    its description left alone. A ready check files a task, or moves or refreshes an unstarted
+    one, and releases the hold this tool set.
     """
     listed = ctx.orbit.call("orbit.task.list", {
         "tag": [TAG_SYNC], "status": list(OPEN), "limit": 50,
@@ -129,21 +136,37 @@ def reconcile(ctx, commit, behind, preflight):
     if started:
         return "in_flight", started[0], None
     check = preflight()
-    if not check["ready"]:
-        return "held", (open_tasks[0] if open_tasks else None), check
     if not open_tasks:
+        if not check["ready"]:
+            return "held", None, check
         return "filed", _file(ctx, commit, behind, check), check
     task = open_tasks[0]
+    if not check["ready"]:
+        return "held", _hold(ctx, task, check), check
     target = {item["id"]: item["canon"] for item in behind}
     held = target_of(task)
-    if held == target or any(version > target.get(std_id, 0) for std_id, version in held.items()):
+    superseded = any(version > target.get(std_id, 0) for std_id, version in held.items())
+    moved = held != target and not superseded
+    tags = list(task.get("tags") or ())
+    changes, notes = {}, []
+    if moved or (held == target and not _current(task, commit)):
+        title, description = render(commit, behind, check)
+        changes.update(title=title, description=description)
+        if moved:
+            notes.append("canon.drift moved this task's target to %s (canon %s)."
+                         % (_target_text(behind), commit))
+        else:
+            notes.append("canon.drift refreshed this task's instructions and proof at canon %s."
+                         % commit)
+    if HOLD_TAG in tags:
+        changes["tags"] = [tag for tag in tags if tag not in (HOLD_TAG, NO_DRAIN)]
+        if NO_DRAIN in tags:
+            changes["hold"] = {}
+        notes.append("canon.drift released its hold: canon %s has a ready preflight." % commit)
+    if not changes:
         return "none", task, check
-    title, description = render(commit, behind, check)
-    updated = ctx.orbit.call("orbit.task.update", {
-        "id": task["id"], "title": title, "description": description,
-        "comment": "canon.drift moved this task's target to %s (canon %s)."
-                   % (_target_text(behind), commit),
-    })
+    updated = ctx.orbit.call("orbit.task.update", dict(changes, id=task["id"],
+                                                       comment=" ".join(notes)))
     return "refreshed", dict(task, **{key: value for key, value in updated.items()
                                       if key in ("id", "title", "status")}), check
 
@@ -164,6 +187,40 @@ def _file(ctx, commit, behind, check):
     if not created.get("id"):
         raise ToolError("orbit_callback_failed", "orbit.task.add answered without a task id")
     return created
+
+
+def _hold(ctx, task, check):
+    """Holds an unstarted sync task while its preflight is held, and returns it.
+
+    A task already on `no-drain` is left as it is: a hold this tool set, or an operator's own.
+    """
+    tags = list(task.get("tags") or ())
+    if NO_DRAIN in tags:
+        return task
+    hold = check["hold"]
+    ctx.orbit.call("orbit.task.update", {
+        "id": task["id"],
+        "hold": {"reason": _line("canon.drift: canon.sync preflight held (%s): %s"
+                                 % (hold["code"], hold["reason"])),
+                 "until": HOLD_UNTIL},
+        "tags": tags + [tag for tag in (HOLD_TAG, NO_DRAIN) if tag not in tags],
+        "comment": "canon.drift held this task: canon.sync preflight %s, so automatic admission "
+                   "skips it until a ready preflight." % hold["code"],
+    })
+    return task
+
+
+def _current(task, commit):
+    """Whether a task's description carries the current instructions and the proof of `commit`."""
+    text = task.get("description") or ""
+    return (INSTRUCTIONS in text and "canon_commit: %s\n" % commit in text
+            and "Source proof: canon.sync preflight read %s " % commit in text)
+
+
+def _line(text, width=240):
+    """`text` on one line, at most `width` characters: the bound of an Orbit hold field."""
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[:width - 3] + "..."
 
 
 def target_of(task):

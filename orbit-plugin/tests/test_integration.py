@@ -349,6 +349,36 @@ class Adapter(support.Sandbox):
         self.publish(served)
         self.assertEqual(self.ok(self.app, "drift")["action"], "filed")
 
+    def test_a_held_preflight_holds_the_unstarted_task_and_a_ready_one_releases_it(self):
+        served, _ = self.private_canon(credentials=True)
+        self.publish(served)
+        self.bump_canon()
+        self.publish(served)
+        task_id = self.ok(self.app, "drift")["task_id"]
+        before = self.task(task_id)["description"]
+        git(self.canon_dir, "commit", "-q", "--allow-empty", "-m", "local only")
+        local = git(self.canon_dir, "rev-parse", "HEAD")
+        held = self.ok(self.app, "drift")
+        self.assertEqual(schema.validate(schema.load("drift.response"), held), [])
+        self.assertEqual((held["action"], held["task_id"]), ("held", task_id))
+        self.assertEqual(held["preflight"]["hold"]["code"], "canon_commit_unpublished")
+        task = self.task(task_id)
+        self.assertIn("(canon_commit_unpublished)", task["hold"]["reason"])
+        self.assertIn("no-drain", task["tags"])
+        self.assertIn("canon-preflight-hold", task["tags"])
+        self.assertEqual(task["description"], before)
+        self.publish(served)
+        released = self.ok(self.app, "drift")
+        self.assertEqual((released["action"], released["canon_commit"], released["task_id"]),
+                         ("refreshed", local, task_id))
+        task = self.task(task_id)
+        self.assertIsNone(task.get("hold"))
+        self.assertNotIn("no-drain", task["tags"])
+        self.assertNotIn("canon-preflight-hold", task["tags"])
+        self.assertIn("canon_commit: %s\n" % local, task["description"])
+        self.assertIn("Source proof: canon.sync preflight read %s" % local, task["description"])
+        self.assertEqual(self.ok(self.app, "drift")["action"], "none")
+
     def test_drift_refuses_a_workspace_that_is_not_an_adopter(self):
         other = self.mkdir("other")
         self.assertEqual(self.refused(other, "drift")["code"], "workspace_not_an_adopter")

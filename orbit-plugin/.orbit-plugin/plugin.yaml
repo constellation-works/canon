@@ -45,10 +45,10 @@ spec:
       # place (README.md, Sync).
       write: ["{{workspace}}/docs/standards", "{{workspace}}/canon.certified", "{{plugin_state}}", "{{config.scribe_root}}"]
       write_files: ["{{workspace}}/AGENTS.md"]
-    # The callbacks, bound to the calling workspace. canon.drift lists, files and refreshes its one
-    # sync task; canon.bind reads, lists and notes tasks; canon.misses reads review-report.json
-    # (action get); canon.gap with a miss reads the task; canon.intake lists and files its pair of
-    # tasks; the inbox backend adds, searches and updates frictions.
+    # The callbacks, bound to the calling workspace. canon.drift lists, files, refreshes and holds
+    # its one sync task; canon.bind reads, lists and notes tasks; canon.misses reads
+    # review-report.json (action get); canon.gap with a miss reads the task; canon.intake lists and
+    # files its pair of tasks; the inbox backend adds, searches and updates frictions.
     orbit_tools:
       - orbit.task.list
       - orbit.task.show
@@ -155,7 +155,8 @@ spec:
         unreadable) it files a task tagged standards-sync requiring canon.sync, or refreshes the
         open one that has not started; when nothing is behind it files nothing. Before filing or
         refreshing, it runs canon.sync's preflight at the target and records its proof in the
-        task; a preflight hold files and refreshes nothing and answers `held` with the route.
+        task; a preflight hold files nothing, holds an unstarted task (Orbit's no-drain hold, its
+        description unchanged) and answers `held` with the route; a ready preflight releases it.
       execution_kind: mutating
       mcp_scope: workspace
       input_schema: { $ref: schemas/drift.request.json }

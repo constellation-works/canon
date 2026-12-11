@@ -75,6 +75,9 @@ def task_update(db, request):
     for key in ("title", "description", "tags"):
         if key in request:
             task[key] = request[key]
+    if "hold" in request:
+        # Orbit keeps one hold per task; `{}` releases it.
+        task["hold"] = request["hold"] or None
     if request.get("comment"):
         task.setdefault("comments", []).append({"by": "canon", "message": request["comment"]})
     return {"id": task["id"], "title": task["title"], "status": task["status"]}

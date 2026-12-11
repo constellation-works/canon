@@ -133,9 +133,14 @@ class FakeOrbit:
     def __init__(self, tasks=()):
         self.tasks = list(tasks)
         self.calls = []
+        self.requests = []
+
+    def updates(self):
+        return [request for tool, request in self.requests if tool == "orbit.task.update"]
 
     def call(self, tool, request):
         self.calls.append(tool)
+        self.requests.append((tool, request))
         if tool == "orbit.task.list":
             return {"tasks": self.tasks, "truncated": False}
         if tool == "orbit.task.add":
@@ -164,13 +169,101 @@ class DriftPreflight(unittest.TestCase):
         self.assertEqual((action, task, check), ("held", None, self.HELD))
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
 
-    def test_a_hold_leaves_an_unstarted_task_unrefreshed(self):
-        waiting = {"id": "T-1", "status": "backlog", "tags": [drift.TAG_SYNC],
-                   "description": "Target: STD-01@1\n"}
-        ctx = self.ctx([waiting])
+    def task(self, description="Target: STD-01@2\n", tags=(), status="backlog"):
+        return {"id": "T-1", "status": status, "description": description,
+                "tags": [drift.TAG_SYNC, *tags]}
+
+    def current(self):
+        """The description a ready check at this commit writes for this target."""
+        return drift.render(self.COMMIT, self.BEHIND, self.READY)[1]
+
+    def test_a_hold_holds_an_unstarted_task_and_rewrites_nothing(self):
+        ctx = self.ctx([self.task(description="Target: STD-01@1\n")])
+        action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task["id"], check), ("held", "T-1", self.HELD))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(update["hold"]["reason"],
+                         "canon.drift: canon.sync preflight held (canon_source_unreadable): r")
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, drift.HOLD_TAG, drift.NO_DRAIN])
+        self.assertNotIn("description", update)
+        self.assertNotIn("title", update)
+
+    def test_a_hold_reason_is_one_line_within_the_hold_field_bound(self):
+        held = dict(self.HELD, hold=dict(self.HELD["hold"], reason="line\n" + "x" * 400))
+        ctx = self.ctx([self.task()])
+        drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: held)
+        reason = ctx.orbit.updates()[0]["hold"]["reason"]
+        self.assertLessEqual(len(reason), 240)
+        self.assertNotIn("\n", reason)
+
+    def test_a_held_task_already_held_by_the_tool_is_not_written_again(self):
+        ctx = self.ctx([self.task(tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)[0]
+        self.assertEqual(action, "held")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_an_operator_hold_is_left_to_its_operator(self):
+        ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
         action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
         self.assertEqual((action, task["id"]), ("held", "T-1"))
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_a_ready_check_releases_only_the_hold_the_tool_set(self):
+        ctx = self.ctx([self.task(description=self.current(),
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual((action, task["id"]), ("refreshed", "T-1"))
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(update["hold"], {})
+        self.assertEqual(update["tags"], [drift.TAG_SYNC])
+        self.assertNotIn("description", update)
+
+    def test_an_operator_hold_survives_a_ready_check(self):
+        ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
+        action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0]
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertNotIn("hold", update)
+        self.assertNotIn("tags", update)
+        self.assertIn(drift.INSTRUCTIONS, update["description"])
+
+    def test_an_unchanged_target_gets_the_instructions_and_proof_before_it_starts(self):
+        ctx = self.ctx([self.task()])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual(action, "refreshed")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
+        update = ctx.orbit.updates()[0]
+        self.assertIn(drift.INSTRUCTIONS, update["description"])
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon" % self.COMMIT, update["description"])
+        self.assertEqual(drift.target_of({"description": update["description"]}), {"STD-01": 2})
+        self.assertNotIn("hold", update)
+
+    def test_a_current_unchanged_task_is_left_alone(self):
+        ctx = self.ctx([self.task(description=self.current())])
+        self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
+                         "none")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_a_moved_target_is_rewritten_with_its_proof_and_releases_its_hold(self):
+        ctx = self.ctx([self.task(description="Target: STD-01@1\n",
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertEqual(drift.target_of({"description": update["description"]}), {"STD-01": 2})
+        self.assertIn("moved this task's target to STD-01@2", update["comment"])
+        self.assertEqual((update["hold"], update["tags"]), ({}, [drift.TAG_SYNC]))
+
+    def test_a_superseded_target_keeps_its_text_and_releases_its_hold(self):
+        ctx = self.ctx([self.task(description="Target: STD-01@3\n",
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertNotIn("description", update)
+        self.assertEqual(update["hold"], {})
 
     def test_a_ready_preflight_files_the_task_with_its_proof(self):
         ctx = self.ctx()
