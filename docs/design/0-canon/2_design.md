@@ -373,7 +373,8 @@ Three properties are part of the design:
   bytes.
 - **Nothing from the canon runs during a sync.** A canon's scripts run only in `check`.
 - **A sync is a diff to review.** `sync` prints the changelog entries between the old pin and
-  the new one, and lists every added or changed check script. Rules are instructions that
+  the new one, and lists every added check-script path, every retained check-script path whose
+  bytes changed, and every removed check-script path. Rules are instructions that
   agents follow, and check scripts are code that CI runs, so adopting a new pin is a
   supply-chain step and gets a PR like any dependency bump.
 
@@ -420,8 +421,9 @@ As built, settled by formation-0-capt:
   know (`format_unsupported`, section 3.7), and takes `[canon] path` and `name` from it.
 - **What a sync prints.** The old pin is read from the old `canon.lock`, else from each
   vendored `STD-nn.md` in either layout. The changelog entries between the pins come from the
-  new `CHANGELOG.md`; a check script counts as added or changed by its bytes against the old
-  copy; a deviation is listed when its rule's `added`, `changed` or `retired` version in the
+  new `CHANGELOG.md`; a check script is reported as added, changed when its bytes differ from
+  the old copy at a retained path, or removed when an old path is absent from the new copy; a
+  deviation is listed when its rule's `added`, `changed` or `retired` version in the
   new `rules.toml` is later than the version it cites.
 - **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
   no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
