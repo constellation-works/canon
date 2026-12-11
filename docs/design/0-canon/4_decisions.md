@@ -722,3 +722,25 @@ failure showed only once a worker was running.
   checked only if its operator runs the preflight first, as the adapter's README says.
 - A hold is a returned record, not a stored one: the routine's run keeps it, and it ends when a
   later call is ready.
+
+## canon declines the UI and UX standard
+
+**Recorded:** 2026-12-10 · approved by the repository owner.
+**Code anchors:** `canon.toml::adopt.declined`
+**Principles:** CP-1 over CP-3 because the profile should describe the interfaces canon ships.
+
+### Context
+
+canon is a CLI and stdio service with no screen. STD-07@20 governs UI and UX.
+
+### Decision
+
+Decline STD-07 at version 20 and declare the profile `cli`, `rust`, `service` and
+`stateful`; do not declare `ui`. The admiral approved this profile, the decline,
+and constellation commit `71850df38581443ee4d6a7a92581a7543e559f4d` together.
+
+### Alternative and cost
+
+The alternative was to keep the default UI profile and adopt STD-07 now.
+
+**Cost:** A future screen requires a fresh profile and STD-07 review before it ships.
