@@ -679,3 +679,46 @@ test harness cannot reach it: a test of it has to run a nested `cargo build` of 
 - The index behavior is not verified on macOS or Windows; the evidence above is Linux only.
 - Revisit this when the build script becomes reachable from the test harness, or when another
   git call is added to it.
+
+## Sandboxed standards work reads a private canon only through the adapter
+
+**Recorded:** 2026-12-10 · a standards adoption run stopped without edits because the git in
+its sandbox could not authenticate to the canon's private HTTPS source, after a clean pilot
+
+**Code anchors:** `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
+`staged_sync`, `hold`, `redact`), `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
+(`reconcile`, `render`)
+
+### Context
+
+`canon sync` asks the canon's declared URL, with the operator's git credentials, whether a
+branch or tag there reaches the commit it pins. An agent's sandbox has none of them: the lane's
+GitHub login was not the credential the process running git saw. `canon status` reads clones
+offline, so `canon.drift` filed sync work it could not know the worker could not do, and the
+failure showed only once a worker was running.
+
+### Decision
+
+- The credential stays with the host account Orbit runs the plugin as, set up by its owner.
+  Sandboxed work re-vendors only through `canon.sync`, never with `canon fetch`, `git
+  ls-remote` or a canon clone of its own.
+- `canon.sync` takes `preflight: true`: the same staged `canon sync`, its publication check
+  included, with no write-back and no check. It answers `ready` with the exact commit read, or a
+  hold: the refusal code, a one-line reason with credentials removed, and the owner's route.
+- `canon.drift` runs the preflight whenever a pin is behind and no sync task has started. It
+  files or refreshes a task only on `ready`, writing the proof into the task, and otherwise
+  answers `held` and changes nothing; the next call checks again. The task's first step repeats
+  the preflight and stops, editing nothing, on a hold.
+- Rejected: a canon subcommand that only probes the source, which adds a command-line surface
+  and its goldens for what a staged sync already proves. Rejected: `git ls-remote` from the
+  adapter, which would be a second fetch path beside canon's and could disagree with it.
+  Rejected: passing a credential, a token or a local canon clone into agent work.
+
+### Consequences
+
+- Each `canon.drift` call while behind runs one staged sync, up to 60 seconds, beside its
+  `canon status` call.
+- Orbit's admission does not read the preflight. Work filed by hand, not by `canon.drift`, is
+  checked only if its operator runs the preflight first, as the adapter's README says.
+- A hold is a returned record, not a stored one: the routine's run keeps it, and it ends when a
+  later call is ready.

@@ -138,7 +138,10 @@ spec:
         writes into a staged copy under plugin state; the adapter copies back only what changed.
         Refuses a workspace that has not adopted, or whose canon.toml names another path or
         instruction file. A sync that would change canon.toml (a retired standard) is refused as
-        `declaration_not_granted`; the workspace owner runs `canon sync`.
+        `declaration_not_granted`; the workspace owner runs `canon sync`. With `preflight` it runs
+        the same staged sync, writes nothing to the workspace and answers `ready` with the exact
+        commit read from the canon's declared source, or a hold: a code, a reason with any
+        credential removed, and the owner's route.
       execution_kind: mutating
       agent_callable: true
       mcp_scope: workspace
@@ -150,7 +153,9 @@ spec:
         Keep the calling workspace's one sync task matched to the canon. Reads the workspace's pins
         at its clone under config.clones through `canon status`; when a pin is behind (or
         unreadable) it files a task tagged standards-sync requiring canon.sync, or refreshes the
-        open one that has not started; when nothing is behind it files nothing.
+        open one that has not started; when nothing is behind it files nothing. Before filing or
+        refreshing, it runs canon.sync's preflight at the target and records its proof in the
+        task; a preflight hold files and refreshes nothing and answers `held` with the route.
       execution_kind: mutating
       mcp_scope: workspace
       input_schema: { $ref: schemas/drift.request.json }

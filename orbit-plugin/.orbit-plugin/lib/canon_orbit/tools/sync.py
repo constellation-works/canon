@@ -9,9 +9,18 @@ written when canon refuses. A second call with no canon change writes nothing.
 
 The vendored copy must exist already, at the default `docs/standards` with `AGENTS.md`: the first
 vendoring of a repository is `canon sync` run by its owner.
+
+A preflight (`preflight: true`) runs the same staged `canon sync`: the same program, data
+directory, environment and publication check against the canon's declared source, as the
+account Orbit runs this plugin as. It writes nothing to the workspace and runs no check. It
+answers `ready` with the exact commit read and the files a sync would change, or a hold: the
+refusal's code, a reason with any credential removed, and the owner's route. A caller admits
+source work only on a ready preflight; the adapter never fetches, clones or passes credentials.
 """
 
+import datetime
 import os
+import re
 import shutil
 import tempfile
 
@@ -20,37 +29,62 @@ from ..errors import ToolError
 VENDORED = "docs/standards"
 INSTRUCTION = "AGENTS.md"
 CHECK_LINES = 40
+# Seconds a preflight's `canon sync` may take, the publication check's ls-remote included. It
+# stays well inside the backend's 120 s call budget, beside canon.drift's `canon status` call.
+PREFLIGHT_TIMEOUT = 60
+REASON_WIDTH = 300
+FULL_COMMIT = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+NEVER = (" Never hand credentials, a token, a local canon clone or wider filesystem access to "
+         "agent work, and never edit %s by hand." % VENDORED)
+NATIVE = ("Owner: run `canon sync --to %(commit)s` natively, with your own credentials, in a "
+          "checkout of this workspace and deliver that diff; canon.sync cannot write it.")
+# The owner's route for each refusal a preflight can meet; every other code gets DEFAULT_ROUTE.
+ROUTES = {
+    "canon_source_unreadable": (
+        "Owner, on this host and outside any task: make git read the canon's declared source "
+        "as the account Orbit runs this plugin as (its own credential helper or key; "
+        "`git ls-remote <url>` must succeed for that account), or re-pin natively with "
+        "`canon fetch`, then `canon sync --to %(commit)s`, and deliver that diff. Then run "
+        "canon.drift again."),
+    "program_timeout": (
+        "The canon's declared source did not answer within %(seconds)d s. Owner: check this "
+        "host's network path and git access to it, then run canon.drift again."),
+    "canon_commit_unpublished": (
+        "Land %(commit)s on a branch or tag of the canon's declared source, or point "
+        "[plugins.canon] canon_ref at a published one, then run canon.drift again."),
+    "shallow_clone": (
+        "Owner: run `git -C %(canon_root)s fetch --unshallow` with your own credentials, then "
+        "run canon.drift again."),
+    "rev_unknown": (
+        "Owner: run `git -C %(canon_root)s fetch origin` with your own credentials so the canon "
+        "checkout holds %(commit)s, then run canon.drift again."),
+    "canon_unavailable": (
+        "Owner: install canon on the backend's PATH and run `orbit plugin enable canon` again."),
+    "declaration_not_granted": NATIVE,
+    "layout_not_granted": NATIVE,
+    "not_synced": NATIVE,
+    "adopt_not_declared": NATIVE,
+    "instruction_file_missing": NATIVE,
+}
+DEFAULT_ROUTE = ("Owner: clear the cause above on this host, outside any task, then run "
+                 "canon.drift again.")
+# What a reason must not carry: a URL's user information, a credential-looking assignment and
+# the shapes of GitHub tokens.
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
+_ASSIGNED = re.compile(
+    r"(?i)\b(token|password|passwd|secret|authorization|bearer|access_token|private_token)"
+    r"(\s*[:=]\s*|\s+)(?:(?:bearer|basic|token)\s+)?\S+")
+_TOKEN = re.compile(r"\b(gh[opsur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b")
 
 
 def run(request, ctx):
     canon_root = ctx.canon_root()
     to = request.get("canon_commit") or ctx.config["canon_ref"]
     root = ctx.workspace_root
+    if request.get("preflight"):
+        return {"preflight": preflight(ctx, canon_root, to)}
     with ctx.lock("sync"):
-        staging = _stage(ctx, root)
-        try:
-            declaration = os.path.join(staging, "canon.toml")
-            with open(declaration, "rb") as handle:
-                original_declaration = handle.read()
-            payload, warnings = ctx.canon.call(
-                ["sync", "--dir=" + staging, "--canon=" + canon_root, "--to=" + to],
-                cwd=staging)
-            if payload.get("path") != VENDORED or payload.get("instruction_file") != INSTRUCTION:
-                raise ToolError(
-                    "layout_not_granted",
-                    "this workspace vendors into %s with %s; the plugin may write only %s and %s"
-                    % (payload.get("path"), payload.get("instruction_file"), VENDORED,
-                       INSTRUCTION),
-                )
-            with open(declaration, "rb") as handle:
-                if handle.read() != original_declaration:
-                    raise ToolError(
-                        "declaration_not_granted",
-                        "sync needs to update canon.toml; run `canon sync` as the workspace owner",
-                    )
-            changed, removed = write_back(staging, root)
-        finally:
-            shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
+        payload, warnings, changed, removed = staged_sync(ctx, root, canon_root, to, apply=True)
     check = _check(ctx, root, canon_root, payload.get("commit") or to)
     return {
         "sync": dict(payload, root="."),
@@ -59,6 +93,104 @@ def run(request, ctx):
         "removed": removed,
         "check": check,
     }
+
+
+def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
+    """`canon sync` in a staging copy; with `apply`, write what changed back to the workspace.
+
+    Returns `(payload, warnings, changed, removed)`; without `apply`, `changed` and `removed` are
+    what a sync would write. A refusal raises before anything is written.
+    """
+    staging = _stage(ctx, root)
+    try:
+        declaration = os.path.join(staging, "canon.toml")
+        with open(declaration, "rb") as handle:
+            original_declaration = handle.read()
+        try:
+            payload, warnings = ctx.canon.call(
+                ["sync", "--dir=" + staging, "--canon=" + canon_root, "--to=" + to],
+                cwd=staging, timeout=timeout)
+        except ToolError as refused:
+            # canon names the directory it ran in; the caller knows the workspace.
+            refused.message = refused.message.replace(staging, root)
+            raise
+        if payload.get("path") != VENDORED or payload.get("instruction_file") != INSTRUCTION:
+            raise ToolError(
+                "layout_not_granted",
+                "this workspace vendors into %s with %s; the plugin may write only %s and %s"
+                % (payload.get("path"), payload.get("instruction_file"), VENDORED,
+                   INSTRUCTION),
+            )
+        with open(declaration, "rb") as handle:
+            if handle.read() != original_declaration:
+                raise ToolError(
+                    "declaration_not_granted",
+                    "sync needs to update canon.toml; run `canon sync` as the workspace owner",
+                )
+        changed, removed = write_back(staging, root, apply=apply)
+    finally:
+        shutil.rmtree(os.path.dirname(staging), ignore_errors=True)
+    return payload, warnings, changed, removed
+
+
+def preflight(ctx, canon_root, to):
+    """Whether this adapter's own fetch path reads `to` from the canon's declared source.
+
+    The answer is a record, never a refusal, except a held lock (retry): `ready` with the exact
+    commit, the declared source and the files a sync would change, or a `hold` with an owner's
+    route. Nothing is written to the workspace.
+    """
+    checked_at = _utc(ctx.now())
+    record = {"ready": False, "requested": to, "commit": None, "url": None,
+              "checked_at": checked_at, "standards": [], "changed": [], "removed": [],
+              "hold": None}
+    try:
+        with ctx.lock("sync"):
+            payload, _, changed, removed = staged_sync(
+                ctx, ctx.workspace_root, canon_root, to, apply=False, timeout=PREFLIGHT_TIMEOUT)
+    except ToolError as refused:
+        if refused.code == "sync_locked":
+            raise
+        record["hold"] = hold(refused.code, refused.message, refused.retryable, to, canon_root)
+        return record
+    commit = payload.get("commit")
+    if not isinstance(commit, str) or not FULL_COMMIT.match(commit) or (
+            FULL_COMMIT.match(to) and commit != to):
+        record["hold"] = hold(
+            "commit_mismatch",
+            "canon sync read %r for the requested %s; a preflight proves only the exact commit"
+            % (commit, to), False, to, canon_root)
+        return record
+    record.update({
+        "ready": True,
+        "commit": commit,
+        "url": redact(str(payload.get("url") or "")) or None,
+        "standards": [{"id": item.get("id"), "version": item.get("version"),
+                       "from": item.get("from")} for item in payload.get("standards") or ()],
+        "changed": changed,
+        "removed": removed,
+    })
+    return record
+
+
+def hold(code, message, retryable, to, canon_root):
+    """A hold's fields: the code, a reason with credentials removed and the owner's route."""
+    route = ROUTES.get(code, DEFAULT_ROUTE) % {
+        "commit": to, "canon_root": canon_root, "seconds": PREFLIGHT_TIMEOUT}
+    return {"code": code, "reason": redact(message)[:REASON_WIDTH], "route": route + NEVER,
+            "retryable": bool(retryable)}
+
+
+def redact(text):
+    """`text` with a URL's user information, credential assignments and tokens replaced."""
+    text = _USERINFO.sub(r"\1***@", text)
+    text = _ASSIGNED.sub(lambda match: match.group(1) + match.group(2) + "***", text)
+    return _TOKEN.sub("***", text)
+
+
+def _utc(seconds):
+    moment = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
+    return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _stage(ctx, root):
@@ -98,10 +230,11 @@ def instruction_target(root):
     return target
 
 
-def write_back(staging, root):
+def write_back(staging, root, apply=True):
     """Make the workspace's vendored directory and instruction file equal the staging copy's.
 
-    Returns the changed and removed paths, relative to the workspace.
+    Returns the changed and removed paths, relative to the workspace. Without `apply` it only
+    compares, and writes nothing.
     """
     changed, removed = [], []
     source_dir, target_dir = os.path.join(staging, VENDORED), os.path.join(root, VENDORED)
@@ -111,26 +244,34 @@ def write_back(staging, root):
         source, target = os.path.join(source_dir, relative), os.path.join(target_dir, relative)
         if relative in present and _same(source, target):
             continue
-        _replace(source, target, target_dir)
+        if apply:
+            _replace(source, target, target_dir)
         changed.append(VENDORED + "/" + relative)
     for relative in sorted(set(present) - set(wanted), reverse=True):
         path = os.path.join(target_dir, relative)
-        if os.path.isfile(path):
+        if apply and os.path.isfile(path):
             os.remove(path)
         removed.append(VENDORED + "/" + relative)
-    _prune(target_dir)
+    if apply:
+        _prune(target_dir)
     source = os.path.join(staging, INSTRUCTION)
     target = instruction_target(root)
     if not _same(source, target):
-        with open(source, "rb") as handle:
-            data = handle.read()
-        with open(target, "r+b") as handle:
-            handle.write(data)
-            handle.truncate()
-            handle.flush()
-            os.fsync(handle.fileno())
+        if apply:
+            _write_in_place(source, target)
         changed.append(os.path.relpath(target, root).replace(os.sep, "/"))
     return changed, removed
+
+
+def _write_in_place(source, target):
+    """Rewrite `target` with `source`'s bytes through its single-file grant: no rename."""
+    with open(source, "rb") as handle:
+        data = handle.read()
+    with open(target, "r+b") as handle:
+        handle.write(data)
+        handle.truncate()
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def _files(top):

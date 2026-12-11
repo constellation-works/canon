@@ -127,6 +127,101 @@ class Drift(unittest.TestCase):
                          {"STD-01": 3, "STD-04": 2})
 
 
+class FakeOrbit:
+    """Answers drift's callbacks from a list of open tasks and records each call."""
+
+    def __init__(self, tasks=()):
+        self.tasks = list(tasks)
+        self.calls = []
+
+    def call(self, tool, request):
+        self.calls.append(tool)
+        if tool == "orbit.task.list":
+            return {"tasks": self.tasks, "truncated": False}
+        if tool == "orbit.task.add":
+            return {"id": "T-9", "title": request["title"], "status": "proposed",
+                    "description": request["description"]}
+        return {"id": request["id"], "title": request.get("title"), "status": "backlog"}
+
+
+class DriftPreflight(unittest.TestCase):
+
+    BEHIND = [{"id": "STD-01", "pinned": 1, "canon": 2}]
+    COMMIT = "c" * 40
+    READY = {"ready": True, "requested": "c" * 40, "commit": "c" * 40,
+             "url": "https://example.invalid/canon", "checked_at": "2026-12-10T00:00:00Z",
+             "standards": [], "changed": ["docs/standards/canon.lock"], "removed": [],
+             "hold": None}
+    HELD = dict(READY, ready=False, commit=None, url=None, changed=[], hold={
+        "code": "canon_source_unreadable", "reason": "r", "route": "o", "retryable": False})
+
+    def ctx(self, tasks=()):
+        return mock.Mock(orbit=FakeOrbit(tasks))
+
+    def test_a_hold_files_nothing(self):
+        ctx = self.ctx()
+        action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task, check), ("held", None, self.HELD))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_a_hold_leaves_an_unstarted_task_unrefreshed(self):
+        waiting = {"id": "T-1", "status": "backlog", "tags": [drift.TAG_SYNC],
+                   "description": "Target: STD-01@1\n"}
+        ctx = self.ctx([waiting])
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task["id"]), ("held", "T-1"))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_a_ready_preflight_files_the_task_with_its_proof(self):
+        ctx = self.ctx()
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual(action, "filed")
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon at 2026-12-10T00:00:00Z" % self.COMMIT,
+                      task["description"])
+        self.assertIn("`preflight: true`", task["description"])
+        self.assertEqual(drift.target_of(task), {"STD-01": 2})
+
+    def test_nothing_behind_or_a_started_task_runs_no_preflight(self):
+        def refused():
+            raise AssertionError("no preflight")
+        started = {"id": "T-1", "status": "in-progress", "tags": [drift.TAG_SYNC]}
+        self.assertEqual(drift.reconcile(self.ctx(), self.COMMIT, [], refused)[0], "none")
+        self.assertEqual(drift.reconcile(self.ctx([started]), self.COMMIT, self.BEHIND,
+                                         refused)[0], "in_flight")
+
+
+class SyncPreflight(unittest.TestCase):
+
+    def test_a_reason_keeps_no_credential(self):
+        reason = sync.redact(
+            "git ls-remote https://reader:hunter2@host.example/c.git failed; "
+            "token=abc123 Authorization: Bearer xyz password hunter3 "
+            "ghp_0123456789abcdefABCDEF0123")
+        for secret in ("hunter2", "abc123", "xyz", "hunter3", "ghp_0123456789"):
+            self.assertNotIn(secret, reason)
+        self.assertIn("https://***@host.example/c.git", reason)
+
+    def test_a_hold_names_the_owner_route_and_is_bounded(self):
+        hold = sync.hold("shallow_clone", "x" * 500, False, "a" * 40, "/srv/canon")
+        self.assertEqual(len(hold["reason"]), sync.REASON_WIDTH)
+        self.assertIn("git -C /srv/canon fetch --unshallow", hold["route"])
+        self.assertIn("never edit docs/standards by hand", hold["route"])
+        unknown = sync.hold("something_new", "why", True, "a" * 40, "/srv/canon")
+        self.assertTrue(unknown["route"].startswith(sync.DEFAULT_ROUTE))
+        self.assertTrue(unknown["retryable"])
+        missing = sync.hold("rev_unknown", "no such commit", False, "b" * 40, "/srv/canon")
+        self.assertIn("git -C /srv/canon fetch origin", missing["route"])
+        self.assertIn("b" * 40, missing["route"])
+        timed_out = sync.hold("program_timeout", "slow", True, "a" * 40, "/srv/canon")
+        self.assertIn("within %d s" % sync.PREFLIGHT_TIMEOUT, timed_out["route"])
+
+    def test_the_request_takes_a_boolean_preflight(self):
+        request = schema.load("sync.request")
+        self.assertEqual(schema.validate(request, {"preflight": True}), [])
+        self.assertTrue(schema.validate(request, {"preflight": "yes"}))
+
+
 class Inbox(unittest.TestCase):
     ITEM = {"canon": "example", "kind": "gap", "rule": "STD-01@1 §R2", "repo": "app",
             "at": "T-1", "text": "two\nlines ```", "state": "open", "updated": "t1",

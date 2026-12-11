@@ -51,11 +51,12 @@ class Canon:
         self.timeout = timeout
         self.program = shutil.which(PROGRAM)
 
-    def call(self, args, stdin=None, cwd=None, keep_payload=False):
+    def call(self, args, stdin=None, cwd=None, keep_payload=False, timeout=None):
         """Run one command and return `(payload, warnings)`.
 
         With `keep_payload`, a failing command that still printed its payload (`check`) returns
-        `(payload, warnings, error)` instead of raising, `error` being None on success.
+        `(payload, warnings, error)` instead of raising, `error` being None on success. `timeout`
+        narrows this call's seconds below the client's own.
         """
         if not self.program:
             raise ToolError(
@@ -70,7 +71,8 @@ class Canon:
         env.pop("CANON_FORMAT", None)
         env["CANON_ORBIT_INBOX_SCOPE"] = self.inbox_scope
         argv = [self.program, "--root", self.data_root, "--json"] + list(args)
-        code, out, err = process.run(argv, stdin=stdin, cwd=cwd, env=env, timeout=self.timeout,
+        code, out, err = process.run(argv, stdin=stdin, cwd=cwd, env=env,
+                                     timeout=min(timeout or self.timeout, self.timeout),
                                      pass_fds=callback_fds())
         payload = _payload(out)
         error, warnings = _stderr(err)

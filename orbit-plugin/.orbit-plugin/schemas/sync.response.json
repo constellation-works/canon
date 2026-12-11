@@ -1,14 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "canon.sync response",
+  "description": "A sync answers sync, warnings, changed, removed and check; a preflight answers preflight alone.",
   "type": "object",
-  "required": [
-    "sync",
-    "warnings",
-    "changed",
-    "removed",
-    "check"
-  ],
   "properties": {
     "sync": {
       "type": "object",
@@ -46,6 +40,101 @@
         "lines",
         "standards"
       ]
+    },
+    "preflight": {
+      "type": "object",
+      "description": "A preflight's record: ready with the exact commit read, or a hold.",
+      "required": [
+        "ready",
+        "requested",
+        "commit",
+        "url",
+        "checked_at",
+        "standards",
+        "changed",
+        "removed",
+        "hold"
+      ],
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "requested": {
+          "type": "string",
+          "description": "The canon_commit asked for, or canon_ref."
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "description": "The exact commit read; null on a hold."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The canon's declared source the commit was confirmed on, user information removed."
+        },
+        "checked_at": {
+          "type": "string",
+          "description": "UTC time of the preflight."
+        },
+        "standards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "version",
+              "from"
+            ]
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hold": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "code",
+            "reason",
+            "route",
+            "retryable"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 300,
+              "description": "The refusal, with a URL's user information, credential assignments and tokens replaced by ***."
+            },
+            "route": {
+              "type": "string",
+              "description": "What the owner does on the host, outside any task, before work is admitted."
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
     }
   }
 }
