@@ -687,7 +687,7 @@ its sandbox could not authenticate to the canon's private HTTPS source, after a 
 
 **Code anchors:** `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
 `staged_sync`, `hold`, `redact`), `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
-(`reconcile`, `render`)
+(`reconcile`, `_hold`, `_current`, `render`)
 
 ### Context
 
@@ -705,10 +705,14 @@ failure showed only once a worker was running.
 - `canon.sync` takes `preflight: true`: the same staged `canon sync`, its publication check
   included, with no write-back and no check. It answers `ready` with the exact commit read, or a
   hold: the refusal code, a one-line reason with credentials removed, and the owner's route.
-- `canon.drift` runs the preflight whenever a pin is behind and no sync task has started. It
-  files or refreshes a task only on `ready`, writing the proof into the task, and otherwise
-  answers `held` and changes nothing; the next call checks again. The task's first step repeats
-  the preflight and stops, editing nothing, on a hold.
+- `canon.drift` runs the preflight whenever a pin is behind and no sync task has started. On
+  `ready` it files a task, or moves or refreshes an unstarted one, writing the proof into it. On a
+  hold it files nothing and answers `held`; an unstarted task is held with Orbit's `no-drain` hold
+  and its description is left alone. The hold carries the tag `canon-preflight-hold`, so a ready
+  call releases only a hold this tool set, never an operator's `no-drain`. The next call checks
+  again. The task's first step repeats the preflight and stops, editing nothing, on a hold.
+  Amended 2026-12-10: the first recorded version changed nothing on a hold, so an unstarted task
+  stayed admissible while its source was unreadable.
 - Rejected: a canon subcommand that only probes the source, which adds a command-line surface
   and its goldens for what a staged sync already proves. Rejected: `git ls-remote` from the
   adapter, which would be a second fetch path beside canon's and could disagree with it.
@@ -718,10 +722,12 @@ failure showed only once a worker was running.
 
 - Each `canon.drift` call while behind runs one staged sync, up to 60 seconds, beside its
   `canon status` call.
-- Orbit's admission does not read the preflight. Work filed by hand, not by `canon.drift`, is
-  checked only if its operator runs the preflight first, as the adapter's README says.
-- A hold is a returned record, not a stored one: the routine's run keeps it, and it ends when a
-  later call is ready.
+- Orbit's admission does not read the preflight. What keeps a held `canon.drift` task from
+  starting is its `no-drain` hold, which automatic admission and drains skip; an explicit ship
+  still starts it. Work filed by hand, not by `canon.drift`, is checked only if its operator runs
+  the preflight first, as the adapter's README says.
+- A hold with a task to hold is stored on that task and ends when a later call is ready. A hold
+  with no unstarted task is a returned record only: the routine's run keeps it.
 
 ## canon declines the UI and UX standard
 

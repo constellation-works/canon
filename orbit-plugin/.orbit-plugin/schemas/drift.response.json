@@ -69,7 +69,7 @@
         "object",
         "null"
       ],
-      "description": "canon.sync's preflight record when one ran (work behind, no task started); a hold files and refreshes nothing."
+      "description": "canon.sync's preflight record when one ran (work behind, no task started); a hold files nothing and holds an unstarted task."
     }
   }
 }

@@ -22,7 +22,7 @@ the adapter and the binary it was tested with.
 | `canon.certify` | mutating | `canon certify` records rows in the workspace ledger; paths outside the workspace are refused |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |
 | `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check`; with `preflight: true`, proves this adapter reads the commit from the canon's declared source and writes nothing ([Private canons](#private-canons)) |
-| `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, and answers `held` otherwise |
+| `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, holds an unstarted one on a hold, and answers `held` |
 | `canon.bind` | mutating | Writes the fixed-form standards note and `standards` tag on one task, or sweeps the open ones |
 | `canon.misses` | mutating | Files each `STD-nn §Rn (not cited)` finding of a review report as a miss and binds the rule with source `review` |
 | `canon.gap` | mutating | `canon gap`: a gap, a correction (`correction: {quote, source}`) or a miss (`miss: {task_id}`) |
@@ -115,11 +115,18 @@ The preflight takes at most 60 seconds, inside the backend's 120-second call bud
 worktree lock (`sync_locked`) is still a refusal: retry it.
 
 `canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task
-has started. Ready: it files or refreshes the task, and its description ends with a `Source
-proof:` line naming the commit, the source and the time. Not ready: it files and refreshes
-nothing and answers `action: "held"` with the preflight record; the next call checks again, so
-the hold ends when the cause does. The sync task's first step repeats the preflight and stops,
-editing nothing, on a hold.
+has started. Ready: it files the task. For an unstarted task, a changed target moves it; an
+unchanged target gets the current first step and the proof of this commit when its description
+lacks the current first step or the proof of this commit; a held target that is ahead of the
+canon's keeps its text. A rewrite ends with a `Source proof:` line naming the commit, the source
+and the time. A ready call releases only a hold that carries the tag `canon-preflight-hold`, so an
+operator's own `no-drain` hold stays. Not ready: it files nothing. An unstarted task gets Orbit's
+`no-drain` hold, with a reason and that tag, which marks the hold as this tool's; its description
+is left alone. A task already on `no-drain` is left as it is, so an operator's own hold is not
+replaced. The call answers `action: "held"` with the
+preflight record, and the next call checks again, so the hold ends when the cause does. Orbit's
+automatic admission skips a held task. An explicit ship still starts it, and the sync task's first
+step then repeats the preflight and stops, editing nothing, on a hold.
 
 | Hold code | Owner's route |
 |---|---|
