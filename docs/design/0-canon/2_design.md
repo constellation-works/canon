@@ -961,7 +961,7 @@ calls `canon --json` for everything about standards.
 | Today | Becomes | What the adapter adds |
 |---|---|---|
 | `standards.status`, `.resolve`, `.amend`, `.sync` | Calls to the core | The sandbox grants, and the task worktree for a sync |
-| `standards.drift` and its routine | Adapter | One open sync task per workspace that is behind |
+| `standards.drift` and its routine | Adapter | One open sync task per workspace that is behind, filed only after `canon.sync`'s preflight reads the target commit from the declared source ([4_decisions.md](4_decisions.md#sandboxed-standards-work-reads-a-private-canon-only-through-the-adapter)) |
 | `standards.bind` and the standards note | Adapter | The note on a task, the pilot's picks, the per-adopter report |
 | `standards.misses` | Adapter | Reads review reports and files misses |
 | `standards.gap` | The inbox backend command | Items kept as frictions, so they federate across hosts |

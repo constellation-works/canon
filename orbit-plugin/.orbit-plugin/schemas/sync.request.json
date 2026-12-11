@@ -7,6 +7,11 @@
       "type": "string",
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
       "description": "The full canon commit to vendor; default the tip of canon_ref."
+    },
+    "preflight": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run the sync in staging only, as this adapter's own fetch path, and answer whether it reads the commit: writes nothing to the workspace and runs no check."
     }
   },
   "additionalProperties": false
