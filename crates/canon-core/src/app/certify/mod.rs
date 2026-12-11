@@ -11,7 +11,6 @@
 //! text is `format::ledger`'s.
 
 mod rule;
-
 mod write;
 
 use crate::composition::{Ctx, Runtime, State};

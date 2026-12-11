@@ -11,41 +11,22 @@
 //! lower app.
 
 pub mod adopt;
-
 pub mod amend;
-
 pub mod audit;
-
 pub mod baseline;
-
 pub mod certify;
-
-pub mod due;
-
 pub mod check;
-
+pub mod due;
 pub mod fetch;
-
 pub mod foresight;
-
 pub mod health;
-
 pub mod inbox;
-
 pub mod init;
-
 pub mod lint;
-
 pub mod migrate;
-
 pub mod reindex;
-
 pub mod resolve;
-
 pub mod setup;
-
 pub mod status;
-
 pub mod sync;
-
 pub mod upkeep;

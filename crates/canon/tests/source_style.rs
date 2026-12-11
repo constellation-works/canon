@@ -211,3 +211,26 @@ fn check_source_style_accepts_adjacent_ordered_impls_and_one_level_of_super() {
     let (code, stderr) = source_style(STYLE_ALLOWED);
     assert_eq!(code, Some(0), "{stderr}");
 }
+
+#[test]
+fn check_source_style_names_the_blank_line_inside_a_mod_block() {
+    let (code, stderr) = source_style("//! Module.\n\nmod first;\n\n/// Second.\nmod second;\n");
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("src/lib.rs:4: R12: blank line inside a mod block"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_source_style_accepts_mod_blocks_and_the_trailing_test_module() {
+    for source in [
+        "//! Module.\n\nmod first;\n/// Second.\nmod second;\n",
+        "//! Module.\n\nmod first;\nmod second;\n\nmod inline {}\n",
+        "//! Module.\n\nmod first;\nmod second;\n#[cfg(test)]\nmod tests;\n",
+        "//! Module.\n\nmod first;\nmod second;\n\n#[cfg(test)]\nmod tests;\n",
+    ] {
+        let (code, stderr) = source_style(source);
+        assert_eq!(code, Some(0), "{stderr}\n{source}");
+    }
+}

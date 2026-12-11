@@ -19,41 +19,23 @@
 //! commit are linted the same way.
 
 pub mod adopt;
-
 pub mod baseline;
-
 pub mod cite;
-
 pub mod config;
-
 pub mod date;
-
 pub mod foresight;
-
 pub mod frontmatter;
-
 pub mod glob;
-
 pub mod index;
-
 pub mod ledger;
-
 pub mod lint;
-
 pub mod listing;
-
 pub mod part;
-
 pub mod principle;
-
 pub mod retire;
-
 pub mod rule;
-
 pub mod vendor;
-
 pub mod vocabulary;
-
 pub mod wrap;
 
 use std::collections::BTreeMap;

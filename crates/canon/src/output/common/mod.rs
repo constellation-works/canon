@@ -10,9 +10,6 @@
 //! errors.
 
 pub(crate) mod error;
-
 pub(crate) mod payload;
-
 pub(crate) mod render;
-
 pub(crate) mod terminal;

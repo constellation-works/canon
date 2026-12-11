@@ -15,7 +15,7 @@ The gate that enforces each rule in [STD-09](STD-09.md), or `review-only`. Ship 
 | R9 | review-only. |
 | R10 | review-only. |
 | R11 | review-only. |
-| R12 | A CI link check over `README.md` that resolves relative paths, heading anchors and image sources, including those in HTML attributes. Orbit: `scripts/check-doc-links.py` in `scripts/ci-guardrails.sh` covers Markdown links and anchors, not HTML `src`, `srcset` or `href`. |
+| R12 | A CI link check over `README.md` that resolves relative paths, heading anchors and image sources, including those in HTML attributes. Orbit: `scripts/docs/check-doc-links.py` in `scripts/ci/ci-guardrails.sh` covers Markdown links and anchors, not HTML `src`, `srcset` or `href`. |
 | R13 | review-only. |
 | R14 | review-only. |
 | R15 | review-only |

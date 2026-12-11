@@ -2,9 +2,7 @@
 
 #[cfg(unix)]
 mod stamp;
-
 #[cfg(unix)]
 mod worktree;
-
 #[cfg(unix)]
 mod write;

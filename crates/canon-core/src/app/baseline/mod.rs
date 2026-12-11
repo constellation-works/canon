@@ -12,7 +12,6 @@
 //! is `format::baseline`'s.
 
 mod rule;
-
 mod write;
 
 use crate::app::fetch::Refusal as Declaration;

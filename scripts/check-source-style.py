@@ -16,11 +16,13 @@ printed as file:line: rule: message, and any breach exits 1.
   read from `mod` declarations, inline or with `#[path]`, as well as from
   paths. ALLOWED_SINGULARS holds singulars that end in `s`.
 - R12: a blank line separates the module documentation (`//!`, `/*! */` and
-  inner attributes) from what follows, the use block from the items around
-  it, each top-level item from the next, and each method of an `impl`
+  inner attributes) from what follows, each mod or use block from the items
+  around it, each top-level item from the next, and each method of an `impl`
   (file-scope or in an inline module) from the member before and after it.
-  Doc comments, comments and attributes belong to the item they precede, and
-  a comment inside a use block does not split it.
+  A run of `mod name;` declarations contains no blank line. A trailing
+  `#[cfg(test)]` declaration may follow the block after one blank line.
+  An inline `mod name { ... }` is a separate item. Comments and attributes
+  belong to the item they precede and do not split a block.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
   `rustfmt.toml` must not set `max_width` to anything else. A line that lies
   within one string literal (plain, byte, C or raw, maybe followed by the

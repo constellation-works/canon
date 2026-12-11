@@ -17,17 +17,11 @@
 )]
 
 mod dir;
-
 mod error;
-
 mod lock;
-
 mod probe;
-
 mod read;
-
 mod stamp;
-
 mod write;
 
 pub use error::Error;

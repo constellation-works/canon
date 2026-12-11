@@ -8,9 +8,7 @@
 //! (`scripts/check-dependency-direction.sh`).
 
 mod inbox;
-
 mod setup;
-
 mod wire;
 
 pub use inbox::{

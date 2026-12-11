@@ -12,7 +12,6 @@
 //! or borrowed document crosses into its hands.
 
 pub(crate) mod inbox;
-
 pub(crate) mod setup;
 
 pub use inbox::{Inbox, InboxMut, Stored};

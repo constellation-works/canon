@@ -9,47 +9,26 @@
 //! every app's `exec` forwards to (STD-02 R24), not here.
 
 mod adopt;
-
 mod amend;
-
 mod audit;
-
 mod baseline;
-
 mod certify;
-
 mod change;
-
 mod check;
-
 mod due;
-
 mod fetch;
-
 mod foresight;
-
 mod gap;
-
 mod health;
-
 mod inbox;
-
 mod init;
-
 mod lint;
-
 mod migrate;
-
 mod reindex;
-
 mod resolve;
-
 mod setup;
-
 mod status;
-
 mod sync;
-
 mod upkeep;
 
 use crate::output::Output;

@@ -13,7 +13,6 @@
 //! environment and discovers no root (STD-02 R3).
 
 mod history;
-
 pub mod mirror;
 
 pub use history::{Cited, Message};

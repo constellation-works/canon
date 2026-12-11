@@ -6,7 +6,6 @@
 //! app's. The one flow is `read.rs`; the pure part, `rule.rs`.
 
 mod read;
-
 mod rule;
 
 use crate::app::fetch::Refusal as Declaration;

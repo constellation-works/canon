@@ -9,7 +9,6 @@
 //! it makes is the damage probe in `damage`.
 
 mod damage;
-
 mod schema;
 
 use cw_sqlite::Db;
