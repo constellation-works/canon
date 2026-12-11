@@ -8,17 +8,21 @@ feature: check-script
 type: design
 doc_role: overview
 stage: building
-next: "Build step 4: sync names the scripts whose bytes change."
-summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, `canon audit`, the `canon baseline` writer and the ratchet in `canon check --base` are built; the canon's vendored `check.sh` runs mechanical rule scripts in a cleared environment."
+next: "Build step 5: migrate the checkers in the order of design §9."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, `canon audit`, the `canon baseline` writer and `canon check --base` ratchet are built; `canon sync` reports added, changed and removed scripts, and `canon status --clones` reports script drift and baseline totals, while the vendored `check.sh` runs mechanical rule scripts in a cleared environment."
 ---
 
 # Overview: check script
 
 The owner approved this design on 2026-12-08 with its six recommendations as written
 ([section 4](#4-decided-at-approval)). Built so far: the cleared environment, which shipped in
-`cd31031` ([section 3](#3-at-a-glance)), Python check scripts with the optional `:<line>`
-finding line, which shipped in `b5f4d21` ([section 2](2_design.md#2-the-script-contract)), and the count comparison against the baseline, which shipped in `7a7abc9` ([section 5](2_design.md#5-the-baseline)), and `canon audit` ([section 4](2_design.md#4-audit)), and the `canon baseline` writer
-with its ratchet in `canon check --base`. Not built: the rest of the [build order](#5-build-order).
+`cd31031` ([section 3](#3-at-a-glance)); Python check scripts with the optional `:<line>`
+finding line, which shipped in `b5f4d21` ([section 2](2_design.md#2-the-script-contract)); and
+the count comparison against the baseline, which shipped in `7a7abc9`
+([section 5](2_design.md#5-the-baseline)). `canon audit` ([section 4](2_design.md#4-audit)),
+the `canon baseline` writer and the `canon check --base` ratchet are also built. `canon sync`
+reports added, changed and removed check scripts, and `canon status --clones` reports script
+drift and baseline totals. The remaining work is the migration in the [build order](#5-build-order).
 
 The owner asked that each rule of a standard be able to carry a script that checks and audits
 it, and that canon store and manage those scripts. Most of that mechanism exists: a standard
@@ -61,7 +65,7 @@ What is new, what is migration, and the need each answers.
 |---|---|---|---|
 | Python beside POSIX sh | [2](2_design.md#2-the-script-contract) | Shipped in `b5f4d21` | Every real checker is Python; one became an inline program in a table cell |
 | A cleared environment in `check.sh` | [3](2_design.md#3-trust-and-containment) | Shipped in `cd31031` | Canon code runs in every adopter's CI with that job's variables |
-| Changed scripts named at sync | [3](2_design.md#3-trust-and-containment) | New | A script can change with no version change, and an adopter's approval is the sync |
+| Script diffs in sync and clone status | [3](2_design.md#3-trust-and-containment) | Built in `0caba0d` | `canon sync` names added, changed and removed scripts; `canon status --clones` reports script drift and baseline totals |
 | `canon audit` | [4](2_design.md#4-audit) | New | Orbit's debt was counted by hand |
 | The baseline and its ratchet | [5](2_design.md#5-the-baseline) | Count comparison shipped in `7a7abc9`; `canon baseline` writer and the `canon check --base` ratchet built | A canon-owned gate cannot be switched off by an adopter with debt, and Orbit's present gate is a ratchet |
 | A rule becomes `portable` by a version | [6](2_design.md#6-a-rule-becomes-portable) | A rule for an existing operation | `amend` refuses the move as `editorial`; `change` bumps the version and stamps `changed` |
@@ -92,8 +96,9 @@ are in [4_decisions.md](4_decisions.md).
    `cd31031`, and the count comparison against the baseline, shipped in `7a7abc9`.
 2. `canon audit`, built.
 3. `canon baseline`, and the ratchet check in `canon check --base`, built.
-4. Sync names the scripts whose bytes change.
-5. The migration, in the order of [design §9](2_design.md#9-migration-order).
+4. `canon sync` names added, changed and removed scripts; `canon status --clones` reports
+   script drift and baseline totals, built in `0caba0d`.
+5. Migrate the checkers in the order of [design §9](2_design.md#9-migration-order).
 
 ## 6. Not in it
 
