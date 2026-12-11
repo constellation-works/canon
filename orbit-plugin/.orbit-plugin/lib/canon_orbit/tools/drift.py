@@ -5,12 +5,20 @@ never its working tree, against the canon at `canon_ref`. The adapter adds the t
 workspace is behind it files one sync task, moves a task that has not started to the new target,
 and leaves a started one alone. With no drift it changes nothing and starts no agent. Every call
 is bound to the calling workspace; Orbit, not this tool, dispatches the task and owns its worktree.
+
+Before it files or refreshes a task, or while an unstarted one waits, it runs canon.sync's
+preflight at the target commit: the sync task's own fetch path. A ready preflight's proof goes
+into the task's description. A hold files nothing. It holds an unstarted task instead: `no-drain`
+keeps Orbit's automatic admission off it, and the `canon-preflight-hold` tag marks the hold as this
+tool's, so only a later ready call releases it. The call answers `held` with the hold's code,
+reason and owner route, and the next call checks again.
 """
 
 import os
 import re
 
 from ..errors import ToolError
+from . import sync
 
 TAG_SYNC = "standards-sync"
 TAGS = ["standards", TAG_SYNC, "canon-orbit"]
@@ -19,6 +27,9 @@ REFRESHABLE = ("proposed", "backlog")
 OPEN = ("proposed", "backlog", "in-progress", "review", "blocked", "someday")
 BEHIND = ("behind", "unreadable")
 TITLE_PREFIX = "Sync vendored standards: "
+NO_DRAIN = "no-drain"
+HOLD_TAG = "canon-preflight-hold"
+HOLD_UNTIL = "canon.drift releases this hold on the first ready preflight of the target"
 _TARGET_LINE = re.compile(r"^Target: (.+)$", re.MULTILINE)
 _TARGET_ITEM = re.compile(r"(STD-\d+)@(\d+)")
 
@@ -27,14 +38,18 @@ Re-vendor this repository's `docs/standards/` and the managed block in its `AGEN
 canon, at the commit named in `canon_commit` below. The pins here are behind it.
 
 Steps:
-1. Call `canon.sync` with this task's `canon_commit`. It writes only the vendored copy and the \
+1. Call `canon.sync` with `preflight: true` and this task's `canon_commit`. If `ready` is false, \
+edit nothing and stop blocked on the hold, quoting its `code`, `reason` and `route`. Never run \
+`canon fetch`, `git ls-remote` or a canon clone yourself, and never ask for credentials or wider \
+access.
+2. Call `canon.sync` with this task's `canon_commit`. It writes only the vendored copy and the \
 block, then runs the vendored `check.sh`.
-2. Read `changelog` in its `sync` output. For each new or changed rule this repository's code \
+3. Read `changelog` in its `sync` output. For each new or changed rule this repository's code \
 does not meet, file a `proposed` conformance task (relation `spawned_from` this task) citing \
 `STD-nn@v §Rn`. Do not change code here. When a changed standard's adoption note requires a new \
 gate before or with the re-pin and this repository has neither that gate nor a recorded \
 deviation for it, file that gate's task first, revert the re-pin edits and stop blocked on it.
-3. Leave the files for the pipeline to deliver.
+4. Leave the files for the pipeline to deliver.
 """
 
 ACCEPTANCE_CRITERIA = [
@@ -61,7 +76,8 @@ def run(request, ctx):
               if pin.get("distance") in BEHIND and isinstance(pin.get("current"), int)]
     commit = payload.get("commit")
     with ctx.lock("drift"):
-        action, task = reconcile(ctx, commit, behind)
+        action, task, check = reconcile(
+            ctx, commit, behind, lambda: sync.preflight(ctx, canon_root, commit))
     return {
         "canon_commit": commit,
         "adopter": adopter.get("name"),
@@ -70,6 +86,7 @@ def run(request, ctx):
         "action": action,
         "task_id": task.get("id") if task else None,
         "task_status": task.get("status") if task else None,
+        "preflight": check,
     }
 
 
@@ -95,8 +112,14 @@ def _adopter(payload, root):
     )
 
 
-def reconcile(ctx, commit, behind):
-    """The decision table. Returns `(action, task or None)`."""
+def reconcile(ctx, commit, behind, preflight):
+    """The decision table. Returns `(action, task or None, preflight record or None)`.
+
+    `preflight` runs only when work is behind and no task has started. A hold answers `held`:
+    with no task it files nothing, and an unstarted task is held (`hold`, `no-drain`, marked) with
+    its description left alone. A ready check files a task, or moves or refreshes an unstarted
+    one, and releases the hold this tool set.
+    """
     listed = ctx.orbit.call("orbit.task.list", {
         "tag": [TAG_SYNC], "status": list(OPEN), "limit": 50,
         "fields": ["id", "title", "status", "description", "tags"],
@@ -108,29 +131,48 @@ def reconcile(ctx, commit, behind):
     open_tasks = [task for task in listed.get("tasks") or ()
                   if TAG_SYNC in (task.get("tags") or []) and task.get("status") in OPEN]
     if not behind:
-        return "none", (open_tasks[0] if open_tasks else None)
+        return "none", (open_tasks[0] if open_tasks else None), None
     started = [task for task in open_tasks if task["status"] not in REFRESHABLE]
     if started:
-        return "in_flight", started[0]
+        return "in_flight", started[0], None
+    check = preflight()
     if not open_tasks:
-        return "filed", _file(ctx, commit, behind)
+        if not check["ready"]:
+            return "held", None, check
+        return "filed", _file(ctx, commit, behind, check), check
     task = open_tasks[0]
+    if not check["ready"]:
+        return "held", _hold(ctx, task, check), check
     target = {item["id"]: item["canon"] for item in behind}
     held = target_of(task)
-    if held == target or any(version > target.get(std_id, 0) for std_id, version in held.items()):
-        return "none", task
-    title, description = render(commit, behind)
-    updated = ctx.orbit.call("orbit.task.update", {
-        "id": task["id"], "title": title, "description": description,
-        "comment": "canon.drift moved this task's target to %s (canon %s)."
-                   % (_target_text(behind), commit),
-    })
+    superseded = any(version > target.get(std_id, 0) for std_id, version in held.items())
+    moved = held != target and not superseded
+    tags = list(task.get("tags") or ())
+    changes, notes = {}, []
+    if moved or (held == target and not _current(task, commit)):
+        title, description = render(commit, behind, check)
+        changes.update(title=title, description=description)
+        if moved:
+            notes.append("canon.drift moved this task's target to %s (canon %s)."
+                         % (_target_text(behind), commit))
+        else:
+            notes.append("canon.drift refreshed this task's instructions and proof at canon %s."
+                         % commit)
+    if HOLD_TAG in tags:
+        changes["tags"] = [tag for tag in tags if tag not in (HOLD_TAG, NO_DRAIN)]
+        if NO_DRAIN in tags:
+            changes["hold"] = {}
+        notes.append("canon.drift released its hold: canon %s has a ready preflight." % commit)
+    if not changes:
+        return "none", task, check
+    updated = ctx.orbit.call("orbit.task.update", dict(changes, id=task["id"],
+                                                       comment=" ".join(notes)))
     return "refreshed", dict(task, **{key: value for key, value in updated.items()
-                                      if key in ("id", "title", "status")})
+                                      if key in ("id", "title", "status")}), check
 
 
-def _file(ctx, commit, behind):
-    title, description = render(commit, behind)
+def _file(ctx, commit, behind, check):
+    title, description = render(commit, behind, check)
     created = ctx.orbit.call("orbit.task.add", {
         "title": title,
         "description": description,
@@ -147,6 +189,40 @@ def _file(ctx, commit, behind):
     return created
 
 
+def _hold(ctx, task, check):
+    """Holds an unstarted sync task while its preflight is held, and returns it.
+
+    A task already on `no-drain` is left as it is: a hold this tool set, or an operator's own.
+    """
+    tags = list(task.get("tags") or ())
+    if NO_DRAIN in tags:
+        return task
+    hold = check["hold"]
+    ctx.orbit.call("orbit.task.update", {
+        "id": task["id"],
+        "hold": {"reason": _line("canon.drift: canon.sync preflight held (%s): %s"
+                                 % (hold["code"], hold["reason"])),
+                 "until": HOLD_UNTIL},
+        "tags": tags + [tag for tag in (HOLD_TAG, NO_DRAIN) if tag not in tags],
+        "comment": "canon.drift held this task: canon.sync preflight %s, so automatic admission "
+                   "skips it until a ready preflight." % hold["code"],
+    })
+    return task
+
+
+def _current(task, commit):
+    """Whether a task's description carries the current instructions and the proof of `commit`."""
+    text = task.get("description") or ""
+    return (INSTRUCTIONS in text and "canon_commit: %s\n" % commit in text
+            and "Source proof: canon.sync preflight read %s " % commit in text)
+
+
+def _line(text, width=240):
+    """`text` on one line, at most `width` characters: the bound of an Orbit hold field."""
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
 def target_of(task):
     """`{STD-nn: version}` a sync task was filed for, from its `Target:` line."""
     match = _TARGET_LINE.search(task.get("description") or "")
@@ -159,8 +235,8 @@ def _target_text(behind):
     return ", ".join("%s@%d" % (item["id"], item["canon"]) for item in behind)
 
 
-def render(commit, behind):
-    """The sync task's title and description for this target."""
+def render(commit, behind, check=None):
+    """The sync task's title and description for this target, with a ready preflight's proof."""
     parts = ["%s@%s → @%d" % (item["id"], item["pinned"] if item["pinned"] is not None else "?",
                               item["canon"]) for item in behind]
     lines = [INSTRUCTIONS, "canon_commit: %s" % commit, "Target: %s" % _target_text(behind), "",
@@ -168,4 +244,9 @@ def render(commit, behind):
     lines += ["- %s: pinned %s, canon %d"
               % (item["id"], item["pinned"] if item["pinned"] is not None else "unreadable",
                  item["canon"]) for item in behind]
+    if check and check.get("ready"):
+        lines += ["", "Source proof: canon.sync preflight read %s from %s at %s, through this "
+                  "workspace's adapter, before this target was set; it would change %d file(s)."
+                  % (check["commit"], check.get("url") or "the declared source",
+                     check["checked_at"], len(check["changed"]) + len(check["removed"]))]
     return TITLE_PREFIX + ", ".join(parts), "\n".join(lines) + "\n"

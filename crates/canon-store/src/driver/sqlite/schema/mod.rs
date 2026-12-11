@@ -8,7 +8,6 @@
 //! `json_valid`.
 
 mod inbox;
-
 mod setup;
 
 use cw_sqlite::Step;

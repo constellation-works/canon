@@ -1,6 +1,6 @@
 //! `canon.baseline`: its entries, malformed lines and repeated keys.
 
-use crate::format::baseline::{Fault, parse};
+use crate::format::baseline::{Entry, Fault, parse, render, totals};
 
 #[test]
 fn each_line_is_a_rule_a_count_and_a_path() {
@@ -15,6 +15,30 @@ fn each_line_is_a_rule_a_count_and_a_path() {
     assert_eq!(entries[1].path, "src/b c.rs");
     assert_eq!(entries[1].line, 2);
     assert_eq!(entries[2].count, "4294967296");
+}
+
+#[test]
+fn a_rules_total_sums_its_paths_in_the_files_order() {
+    let (entries, faults) = parse(
+        "STD-09 §R2\t1\ta.rs\nSTD-12 §R13\t4\ta.rs\nSTD-12 §R13\t3\tb.rs\nSTD-12 §R1\t2\ta.rs\n\
+         STD-12 §R2\t18446744073709551615\ta.rs\nSTD-12 §R2\t1\tb.rs\n",
+    );
+
+    assert!(faults.is_empty(), "{faults:?}");
+    let found: Vec<(String, u64)> = totals(&entries)
+        .into_iter()
+        .map(|total| (total.rule, total.count))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("STD-09 §R2".to_owned(), 1),
+            ("STD-12 §R1".to_owned(), 2),
+            ("STD-12 §R2".to_owned(), u64::MAX),
+            ("STD-12 §R13".to_owned(), 7),
+        ]
+    );
+    assert!(totals(&[]).is_empty());
 }
 
 #[test]
@@ -85,4 +109,30 @@ fn a_repeated_rule_and_path_is_a_duplicate_that_keeps_the_first() {
             path: "a".to_owned(),
         }]
     );
+}
+
+#[test]
+fn a_rendered_baseline_is_sorted_by_standard_rule_number_and_path_and_reads_back() {
+    let entry = |rule: &str, count: &str, path: &str| Entry {
+        line: 0,
+        rule: rule.to_owned(),
+        count: count.to_owned(),
+        path: path.to_owned(),
+    };
+    let text = render(&[
+        entry("STD-12 §R13", "4", "src/a.rs"),
+        entry("STD-12 §R2", "1", "src/b.rs"),
+        entry("STD-02 §R5", "10", "src/z.rs"),
+        entry("STD-12 §R2", "3", "src/a.rs"),
+    ]);
+
+    assert_eq!(
+        text,
+        "STD-02 §R5\t10\tsrc/z.rs\nSTD-12 §R2\t3\tsrc/a.rs\nSTD-12 §R2\t1\tsrc/b.rs\n\
+         STD-12 §R13\t4\tsrc/a.rs\n"
+    );
+    let (entries, faults) = parse(&text);
+    assert!(faults.is_empty(), "{faults:?}");
+    assert_eq!(entries.len(), 4);
+    assert_eq!(render(&[]), "");
 }

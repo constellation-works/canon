@@ -7,7 +7,6 @@
 //! `rule.rs`, read from the standards' prose.
 
 mod convert;
-
 mod rule;
 
 use crate::composition::{Ctx, Runtime, State};

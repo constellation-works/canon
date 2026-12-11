@@ -40,6 +40,37 @@ fn a_stamp_is_equal_until_something_is_written() {
 }
 
 #[test]
+fn a_captured_stamp_detects_directory_entry_changes() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree.stamp(&PATHS).unwrap();
+    assert_eq!(worktree.changed_since(&before).unwrap(), None);
+
+    let scratch = worktree.root().join("docs/standards/.scratch");
+    std::fs::write(&scratch, "x").unwrap();
+    std::fs::remove_file(&scratch).unwrap();
+
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some("docs/standards".to_owned())
+    );
+}
+
+#[test]
+fn a_captured_stamp_detects_a_rewritten_nested_file() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree.stamp(&PATHS).unwrap();
+    let path = "docs/standards/STD-01/STD-01.md";
+    worktree.write(path, b"two\n", Mode::Plain).unwrap();
+
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some(path.to_owned())
+    );
+}
+
+#[test]
 fn a_rewrite_with_the_same_bytes_still_changes_the_stamp() {
     let temp = TempRoot::new("CANON").unwrap();
     let worktree = fixture(&temp);
@@ -107,5 +138,60 @@ fn a_link_at_the_last_component_is_stamped_not_followed() {
             .stamp(&["linked/standards"])
             .map_err(|err| err.code()),
         Err("path_link")
+    );
+}
+
+#[test]
+fn a_captured_stamp_is_unchanged_while_absent_paths_stay_absent() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let paths = ["canon.toml", "missing.md", "missing_dir/nested.md"];
+    let before = worktree.stamp(&paths).unwrap();
+
+    assert_eq!(worktree.changed_since(&before).unwrap(), None);
+    assert_eq!(worktree.stamp(&paths).unwrap().changed_since(&before), None);
+}
+
+#[test]
+fn a_captured_stamp_detects_an_absent_path_that_appears() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree
+        .stamp(&["canon.toml", "missing.md", "missing_dir/nested.md"])
+        .unwrap();
+
+    worktree
+        .create("missing.md", b"appeared\n", Mode::Plain)
+        .unwrap();
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some("missing.md".to_owned())
+    );
+
+    let nested = worktree.stamp(&["missing_dir/nested.md"]).unwrap();
+    std::fs::create_dir(worktree.root().join("missing_dir")).unwrap();
+    assert_eq!(worktree.changed_since(&nested).unwrap(), None);
+    worktree
+        .create("missing_dir/nested.md", b"nested\n", Mode::Plain)
+        .unwrap();
+    assert_eq!(
+        worktree.changed_since(&nested).unwrap(),
+        Some("missing_dir/nested.md".to_owned())
+    );
+
+    let linked_target = worktree.stamp(&["ghost.md"]).unwrap();
+    symlink("AGENTS.md", worktree.root().join("ghost.md")).unwrap();
+    assert_eq!(
+        worktree.changed_since(&linked_target).unwrap(),
+        Some("ghost.md".to_owned())
+    );
+
+    let linked_parent = worktree.stamp(&["absent_parent/child.md"]).unwrap();
+    symlink("docs", worktree.root().join("absent_parent")).unwrap();
+    assert_eq!(
+        worktree.changed_since(&linked_parent).unwrap(),
+        Some("absent_parent/child.md".to_owned())
     );
 }

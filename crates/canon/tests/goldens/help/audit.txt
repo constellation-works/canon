@@ -1,0 +1,32 @@
+Count the repository's findings per rule
+
+Usage: canon audit [OPTIONS]
+
+Options:
+      --standard <STD-nn>  Only these standards, as STD-nn; on the command line a comma separates them, and in an MCP tool's array each element is one standard [default: every adopted standard]
+      --dir <DIR>          The repository's root, where canon.toml is [default: .]
+  -h, --help               Print help
+  -V, --version            Print version
+
+Global options:
+      --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
+      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
+      --json             Shorthand for --format json [default: false]
+
+Examples:
+  canon audit
+  canon audit --standard STD-01
+  canon audit --json
+
+It runs the repository's generated check.sh, and so each portable script
+selected for it, as 'canon check' does: from the root, in its own process
+group, within the deadline and output cap, with only PATH, HOME, LANG, LC_ALL
+and TMPDIR, and with the same refusals (no check.sh, a check.sh generated
+for another declaration, a vendored file changed by hand). For each rule
+with a script it prints the findings the scripts printed for it, the files
+they are in, and the total canon.baseline tolerates for it, over every path.
+--standard names the rows to print; the scripts still run whole. With
+--json it also lists the findings, by rule, path and line, at most 200, and
+says when the list is cut; 'total' counts every finding. Findings never fail
+it: it exits 0 whatever the scripts found, and 1 or 2 only when they could
+not run. It writes and stores nothing and is not in the audit log.

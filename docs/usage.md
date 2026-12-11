@@ -1,54 +1,105 @@
 ---
 type: guide
 summary: How canon is used day to day — what to ask your agents for, the few commands worth running yourself, and where each decision comes back to you.
+reader: "Someone using canon day to day with coding agents"
+question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # Using canon
 
-This tool keeps your engineering standards in one repository and copies them, pinned to a version, into every repository that follows them. Agents do almost all of the work: they adopt standards, sync new versions, run the checks and file what the rules miss. What comes back to you is the decisions: a new rule, a changed rule, or a rule nobody uses any more.
+Ask your agents to adopt standards, sync new versions, run checks, and file rule gaps; run `status`, `health`, and `inbox list` when you want a direct look, and decide rule changes, upkeep, and deviations when they come back to you.
 
-This page covers the practical side. Every command, flag, refusal code and output field is in the [command reference](reference.md). `canon <command> --help` gives the same for one command.
+Canon keeps your engineering standards in one git repository (a *canon*) and copies pinned versions into each *adopting repository* (or *adopter*). For all documentation by subject, start at [canon documentation](README.md). Every command, flag, refusal code, and output field is in the [command reference](reference/README.md), and `canon <command> --help` prints the same for one command.
+
+## Contents
+
+- [What you ask for, and what runs](#what-you-ask-for-and-what-runs)
+- [Where decisions come back to you](#where-decisions-come-back-to-you)
+- [Looking for yourself](#looking-for-yourself)
+- [Install](#install)
+- [When something goes wrong](#when-something-goes-wrong)
 
 ## What you ask for, and what runs
 
 | You want | Ask an agent for | It runs |
 | --- | --- | --- |
 | A repository to follow a standard | "adopt STD-03 in orbit" | `canon adopt`, then `canon sync` and `canon check` |
-| The new version of a standard everywhere | "sync STD-12 v10 in formation and the template" | `canon sync --to <rev>`, fixes what the new check finds |
+| The new version of a standard everywhere | "sync STD-12 v10 in formation and the template" | `canon sync --to <rev>`, fixing what the new check finds |
 | To know which rules apply to a change | Nothing: agents look this up before they edit | `canon resolve --paths <files>` |
-| A rule that is missing or wrong recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
+| A missing or wrong rule recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
 | Which repositories are behind | "canon status" | `canon status --clones <dir>` |
+| How many findings a repository has, per rule | "audit orbit" | `canon audit` |
+| The baseline lowered to what is left, or one deviated rule's findings recorded | "lower orbit's baseline", "baseline STD-02 §R5 in orbit" | `canon baseline`, or `canon baseline --admit 'STD-02 §R5'` |
+| CI to refuse a baseline raised by a change | "ratchet the baseline in CI" | `canon check --base <rev>` |
 | Whether the canon still earns its keep | "canon health and upkeep" | `canon health`, `canon upkeep` |
 
 ## Where decisions come back to you
 
-**Changing the canon.** A standard you state in a session, which Scribe records as a `standard` entry, reaches canon's inbox. So do the gaps and misses agents file. In an Orbit workspace, `canon.intake` runs only in the canon's own checkout, where it refuses any other workspace with `workspace_not_canon` before anything is imported or filed. It handles open corrections, not gaps or misses. For each correction it files two tasks; the decision task goes to the crew named by `decision_crew`. `Canon correction <item>: decide` asks you to answer `approve` (with any wording notes), `covered` (naming the existing rule as `STD-nn §Rn`) or `reject` (with a reason). The decision task carries no drafted change. `Canon correction <item>: amend` is blocked by the decision task and waits for your answer: after `approve`, it drafts the change and writes it with `canon amend`; after `covered` or `reject`, it records the item with no diff. A new version is pinned nowhere until a repository syncs to it.
+### Changing the canon
 
-**Keeping or retiring a rule.** `canon upkeep` lists the rules due for review. A rule can be unused (no signal since the last pass), unproven (no signal ever), contested (deviated from in two or more repositories, or with two or more open gaps), or overlapping another rule. You decide each one, and the agent records it:
+A standard you state in a session — recorded by Scribe as a `standard` entry — reaches canon's [inbox](reference/inbox.md). Gaps and misses that agents file land in the same inbox.
+
+In an Orbit workspace, `canon.intake` runs only in the canon's own checkout. It refuses any other workspace with `workspace_not_canon` before anything is imported or filed. When Scribe is configured, it imports new `standard` entries first, and it handles open corrections only — not gaps or misses.
+
+For each open correction, `canon.intake` files two tasks. `Canon correction <item>: decide` goes to the crew named by `decision_crew` and carries no drafted change. `Canon correction <item>: amend` is blocked by the decision task and acts on your answer:
+
+| Your answer | What you include | What the amend task does |
+| --- | --- | --- |
+| `approve` | Any wording notes | Drafts the change (`canon inbox draft`) and writes it with `canon amend` |
+| `covered` | The existing rule as `STD-nn §Rn` | Records the item as covered with no diff |
+| `reject` | A reason | Records the item as rejected with no diff |
+
+A new version is pinned nowhere until an adopting repository syncs to it.
+
+### Keeping or retiring a rule
+
+`canon upkeep` lists rules due for review. Pass `--clones <dir>` to include checks that read your local adopter clones.
 
 ```sh
 canon upkeep
 ```
 
-Then `canon upkeep keep '<rule>' --reason '<why>'`, or a retirement through `canon amend`.
+Each candidate falls into one of five kinds:
 
-**Deviating in one repository.** A repository that cannot follow a rule records a deviation, a short design decision citing the rule, in its own `canon.toml`. Ask for one when a rule doesn't fit there; don't edit the vendored standards.
+| Kind | Rules listed |
+| --- | --- |
+| `unused` | `review` rules with no signal since the last upkeep pass |
+| `unproven` | `seeded` or `unrecorded` rules with no signal ever |
+| `contested` | Rules with deviations in two or more adopters, or two or more `open` or `drafted` gaps |
+| `overlapping` | Pairs of live rules that overlap in wording or are cited together in commit messages |
+| `missed` | `review` rules with one or more non-rejected misses filed since the last pass |
+
+Decide each candidate, then have an agent record it with `canon upkeep keep '<rule>' --reason '<why>'` or retire it through `canon amend`. Close the pass with `canon upkeep close`.
+
+### Deviating in one repository
+
+When a repository cannot follow a rule, record a *deviation*: a short design decision in that repository's `canon.toml` citing the rule. Ask an agent to record one when a rule does not fit; never edit the vendored standards under `docs/standards/`.
 
 ## Looking for yourself
+
+Run these commands directly (none writes to your repository; `audit` runs the repository's own check script) whenever you want to inspect the canon yourself:
 
 ```sh
 canon status --clones ..
 canon health
+canon audit
 canon inbox list --all
 ```
 
-- `status` shows each adopting repository: which standards it pins, at which version, and whether it is behind. It fetches nothing and asks no URL: it reads your local clones as of their last fetch, and `--json` gives each adopter's `ref` and `fetched`, the time the clone last moved that ref by a fetch (`null` when unknown).
-- `health` shows whether the canon is governing: each standard's rule count against its budget, how many rules a script checks, and the inbox and adopter readings.
-- `inbox list` shows the gaps, misses and corrections waiting to become changes.
+| Command | What it shows |
+| --- | --- |
+| `status` | Each adopter's pinned standards, versions, and drift, the check scripts that differ from the canon's, and the total its `canon.baseline` records per rule. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
+| `health` | Each standard's rule count against its budget, how many rules a script checks, inbox readings, and (with `--clones`) adopter gate coverage. |
+| `audit` | Runs the repository's checks, like `check`, and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
+| `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
 
-Add `--json` to any of them for a script, or to paste into an agent.
+`canon baseline` writes `canon.baseline` and is audited. It runs the checks as `audit` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
+
+`canon sync` warns of each check script it adds, changes or removes, because a script's bytes can change with no version change and the adopter approves that code by merging the sync; a sync that changes no script says nothing about scripts. `status --clones` shows the same difference for each adopter as it stands, without running anything.
+
+Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.
 
 ## Install
 
@@ -57,19 +108,30 @@ sh install.sh vX.Y.Z
 canon setup
 ```
 
-Download `install.sh` from a [GitHub release](https://github.com/constellation-works/canon/releases). It verifies the binary and installs it to `~/.local/bin`. It runs on macOS, and on Linux with glibc; on a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`.
+Download `install.sh` from a [GitHub release](https://github.com/constellation-works/canon/releases). It verifies the SHA-256 checksum and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`). It supports macOS and Linux with glibc; on a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
 
-`canon setup` installs the canon skill for Claude Code, Codex and Antigravity. For Claude Code and Codex it prints the command that registers canon's MCP server; for Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart. Open a new chat afterwards. In an Orbit workspace, the canon Orbit plugin adds the intake and the inbox; its [README](../orbit-plugin/README.md) covers installing it.
+`canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command that registers the Model Context Protocol (MCP) server; for Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart. Open a new chat afterwards.
+
+In an Orbit workspace, the canon Orbit adapter adds intake and the inbox bridge; see its [README](../orbit-plugin/README.md) to install and configure it.
 
 ## When something goes wrong
 
 | You see | What to do |
 | --- | --- |
-| `canon check` fails in a repository | The repository breaks a rule it adopted. Have the agent fix the code, or record a deviation if the rule doesn't fit |
-| A sync changes nothing you expected | `canon sync` pins the fetched mirror's `origin/HEAD` by default (`HEAD` with `--canon`), and only `canon fetch` moves the mirror's refs. Run `canon fetch` to bring the mirror up to date; to target another branch or commit, pass `--to <rev>` |
-| `canon sync` refuses with `canon_commit_unpublished` or `canon_source_unreadable` | Before it writes, sync asks the canon's URL, with your git credentials, whether a branch or tag there reaches the pinned commit. For `canon_commit_unpublished`, land the change in the canon; for `canon_source_unreadable`, restore read access to the URL, which sync needs even with `--canon`. The adopter is unchanged either way. The check may add objects to the mirror or `--canon` clone, never a ref, tag or `FETCH_HEAD`; then run `canon sync` again |
-| `status` says a repository is current, but it isn't | Its clone hasn't fetched since the remote moved. `status` fetches nothing; check the adopter's `fetched` time in `canon status --json`, then run `git fetch` in that clone |
-| A permission refusal on a file | Follow the remedy in the error. canon keeps its own files owner-only |
-| The skill or MCP tools don't show up | Run `canon setup` again and open a new chat |
+| `canon check` fails in a repository | The repository breaks an adopted rule. Have an agent fix the code, or record a deviation if the rule does not fit. |
+| A sync changes nothing you expected | `canon sync` pins the local git mirror's `origin/HEAD` (`HEAD` with `--canon`), and only `canon fetch` moves mirror refs. Run `canon fetch`, or pass `--to <rev>`. |
+| `canon sync` refuses with `canon_commit_unpublished` | No branch or tag at the canon's URL reaches the pinned commit. Land the change in the canon, then run `canon sync` again. |
+| `canon sync` refuses with `canon_source_unreadable` | Git could not read the canon's URL with your credentials (needed even with `--canon`). Restore read access to the URL, then run `canon sync` again. |
+| An Orbit standards task stopped because its run could not read a private canon | Do not edit `docs/standards/` by hand or give the task credentials, a canon clone, or wider access. Run the `canon.sync` preflight from the workspace and follow its hold's route on the host, or re-pin natively yourself; see [A task already blocked on the source](../orbit-plugin/README.md#a-task-already-blocked-on-the-source). `canon.drift` files a sync task only after that preflight is ready, and holds an unstarted one until then. |
+| `canon sync` refuses with `shallow_clone` | The canon clone is shallow, so ancestry cannot be proved. Run `git fetch --unshallow` in that clone, then run `canon sync` again. |
+| `status` says a repository is current, but it isn't | `status` fetches nothing. Check the adopter's `fetched` time in `canon status --json`, then run `git fetch` in that clone. |
+| A permission refusal on a file | Follow the remedy in the error. Canon keeps its own data directory and files owner-only. |
+| The skill or MCP tools do not show up | Run `canon setup` again and open a new chat. |
 
-The data directory is `~/.canon`, or `CANON_ROOT`. Exit status is 0 on success, 1 on a failure and 2 on a usage error.
+### How sync checks publication
+
+Before writing anything, `canon sync` asks the canon's URL, using your git credentials, whether a branch or tag there reaches the commit being pinned. If the check refuses, the adopting repository is left unchanged. The check may add git objects to the mirror or `--canon` clone, never a ref, tag, or `FETCH_HEAD`.
+
+### Data directory and exit codes
+
+The data directory is `~/.canon`, `CANON_ROOT`, or `--root`. Exit status is `0` on success, `1` on a failure, and `2` on a usage error. See [Settings](reference/settings.md) for all environment variables and audit log details.

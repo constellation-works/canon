@@ -252,8 +252,8 @@ call sites.
   too, under §R33 in the same list.
 - No async code, no channel and no nested lock in the product: STD-03@3 §R1
   (the await clause), §R2 and §R3. Each operation holds one lock: `declare`
-  takes the worktree lock exclusively (`app/adopt/declare.rs:23`), `sync` takes
-  it exclusively, `check` takes it shared, and `setup` and `amend` each take one
+  takes the worktree lock exclusively (`app/adopt/declare.rs:23`), `sync` and
+  `certify` take it exclusively, `check` takes it shared, and `setup` and `amend` each take one
   store lock. The kit's supervisor is the exception to §R2: its two channels are
   unbounded, see [Supervisor channels are unbounded upstream](#supervisor-channels-are-unbounded-upstream).
 - No detached process: STD-03@3 §R16. The product calls no `setsid`.
@@ -317,7 +317,14 @@ STD-03@3:
   run whose stamps differ. `sync` reads the canon with sealed Git and runs the
   publication probe `git ls-remote` (`git/mirror.rs`) before it takes the
   exclusive worktree lock in `app/sync/vendor.rs`; under the lock it compares
-  the stamp and writes. Neither hold spans a subprocess or network I/O.
+  the stamp and writes. `certify` stamps `canon.toml`, the vendored directory,
+  each named file and the ledger, reads them, loads the rule sets and runs
+  `git ls-files` and one `git hash-object` per file, all without the lock
+  (`app/certify/write.rs`); it takes the exclusive worktree lock only to compare
+  the stamps and write the ledger, and refuses a changed stamp as
+  `concurrent_edit`. None of these holds spans a subprocess, a directory scan
+  of the repository or network I/O. A scan of the vendored directory for the
+  stamp, as in `sync`, is metadata only.
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
   child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
   rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`

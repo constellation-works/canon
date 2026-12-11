@@ -11,7 +11,6 @@
 //! text is `format::ledger`'s.
 
 mod rule;
-
 mod write;
 
 use crate::composition::{Ctx, Runtime, State};
@@ -361,3 +360,6 @@ impl App for CertifyApp {
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<CertifyApp>(runtime, origin, command)
 }
+
+#[cfg(test)]
+mod tests;

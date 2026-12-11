@@ -18,9 +18,11 @@ the adapter and the binary it was tested with.
 |---|---|---|
 | `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus each adopter's last `canon.bind` report and `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
 | `canon.resolve` | read-only | `canon resolve` in the workspace: which adopted standards bind the given tags, paths and text. A path outside the workspace is refused with `path_outside_workspace` |
+| `canon.due` | read-only | `canon due` in the workspace, with standard, batch and skip filters |
+| `canon.certify` | mutating | `canon certify` records rows in the workspace ledger; paths outside the workspace are refused |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |
-| `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check` |
-| `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon |
+| `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check`; with `preflight: true`, proves this adapter reads the commit from the canon's declared source and writes nothing ([Private canons](#private-canons)) |
+| `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, holds an unstarted one on a hold, and answers `held` |
 | `canon.bind` | mutating | Writes the fixed-form standards note and `standards` tag on one task, or sweeps the open ones |
 | `canon.misses` | mutating | Files each `STD-nn §Rn (not cited)` finding of a review report as a miss and binds the rule with source `review` |
 | `canon.gap` | mutating | `canon gap`: a gap, a correction (`correction: {quote, source}`) or a miss (`miss: {task_id}`) |
@@ -28,9 +30,9 @@ the adapter and the binary it was tested with.
 
 Each tool's input and output are in `.orbit-plugin/schemas/`. A refusal keeps canon's own code
 (`adopt_not_declared`, `format_unsupported`, `concurrent_edit` and the rest of
-[the user guide](../docs/reference.md)); the adapter's own codes are `not_configured`,
+[the user guide](../docs/reference/README.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
-`declaration_not_granted`,
+`declaration_not_granted`, `commit_mismatch` (a preflight hold only),
 `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`, `bind_incomplete`,
 `misses_incomplete` and `orbit_callback_failed`.
 
@@ -68,11 +70,11 @@ imports and files nothing, and does not count as a failure of the routine.
 
 `orbit plugin enable canon --grant fs,orbit_tools,agent_tools`. The manifest's comments say what
 each grant is for. In short, it reads the canon, the clones, the workspace and the scribe store
-or relay spool. It writes the workspace's `docs/standards/`, its own state, the scribe store
+or relay spool. It writes the workspace's `docs/standards/`, `canon.certified/`, its own state, the scribe store
 or relay spool, and the single file `AGENTS.md`. It calls `orbit.task.list`, `.show`,
 `.add`, `.update`, `.artifact` (get),
 `orbit.friction` and `orbit.search`; and `canon.sync` is agent-callable, because the sync task
-`canon.drift` files requires it.
+`canon.drift` files requires it. The workspace owner must create `canon.certified/` before enabling the plugin: Orbit requires each granted directory to exist. `canon.certify` is not agent-callable. Its ledger files and temporary siblings are inside that directory; canon takes its normal workspace lock and writes there directly.
 
 ## Sync
 
@@ -89,10 +91,85 @@ If sync needs to update the adopter's `canon.toml`, for example when a format 2 
 retires, the adapter returns `declaration_not_granted` before copying anything. The workspace
 owner can run native `canon sync` to apply the declaration and managed files together.
 
+## Private canons
+
+A canon on a private host is read with git credentials. They belong to the host account Orbit
+runs this plugin as, set up by its owner: a credential helper or SSH key in that account's git
+configuration. Agent work never gets them, and the plugin never asks for them, prints them or
+passes them on. Sandboxed agent work re-vendors only through `canon.sync`, never through `canon
+fetch`, `git ls-remote` or a canon clone of its own.
+
+`canon.sync` with `preflight: true` (and `canon_commit`, or the tip of `canon_ref`) runs the same
+staged `canon sync` as a real sync: the same program, data directory, environment and
+publication check against the declared source. It writes nothing to the workspace and runs no
+check. It answers `{"preflight": {...}}`:
+
+- `ready: true`, with `commit` (the exact commit read, equal to `canon_commit` when given),
+  `url` (the declared source it was confirmed on), `checked_at`, `standards`, and the `changed`
+  and `removed` files a sync would write.
+- `ready: false`, with `hold`: `code` (canon's or the adapter's refusal code), `reason` (one
+  line, at most 300 characters, with a URL's user information, credential assignments and token
+  shapes replaced by `***`), `route` (what the owner does on the host) and `retryable`.
+
+The `canon sync` child of a preflight has a 60-second deadline, inside the backend's 120-second
+call budget. Some of the preflight's time is outside that deadline: the wait for the workspace's
+sync lock (up to 20 seconds), the staging copy made before the child starts, the comparison and
+removal of the staging copy after it, and, after a timeout, the process runner's cleanup (up to
+5 seconds per signal wait and per stream join). So one preflight can take longer than 60 seconds.
+A held worktree lock (`sync_locked`) is still a refusal: retry it.
+
+`canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task
+has started. Ready: it files the task. For an unstarted task, a changed target moves it; an
+unchanged target gets the current first step and the proof of this commit when its description
+lacks the current first step or the proof of this commit; a held target that is ahead of the
+canon's keeps its text. A rewrite ends with a `Source proof:` line naming the commit, the source
+and the time. A ready call releases only a hold that carries the tag `canon-preflight-hold`, so an
+operator's own `no-drain` hold stays. Not ready: it files nothing. An unstarted task gets Orbit's
+`no-drain` hold, with a reason and that tag, which marks the hold as this tool's; its description
+is left alone. A task already on `no-drain` is left as it is, so an operator's own hold is not
+replaced. The call answers `action: "held"` with the
+preflight record, and the next call checks again, so the hold ends when the cause does. Orbit's
+automatic admission skips a held task. An explicit ship still starts it, and the sync task's first
+step then repeats the preflight and stops, editing nothing, on a hold.
+
+| Hold code | Owner's route |
+|---|---|
+| `canon_source_unreadable` | Make git read the declared source as the plugin's host account (`git ls-remote <url>` succeeds for it), or re-pin natively with `canon fetch` and `canon sync --to <commit>` |
+| `program_timeout` | Check the host's network path and git access to the source |
+| `canon_commit_unpublished` | Land the commit on a branch or tag of the source, or point `canon_ref` at a published one |
+| `shallow_clone` | `git -C <canon_root> fetch --unshallow` |
+| `rev_unknown` | `git -C <canon_root> fetch origin`, so the canon checkout holds the commit |
+| `declaration_not_granted`, `layout_not_granted`, `not_synced`, `adopt_not_declared`, `instruction_file_missing` | Run `canon sync --to <commit>` natively in a checkout of the workspace and deliver the diff |
+
+Each route ends by running `canon.drift` again.
+
+### A task already blocked on the source
+
+When a standards task stopped because its run could not read the canon (no edits, a
+`canon_source_unreadable` refusal, or an authentication failure from `canon fetch` or `git
+ls-remote`), the owner:
+
+1. Leaves `docs/standards/` and the `AGENTS.md` block alone: no hand edit, no copy from another
+   checkout.
+2. Gives the task no credential, token, canon clone, `env_pass` variable or wider `fs` grant, and
+   grants this plugin no `network` or `unsandboxed` beyond what the owner already chose for it.
+3. From the workspace, as the operator, runs
+   `orbit tool run canon.sync --input '{"preflight": true, "canon_commit": "<commit>"}'` with the
+   commit the task pins.
+4. On `ready: true`, rewrites the task to re-vendor through `canon.sync` (its first step the
+   preflight, as a `canon.drift` task's is), records the preflight's `commit`, `url` and
+   `checked_at` in it, and requeues it. On a hold, follows the hold's route on the host, outside
+   any task, and runs the preflight again before requeuing.
+5. Or re-pins natively instead: `canon fetch` and `canon sync --to <commit>` in the owner's own
+   checkout with the owner's own credentials, delivered as an ordinary change, then closes the
+   blocked task as superseded by it.
+
+`sh docs/standards/check.sh` passes on the result either way.
+
 ## The inbox
 
 The adapter's canon data directory, under plugin state, names `bin/canon-orbit inbox-backend` as
-its inbox command ([A command backend](../docs/reference.md#a-command-backend)), so every item canon
+its inbox command ([A command backend](../docs/reference/inbox.md#a-command-backend)), so every item canon
 files is an Orbit friction. Each friction's title is `[canon] <kind> <rule>: <text>`, at most 120
 characters (Orbit's limit): a longer one is cut on a word and ends in `…`. A header that is longer
 than the limit by itself (a long rule reference) is cut the same way, so the title may lose all or
@@ -120,6 +197,10 @@ it imports or files anything.
 
 ## Limits
 
+- Whether the plugin's sandbox reaches a private canon's host depends on the host and its
+  grants; the preflight reports what this adapter's path can read, not why the sandbox allows
+  it. Orbit's own admission does not read the preflight: only `canon.drift`'s filing does, and an
+  operator admitting other standards work runs the preflight first.
 - `canon.resolve` and `canon.bind` read the workspace's vendored copy in its working tree, not
   `origin/<branch>`. `canon.drift` and `canon.status` read each adopter's clone at its remote
   branch through `canon status --clones`.

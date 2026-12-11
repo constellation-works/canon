@@ -29,7 +29,7 @@ pub(crate) struct SyncPayload {
     pub(crate) written: usize,
     /// The changelog entries between the old pins and the new.
     pub(crate) changelog: Vec<SyncChangelog>,
-    /// The check scripts added or changed.
+    /// The check scripts added, changed or removed.
     pub(crate) scripts: Vec<SyncScript>,
     /// The deviations whose rule changed since they were decided.
     pub(crate) deviations: Vec<SyncDeviation>,
@@ -57,12 +57,12 @@ pub(crate) struct SyncChangelog {
     pub(crate) text: String,
 }
 
-/// One check script added or changed.
+/// One check script added, changed or removed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct SyncScript {
     /// Its path under the vendored directory.
     pub(crate) path: String,
-    /// `added` or `changed`.
+    /// `added`, `changed` or `removed`.
     pub(crate) change: String,
 }
 

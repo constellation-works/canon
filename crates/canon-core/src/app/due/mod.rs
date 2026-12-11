@@ -9,7 +9,6 @@
 //! text is `format::ledger`'s.
 
 mod read;
-
 mod rule;
 
 use crate::app::resolve::Line;

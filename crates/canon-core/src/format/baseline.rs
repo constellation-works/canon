@@ -47,6 +47,15 @@ pub enum Fault {
     },
 }
 
+/// The findings a baseline tolerates for one rule, over every path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Total {
+    /// The rule, `STD-nn §Rn`.
+    pub rule: String,
+    /// The tolerated findings, summed over the paths.
+    pub count: u64,
+}
+
 /// The entries of `text` and every fault in it. A faulty line gives no
 /// entry; a repeated key keeps its first entry. Only a line feed ends a line:
 /// a carriage return before it stays in the line and makes it malformed, as
@@ -78,6 +87,55 @@ pub fn parse(text: &str) -> (Vec<Entry>, Vec<Fault>) {
         }
     }
     (entries, faults)
+}
+
+/// The total of each rule `entries` holds, in the order the file sorts them.
+#[must_use]
+pub fn totals(entries: &[Entry]) -> Vec<Total> {
+    let mut sums: BTreeMap<(usize, &str, u32), (&str, u64)> = BTreeMap::new();
+    for entry in entries {
+        let (length, standard, number, _) = key(&entry.rule, "");
+        let count = entry.count.parse::<u64>().unwrap_or(u64::MAX);
+        let sum = sums
+            .entry((length, standard, number))
+            .or_insert((&entry.rule, 0));
+        sum.1 = sum.1.saturating_add(count);
+    }
+    sums.into_values()
+        .map(|(rule, count)| Total {
+            rule: rule.to_owned(),
+            count,
+        })
+        .collect()
+}
+
+/// The text of a baseline holding `entries`: one line each, in [`key`]
+/// order, each ended by a line feed; empty for none. Each entry's `line` is
+/// ignored.
+#[must_use]
+pub fn render(entries: &[Entry]) -> String {
+    let mut sorted: Vec<&Entry> = entries.iter().collect();
+    sorted.sort_by(|left, right| key(&left.rule, &left.path).cmp(&key(&right.rule, &right.path)));
+    sorted
+        .into_iter()
+        .map(|entry| format!("{}\t{}\t{}\n", entry.rule, entry.count, entry.path))
+        .collect()
+}
+
+/// Where the entry for `rule` and `path` sorts in the file: by standard
+/// (`STD-9` before `STD-10`), by the rule's number, then by path, byte by
+/// byte.
+#[must_use]
+pub fn key<'entry>(
+    rule: &'entry str,
+    path: &'entry str,
+) -> (usize, &'entry str, u32, &'entry [u8]) {
+    let (standard, number) = rule
+        .split_once(" §R")
+        .map_or((rule, 0), |(standard, number)| {
+            (standard, number.parse().unwrap_or(u32::MAX))
+        });
+    (standard.len(), standard, number, path.as_bytes())
 }
 
 /// One line as an entry, or what is wrong with it.

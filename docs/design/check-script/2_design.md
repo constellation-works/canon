@@ -7,7 +7,7 @@ status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; the cleared environment, Python check scripts and baseline count comparison are built, while `canon audit`, the baseline writer and ratchet remain planned; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, `canon audit`, the `canon baseline` writer and the `canon check --base` ratchet are built; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger."
 ---
 
 # Design: check script
@@ -15,8 +15,9 @@ summary: "Approved; the cleared environment, Python check scripts and baseline c
 The owner approved this design on 2026-12-08. Built: the cleared environment, which shipped in
 `cd31031` (section 3), the Python script contract (section 2), which shipped in `b5f4d21`,
 and the count comparison against the baseline (section 5), which shipped in `7a7abc9`.
-Not built: `canon audit`, the `canon baseline` writer and the ratchet check in `canon check`,
-and the rest of the build order in
+`canon audit` (section 4) is built, and so are the `canon baseline` writer and the `canon check --base`
+ratchet (section 5). Naming changed scripts in `canon sync` and `canon status --clones`, and
+reading each adopter's baseline totals from git objects there (sections 3 and 4), are built too. Not built: the rest of the build order in
 [1_overview.md section 5](1_overview.md#5-build-order). Command names, flags, file names and
 error codes are settled by the build with goldens. Section 1 says what existed and where it
 was read; section 11 lists what was measured and what was not.
@@ -106,7 +107,7 @@ nothing and makes no network request (STD-05 R20).
 | `check.sh` starts every script under `env -i` with the five variables, as `canon check` already did (shipped in `cd31031`) | Secrets in CI variables (STD-05 R10) | Files under `HOME`, the checkout's own credentials |
 | `python3 -I -B`, one file, standard library | A module planted in the adopter's tree or the user's site; writes beside vendored files | What the standard library itself can do |
 | The integrity check runs before any script | A vendored script edited without its checksum | One edited with it |
-| `canon sync` and `canon status` name each script whose bytes differ between the pin and the target. New | A script that changes with no version change: the reviewer is told code changed | A reviewer who does not read it |
+| `canon sync` and `canon status` name each script whose bytes differ between the pin and the target, added and removed ones included. Built | A script that changes with no version change: the reviewer is told code changed | A reviewer who does not read it |
 | Deadline and output cap | A script that hangs or floods | Only under `canon check`; `check.sh` alone relies on the CI job's limit |
 
 **What nothing enforces.** A script can read any file the CI user can read and open a
@@ -130,7 +131,17 @@ canon audit --standard STD-12 --json
 A read. It runs the selected scripts under the same containment as `canon check`, reads their
 finding lines, and prints for each rule: findings, files with findings, and the baseline's
 total for that rule. With `--json` it also lists the findings, bounded. It never fails on
-findings: exit 1 is kept for a script that could not run.
+findings: exit 2 is kept for a script that could not run, and exit 1 for a run `check.sh`
+refused before any script ran.
+
+As built, it runs the generated `check.sh` as `canon check` runs it, not each script
+alone, so the integrity stage, the freshness refusals and the containment are `check`'s; it
+counts the finding lines that run printed. A script that exits 1 without a finding line is
+marked `cannot run`, even beside another script's findings, so `audit` never reports an
+incomplete count as clean. `--standard` narrows the rows, not the run. The list
+under `--json` is cut at 200 findings, with `total` counting all. Its MCP tool is annotated as
+one that may write, as `check`'s is, because it runs code the client cannot see
+([decision](../0-canon/4_decisions.md#the-mcp-surface)).
 
 Nothing is stored. A count is recomputed in seconds and a stored count goes stale at the next
 commit. The figure that is kept is the baseline (section 5), and `canon status --clones` reads

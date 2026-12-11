@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
 use support::pause::{Release, WAIT, pausing_shim, within_wait};
-use support::{ChildGuard, CommandDeadline, Fixture, spawn_when_not_busy, tree};
+use support::{ChildGuard, Fixture, spawn_when_not_busy, tree};
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
@@ -203,14 +203,16 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     }
 }
 
-/// `execve` refuses a script that is open for writing, as it is while another
-/// test thread's forked child holds the descriptor between its `fork` and its
-/// `exec`. Here the test holds the descriptor itself and closes it shortly
-/// after the spawn starts, so the spawn retries and the script runs.
+/// On Linux, `execve` refuses a script that is open for writing, as it is while
+/// another test thread's forked child holds the descriptor between `fork` and
+/// `exec`. This test closes its own writer after spawn starts, so the spawn
+/// retries and the script runs.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_script_still_open_for_writing_runs_once_the_writer_closes() {
     use std::io::ErrorKind;
     use std::os::unix::fs::PermissionsExt;
+    use support::CommandDeadline as _;
 
     let fx = Fixture::new();
     let script = fx.elsewhere("bin/just-written.sh");

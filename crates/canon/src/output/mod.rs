@@ -12,47 +12,33 @@
 //! the detail text of one record), and the colour role of each value.
 
 mod adopt;
-
 mod amend;
-
+mod audit;
+mod baseline;
 mod certify;
-
 mod check;
-
 mod common;
-
 mod due;
-
 mod fetch;
-
 mod foresight;
-
 mod health;
-
 mod inbox;
-
 mod init;
-
 mod lint;
-
 mod migrate;
-
 mod reindex;
-
 mod resolve;
-
 mod setup;
-
 mod status;
-
-mod upkeep;
-
 mod sync;
+mod upkeep;
 
 pub(crate) use adopt::AdoptPayload;
 pub(crate) use amend::AmendPayload;
+pub(crate) use audit::{AuditFinding, AuditPayload, AuditRule};
+pub(crate) use baseline::{BaselineEntry, BaselinePayload, BaselineRemoved};
 pub(crate) use certify::{CertifyPayload, CertifyRow};
-pub(crate) use check::{CheckCanon, CheckPayload, CheckStandard};
+pub(crate) use check::{CheckBase, CheckCanon, CheckPayload, CheckRaised, CheckStandard};
 pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
@@ -79,8 +65,8 @@ pub(crate) use resolve::{
 };
 pub(crate) use setup::{SetupFile, SetupPayload, SetupProvider};
 pub(crate) use status::{
-    PATHS_SHOWN, StatusAdopter, StatusInbox, StatusIntegrity, StatusLint, StatusOldest,
-    StatusPayload, StatusPin, StatusStandard, StatusUpkeep,
+    PATHS_SHOWN, StatusAdopter, StatusBaseline, StatusInbox, StatusIntegrity, StatusLint,
+    StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard, StatusUpkeep,
 };
 pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};
 pub(crate) use upkeep::{

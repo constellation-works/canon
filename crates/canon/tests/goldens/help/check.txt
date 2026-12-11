@@ -5,6 +5,7 @@ Usage: canon check [OPTIONS]
 Options:
       --to <REV>     The canon commit to measure the pins against [default: the mirror's origin/HEAD, or HEAD of --canon]
       --canon <DIR>  A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
+      --base <REV>   A commit of this repository whose canon.baseline may not be raised while a pin is unchanged [default: none; nothing is compared]
       --dir <DIR>    The repository's root, where canon.toml is [default: .]
   -h, --help         Print help
   -V, --version      Print version
@@ -18,6 +19,7 @@ Examples:
   canon check
   canon check --canon . --to HEAD
   canon check --json
+  canon check --base HEAD
 
 It runs 'sh <path>/check.sh' from the repository's root: the file in your
 working tree, expected to be the copy 'canon sync' generated. The launcher
@@ -33,3 +35,13 @@ no --canon whose canon URL names no mirror. With a mirror or
 --canon it also says how far each pin is from the canon: current, behind,
 editorial, ahead, missing or unreadable. A mirror that cannot be read is
 a notice, not a failure. It never fetches.
+
+With --base <rev>, a commit of this repository such as the branch a change
+merges into, it first compares canon.baseline with the one at <rev>, read
+from git objects. An entry that is new or higher than there is refused
+(baseline_raised, exit 1, before the script runs), unless canon.lock pins
+its standard at another tree than <rev> does: a sync that brings a new or
+stricter script may admit what it finds, and no other change may. Lowered
+and removed entries pass. A <rev> that names no commit is refused
+(rev_unknown), and a declaration or lock there that does not parse is
+refused (base_unreadable); neither is a pass.

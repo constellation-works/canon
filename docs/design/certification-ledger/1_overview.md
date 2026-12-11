@@ -8,7 +8,7 @@ feature: certification-ledger
 type: design
 doc_role: overview
 stage: building
-next: "Build step 3: the two commands in the Orbit plugin; both are already MCP tools. Steps 1 and 2, the ledger format, canon certify and canon due, are built."
+next: "Build step 4: trial a few batches by hand on this repository, measuring clean share and reading cost. The commands and their MCP and Orbit plugin tools are built."
 summary: "A record in the adopter's repository of which files a reader has checked against which standard version, a command that lists the files still due, coldest first, and a command that writes a row, so a periodic sweep of the rules no machine checks converges."
 ---
 

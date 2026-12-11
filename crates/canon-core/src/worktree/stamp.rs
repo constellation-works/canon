@@ -3,7 +3,7 @@
 
 use super::error::classify;
 use super::{Error, Worktree};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// What every entry at and beneath some paths was when stamped: its kind,
@@ -11,22 +11,34 @@ use std::path::PathBuf;
 /// through [`Worktree`] renames a new file into place, which gives the entry
 /// a new inode and change time, and a removal or a creation changes the set,
 /// so a stamp that compares equal to an earlier one means nothing was
-/// written in between. An absent path has no entry; a link is stamped, not
-/// followed; `.git` and `.DS_Store` are skipped, as [`Worktree::tree`] skips them.
+/// written in between. Absent requested paths are recorded separately so
+/// [`Worktree::changed_since`] detects when one appears; a link is stamped,
+/// not followed; `.git` and `.DS_Store` are skipped, as [`Worktree::tree`]
+/// skips them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Stamp(BTreeMap<String, Mark>);
+pub(crate) struct Stamp {
+    entries: BTreeMap<String, Mark>,
+    directories: BTreeMap<String, DirectoryMark>,
+    absent: BTreeSet<String>,
+}
 
 impl Stamp {
     /// The first path, in order, whose entry differs between `self` and
     /// `earlier`, or that only one of them holds; `None` when they are equal.
     #[must_use]
     pub(crate) fn changed_since(&self, earlier: &Self) -> Option<String> {
-        let mut paths: Vec<&String> = self.0.keys().chain(earlier.0.keys()).collect();
+        let mut paths: Vec<&String> = self.entries.keys().chain(earlier.entries.keys()).collect();
         paths.sort();
         paths
             .into_iter()
-            .find(|path| self.0.get(*path) != earlier.0.get(*path))
+            .find(|path| self.entries.get(*path) != earlier.entries.get(*path))
             .cloned()
+    }
+
+    /// Whether `path` was absent when this stamp was taken.
+    #[must_use]
+    pub(crate) fn is_absent(&self, path: &str) -> bool {
+        self.absent.contains(path)
     }
 }
 
@@ -78,8 +90,29 @@ impl Mark {
     }
 }
 
-/// An entry's kind; a directory's size and times are left out, so a file
-/// created and removed inside it again leaves its stamp as it was.
+/// A directory's change identity, used when comparing a captured stamp
+/// without walking its children again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DirectoryMark {
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl DirectoryMark {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        Self {
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+/// An entry's kind; ordinary directory marks omit size and times, so a child
+/// made and removed again leaves the tree's entry marks as they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     File,
@@ -108,17 +141,51 @@ impl Worktree {
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                     ) =>
                 {
+                    stamp.absent.insert((*path).to_owned());
                     continue;
                 }
                 Err(source) => return Err(classify(path, source)),
             };
             let directory = meta.is_dir();
-            stamp.0.insert((*path).to_owned(), Mark::of(&meta));
+            stamp.entries.insert((*path).to_owned(), Mark::of(&meta));
             if directory {
+                stamp
+                    .directories
+                    .insert((*path).to_owned(), DirectoryMark::of(&meta));
                 beneath(path, full, &mut stamp)?;
             }
         }
+        super::probe::after_stamp(&self.root, paths);
         Ok(stamp)
+    }
+
+    /// Compare a captured stamp with current entry metadata without
+    /// traversing any directory. Directory change markers detect additions
+    /// and removals; captured entries detect replacement or content writes;
+    /// absent paths detect entries or linked parents that appear.
+    pub(crate) fn changed_since(&self, earlier: &Stamp) -> Result<Option<String>, Error> {
+        for (path, mark) in &earlier.entries {
+            let EntryState::Present(current) = entry_state(self, path)? else {
+                return Ok(Some(path.clone()));
+            };
+            if Mark::of(&current) != *mark {
+                return Ok(Some(path.clone()));
+            }
+        }
+        for (path, mark) in &earlier.directories {
+            let EntryState::Present(current) = entry_state(self, path)? else {
+                return Ok(Some(path.clone()));
+            };
+            if !current.is_dir() || DirectoryMark::of(&current) != *mark {
+                return Ok(Some(path.clone()));
+            }
+        }
+        for path in &earlier.absent {
+            if !matches!(entry_state(self, path)?, EntryState::Absent) {
+                return Ok(Some(path.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// The absolute path of `path`, its last component allowed to be a link.
@@ -136,6 +203,35 @@ impl Worktree {
             }
             Err(err) => Err(err),
         }
+    }
+}
+
+/// Current state of a stamped path in the worktree.
+enum EntryState {
+    Absent,
+    Changed,
+    Present(std::fs::Metadata),
+}
+
+/// Metadata of a path held by the worktree, without following a link at its
+/// last component. A newly linked or non-directory parent compares as a change.
+fn entry_state(worktree: &Worktree, path: &str) -> Result<EntryState, Error> {
+    let full = match worktree.located(path) {
+        Ok(full) => full,
+        Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(EntryState::Changed),
+        Err(err) => return Err(err),
+    };
+    match std::fs::symlink_metadata(&full) {
+        Ok(meta) => Ok(EntryState::Present(meta)),
+        Err(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(EntryState::Absent)
+        }
+        Err(source) => Err(classify(path, source)),
     }
 }
 
@@ -168,8 +264,11 @@ fn beneath(path: &str, full: PathBuf, stamp: &mut Stamp) -> Result<(), Error> {
             };
             if meta.is_dir() {
                 pending.push((child.clone(), entry.path()));
+                stamp
+                    .directories
+                    .insert(child.clone(), DirectoryMark::of(&meta));
             }
-            stamp.0.insert(child, Mark::of(&meta));
+            stamp.entries.insert(child, Mark::of(&meta));
         }
     }
     Ok(())

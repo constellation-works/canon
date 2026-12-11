@@ -1,0 +1,27 @@
+{
+  "admitted": null,
+  "changed": true,
+  "entries": [
+    {
+      "count": 2,
+      "path": "src/a.rs",
+      "rule": "STD-01 §R1",
+      "was": 5
+    },
+    {
+      "count": 1,
+      "path": "src/b.rs",
+      "rule": "STD-01 §R1",
+      "was": 1
+    }
+  ],
+  "file": "canon.baseline",
+  "removed": [
+    {
+      "path": "src/gone.rs",
+      "rule": "STD-01 §R1",
+      "was": 4
+    }
+  ],
+  "root": "."
+}

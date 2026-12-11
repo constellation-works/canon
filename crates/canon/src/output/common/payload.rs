@@ -8,6 +8,8 @@
 
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
+use crate::output::audit::AuditPayload;
+use crate::output::baseline::BaselinePayload;
 use crate::output::certify::CertifyPayload;
 use crate::output::check::CheckPayload;
 use crate::output::due::DuePayload;
@@ -118,6 +120,10 @@ pub(crate) enum Payload {
     Resolve(ResolvePayload),
     /// The ledger rows a certification wrote.
     Certify(CertifyPayload),
+    /// The findings of a repository, counted per rule.
+    Audit(AuditPayload),
+    /// A rewritten baseline.
+    Baseline(BaselinePayload),
     /// The ledgers' totals and a batch of due files.
     Due(DuePayload),
     /// A reading of a canon and its adopters.
@@ -157,6 +163,8 @@ impl Payload {
             Self::Check(check) => Json::Check(check),
             Self::Resolve(resolve) => Json::Resolve(resolve),
             Self::Certify(certify) => Json::Certify(certify),
+            Self::Audit(audit) => Json::Audit(audit),
+            Self::Baseline(baseline) => Json::Baseline(baseline),
             Self::Due(due) => Json::Due(due),
             Self::Status(status) => Json::Status(status),
             Self::Item(item) => Json::Item(item),
@@ -199,6 +207,10 @@ pub(crate) enum Json<'a> {
     Resolve(&'a ResolvePayload),
     /// The ledger rows written and dropped.
     Certify(&'a CertifyPayload),
+    /// The counts per rule and the bounded findings.
+    Audit(&'a AuditPayload),
+    /// The entries a baseline holds and those removed.
+    Baseline(&'a BaselinePayload),
     /// Each standard's totals and the batch.
     Due(&'a DuePayload),
     /// A canon and its adopters, read.

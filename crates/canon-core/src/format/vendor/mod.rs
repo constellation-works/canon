@@ -12,20 +12,13 @@
 //! same bytes.
 
 pub mod block;
-
 pub mod check;
-
-pub mod distance;
-
-pub mod integrity;
-
-pub mod lock;
-
-pub mod readme;
-
-pub mod report;
-
 mod checksum;
+pub mod distance;
+pub mod integrity;
+pub mod lock;
+pub mod readme;
+pub mod report;
 
 use super::config::Adopt;
 use super::{File, FileKind, Tree, frontmatter, standard_id};

@@ -8,10 +8,17 @@
 //! the script before it runs any canon check.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
-//! app's. The one flow is `run.rs`. Reading the canon is the `sync` app's
-//! (the lower app); running the script is the core's `script` module.
+//! app's. The one flow is `run.rs`; with a base commit, `base.rs` reads the
+//! baseline and the pins there and `rule.rs` compares them with the working
+//! tree's (docs/design/check-script/2_design.md §5, "The ratchet"). Reading
+//! the canon is the `sync` app's (the lower app); running the script is the
+//! core's `script` module.
 
+mod base;
+mod rule;
 mod run;
+
+pub(crate) use run::execute;
 
 use crate::app::fetch::Refusal as Declaration;
 use crate::app::sync::Refusal as CanonRefusal;
@@ -35,6 +42,10 @@ pub enum Command {
         to: Option<String>,
         /// A local clone of the canon to read instead of the mirror.
         canon: Option<PathBuf>,
+        /// The repository's own commit whose `canon.baseline` the working
+        /// tree's may not exceed while a pin is unchanged; `None` compares
+        /// nothing.
+        base: Option<String>,
     },
 }
 
@@ -70,6 +81,31 @@ pub struct Canon {
     pub commit: String,
 }
 
+/// A baseline entry that is new or higher than at the base commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raised {
+    /// The rule, `STD-nn §Rn`.
+    pub rule: String,
+    /// The path, relative to the root.
+    pub path: String,
+    /// Its count in the working tree.
+    pub count: u64,
+    /// Its count at the base commit; `None` when it had no entry.
+    pub was: Option<u64>,
+}
+
+/// The baseline compared with the base commit's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    /// The base, as given.
+    pub rev: String,
+    /// The full commit id it names.
+    pub commit: String,
+    /// Each entry new or higher than at the base that a moved pin of its
+    /// standard admits, in the file's order.
+    pub admitted: Vec<Raised>,
+}
+
 /// What a `check` command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -98,6 +134,8 @@ pub enum Outcome {
         /// Why the pins could not be measured, when the lock could not be
         /// read or an implicitly selected canon was unreachable.
         unreachable: Option<String>,
+        /// The baseline compared with the base commit's, when one was given.
+        base: Option<Base>,
     },
 }
 
@@ -131,6 +169,24 @@ pub enum Refusal {
     },
     /// The canon at the commit cannot be read.
     Canon(CanonRefusal),
+    /// The base commit's declaration or lock does not parse, so the
+    /// baseline cannot be compared with it.
+    BaseUnreadable {
+        /// The base, as given.
+        rev: String,
+        /// The file, relative to the root.
+        file: String,
+        /// What is wrong with it.
+        why: String,
+    },
+    /// A baseline entry is new or higher than at the base commit while the
+    /// pinned tree of its standard is the base's.
+    BaselineRaised {
+        /// The base, as given.
+        rev: String,
+        /// Each such entry, in the file's order.
+        raised: Vec<Raised>,
+    },
 }
 
 impl Refusal {
@@ -145,6 +201,8 @@ impl Refusal {
             Self::Changed | Self::Superseded { .. } => "concurrent_edit",
             Self::NotFetched { .. } => "canon_not_fetched",
             Self::Canon(refusal) => refusal.code(),
+            Self::BaseUnreadable { .. } => "base_unreadable",
+            Self::BaselineRaised { .. } => "baseline_raised",
         }
     }
 
@@ -171,6 +229,11 @@ impl Refusal {
                 format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
             }
             Self::Canon(refusal) => refusal.message(),
+            Self::BaseUnreadable { rev, file, why } => format!(
+                "{file} at {rev} cannot be read ({why}), so canon.baseline cannot be compared \
+                 with it"
+            ),
+            Self::BaselineRaised { rev, raised } => raised_message(rev, raised),
         }
     }
 
@@ -184,6 +247,7 @@ impl Refusal {
             Self::Changed | Self::Superseded { .. } => Kind::Busy,
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(refusal) => refusal.kind(),
+            Self::BaseUnreadable { .. } | Self::BaselineRaised { .. } => Kind::Refused,
         }
     }
 }
@@ -268,9 +332,20 @@ impl App for CheckApp {
     /// Dispatch only: the error translation is the chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Run { root, to, canon } => {
-                run::check(ctx, &root, to.as_deref(), canon.as_deref())
-            }
+            Command::Run {
+                root,
+                to,
+                canon,
+                base,
+            } => run::check(
+                ctx,
+                &root,
+                &run::Against {
+                    to: to.as_deref(),
+                    canon: canon.as_deref(),
+                    base: base.as_deref(),
+                },
+            ),
         }
     }
 
@@ -283,4 +358,31 @@ impl App for CheckApp {
 /// `origin`.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<CheckApp>(runtime, origin, command)
+}
+
+#[cfg(test)]
+mod tests;
+
+/// The message for entries `raised` since `rev`: the first three, and how
+/// many more.
+fn raised_message(rev: &str, raised: &[Raised]) -> String {
+    const SHOWN: usize = 3;
+    let mut named: Vec<String> = raised
+        .iter()
+        .take(SHOWN)
+        .map(|entry| match entry.was {
+            Some(was) => format!("{} {} {} (was {was})", entry.rule, entry.path, entry.count),
+            None => format!("{} {} {} (new)", entry.rule, entry.path, entry.count),
+        })
+        .collect();
+    if raised.len() > SHOWN {
+        named.push(format!("and {} more", raised.len() - SHOWN));
+    }
+    format!(
+        "canon.baseline has {} entr{} new or higher than at {rev} while the pin of its \
+         standard is unchanged: {}",
+        raised.len(),
+        if raised.len() == 1 { "y" } else { "ies" },
+        named.join(", ")
+    )
 }

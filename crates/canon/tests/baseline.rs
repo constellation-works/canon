@@ -1,0 +1,391 @@
+//! `canon baseline` and `canon check --base` through the built binary
+//! (docs/design/check-script/2_design.md §5, "The ratchet"). A plain
+//! baseline lowers each entry to the findings the scripts print now and
+//! removes one at zero, never adding or raising one; `--admit` records one
+//! deviated rule's current counts. Both take the repository's lock and write
+//! an audit line. `check --base <rev>` refuses an entry new or higher than at
+//! `<rev>` unless the pin of its standard moved, and refuses a `<rev>` it
+//! cannot read. Its JSON and text output are goldens.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "integration tests assert fixture setup"
+    )
+)]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test builds a canon and an adopter with git, runs the binary and takes the lock"
+)]
+#![cfg(unix)]
+
+mod support;
+
+use cw_testkit::Goldens;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use support::{CommandDeadline as _, Fixture, text, tree};
+
+/// The canon's URL, which the fixture's git configuration serves.
+const URL: &str = "https://example.invalid/canon";
+
+/// The goldens folder.
+fn goldens() -> Goldens {
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+}
+
+/// The binary with `args`, run in `dir`.
+fn run_in(fx: &Fixture, dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = fx.cmd(args);
+    cmd.current_dir(dir);
+    cmd.output_with_deadline().unwrap()
+}
+
+/// The binary with `args` and `--json` in `dir`: its exit code, its payload
+/// and the error object on stderr, when there is one.
+fn json_in(fx: &Fixture, dir: &Path, args: &[&str]) -> (Option<i32>, Value, Value) {
+    let out = run_in(fx, dir, &[args, &["--json"]].concat());
+    let payload = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let error = text(&out.stderr)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    (out.status.code(), payload, error)
+}
+
+/// The fixture canon, committed and served at [`URL`].
+fn canon(fx: &Fixture) -> PathBuf {
+    let canon = fx.canon("canon");
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    fx.serve(URL, &canon);
+    canon
+}
+
+/// An adopter of the canon's STD-01, synced, with a deviation on its R1
+/// when `deviated`, `src/a.rs` holding two untracked TODOs and `src/b.rs`
+/// one. STD-01 R1 is enforced by a script that prints one finding per
+/// untracked TODO.
+fn adopter(fx: &Fixture, canon: &Path, deviated: bool) -> PathBuf {
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let deviation = if deviated {
+        "[[adopt.deviation]]\nrule = \"STD-01@1 §R1\"\ndecision = \"docs/decisions.md#todos\"\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\ncanon = \"{URL}\"\nstandards = [\"STD-01\"]\n{deviation}"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n// TODO two\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// TODO three\n").unwrap();
+    let synced = run_in(fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    dir
+}
+
+/// The audit log's lines.
+fn audit_lines(fx: &Fixture) -> Vec<Value> {
+    std::fs::read_to_string(fx.root().join("audit.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The repository's `canon.baseline`, or `None` when there is none.
+fn baseline_file(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("canon.baseline")).ok()
+}
+
+#[test]
+fn baseline_lowers_removes_at_zero_never_adds_or_raises_and_is_audited() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, false);
+    std::fs::write(
+        dir.join("src/b.rs"),
+        "// TODO three\n// TODO four\n// TODO five\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/c.rs"), "// TODO six\n").unwrap();
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t5\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\nSTD-01 §R1\t4\tsrc/gone.rs\n",
+    )
+    .unwrap();
+    let before = audit_lines(&fx).len();
+
+    let (code, written, error) = json_in(&fx, &dir, &["baseline"]);
+
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n"),
+        "a.rs lowered to 2, b.rs not raised to 3, gone.rs removed, c.rs not added"
+    );
+    assert_eq!(written["changed"], true);
+    assert_eq!(written["admitted"], Value::Null);
+    assert_eq!(
+        written["removed"],
+        json!([{"rule": "STD-01 §R1", "path": "src/gone.rs", "was": 4}])
+    );
+    let shown = serde_json::to_string_pretty(&written)
+        .unwrap()
+        .replace(&dir.display().to_string(), "<repo>");
+    goldens().assert("output/baseline.json", &format!("{shown}\n"));
+    let lines = audit_lines(&fx);
+    assert_eq!(lines.len(), before + 2, "a start and an outcome line");
+    assert_eq!(lines[before]["command"], "baseline", "{}", lines[before]);
+
+    let again = run_in(&fx, &dir, &["baseline"]);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    goldens().assert("output/baseline.txt", &text(&again.stdout));
+    assert!(
+        text(&again.stderr).contains("canon.baseline is unchanged"),
+        "{}",
+        text(&again.stderr)
+    );
+}
+
+#[test]
+fn baseline_removes_the_file_when_no_entry_is_left_and_writes_none_from_nothing() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, false);
+
+    let (code, written, error) = json_in(&fx, &dir, &["baseline"]);
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(written["changed"], false);
+    assert_eq!(baseline_file(&dir), None, "no entry is added");
+
+    std::fs::write(dir.join("src/a.rs"), "// done\n").unwrap();
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t2\tsrc/a.rs\n").unwrap();
+    let (code, written, error) = json_in(&fx, &dir, &["baseline"]);
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(written["entries"], json!([]));
+    assert_eq!(written["changed"], true);
+    assert_eq!(baseline_file(&dir), None, "the file is removed");
+}
+
+#[test]
+fn admit_records_one_deviated_rules_current_counts() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, true);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+    let before = audit_lines(&fx).len();
+
+    let (code, written, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(written["admitted"], "STD-01 §R1");
+    assert_eq!(
+        written["entries"],
+        json!([
+            {"rule": "STD-01 §R1", "path": "src/a.rs", "count": 2, "was": 1},
+            {"rule": "STD-01 §R1", "path": "src/b.rs", "count": 1, "was": null}
+        ])
+    );
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n")
+    );
+    assert_eq!(audit_lines(&fx).len(), before + 2);
+    let checked = run_in(&fx, &dir, &["check"]);
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+}
+
+#[test]
+fn admit_refuses_a_rule_with_no_deviation_or_not_a_rule_and_writes_nothing() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, false);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t1\tsrc/a.rs\n").unwrap();
+    let before = tree(&dir);
+
+    let (no_deviation, _, refused) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+    let (not_a_rule, _, invalid) = json_in(&fx, &dir, &["baseline", "--admit", "R1"]);
+
+    assert_eq!(no_deviation, Some(1), "{refused}");
+    assert_eq!(refused["code"], "deviation_missing");
+    assert_eq!(not_a_rule, Some(2), "{invalid}");
+    assert_eq!(invalid["code"], "rule_invalid");
+    assert_eq!(tree(&dir), before, "a refused baseline wrote");
+    let lines = audit_lines(&fx);
+    let last = lines.last().unwrap();
+    assert_eq!(last["command"], "baseline", "{last}");
+}
+
+#[test]
+fn baseline_takes_the_repositorys_lock_to_write() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, false);
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t5\tsrc/a.rs\n").unwrap();
+
+    let held = std::fs::File::open(&dir).unwrap();
+    held.lock_shared().unwrap();
+    let (code, _, error) = json_in(&fx, &dir, &["baseline"]);
+    held.unlock().unwrap();
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "concurrent_edit");
+    assert_eq!(
+        baseline_file(&dir).as_deref(),
+        Some("STD-01 §R1\t5\tsrc/a.rs\n"),
+        "nothing was written while another held the lock"
+    );
+}
+
+/// [`adopter`] with a deviation and a baseline matching its findings, all
+/// committed: the base the working tree is compared with.
+fn committed(fx: &Fixture, canon: &Path) -> PathBuf {
+    let dir = adopter(fx, canon, true);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    fx.git(&dir, &["init", "-q", "-b", "main"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopt"]);
+    dir
+}
+
+#[test]
+fn check_base_refuses_an_entry_new_or_raised_while_the_pin_is_unchanged() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+    std::fs::write(
+        dir.join("src/a.rs"),
+        "// TODO one\n// TODO two\n// TODO 3\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/c.rs"), "// TODO four\n").unwrap();
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t3\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\nSTD-01 §R1\t1\tsrc/c.rs\n",
+    )
+    .unwrap();
+
+    let (plain, _, plain_error) = json_in(&fx, &dir, &["check"]);
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+
+    assert_eq!(
+        plain,
+        Some(0),
+        "check.sh alone passes a raised entry: {plain_error}"
+    );
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(payload, Value::Null, "refused before the script runs");
+    assert_eq!(error["code"], "baseline_raised");
+    let message = error.to_string();
+    assert!(
+        message.contains("STD-01 §R1 src/a.rs 3 (was 2)"),
+        "{message}"
+    );
+    assert!(message.contains("STD-01 §R1 src/c.rs 1 (new)"), "{message}");
+}
+
+#[test]
+fn check_base_passes_a_lowered_baseline_and_says_what_it_compared() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n").unwrap();
+    let (lowered, _, error) = json_in(&fx, &dir, &["baseline"]);
+    assert_eq!(lowered, Some(0), "{error}");
+
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+    let (plain, unbased, _) = json_in(&fx, &dir, &["check"]);
+
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(payload["base"]["rev"], "HEAD");
+    assert_eq!(payload["base"]["commit"].as_str().unwrap().len(), 40);
+    assert_eq!(payload["base"]["admitted"], json!([]));
+    assert_eq!(plain, Some(0));
+    assert_eq!(unbased["base"], Value::Null);
+}
+
+#[test]
+fn check_base_admits_an_entry_raised_by_a_sync_that_moved_its_pin() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+    let script = canon.join("standards/STD-01-todo-comments/checks/todo-item.sh");
+    let source = std::fs::read_to_string(&script).unwrap();
+    std::fs::write(
+        &script,
+        source.replace("grep -rn 'TODO' src", "grep -rn 'TODO\\|FIXME' src"),
+    )
+    .unwrap();
+    fx.git(&canon, &["commit", "-q", "-am", "stricter script"]);
+    let synced = run_in(&fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n// TODO two\n// FIXME\n").unwrap();
+    let (admitted, _, error) = json_in(&fx, &dir, &["baseline", "--admit", "STD-01 §R1"]);
+    assert_eq!(admitted, Some(0), "{error}");
+
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+
+    assert_eq!(code, Some(0), "{error}");
+    assert_eq!(
+        payload["base"]["admitted"],
+        json!([{"rule": "STD-01 §R1", "path": "src/a.rs", "count": 3, "was": 2}])
+    );
+}
+
+#[test]
+fn check_base_refuses_a_rev_it_cannot_read() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+
+    let (unknown, payload, error) = json_in(&fx, &dir, &["check", "--base", "no-such-branch"]);
+
+    assert_eq!(unknown, Some(1), "{error}");
+    assert_eq!(payload, Value::Null);
+    assert_eq!(error["code"], "rev_unknown");
+}
+
+#[test]
+fn check_base_refuses_a_base_lock_it_cannot_parse() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = committed(&fx, &canon);
+    std::fs::write(
+        dir.join("docs/standards/canon.lock"),
+        "this is not a lock\n",
+    )
+    .unwrap();
+    fx.git(&dir, &["commit", "-q", "-am", "break the lock"]);
+
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(payload, Value::Null, "refused before the script runs");
+    assert_eq!(error["code"], "base_unreadable");
+    assert!(error.to_string().contains("canon.lock"), "{error}");
+}
+
+#[test]
+fn check_base_refuses_where_there_is_no_repository() {
+    let fx = Fixture::new();
+    let canon = canon(&fx);
+    let dir = adopter(&fx, &canon, false);
+
+    let (code, payload, error) = json_in(&fx, &dir, &["check", "--base", "HEAD"]);
+
+    assert_ne!(code, Some(0), "{error}");
+    assert_eq!(payload, Value::Null);
+    assert!(error["code"].is_string(), "{error}");
+}

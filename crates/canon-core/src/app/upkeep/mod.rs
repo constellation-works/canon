@@ -9,11 +9,8 @@
 //! its guarded write); the pure decisions are `rule.rs`.
 
 mod close;
-
 mod keep;
-
 mod read;
-
 mod rule;
 
 use crate::composition::{Ctx, Runtime, State};

@@ -1,5 +1,7 @@
 """Shared helpers for the adapter's tests: the plugin's paths, a fake orbit and fixture repos."""
 
+import base64
+import http.server
 import json
 import os
 import re
@@ -325,6 +327,88 @@ def git(cwd, *args):
     return done.stdout.rstrip()
 
 
+class AuthGitServer:
+    """A loopback smart-HTTP git server for one directory of bare repositories, as a private
+    canon host: it answers a request only with HTTP basic credentials `user:password`, and every
+    other request with 401, as a host does for a client with no credentials. `git http-backend`
+    serves the repositories. Use as a context manager; `url(name)` is a repository's URL.
+    """
+
+    def __init__(self, project_root, user, password):
+        self.project_root = project_root
+        self.expected = "Basic " + base64.b64encode(
+            ("%s:%s" % (user, password)).encode("utf-8")).decode("ascii")
+        self.refused = 0
+        backend = os.path.join(subprocess.run(
+            ["git", "--exec-path"], capture_output=True, text=True, check=True).stdout.strip(),
+            "git-http-backend")
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.serve()
+
+            def do_POST(self):
+                self.serve()
+
+            def serve(self):
+                if self.headers.get("Authorization") != server.expected:
+                    server.refused += 1
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="canon"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                path, _, query = self.path.partition("?")
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                       "GIT_PROJECT_ROOT": server.project_root, "GIT_HTTP_EXPORT_ALL": "1",
+                       "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                       "REQUEST_METHOD": self.command, "PATH_INFO": path,
+                       "QUERY_STRING": query, "REMOTE_USER": "canon", "REMOTE_ADDR": "127.0.0.1",
+                       "CONTENT_TYPE": self.headers.get("Content-Type") or "",
+                       "CONTENT_LENGTH": str(len(body))}
+                for header, name in (("Content-Encoding", "HTTP_CONTENT_ENCODING"),
+                                     ("Git-Protocol", "GIT_PROTOCOL")):
+                    if self.headers.get(header):
+                        env[name] = self.headers[header]
+                done = subprocess.run([backend], input=body, env=env, capture_output=True,
+                                      timeout=CHILD_TIMEOUT, check=False)
+                head, _, payload = done.stdout.partition(b"\r\n\r\n")
+                status, headers = 200, []
+                for line in head.decode("latin-1").split("\r\n"):
+                    name, _, value = line.partition(":")
+                    if name.lower() == "status":
+                        status = int(value.split()[0])
+                    elif name:
+                        headers.append((name, value.strip()))
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def url(self, name):
+        return "http://127.0.0.1:%d/%s" % (self.httpd.server_address[1], name)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=CHILD_TIMEOUT)
+
+
 class Sandbox(unittest.TestCase):
     """A temp directory with plugin state, a fake orbit and a way to call a tool."""
 
@@ -366,7 +450,10 @@ class Sandbox(unittest.TestCase):
     def env(self):
         path = os.pathsep.join([self.bin_dir, os.path.dirname(sys.executable), "/usr/bin",
                                 "/bin"])
-        return {"PATH": path, "HOME": self.tmp, "ORBIT_PLUGIN_STATE": self.state,
+        return {"PATH": path, "HOME": self.tmp,
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, ".gitconfig"),
+                "GIT_CONFIG_SYSTEM": os.path.join(self.tmp, ".gitconfig-system"),
+                "GIT_CONFIG_NOSYSTEM": "1", "ORBIT_PLUGIN_STATE": self.state,
                 "ORBIT_BIN": self.orbit_bin, "ORBIT_PLUGIN_ROOT": PLUGIN,
                 "LC_ALL": "C.UTF-8"}
 

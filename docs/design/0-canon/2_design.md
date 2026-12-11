@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 status: Accepted
 feature: 0-canon
 type: design
@@ -252,7 +252,7 @@ it byte-identical).
   and `merged_into`, with its bullet and `checks.md` row stamped `Retired in v1`, since the copy's
   first version is the only one it has. Refusing such a source, or renumbering its live rules, were
   the alternatives; both lose the source's numbering, which its citations and merge chains use.
-- [reference.md](../../reference.md#amend) lists what each op needs.
+- [reference/amend.md](../../reference/amend.md#amend) lists what each op needs.
 
 **The result.** With `--json`, and as the MCP tool's result:
 
@@ -373,7 +373,8 @@ Three properties are part of the design:
   bytes.
 - **Nothing from the canon runs during a sync.** A canon's scripts run only in `check`.
 - **A sync is a diff to review.** `sync` prints the changelog entries between the old pin and
-  the new one, and lists every added or changed check script. Rules are instructions that
+  the new one, and lists every added check-script path, every retained check-script path whose
+  bytes changed, and every removed check-script path. Rules are instructions that
   agents follow, and check scripts are code that CI runs, so adopting a new pin is a
   supply-chain step and gets a PR like any dependency bump.
 
@@ -420,8 +421,9 @@ As built, settled by formation-0-capt:
   know (`format_unsupported`, section 3.7), and takes `[canon] path` and `name` from it.
 - **What a sync prints.** The old pin is read from the old `canon.lock`, else from each
   vendored `STD-nn.md` in either layout. The changelog entries between the pins come from the
-  new `CHANGELOG.md`; a check script counts as added or changed by its bytes against the old
-  copy; a deviation is listed when its rule's `added`, `changed` or `retired` version in the
+  new `CHANGELOG.md`; a check script is reported as added, changed when its bytes differ from
+  the old copy at a retained path, or removed when an old path is absent from the new copy; a
+  deviation is listed when its rule's `added`, `changed` or `retired` version in the
   new `rules.toml` is later than the version it cites.
 - **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
   no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
@@ -567,7 +569,7 @@ results for the other standards are still returned. Retired state is
 read from `rules.toml` when it has the rule. `--standard` reads its id as a citation's, and
 one not adopted or not an id is an error entry. A cited rule number too large to be a rule is
 `rule_not_defined`. A malformed range (`R14 to R11`) names no rule and is `citation_range_invalid`, with no `rule`. The plugin's `workspace` input is gone: the adopter
-is `--dir`. The surface is in [reference.md](../../reference.md#resolve).
+is `--dir`. The surface is in [reference/resolve.md](../../reference/resolve.md).
 
 ### 6.2 Deviations
 
@@ -961,7 +963,7 @@ calls `canon --json` for everything about standards.
 | Today | Becomes | What the adapter adds |
 |---|---|---|
 | `standards.status`, `.resolve`, `.amend`, `.sync` | Calls to the core | The sandbox grants, and the task worktree for a sync |
-| `standards.drift` and its routine | Adapter | One open sync task per workspace that is behind |
+| `standards.drift` and its routine | Adapter | One open sync task per workspace that is behind, filed only after `canon.sync`'s preflight reads the target commit from the declared source ([4_decisions.md](4_decisions.md#sandboxed-standards-work-reads-a-private-canon-only-through-the-adapter)) |
 | `standards.bind` and the standards note | Adapter | The note on a task, the pilot's picks, the per-adopter report |
 | `standards.misses` | Adapter | Reads review reports and files misses |
 | `standards.gap` | The inbox backend command | Items kept as frictions, so they federate across hosts |

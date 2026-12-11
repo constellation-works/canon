@@ -24,8 +24,11 @@ use cw_testkit::Goldens;
 use std::fs;
 use support::Fixture;
 
-/// The usage document, whose variables table is generated.
-const USAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/reference.md");
+/// The settings reference page, whose variables table is generated.
+const USAGE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../docs/reference/settings.md"
+);
 
 /// The marker line that opens the generated table in [`USAGE`].
 const TABLE_BEGIN: &str = "<!-- generated: environment table -->\n";
@@ -144,11 +147,11 @@ fn usage_environment_table_matches_the_declarations() {
     let start = doc
         .find(TABLE_BEGIN)
         .map(|at| at + TABLE_BEGIN.len())
-        .expect("docs/reference.md has no generated environment table marker");
+        .expect("docs/reference/settings.md has no generated environment table marker");
     let end = doc[start..]
         .find(TABLE_END)
         .map(|len| start + len)
-        .expect("docs/reference.md has no end marker after the environment table");
+        .expect("docs/reference/settings.md has no end marker after the environment table");
     let table = canon::env_table();
     if doc[start..end] == table {
         return;
@@ -158,8 +161,8 @@ fn usage_environment_table_matches_the_declarations() {
         return;
     }
     report(&[format!(
-        "docs/reference.md: the environment table differs from the declarations.\n\
-         --- in docs/reference.md\n{}--- rendered\n{table}",
+        "docs/reference/settings.md: the environment table differs from the declarations.\n\
+         --- in docs/reference/settings.md\n{}--- rendered\n{table}",
         &doc[start..end]
     )]);
 }

@@ -1,3 +1,2 @@
 mod foresight;
-
 mod question;

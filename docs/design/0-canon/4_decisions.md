@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-11
 status: Accepted
 feature: 0-canon
 type: design
@@ -267,9 +267,9 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
     and its entries would be filed as the owner's words.
   - `inbox_import` uses the server's local scribe. The CLI's `--scribe-source` selects
     the relay only when the operator supplies its spool root.
-- `check` is annotated as one that may write although it writes nothing: it runs the
-  adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would promise
-  more than canon can keep.
+- `check` and `audit` are annotated as ones that may write although they write nothing: each
+  runs the adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would
+  promise more than canon can keep.
 - No destructive, idempotent or open-world hint is set. The kit offers only the read-only
   one, and the kit is not changed for one tool (see "A repository's files are read and
   written in the core").
@@ -582,6 +582,7 @@ moved read as `current`.
 
 **Code anchors:** `crates/canon-core/src/app/check/run.rs` (`check`),
 `crates/canon-core/src/app/sync/vendor.rs` (`vendor`, `generation`),
+`crates/canon-core/src/app/certify/write.rs` (`certify`, `unchanged`),
 `crates/canon-core/src/worktree/stamp.rs` (`Worktree::stamp`)
 
 ### Context
@@ -609,6 +610,12 @@ lock's job is to keep a check or a second sync from seeing half of a sync's writ
   stamps differ, or a writer holds the lock then, the run is refused with `concurrent_edit`
   (exit 1) and no payload, so no result describes two vendor generations. A sync that writes
   nothing leaves the stamp, and the check's result, as they were.
+- `certify` follows `sync`: it stamps `canon.toml`, the vendored directory, each named file
+  and the ledger, then reads them, loads the rule sets and runs `git ls-files` and one
+  `git hash-object` per file without the lock. It takes the exclusive lock only to compare the
+  stamps again and to write the ledger, which `replace_unchanged` or `create` still writes only
+  while it holds what was read; a changed stamp or a lock held then is refused with
+  `concurrent_edit`. It once held the lock across all of those reads.
 - Rejected: keeping the lock across `check.sh` with a recorded §R1 deviation. Rejected: a stamp
   of the files' bytes, which would read the vendored tree twice under the lock and miss a
   generation replaced and restored during one run.
@@ -631,6 +638,9 @@ over a fixture-repository test
 **Code anchors:** `crates/canon/build.rs` (`commit`, `watch`),
 `crates/canon/tests/cli.rs` (`version_is_one_line_naming_the_semver_and_the_build_commit`),
 `crates/canon/tests/golden.rs` (`version_matches_a_golden`)
+
+**Principles:** CP-4 over CP-5: a nested cargo build in every test run costs more than the
+scratch-clone trial, which measures the index behaviour directly.
 
 ### Context
 
@@ -664,8 +674,87 @@ test harness cannot reach it: a test of it has to run a nested `cargo build` of 
 
 ### Consequences
 
-- A change that puts a plain `git status` back into the build script passes the test suite.
-  Review is the only guard against that regression.
+- Cost: a change that puts a plain `git status` back into the build script passes the test
+  suite. Review is the only guard against that regression.
 - The index behavior is not verified on macOS or Windows; the evidence above is Linux only.
 - Revisit this when the build script becomes reachable from the test harness, or when another
   git call is added to it.
+
+## Sandboxed standards work reads a private canon only through the adapter
+
+**Recorded:** 2026-12-10 · a standards adoption run stopped without edits because the git in
+its sandbox could not authenticate to the canon's private HTTPS source, after a clean pilot
+
+**Code anchors:** `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
+`staged_sync`, `hold`, `redact`), `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
+(`reconcile`, `_hold`, `_current`, `render`)
+**Principles:** CP-1, CP-3 and CP-5 over CP-4: the credential stays with the owner,
+sandboxed work re-vendors through one path on proved readiness, at the price of a staged
+sync on each drift call that finds a pin behind and no sync task started.
+
+### Context
+
+`canon sync` asks the canon's declared URL, with the operator's git credentials, whether a
+branch or tag there reaches the commit it pins. An agent's sandbox has none of them: the lane's
+GitHub login was not the credential the process running git saw. `canon status` reads clones
+offline, so `canon.drift` filed sync work it could not know the worker could not do, and the
+failure showed only once a worker was running.
+
+### Decision
+
+- The credential stays with the host account Orbit runs the plugin as, set up by its owner.
+  Sandboxed work re-vendors only through `canon.sync`, never with `canon fetch`, `git
+  ls-remote` or a canon clone of its own.
+- `canon.sync` takes `preflight: true`: the same staged `canon sync`, its publication check
+  included, with no write-back and no check. It answers `ready` with the exact commit read, or a
+  hold: the refusal code, a one-line reason with credentials removed, and the owner's route.
+- `canon.drift` runs the preflight whenever a pin is behind and no sync task has started. On
+  `ready` it files a task, or moves or refreshes an unstarted one, writing the proof into it. On a
+  hold it files nothing and answers `held`; an unstarted task is held with Orbit's `no-drain` hold
+  and its description is left alone. The hold carries the tag `canon-preflight-hold`, so a ready
+  call releases only a hold this tool set, never an operator's `no-drain`. The next call checks
+  again. The task's first step repeats the preflight and stops, editing nothing, on a hold.
+  Amended 2026-12-10: the first recorded version changed nothing on a hold, so an unstarted task
+  stayed admissible while its source was unreadable.
+- Rejected: a canon subcommand that only probes the source, which adds a command-line surface
+  and its goldens for what a staged sync already proves. Rejected: `git ls-remote` from the
+  adapter, which would be a second fetch path beside canon's and could disagree with it.
+  Rejected: passing a credential, a token or a local canon clone into agent work.
+
+### Consequences
+
+- Cost: each `canon.drift` call that finds a pin behind and no sync task started runs one
+  preflight, a staged `canon sync`, after its `canon status` call. The `canon sync` child has a
+  60-second deadline. Staging before the child, the wait for the sync lock (up to 20 seconds),
+  the comparison and removal of the staging copy after it, and the process runner's cleanup of a
+  timed-out child (up to 5 seconds per signal wait and per stream join) run outside that
+  deadline, so one call can take longer than 60 seconds. A call with nothing behind, or with a
+  started sync task, runs no preflight.
+- Orbit's admission does not read the preflight. What keeps a held `canon.drift` task from
+  starting is its `no-drain` hold, which automatic admission and drains skip; an explicit ship
+  still starts it. Work filed by hand, not by `canon.drift`, is checked only if its operator runs
+  the preflight first, as the adapter's README says.
+- A hold with a task to hold is stored on that task and ends when a later call is ready. A hold
+  with no unstarted task is a returned record only: the routine's run keeps it.
+
+## canon declines the UI and UX standard
+
+**Recorded:** 2026-12-10 · approved by the repository owner.
+**Code anchors:** `canon.toml::adopt.declined`
+**Principles:** CP-1 over CP-3 because the profile should describe the interfaces canon ships.
+
+### Context
+
+canon is a CLI and stdio service with no screen. STD-07@20 governs UI and UX.
+
+### Decision
+
+Decline STD-07 at version 20 and declare the profile `cli`, `rust`, `service` and
+`stateful`; do not declare `ui`. The admiral approved this profile, the decline,
+and constellation commit `71850df38581443ee4d6a7a92581a7543e559f4d` together.
+
+### Alternative and cost
+
+The alternative was to keep the default UI profile and adopt STD-07 now.
+
+**Cost:** A future screen requires a fresh profile and STD-07 review before it ships.

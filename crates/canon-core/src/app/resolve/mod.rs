@@ -6,7 +6,6 @@
 //! app's. The one flow is `read.rs`; the pure part, `rule.rs`.
 
 mod read;
-
 mod rule;
 
 use crate::app::fetch::Refusal as Declaration;
@@ -318,8 +317,15 @@ impl RuleSets {
     /// Why the standard `id`'s vendored copy cannot be read whole, when it
     /// cannot: not vendored, ambiguous, invalid, or its `binds` or
     /// `rules.toml` unreadable.
-    pub(crate) fn problem(&self, id: &str) -> Option<&Problem> {
+    pub(crate) fn problem(&self, id: &str) -> Option<Problem> {
         self.loaded.problem(id)
+    }
+
+    /// The live rules of the standard `id` a portable script enforces in
+    /// this repository, by number; none when the copy does not hold the
+    /// standard or the profile does not apply it.
+    pub(crate) fn scripted(&self, id: &str) -> Vec<u32> {
+        self.loaded.scripted(id)
     }
 
     /// The rule set of the file `path` for the standard `id`, or `None` when

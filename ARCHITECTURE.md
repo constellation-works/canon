@@ -1,19 +1,31 @@
 ---
 type: architecture
 summary: The crates, their allowed and forbidden edges, the shared layering rules, the dependency table, and links to each component's architecture page.
+reader: "Someone about to change canon's code or add a crate, module or dependency"
+question: "Which crate owns each part of canon, which dependencies are allowed or banned, and what enforces those boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # Architecture
 
-The layer model that `scripts/check-dependency-direction.sh` enforces
-(STD-02 R1, R6). A lower layer never imports a higher one. Adding a crate or
-an edge changes this file and that script in the same commit. Every crate
-and top-level module has its place in the linked component pages, and every
-path written in code formatting exists (`scripts/check-architecture-map.sh`, STD-02 R43).
+Canon splits into three crates — `canon` (CLI and Model Context Protocol, or MCP, surfaces), `canon-core` (apps and composition), and `canon-store` (storage and record shapes) — with one-way downward dependencies enforced by Cargo metadata, Clippy, and source guards.
+
+A lower layer never imports a higher one (STD-02 R1, R6). Adding a crate or dependency edge updates this file and `scripts/check-dependency-direction.sh` in the same commit.
+
+Every crate and top-level module has a documented place in its component page under `docs/architecture/`, and every path written in code formatting exists (`scripts/check-architecture-map.sh`, STD-02 R43).
+
+## Contents
+
+- [Crates](#crates)
+- [Components](#components)
+- [Module rules](#module-rules)
+- [The cw-kit](#the-cw-kit)
+- [Exemptions and test-only dependencies](#exemptions-and-test-only-dependencies)
 
 ## Crates
+
+The layer graph flows downward from surfaces to apps to storage, resting on the shared foundation crates of the `cw-kit` (external `cw-*` crates from [constellation-works/satellites](https://github.com/constellation-works/satellites)).
 
 ```
 canon  ->  canon-core  ->  canon-store
@@ -27,174 +39,106 @@ canon  ->  canon-core  ->  canon-store
    +--> cw-mcp -> cw-app, cw-base
 ```
 
-`cw-base`, `cw-fs`, `cw-sqlite`, `cw-app`, `cw-git`, `cw-supervise`, `cw-cli` and `cw-mcp` are the cw-kit, with `cw-testkit` (test isolation, a
-dev-dependency only), all from
-[constellation-works/satellites](https://github.com/constellation-works/satellites),
-a git dependency pinned in the root `Cargo.toml` to commit
-`99619ff5476e2ac78d5519eb5ac7bba3ca2375c7` (no release is published yet; moving the
-pin is a change of its own). Every kit crate is pinned to that one rev.
+Each crate's allowed internal dependencies, allowed `cw-kit` dependencies, dev-only dependencies, and banned crates are enforced from Cargo's package graph:
 
-| Crate | Kind | Owns | Internal and kit dependencies | Banned |
-|-------|------|------|-------------------------------|--------|
-| `canon` | binary `canon` | CLI and MCP surfaces | `canon-core`, `cw-cli`, `cw-mcp`; `cw-testkit`, `cw-mcp` (its `test-support`) and `canon-store` (its `test-support`) as dev-dependencies only | `canon-store` as a normal dependency, every other kit crate, `rusqlite`, `tracing-subscriber`, any terminal crate, `rustix` |
-| `canon-core` | library | apps and composition | `canon-store`, `cw-base`, `cw-app`, `cw-git` (running `git`), `cw-supervise` (running an adopter's `check.sh` and a configured inbox backend or scribe); `cw-testkit`, `cw-fs` (the capacity the kit's audit reader takes) and the store's `test-support` as dev-dependencies only | `cw-fs` as a normal dependency, `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix` |
-| `canon-store` | library | storage and record shapes | `cw-base`, `cw-fs`, `cw-sqlite`; `cw-testkit` as a dev-dependency only | `cw-cli`, `cw-mcp`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, `rusqlite` as a dependency of its own |
+| Crate | Kind | Owns | Normal internal and kit deps | Dev deps and test-only features (policy / declared) | Banned |
+|---|---|---|---|---|---|
+| `canon` | binary `canon` | CLI and MCP surfaces | `canon-core`, `cw-cli`, `cw-mcp` | `cw-testkit`; dev feature `cw-mcp` (`test-support`) | `canon-store`, every other `cw-*` crate, `rusqlite`, `libsqlite3-sys`, `tracing-subscriber`, any terminal crate, `rustix` |
+| `canon-core` | library | Apps and composition | `canon-store`, `cw-base`, `cw-app`, `cw-git`, `cw-supervise` | `cw-testkit`; dev feature `canon-store` (`test-support`); `cw-fs` allowed in policy, not declared | `cw-fs` (normal), `cw-sqlite`, `cw-cli`, `cw-mcp`, `rusqlite`, `libsqlite3-sys`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, path-finding crates |
+| `canon-store` | library | Storage and record shapes | `cw-base`, `cw-fs`, `cw-sqlite` | `cw-testkit` | `cw-cli`, `cw-mcp`, `clap`, `tracing-subscriber`, any terminal crate, `tempfile`, `rustix`, `rusqlite` directly, `libsqlite3-sys`, path-finding crates |
 
-`scripts/check-dependency-direction.sh` reads these edges from Cargo's own
-package graph (`cargo metadata --no-deps --locked`), so a quoted or renamed
-dependency is seen by its package. It holds each crate's kit list: a normal
-or build dependency on a `cw-*` crate outside it fails the check, and so
-does a dev-dependency outside the kit list and the dev-only kit list. The
-dev-only kit edges are `cw-testkit` from every crate (the private temp
-root, the isolated child and the goldens of their tests; no non-test source
-names `cw_testkit`). The binary's and the core's tests also take
-`canon-store` with its `test-support` feature, which runs raw SQL on the
-database, so a test can set up a store the public API never writes
-while no crate outside the store names `rusqlite`. The binary names
-`canon-core` and, for its two surfaces, `cw-cli` and `cw-mcp`, which no
-other crate names. The core re-exports the store's record shapes as
-`canon_core::contract`, its bad-record report as `canon_core::BadRecord`,
-`BadRecordReason` and `RecordLocator`, and the kit's error type as
-`canon_core::Error` and `canon_core::Kind`, and what a surface needs
-of `cw-app` (`Env`, `EnvVar`, `Origin`, `Surface`, `Finished`,
-`AuditWarning`, and the `Runtime` alias), so a surface needs no second
-dependency.
+The banned path-finding crates on `canon-store` and `canon-core` are `dirs`, `dirs-next`, `directories`, and `home`. The banned terminal crates are `anstream`, `anstyle`, `termcolor`, `terminal_size`, `crossterm`, `owo-colors`, and `colored`.
 
-Why the crates are laid out by app, and why the foundation is the kit:
-[docs/design/_archived/scaffold/4_decisions.md](docs/design/_archived/scaffold/4_decisions.md#the-template-is-laid-out-by-app-in-three-crates),
-[the kit decision](docs/design/_archived/scaffold/4_decisions.md#the-foundation-is-the-cw-kit).
+`canon-core` re-exports everything a surface needs so `canon` takes no second domain or storage dependency:
 
-The module rows name allowed sibling imports; external crates are governed by the
-crate table above. Submodule imports are also subject to the module rules below.
+- Store types: `canon_core::contract`, `BadRecord`, `BadRecordReason`, and `RecordLocator`.
+- Error types: `canon_core::Error` and `canon_core::Kind` (from `cw-base`).
+- Command-path and composition types: `APP`, `Runtime`, `State`, `start`, `capture_env`, `env`, `Env`, `EnvVar`, `Origin`, `Surface`, `Finished`, and `AuditWarning`.
+
+`scripts/check-dependency-direction.sh` reads edges from `cargo metadata --no-deps --locked`, catching quoted or renamed dependencies by package name. A normal or build dependency on an unlisted `cw-*` crate fails, as does any dev-dependency outside the crate's allowed kit and dev-only kit lists.
+
+Why the workspace splits into three crates by app, and why it rests on the `cw-kit`, is recorded in the scaffold decisions: [three-crate layout](docs/design/_archived/scaffold/4_decisions.md#the-template-is-laid-out-by-app-in-three-crates) and [the cw-kit decision](docs/design/_archived/scaffold/4_decisions.md#the-foundation-is-the-cw-kit).
 
 ## Components
 
-- [canon](docs/architecture/canon.md)
-- [canon-core](docs/architecture/canon-core.md)
-- [canon-store](docs/architecture/canon-store.md)
+Each crate has its own architecture page documenting its modules, entry points, and internal boundaries. For the end-to-end flow of one command across all three crates, see [docs/architecture/README.md](docs/architecture/README.md).
 
-## The cw-kit (`cw-base`, `cw-fs`, `cw-sqlite`, `cw-app`, `cw-git`, `cw-supervise`)
+| Crate | Page | What it covers |
+|---|---|---|
+| `canon` | [docs/architecture/canon.md](docs/architecture/canon.md) | CLI command tree, argument-to-app mapping, output views, remedies, and MCP server |
+| `canon-core` | [docs/architecture/canon-core.md](docs/architecture/canon-core.md) | Domain apps, pure canon format and lint, worktree/git/script adapters, and composition |
+| `canon-store` | [docs/architecture/canon-store.md](docs/architecture/canon-store.md) | Data directory, SQLite driver and schema steps, private repositories, and record contracts |
 
-Not part of this workspace: crates from
-[constellation-works/satellites](https://github.com/constellation-works/satellites)
-at the pinned commit. Each crate's README there is its contract.
-
-- `cw-base`: `Error` wraps a unit's typed error whole, with a `Kind` and the
-  project's stable code. Its `Display` and source chain are the typed
-  error's own; `downcast_ref` gives the typed error back. `Kind` is
-  exhaustive on purpose (`Usage`, `NotFound`, `Refused`, `Busy`, `Corrupt`,
-  `Incompatible`, `Config`, `Io`, `Internal`), so a new kind breaks every
-  surface's match until it decides.
-- `cw-fs`: atomic write, append, bounded read, listing, removal, private
-  directories, owner-only checks and one advisory lock with a deadline;
-  mechanism only, knowing no record and no file name. Its `Error` has a
-  `Kind` and no code: the store wraps it as `Error::Fs` and names a code for
-  every variant.
-- `cw-supervise`: runs a child in its own process group with a required
-  deadline, a polite-then-forced stop and capped output, and clears its
-  environment to what the caller names. The core calls it directly for an
-  adopter's `check.sh` and configured inbox backend or scribe; `cw-git` also
-  uses it to run Git.
-- `cw-git`: runs `git` for one repository under `cw-supervise`, sealed (no
-  system or global config, no hooks, no replace objects, discovery stopped
-  at the root's parent) or as the operator, and reads commits, tree entries
-  and blobs. Its `Error` has a `Kind` and no code: the core's `git/` maps
-  every variant to canon's own error and code.
-- `cw-sqlite`: one private SQLite database: WAL, owner-only files, a
-  read-only reader per read (opt-in strict, which creates and changes no file),
-  one `IMMEDIATE` write transaction per write, and
-  an append-only list of migrations keyed on `PRAGMA user_version`;
-  mechanism only, knowing no table. It bundles SQLite and re-exports
-  `rusqlite`. Its `Error` has a `Kind` and no code: the store wraps it as
-  `Error::Sqlite` and names a code for every variant.
-- `cw-app`: the command path, mechanism only. `App` (what a program supplies:
-  state, commands, which are audited, how to run one, what an outcome acted
-  on), `exec` (the chokepoint) returning `Finished` (render, then `settle()`;
-  a failed audit write is an `AuditWarning` value), `Runtime` and `Ctx` (the
-  state, the clock, the origin), `Env::capture()` (the only read of the
-  process environment; `Env::from_vars` for tests) and `env.app(name)` (the
-  program's variables and data directory), and `AuditLog`
-  (`<root>/audit.jsonl` under `<root>/.audit.lock`, identifiers only,
-  versioned lines; the started line before a mutating command fails closed,
-  the outcome line fails open with a warning).
+Module rows on each component page name allowed sibling imports; external crates follow the table above, and submodule imports follow the module rules below.
 
 ## Module rules
 
-Three mechanisms hold these rules, each where it is exact:
+Three mechanisms enforce module and boundary rules, each where it is exact:
 
-- **Cargo's package graph** (`scripts/check-dependency-direction.sh`, from
-  `cargo metadata`): the crate edges in the table above, including the
-  external crates a crate may not take.
-- **clippy** (`clippy.toml`, with `clippy::disallowed_methods` and
-  `clippy::disallowed_types` denied in `[workspace.lints.clippy]`): file
-  access, the process environment and spawning or ending a process. Clippy
-  resolves each call to its path, so an alias (`use std::env;` then
-  `env::var(..)`, a renamed import, a re-export) is refused too, in every
-  target, tests included. An exemption is a module-level
-  `#![expect(..., reason = "...")]`, never an allow.
-- **grep** over non-test sources (the same script): module-to-module rules,
-  `crate::` imports (grouped ones too), `std::net`, and names that are not
-  paths clippy can resolve. `rusqlite` and `cw_sqlite` are refused outside
-  `canon-store` in tests too. The same script runs
-  `scripts/check-module-cycles.sh`, which reads the `crate::`, `super::`
-  and `self::` paths (including grouped `use` trees) into an import graph
-  and fails on a cycle at any module level (STD-02 R6, R39); code both ends
-  need moves to the lower module.
+| Mechanism | Source of rules | What it enforces |
+|---|---|---|
+| Cargo package graph | `scripts/check-dependency-direction.sh` (`cargo metadata`) | Allowed internal and `cw-kit` crate edges and banned external crates |
+| Clippy | `clippy.toml` and `[workspace.lints.clippy]` | File access, process environment, process spawning/exit, unbounded channels, and std streams |
+| Source grep and cycle check | `scripts/check-dependency-direction.sh` and companion scripts | Module-to-module imports, `crate::` trees, `std::net`, import cycles, terminal vars, naming, and style |
 
-By clippy, in every crate:
+### Clippy bans across every crate
 
-- No `std::fs` function, no `std::path::Path` I/O method and no `std::fs`
-  file, directory, metadata or permission type: the data directory's file
-  access is `cw_fs`'s, named only by the store, and a repository's working
-  tree is the core's `worktree/`, its one module-level exemption.
-- No `std::env` function (`var`, `var_os`, `vars`, `vars_os`, `set_var`,
-  `remove_var`, `current_dir`, `set_current_dir`, `home_dir`, `temp_dir`,
-  `current_exe`, `args`, `args_os`) and no `Env::capture`: the environment
-  is read once, in the core's `environment.rs`, and the arguments once, in the
-  binary's `main.rs`; those are the two exemptions in production code.
-- No `Command::output`, `status` or `spawn`, no `CommandExt::exec`, no
-  `std::process::Child`, `exit` or `abort`: Git runs through `cw-git` under
-  `cw-supervise`, and the core calls `cw-supervise` directly for an adopter's
-  `check.sh` and configured inbox backend or scribe.
-- Tests: an integration test file that sets up fixtures or runs the built
-  binary expects the file and process bans for its whole module. A unit-test
-  module keeps its file set-up in a `fixture` submodule that carries the
-  expectation, so the tests themselves still cannot read the environment.
+`clippy::disallowed_methods` and `clippy::disallowed_types` are denied workspace-wide. Clippy resolves every call to its path, catching aliases (`use std::env;` then `env::var`), renamed imports, and re-exports in every target, including tests.
 
-By the package graph: the store and the core take no path-finding crate
-(`dirs`, `dirs-next`, `directories`, `home`), on top of their banned lists
-above.
+- **Filesystem:** No `std::fs` functions, `std::path::Path` I/O methods, or `std::fs` file, directory, metadata, or permission types. Data-directory (local store and audit folder) I/O goes through `cw-fs` in `canon-store`; repository working-tree I/O goes through `crates/canon-core/src/worktree/`.
+- **Environment and arguments:** No `std::env` functions (`var`, `var_os`, `vars`, `vars_os`, `set_var`, `remove_var`, `current_dir`, `set_current_dir`, `home_dir`, `temp_dir`, `current_exe`, `args`, `args_os`) and no `cw_app::Env::capture`.
+- **Processes:** No `Command::output`, `status`, or `spawn`, no `CommandExt::exec`, and no `std::process::Child`, `exit`, or `abort`. Git runs through `cw-git` under `cw-supervise`; an adopter's (a repository adopting standards from a canon) `check.sh` and configured programs run through `cw-supervise`.
+- **Channels and streams:** No `std::sync::mpsc::channel` (use bounded channels, STD-03 R2), and no `std::io::stdout`, `std::io::stderr`, or `std::io::IsTerminal::is_terminal` outside `cw-cli`.
 
-By grep:
+### Source-level rules by crate
 
-- `canon-store`: nothing names `std::net`, `tempfile` or `rustix`, and
-  `rusqlite` only as `cw_sqlite::rusqlite`.
-  A statement that changes the schema (`CREATE`, `ALTER` or `DROP` of a
-  table, index, view or trigger, `PRAGMA user_version`, a `Step`) appears
-  only under `driver/sqlite/schema/`, and only `schema/mod.rs` declares a
-  list of steps. No public item names a `rusqlite` or
-  `cw_sqlite` type. Nothing names the audit log, its lock or `cw_app`.
-  `contract/` imports no `driver`, `repository`, `Store`, file access
-  or SQLite, and defines no `check_*` function and reads no clock. There is
-  no db module and no file-system driver.
-- `canon-core`: no `std::net`, `tempfile`, `rustix`, `cw_fs`,
-  `cw_sqlite` or `rusqlite` anywhere. A record is reached through
-  `snapshot.<record>()` or `tx.<record>()`; the store's `repository` module
-  is private, so no repository path compiles here (visibility, not a grep).
-  Every app's `mod.rs` forwards to `cw_app::exec::<`. No
-  common, shared or util app. An app's `rule` names no
-  `composition`, `cw_app`, `Ctx`, `Store`, `Snapshot` or `Tx`.
-- Every crate: no source calls an app's `run` (`…App::run`) or writes the
-  audit log (`AuditLog::new`, `.append(`, `cw_app::Pending`).
-- `canon`: nothing names `canon_store`, `cw_base`, `cw_fs`, `cw_sqlite`, `cw_app` or `rusqlite`. `command/` names no `Env`, `Store`,
-  `Ctx`, `Runtime::` or `start(`: it receives
-  the runtime, never builds it. `output/` imports no `cli` or
-  `command`.
-- Only `canon/src/output/` touches stdout, stderr, `IsTerminal` or the
-  color/format variables (`scripts/check-terminal-guard.sh`), and it does
-  so only through `cw-cli`. The MCP server's stdio is `cw-mcp`'s, and
-  nothing in `mcp/` writes to a stream.
-- Every crate: module, source directory and source file names are singular
-  (`scripts/check-singular-names.sh`, STD-12 R1), and the source style that
-  stable rustfmt cannot check holds (`scripts/check-source-style.sh`, STD-12
-  R12, R13, R16, R19, R21, R22, R26).
+Non-test source scans and companion scripts in `make structure` hold the rules Clippy cannot state. `scripts/check-module-cycles.sh` parses `crate::`, `super::`, and `self::` imports (including grouped `use` trees) and fails on any import cycle (STD-02 R6, R39); shared code moves to the lower module.
+
+- **`canon-store`:** No `std::net`, `tempfile`, or `rustix`; `rusqlite` only via `cw_sqlite::rusqlite`. No `db` module and no file-system driver. No public item names a `rusqlite` or `cw_sqlite` type, and no source names `cw_app`, the audit log, or its lock.
+- **`canon-store` schema and contracts:** Schema-changing statements (`CREATE`, `ALTER`, `DROP` on tables, indexes, views, or triggers, `PRAGMA user_version`, or `Step`) live only under `driver/sqlite/schema/`, and only `schema/mod.rs` lists steps. `contract/` imports no `driver`, `repository`, `Store`, file access, or SQLite, defines no `check_*`, and reads no clock.
+- **`canon-core`:** No `std::net`, `tempfile`, `rustix`, `cw_fs`, `cw_sqlite`, or `rusqlite` anywhere (`rusqlite` and `cw_sqlite` are refused outside `canon-store` in tests too). `cw_supervise` is named only in `script/`. The store's `repository` module is private, so records are reached only via `snapshot.<record>()` or `tx.<record>()`.
+- **`canon-core` apps:** Every app's `mod.rs` forwards to `cw_app::exec::<`. An app's `rule` module imports no `composition`, `cw_app`, `Ctx`, `Store`, `Snapshot`, or `Tx`. There is no `common`, `shared`, or `util` app.
+- **`canon`:** Nothing names `canon_store`, `cw_base`, `cw_fs`, `cw_sqlite`, `cw_app`, or `rusqlite`. `command/` names no `Env`, `Store`, `Ctx`, `Runtime::`, or `start(` (it receives the runtime). `output/` imports no `cli` or `command`.
+- **Streams and terminals:** Only `crates/canon/src/output/` touches stdout, stderr, `IsTerminal`, or presentation variables (`scripts/check-terminal-guard.sh`), and only via `cw-cli`. `mcp/` never writes outside `cw-mcp`'s stdio protocol.
+- **Chokepoint, naming, and style (every crate):** No source calls `…App::run` directly or writes the audit log (`AuditLog::new`, `.append(`, `cw_app::Pending`). Module, directory, and file names are singular (`scripts/check-singular-names.sh`, STD-12 R1), and non-rustfmt style rules are checked by `scripts/check-source-style.sh` (STD-12 R12, R13, R16, R19, R21, R22, R26).
+
+## The cw-kit
+
+The `cw-kit` crates live outside this workspace in [constellation-works/satellites](https://github.com/constellation-works/satellites). No registry release is published yet; the root `Cargo.toml` pins all nine kit crates to one commit (`99619ff5476e2ac78d5519eb5ac7bba3ca2375c7`), and moving the pin is its own change. Each crate's README in `satellites` is its contract.
+
+| Kit crate | Used by | Role |
+|---|---|---|
+| `cw-base` | `canon-store`, `canon-core` | Shared `Error` wrapper, exhaustive `Kind`, and clock |
+| `cw-fs` | `canon-store` | Atomic file writes, bounded reads, private dirs, owner-only checks, and advisory locks |
+| `cw-sqlite` | `canon-store` | Private WAL SQLite database, strict read-only reader, `IMMEDIATE` writes, and bundled `rusqlite` |
+| `cw-app` | `canon-core` | Command chokepoint (`exec`), `App` trait, `Runtime`, `Ctx`, `Env`, and `AuditLog` |
+| `cw-git` | `canon-core` | Bounded `git` runner (sealed or operator profile) and typed commit/tree/blob reads |
+| `cw-supervise` | `canon-core` | Process-group child runner with deadline, polite-then-forced stop, output cap, and cleared env |
+| `cw-cli` | `canon` | Terminal probe and decision, output sink, error rendering, logging, and grouped help |
+| `cw-mcp` | `canon` | Stdio MCP server over typed tools (`test-support` feature for in-process tool tests) |
+| `cw-testkit` | all crates (dev) | Test isolation: private temp roots, isolated child runner, and golden comparisons |
+
+Key kit contracts that canon's crates rely on:
+
+- **`cw-base`:** `Error` wraps a unit's typed error whole with a `Kind` and canon's stable code. `Display` and `source()` stay the typed error's own; `downcast_ref` recovers it. `Kind` is intentionally exhaustive (`Usage`, `NotFound`, `Refused`, `Busy`, `Corrupt`, `Incompatible`, `Config`, `Io`, `Internal`) so every surface handles each variant explicitly.
+- **`cw-fs`:** Mechanism only, knowing no record or file name: atomic write, append, bounded read, directory listing, removal, private directories, owner-only checks, and one advisory lock with a deadline. Its `Error` carries a `Kind` and no code; `canon-store` wraps it as `Error::Fs` and assigns every code.
+- **`cw-sqlite`:** Mechanism only, knowing no table: one private SQLite database in write-ahead log (WAL) mode with owner-only files, opt-in strict read-only readers (creating and changing no file), `IMMEDIATE` write transactions, and append-only `PRAGMA user_version` migrations. It bundles SQLite, re-exports `rusqlite`, and `canon-store` wraps its `Error` as `Error::Sqlite` with codes.
+- **`cw-git` and `cw-supervise`:** `cw-git` runs `git` under `cw-supervise`, either sealed (no system/global config, no hooks, no replace objects, discovery stopped at the root's parent) or with the operator's profile, and `canon-core`'s `git/` maps every `cw-git` error variant to canon's codes. `canon-core`'s `script/` calls `cw-supervise` directly for an adopter's `check.sh` and configured inbox backends or scribe.
+- **`cw-app`:** Command-path mechanism only: `App` (state, commands, audit policy, dispatch, target id), the `exec` chokepoint (single command entry point returning `Finished` to render then `settle()`, with failed audit writes as `AuditWarning`), `Runtime`/`Ctx` (state, clock, origin), and `Env::capture()` / `Env::from_vars` with `env.app(name)` (program variables and data directory).
+- **`cw-app` audit log:** `AuditLog` writes versioned, identifier-only lines to `<root>/audit.jsonl` under `<root>/.audit.lock`. For mutating commands, the start line fails closed before the command runs, and the outcome line fails open with an `AuditWarning`.
+
+## Exemptions and test-only dependencies
+
+Clippy exemptions always use a module-level `#![expect(..., reason = "...")]`, never `allow`.
+
+### Production and build-time exemptions
+
+- **Working-tree I/O (`crates/canon-core/src/worktree/`):** The one production module exempt from the `std::fs` and `Path` I/O bans, because a repository's working tree is `canon-core`'s subject (STD-02 R47).
+- **Environment and arguments:** `crates/canon-core/src/environment.rs` is the sole production exemption for `Env::capture()`, and `crates/canon/src/main.rs` is the sole production exemption for `std::env::args_os()`.
+- **Build script (`crates/canon/build.rs`):** Exempt from `clippy::disallowed_methods` at build time only, to read `CARGO_MANIFEST_DIR` and run `git` to embed `CANON_VERSION`; it is not part of the runtime binary.
+
+### Test exemptions and dev-only edges
+
+- **Test modules:** Integration test files that create fixtures or run the built binary carry module-level expectations for file and process bans. Unit tests isolate file setup inside a `fixture` submodule carrying the expectation, keeping the tests themselves under the environment bans.
+- **Dev-only kit edges:** Every crate takes `cw-testkit` as a dev-dependency only (no non-test source may name `cw_testkit`). `canon` enables `cw-mcp`'s `test-support` feature for in-process MCP tests. `scripts/check-dependency-direction.sh` also permits `cw-fs` in `canon-core`'s dev-only kit list (for the capacity the kit's audit reader takes), though `crates/canon-core/Cargo.toml` does not currently declare it.
+- **Raw SQL in tests:** `canon-core` takes `canon-store` with its `test-support` feature in `[dev-dependencies]` so tests can construct database states the public API never writes while keeping `rusqlite` confined to `canon-store`. `crates/canon/Cargo.toml` does not depend on `canon-store` even in tests.

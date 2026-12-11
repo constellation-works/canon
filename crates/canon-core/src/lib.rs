@@ -44,18 +44,12 @@
 )]
 
 pub mod app;
-
-pub mod format;
-
-pub mod git;
-
-pub mod script;
-
-pub mod worktree;
-
 mod composition;
-
 mod environment;
+pub mod format;
+pub mod git;
+pub mod script;
+pub mod worktree;
 
 pub use canon_store::contract;
 pub use canon_store::{BadRecord, BadRecordReason, RecordLocator};

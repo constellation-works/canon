@@ -7,6 +7,7 @@ use crate::output::{
     Output, Payload, SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard,
 };
 use canon_core::app::sync::{self, Outcome};
+use canon_core::format::vendor::report::Change;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
@@ -22,6 +23,7 @@ Examples:
 It writes the standards canon.toml declares, read from git objects at one
 commit, with README.md, canon.lock, check.sh and SHA256SUMS, and rewrites
 the managed block in the instruction file. Nothing from the canon runs.
+It warns of each check script the sync adds, changes or removes.
 It never fills or updates the mirror; 'canon fetch' does. It refuses a
 commit the canon's declared URL does not have, asking that URL with your
 git credentials, so land a change in the canon before syncing it. That
@@ -80,7 +82,7 @@ pub(super) fn run<R>(
 
 /// The app's outcome as the payload every output mode renders. The notice
 /// names what was changed (STD-01 R30); each changelog entry, added or
-/// changed check script and deviation to re-read is a warning, so the
+/// added, changed or removed check script and deviation to re-read is a warning, so the
 /// reader of the sync's PR sees them.
 fn output(outcome: Outcome) -> Output {
     match outcome {
@@ -118,9 +120,13 @@ fn output(outcome: Outcome) -> Output {
                 }
             }
             for script in &scripts {
-                let change = if script.added { "added" } else { "changed" };
+                let review = match script.change {
+                    Change::Removed => "CI no longer runs it",
+                    Change::Added | Change::Changed => "review it before CI runs it",
+                };
                 warnings.push(format!(
-                    "check script {change}: {path}/{}; review it before CI runs it",
+                    "check script {}: {path}/{}; {review}",
+                    script.change.as_str(),
                     script.path
                 ));
             }
@@ -160,7 +166,7 @@ fn output(outcome: Outcome) -> Output {
                     .into_iter()
                     .map(|script| SyncScript {
                         path: script.path,
-                        change: if script.added { "added" } else { "changed" }.to_owned(),
+                        change: script.change.as_str().to_owned(),
                     })
                     .collect(),
                 deviations: deviations

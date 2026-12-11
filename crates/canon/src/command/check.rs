@@ -4,7 +4,9 @@
 //! `Outcome` into a payload, with the script's exit as the command's
 //! (STD-02 R2).
 
-use crate::output::{CheckCanon, CheckPayload, CheckStandard, Failure, Output, Payload};
+use crate::output::{
+    CheckBase, CheckCanon, CheckPayload, CheckRaised, CheckStandard, Failure, Output, Payload,
+};
 use canon_core::app::check::{self, Outcome};
 use canon_core::format::vendor::distance::Distance;
 use canon_core::script::Ended;
@@ -19,6 +21,7 @@ Examples:
   canon check
   canon check --canon . --to HEAD
   canon check --json
+  canon check --base HEAD
 
 It runs 'sh <path>/check.sh' from the repository's root: the file in your
 working tree, expected to be the copy 'canon sync' generated. The launcher
@@ -33,7 +36,17 @@ read) exits 1 with no payload, or 2 when it is a usage error: a --to with
 no --canon whose canon URL names no mirror. With a mirror or
 --canon it also says how far each pin is from the canon: current, behind,
 editorial, ahead, missing or unreadable. A mirror that cannot be read is
-a notice, not a failure. It never fetches.";
+a notice, not a failure. It never fetches.
+
+With --base <rev>, a commit of this repository such as the branch a change
+merges into, it first compares canon.baseline with the one at <rev>, read
+from git objects. An entry that is new or higher than there is refused
+(baseline_raised, exit 1, before the script runs), unless canon.lock pins
+its standard at another tree than <rev> does: a sync that brings a new or
+stricter script may admit what it finds, and no other change may. Lowered
+and removed entries pass. A <rev> that names no commit is refused
+(rev_unknown), and a declaration or lock there that does not parse is
+refused (base_unreadable); neither is a pass.";
 
 /// Arguments to `check`, and the `check` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -50,6 +63,11 @@ pub(crate) struct CheckArgs {
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) canon: Option<PathBuf>,
+    /// A commit of this repository whose canon.baseline may not be raised
+    /// while a pin is unchanged [default: none; nothing is compared]
+    #[arg(long, value_name = "REV")]
+    #[serde(default)]
+    pub(crate) base: Option<String>,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -78,6 +96,7 @@ pub(super) fn run<R>(
         root: args.dir,
         to: args.to,
         canon: args.canon,
+        base: args.base,
     };
     let (outcome, audit) = check::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -100,6 +119,7 @@ fn output(outcome: Outcome) -> Output {
             canon,
             standards,
             unreachable,
+            base,
         } => {
             let failure = match ended {
                 Ended::Exited(0) => None,
@@ -155,6 +175,18 @@ fn output(outcome: Outcome) -> Output {
                     standard.distance.as_str()
                 ));
             }
+            if let Some(base) = &base {
+                for entry in &base.admitted {
+                    let was = entry
+                        .was
+                        .map_or_else(|| "no entry".to_owned(), |was| format!("{was}"));
+                    warnings.push(format!(
+                        "canon.baseline admits {} {}: {} finding(s), {was} at {}; the pin of \
+                         its standard moved since",
+                        entry.rule, entry.path, entry.count, base.rev
+                    ));
+                }
+            }
             let notice = match (&canon, unreachable) {
                 (_, Some(why)) => Some(format!("the pins are not measured: {why}")),
                 (Some(_), None) => None,
@@ -182,6 +214,20 @@ fn output(outcome: Outcome) -> Output {
                         distance: standard.distance.as_str().to_owned(),
                     })
                     .collect(),
+                base: base.map(|base| CheckBase {
+                    rev: base.rev,
+                    commit: base.commit,
+                    admitted: base
+                        .admitted
+                        .into_iter()
+                        .map(|entry| CheckRaised {
+                            rule: entry.rule,
+                            path: entry.path,
+                            count: entry.count,
+                            was: entry.was,
+                        })
+                        .collect(),
+                }),
             };
             let mut output = Output::new(Payload::Check(payload));
             output.notice = notice;

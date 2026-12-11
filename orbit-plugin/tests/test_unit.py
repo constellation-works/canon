@@ -127,6 +127,194 @@ class Drift(unittest.TestCase):
                          {"STD-01": 3, "STD-04": 2})
 
 
+class FakeOrbit:
+    """Answers drift's callbacks from a list of open tasks and records each call."""
+
+    def __init__(self, tasks=()):
+        self.tasks = list(tasks)
+        self.calls = []
+        self.requests = []
+
+    def updates(self):
+        return [request for tool, request in self.requests if tool == "orbit.task.update"]
+
+    def call(self, tool, request):
+        self.calls.append(tool)
+        self.requests.append((tool, request))
+        if tool == "orbit.task.list":
+            return {"tasks": self.tasks, "truncated": False}
+        if tool == "orbit.task.add":
+            return {"id": "T-9", "title": request["title"], "status": "proposed",
+                    "description": request["description"]}
+        return {"id": request["id"], "title": request.get("title"), "status": "backlog"}
+
+
+class DriftPreflight(unittest.TestCase):
+
+    BEHIND = [{"id": "STD-01", "pinned": 1, "canon": 2}]
+    COMMIT = "c" * 40
+    READY = {"ready": True, "requested": "c" * 40, "commit": "c" * 40,
+             "url": "https://example.invalid/canon", "checked_at": "2026-12-10T00:00:00Z",
+             "standards": [], "changed": ["docs/standards/canon.lock"], "removed": [],
+             "hold": None}
+    HELD = dict(READY, ready=False, commit=None, url=None, changed=[], hold={
+        "code": "canon_source_unreadable", "reason": "r", "route": "o", "retryable": False})
+
+    def ctx(self, tasks=()):
+        return mock.Mock(orbit=FakeOrbit(tasks))
+
+    def test_a_hold_files_nothing(self):
+        ctx = self.ctx()
+        action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task, check), ("held", None, self.HELD))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def task(self, description="Target: STD-01@2\n", tags=(), status="backlog"):
+        return {"id": "T-1", "status": status, "description": description,
+                "tags": [drift.TAG_SYNC, *tags]}
+
+    def current(self):
+        """The description a ready check at this commit writes for this target."""
+        return drift.render(self.COMMIT, self.BEHIND, self.READY)[1]
+
+    def test_a_hold_holds_an_unstarted_task_and_rewrites_nothing(self):
+        ctx = self.ctx([self.task(description="Target: STD-01@1\n")])
+        action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task["id"], check), ("held", "T-1", self.HELD))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(update["hold"]["reason"],
+                         "canon.drift: canon.sync preflight held (canon_source_unreadable): r")
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, drift.HOLD_TAG, drift.NO_DRAIN])
+        self.assertNotIn("description", update)
+        self.assertNotIn("title", update)
+
+    def test_a_hold_reason_is_one_line_within_the_hold_field_bound(self):
+        held = dict(self.HELD, hold=dict(self.HELD["hold"], reason="line\n" + "x" * 400))
+        ctx = self.ctx([self.task()])
+        drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: held)
+        reason = ctx.orbit.updates()[0]["hold"]["reason"]
+        self.assertLessEqual(len(reason), 240)
+        self.assertNotIn("\n", reason)
+
+    def test_a_held_task_already_held_by_the_tool_is_not_written_again(self):
+        ctx = self.ctx([self.task(tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)[0]
+        self.assertEqual(action, "held")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_an_operator_hold_is_left_to_its_operator(self):
+        ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
+        self.assertEqual((action, task["id"]), ("held", "T-1"))
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_a_ready_check_releases_only_the_hold_the_tool_set(self):
+        ctx = self.ctx([self.task(description=self.current(),
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual((action, task["id"]), ("refreshed", "T-1"))
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(update["hold"], {})
+        self.assertEqual(update["tags"], [drift.TAG_SYNC])
+        self.assertNotIn("description", update)
+
+    def test_an_operator_hold_survives_a_ready_check(self):
+        ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
+        action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0]
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertNotIn("hold", update)
+        self.assertNotIn("tags", update)
+        self.assertIn(drift.INSTRUCTIONS, update["description"])
+
+    def test_an_unchanged_target_gets_the_instructions_and_proof_before_it_starts(self):
+        ctx = self.ctx([self.task()])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual(action, "refreshed")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
+        update = ctx.orbit.updates()[0]
+        self.assertIn(drift.INSTRUCTIONS, update["description"])
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon" % self.COMMIT, update["description"])
+        self.assertEqual(drift.target_of({"description": update["description"]}), {"STD-01": 2})
+        self.assertNotIn("hold", update)
+
+    def test_a_current_unchanged_task_is_left_alone(self):
+        ctx = self.ctx([self.task(description=self.current())])
+        self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
+                         "none")
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+
+    def test_a_moved_target_is_rewritten_with_its_proof_and_releases_its_hold(self):
+        ctx = self.ctx([self.task(description="Target: STD-01@1\n",
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertEqual(drift.target_of({"description": update["description"]}), {"STD-01": 2})
+        self.assertIn("moved this task's target to STD-01@2", update["comment"])
+        self.assertEqual((update["hold"], update["tags"]), ({}, [drift.TAG_SYNC]))
+
+    def test_a_superseded_target_keeps_its_text_and_releases_its_hold(self):
+        ctx = self.ctx([self.task(description="Target: STD-01@3\n",
+                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        update = ctx.orbit.updates()[0]
+        self.assertEqual(action, "refreshed")
+        self.assertNotIn("description", update)
+        self.assertEqual(update["hold"], {})
+
+    def test_a_ready_preflight_files_the_task_with_its_proof(self):
+        ctx = self.ctx()
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
+        self.assertEqual(action, "filed")
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon at 2026-12-10T00:00:00Z" % self.COMMIT,
+                      task["description"])
+        self.assertIn("`preflight: true`", task["description"])
+        self.assertEqual(drift.target_of(task), {"STD-01": 2})
+
+    def test_nothing_behind_or_a_started_task_runs_no_preflight(self):
+        def refused():
+            raise AssertionError("no preflight")
+        started = {"id": "T-1", "status": "in-progress", "tags": [drift.TAG_SYNC]}
+        self.assertEqual(drift.reconcile(self.ctx(), self.COMMIT, [], refused)[0], "none")
+        self.assertEqual(drift.reconcile(self.ctx([started]), self.COMMIT, self.BEHIND,
+                                         refused)[0], "in_flight")
+
+
+class SyncPreflight(unittest.TestCase):
+
+    def test_a_reason_keeps_no_credential(self):
+        reason = sync.redact(
+            "git ls-remote https://reader:hunter2@host.example/c.git failed; "
+            "token=abc123 Authorization: Bearer xyz password hunter3 "
+            "ghp_0123456789abcdefABCDEF0123")
+        for secret in ("hunter2", "abc123", "xyz", "hunter3", "ghp_0123456789"):
+            self.assertNotIn(secret, reason)
+        self.assertIn("https://***@host.example/c.git", reason)
+
+    def test_a_hold_names_the_owner_route_and_is_bounded(self):
+        hold = sync.hold("shallow_clone", "x" * 500, False, "a" * 40, "/srv/canon")
+        self.assertEqual(len(hold["reason"]), sync.REASON_WIDTH)
+        self.assertIn("git -C /srv/canon fetch --unshallow", hold["route"])
+        self.assertIn("never edit docs/standards by hand", hold["route"])
+        unknown = sync.hold("something_new", "why", True, "a" * 40, "/srv/canon")
+        self.assertTrue(unknown["route"].startswith(sync.DEFAULT_ROUTE))
+        self.assertTrue(unknown["retryable"])
+        missing = sync.hold("rev_unknown", "no such commit", False, "b" * 40, "/srv/canon")
+        self.assertIn("git -C /srv/canon fetch origin", missing["route"])
+        self.assertIn("b" * 40, missing["route"])
+        timed_out = sync.hold("program_timeout", "slow", True, "a" * 40, "/srv/canon")
+        self.assertIn("within %d s" % sync.PREFLIGHT_TIMEOUT, timed_out["route"])
+
+    def test_the_request_takes_a_boolean_preflight(self):
+        request = schema.load("sync.request")
+        self.assertEqual(schema.validate(request, {"preflight": True}), [])
+        self.assertTrue(schema.validate(request, {"preflight": "yes"}))
+
+
 class Inbox(unittest.TestCase):
     ITEM = {"canon": "example", "kind": "gap", "rule": "STD-01@1 §R2", "repo": "app",
             "at": "T-1", "text": "two\nlines ```", "state": "open", "updated": "t1",
