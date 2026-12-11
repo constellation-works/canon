@@ -111,8 +111,12 @@ check. It answers `{"preflight": {...}}`:
   line, at most 300 characters, with a URL's user information, credential assignments and token
   shapes replaced by `***`), `route` (what the owner does on the host) and `retryable`.
 
-The preflight takes at most 60 seconds, inside the backend's 120-second call budget. A held
-worktree lock (`sync_locked`) is still a refusal: retry it.
+The `canon sync` child of a preflight has a 60-second deadline, inside the backend's 120-second
+call budget. Some of the preflight's time is outside that deadline: the wait for the workspace's
+sync lock (up to 20 seconds), the staging copy made before the child starts, the comparison and
+removal of the staging copy after it, and, after a timeout, the process runner's cleanup (up to
+5 seconds per signal wait and per stream join). So one preflight can take longer than 60 seconds.
+A held worktree lock (`sync_locked`) is still a refusal: retry it.
 
 `canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task
 has started. Ready: it files the task. For an unstarted task, a changed target moves it; an
