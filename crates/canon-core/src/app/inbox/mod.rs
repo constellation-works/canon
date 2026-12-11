@@ -10,27 +10,16 @@
 //! refused by every command that names it (`item_bad`).
 
 mod backend;
-
 mod draft;
-
 mod file;
-
 mod host;
-
 mod import;
-
 mod read;
-
 mod redact;
-
 mod relay;
-
 mod resolve;
-
 mod rule;
-
 mod scribe;
-
 mod write;
 
 pub use backend::BackendError;

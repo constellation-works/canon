@@ -12,3 +12,6 @@ Version history of [STD-09](STD-09.md). Adopting repos pin the `version:` in its
 - **v5 (2026-11-27):** Link the feature board once rather than indexing each feature design document (scribe standard-30).
 - **Editorial (2026-11-29, version unchanged):** lines that named the owner by name now say "the owner", so the canon names no person now that it is vendored into public repositories (canon design §14 step 8; chief, g-9, under canon-wording, ORB-30750).
 - **v6 (2026-11-30):** R21 changed: the root ARCHITECTURE.md is a slim overview that defers to docs/architecture/ (layering rules, the dependency table and one link per component page); module trees and other per-component detail live in docs/architecture/<component>.md, and a gate that reads the architecture map reads it from there (scribe standard-40).
+- **Editorial (2026-12-09, version unchanged):** R12 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
+- **Editorial (2026-12-09, version unchanged):** R12's reason cites Orbit's link checker at its folder since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
+- **Editorial (2026-12-09, version unchanged):** the R12 exemplar cites Orbit's `check-doc-links.py` and `ci-guardrails.sh` at their folders since orbit#13718 (7b5cdf5dcd). No rule changed (ORB-34370).

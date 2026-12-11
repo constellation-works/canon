@@ -14,33 +14,19 @@
 //! the pure `text/`, and `rules.toml` is written through `format::index`.
 
 pub(crate) mod canon;
-
 mod change;
-
 mod convert;
-
 mod create;
-
 mod draft;
-
 mod edit;
-
-mod relocation;
-
 mod own;
-
 mod principle;
-
+mod relocation;
 mod renumber;
-
 mod retire;
-
 mod seed;
-
 mod shape;
-
 mod subgroup;
-
 mod text;
 
 pub use change::Op;

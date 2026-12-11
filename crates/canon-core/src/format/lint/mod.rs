@@ -5,7 +5,6 @@
 //! [`adopter`].
 
 pub mod adopter;
-
 mod structure;
 
 pub use structure::{Gone, PartSummary, Summary, View, view};

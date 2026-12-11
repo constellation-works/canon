@@ -13,7 +13,6 @@
 //! reading its findings (`scan`) is shared with `baseline`.
 
 mod read;
-
 mod rule;
 
 pub(crate) use read::scan;

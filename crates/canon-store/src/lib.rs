@@ -42,15 +42,10 @@
 )]
 
 pub mod contract;
-
 mod driver;
-
 mod error;
-
 mod repository;
-
 mod store;
-
 #[cfg(feature = "test-support")]
 pub mod test_support;
 

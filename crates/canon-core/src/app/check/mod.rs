@@ -15,9 +15,7 @@
 //! core's `script` module.
 
 mod base;
-
 mod rule;
-
 mod run;
 
 pub(crate) use run::execute;

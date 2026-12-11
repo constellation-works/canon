@@ -7,9 +7,7 @@
 //! and the upkeep count from what it read.
 
 pub(crate) mod read;
-
 mod report;
-
 pub(crate) mod rule;
 
 use crate::app::inbox::Unresolved;

@@ -12,46 +12,26 @@
 //! the detail text of one record), and the colour role of each value.
 
 mod adopt;
-
 mod amend;
-
 mod audit;
-
 mod baseline;
-
 mod certify;
-
 mod check;
-
 mod common;
-
 mod due;
-
 mod fetch;
-
 mod foresight;
-
 mod health;
-
 mod inbox;
-
 mod init;
-
 mod lint;
-
 mod migrate;
-
 mod reindex;
-
 mod resolve;
-
 mod setup;
-
 mod status;
-
-mod upkeep;
-
 mod sync;
+mod upkeep;
 
 pub(crate) use adopt::AdoptPayload;
 pub(crate) use amend::AmendPayload;

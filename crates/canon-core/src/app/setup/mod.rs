@@ -10,11 +10,8 @@
 //! "The MCP surface").
 
 mod flow;
-
 mod payload;
-
 mod provider;
-
 mod rule;
 
 pub use provider::VARS;

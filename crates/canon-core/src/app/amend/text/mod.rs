@@ -10,17 +10,11 @@
 //! the canon's `_template/`, and [`subgroup`] a new subgroup's files.
 
 pub(super) mod changelog;
-
 pub(super) mod check;
-
 pub(super) mod exemplar;
-
 pub(super) mod standard;
-
 pub(super) mod subgroup;
-
 pub(super) mod template;
-
 pub(super) mod why;
 
 use crate::format::rule;
