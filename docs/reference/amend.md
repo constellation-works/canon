@@ -40,7 +40,8 @@ nothing. Review the diff, then commit it.
 
 A change that adds a rule looks like this:
 
-```json {
+```json
+{
   "op": "add",
   "standard": "STD-03",
   "expect_version": 4,
@@ -597,7 +598,8 @@ number. It adds how many more adopter and standard pairs were found.
 
 ## Reindex
 
-```sh canon reindex
+```sh
+canon reindex
 canon reindex ../my-canon
 canon reindex --standard STD-01
 canon reindex --json | jq '.standards[] | select(.status == "written")'
