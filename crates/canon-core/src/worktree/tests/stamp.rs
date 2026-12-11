@@ -140,3 +140,58 @@ fn a_link_at_the_last_component_is_stamped_not_followed() {
         Err("path_link")
     );
 }
+
+#[test]
+fn a_captured_stamp_is_unchanged_while_absent_paths_stay_absent() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let paths = ["canon.toml", "missing.md", "missing_dir/nested.md"];
+    let before = worktree.stamp(&paths).unwrap();
+
+    assert_eq!(worktree.changed_since(&before).unwrap(), None);
+    assert_eq!(worktree.stamp(&paths).unwrap().changed_since(&before), None);
+}
+
+#[test]
+fn a_captured_stamp_detects_an_absent_path_that_appears() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempRoot::new("CANON").unwrap();
+    let worktree = fixture(&temp);
+    let before = worktree
+        .stamp(&["canon.toml", "missing.md", "missing_dir/nested.md"])
+        .unwrap();
+
+    worktree
+        .create("missing.md", b"appeared\n", Mode::Plain)
+        .unwrap();
+    assert_eq!(
+        worktree.changed_since(&before).unwrap(),
+        Some("missing.md".to_owned())
+    );
+
+    let nested = worktree.stamp(&["missing_dir/nested.md"]).unwrap();
+    std::fs::create_dir(worktree.root().join("missing_dir")).unwrap();
+    assert_eq!(worktree.changed_since(&nested).unwrap(), None);
+    worktree
+        .create("missing_dir/nested.md", b"nested\n", Mode::Plain)
+        .unwrap();
+    assert_eq!(
+        worktree.changed_since(&nested).unwrap(),
+        Some("missing_dir/nested.md".to_owned())
+    );
+
+    let linked_target = worktree.stamp(&["ghost.md"]).unwrap();
+    symlink("AGENTS.md", worktree.root().join("ghost.md")).unwrap();
+    assert_eq!(
+        worktree.changed_since(&linked_target).unwrap(),
+        Some("ghost.md".to_owned())
+    );
+
+    let linked_parent = worktree.stamp(&["absent_parent/child.md"]).unwrap();
+    symlink("docs", worktree.root().join("absent_parent")).unwrap();
+    assert_eq!(
+        worktree.changed_since(&linked_parent).unwrap(),
+        Some("absent_parent/child.md".to_owned())
+    );
+}
