@@ -4,7 +4,7 @@ summary: Command reference for canon check, canon audit and canon baseline, runn
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-11
 ---
 
 # Check
@@ -71,12 +71,12 @@ If you adopt a standard with a Python script (`checks/<name>.py`), `python3` mus
 
 When a `canon.baseline` file sits beside `canon.toml` ([format.md §7.1](../format.md#71-canonbaseline)), `check.sh` compares script output against it using `sh` and `awk`, requiring no `canon` binary. Without `canon.baseline`, any finding fails.
 
-`check.sh` counts finding lines (`STD-nn §Rn <path>[:<line>]: <what>`) by rule and path and applies these outcomes:
+`check.sh` prints the finding lines emitted by rule scripts to stdout, then compares them with `canon.baseline`. It prints per-rule/path comparison diagnostics to stderr and applies these outcomes:
 
 | Situation | Exit | Behaviour |
 |---|---|---|
-| More findings than baseline entry, or no entry | 1 | Fails and prints each excess or unrecorded finding on stderr |
-| Fewer findings than entry (including zero) | 0 | Passes and prints a notice that the baseline can be lowered |
+| More findings than baseline entry, or no entry | 1 | Fails; finding lines stay on stdout, and a per-rule/path comparison diagnostic is printed on stderr |
+| Fewer findings than entry (including zero) | 0 | Passes and prints a notice on stderr that the baseline can be lowered |
 | Script exits 1 with no finding line printed | 1 | Fails even with a baseline |
 | `canon.baseline` is a symlink or not a regular file | 2 | Fails before running rule scripts |
 | Unreadable baseline, malformed line (including CRLF), or duplicate key | 2 | Reported as cannot run (unless paired with an unstructured exit-1 script) |
