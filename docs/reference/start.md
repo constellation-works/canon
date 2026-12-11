@@ -75,7 +75,8 @@ In each case below, `init` writes nothing.
 
 ## Migrate
 
-```sh canon migrate my-rules legacy-canon
+```sh
+canon migrate my-rules legacy-canon
 ```
 
 `migrate <NAME> [DIR]` turns a canon in the layout that predates format 1 into a format 1

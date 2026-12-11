@@ -101,7 +101,8 @@ With `--json`, the result is `{"dir", "rule", "date", "reason", "replaced", "fil
 file under a `# Upkeep passes` heading when it is missing. It commits nothing and is audited.
 The line is:
 
-```text - 2026-12-05 · 23 changes · retired 2 · merged 1 · gated 3 · kept 4
+```text
+- 2026-12-05 · 23 changes · retired 2 · merged 1 · gated 3 · kept 4
 ```
 
 The line counts the changes between the last pass and the working tree. The last pass is the
@@ -206,7 +207,8 @@ the changes since the last pass are unknown.
 
 ## Health
 
-```sh canon health
+```sh
+canon health
 canon health ../my-canon --rev HEAD --clones ..
 canon health --json | jq '.readings[] | select(.available | not)'
 ```
@@ -315,7 +317,8 @@ As an MCP tool, `health` reads only and takes `{dir, rev, clones}`.
 
 ## Foresight
 
-```sh canon foresight
+```sh
+canon foresight
 canon foresight ../my-canon
 canon foresight --json | jq '.questions[] | select(.answer == "unanswered")'
 ```
