@@ -243,6 +243,49 @@ fn baseline_refuses_declaration_created_before_read_and_removed_before_commit() 
 }
 
 #[test]
+fn baseline_refuses_declaration_removed_after_read_before_scan_as_concurrent_edit() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (runtime, adopter) = synced_adopter(&temp);
+    let path = vendored(&adopter);
+    let declaration = std::fs::read(adopter.join(config::FILE)).unwrap();
+    std::fs::remove_file(adopter.join(config::FILE)).unwrap();
+    std::fs::write(adopter.join(file::FILE), STALE).unwrap();
+
+    let _clear = ClearAfterStamp;
+    install_after_stamp(move |root, paths| {
+        if paths == [config::FILE, file::FILE] {
+            std::fs::write(root.join(config::FILE), &declaration).unwrap();
+        } else if paths == [path.as_str()] {
+            std::fs::remove_file(root.join(config::FILE)).unwrap();
+        }
+    });
+
+    let error = baseline_main(&runtime, &adopter).unwrap_err();
+    assert_eq!(error.code(), "concurrent_edit");
+    assert_eq!(error.kind(), Kind::Busy);
+    assert_eq!(
+        std::fs::read_to_string(adopter.join(file::FILE)).unwrap(),
+        STALE
+    );
+}
+
+#[test]
+fn baseline_refuses_missing_declaration_as_not_declared() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let (runtime, adopter) = synced_adopter(&temp);
+    std::fs::remove_file(adopter.join(config::FILE)).unwrap();
+    std::fs::write(adopter.join(file::FILE), STALE).unwrap();
+
+    let error = baseline_main(&runtime, &adopter).unwrap_err();
+    assert_eq!(error.code(), "adopt_not_declared");
+    assert_eq!(error.kind(), Kind::Refused);
+    assert_eq!(
+        std::fs::read_to_string(adopter.join(file::FILE)).unwrap(),
+        STALE
+    );
+}
+
+#[test]
 fn baseline_refuses_vendored_directory_created_before_read_and_removed_before_commit() {
     let temp = TempRoot::new("CANON").unwrap();
     let (runtime, adopter) = synced_adopter(&temp);

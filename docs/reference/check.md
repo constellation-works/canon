@@ -172,6 +172,10 @@ The file is written whole, sorted by standard, rule number and path ([format.md 
 
 Before the scripts run it stamps `canon.toml`, `canon.baseline` and the vendored directory, and reads the existing baseline; a malformed or repeated line refuses as `baseline_invalid` before anything runs. The scripts run without a lock. It then takes the exclusive repository lock (`concurrent_edit` when another command holds it), refuses with `concurrent_edit` when any stamped path changed, and writes or removes the file only while it still holds the bytes read.
 
+A path stamped absent that is present when `baseline` reads it, or when the scan reads the vendored directory, is refused as `concurrent_edit` at the comparison when it is absent again.
+
+The scan that runs the scripts reads `canon.toml` once more, before they run and without the lock. When that read finds it missing or without an `[adopt]` table, `baseline` refuses `concurrent_edit`, since its first read had found a declaration. A declaration missing at the first read is still refused as `adopt_not_declared` before the scripts run. Any other refusal of that second read keeps its own code.
+
 It refuses, writing nothing, every run `audit` refuses (`check_failed`, `check_cannot_run` and the rest), and a run whose output passed the cap or ended with a pipe open (`check_output_cut`), since its counts are only lower bounds. Both forms are audited ([Audit log](settings.md#audit-log)). The MCP `baseline` tool is a write tool.
 
 With `--json` the result is `{"root", "file", "admitted", "entries", "removed", "changed"}`: `entries` lists the file's `{"rule", "path", "count", "was"}`, `was` being the earlier count or `null` for an admitted new entry; `removed` lists `{"rule", "path", "was"}`; `changed` is false when the file was left as it was. The text view is one row per entry and per removed entry (count 0) with the columns `RULE`, `PATH`, `COUNT` and `WAS`.
