@@ -450,7 +450,10 @@ class Sandbox(unittest.TestCase):
     def env(self):
         path = os.pathsep.join([self.bin_dir, os.path.dirname(sys.executable), "/usr/bin",
                                 "/bin"])
-        return {"PATH": path, "HOME": self.tmp, "ORBIT_PLUGIN_STATE": self.state,
+        return {"PATH": path, "HOME": self.tmp,
+                "GIT_CONFIG_GLOBAL": os.path.join(self.tmp, ".gitconfig"),
+                "GIT_CONFIG_SYSTEM": os.path.join(self.tmp, ".gitconfig-system"),
+                "GIT_CONFIG_NOSYSTEM": "1", "ORBIT_PLUGIN_STATE": self.state,
                 "ORBIT_BIN": self.orbit_bin, "ORBIT_PLUGIN_ROOT": PLUGIN,
                 "LC_ALL": "C.UTF-8"}
 
