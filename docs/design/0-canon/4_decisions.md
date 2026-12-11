@@ -690,7 +690,7 @@ its sandbox could not authenticate to the canon's private HTTPS source, after a 
 (`reconcile`, `_hold`, `_current`, `render`)
 **Principles:** CP-1, CP-3 and CP-5 over CP-4: the credential stays with the owner,
 sandboxed work re-vendors through one path on proved readiness, at the price of a staged
-sync on each drift call while behind.
+sync on each drift call that finds a pin behind and no sync task started.
 
 ### Context
 
@@ -723,8 +723,13 @@ failure showed only once a worker was running.
 
 ### Consequences
 
-- Cost: each `canon.drift` call while behind runs one staged sync, up to 60 seconds, beside
-  its `canon status` call.
+- Cost: each `canon.drift` call that finds a pin behind and no sync task started runs one
+  preflight, a staged `canon sync`, after its `canon status` call. The `canon sync` child has a
+  60-second deadline. Staging before the child, the wait for the sync lock (up to 20 seconds),
+  the comparison and removal of the staging copy after it, and the process runner's cleanup of a
+  timed-out child (up to 5 seconds per signal wait and per stream join) run outside that
+  deadline, so one call can take longer than 60 seconds. A call with nothing behind, or with a
+  started sync task, runs no preflight.
 - Orbit's admission does not read the preflight. What keeps a held `canon.drift` task from
   starting is its `no-drain` hold, which automatic admission and drains skip; an explicit ship
   still starts it. Work filed by hand, not by `canon.drift`, is checked only if its operator runs
