@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 import support
-from canon_orbit import canon_cli, inbox_backend
+from canon_orbit import canon_cli, inbox_backend, schema
 from support import git
 
 CANON = support.canon_program()
@@ -25,6 +25,8 @@ url = "https://example.invalid/app"
 branch = "agent-main"
 """
 ADOPT = '[adopt]\ncanon = "https://example.invalid/canon"\nstandards = ["STD-01"]\n'
+# The fixture host's password: it must never appear in any output.
+PRIVATE_SECRET = "s3cret-canon-reader-pass"
 R2_CHANGE = {
     "op": "change", "standard": "STD-01", "expect_version": 1, "rule": "R2",
     "text": "A TODO MUST say what is left in one sentence.",
@@ -259,6 +261,93 @@ class Adapter(support.Sandbox):
         self.save_db()
         self.assertEqual(self.ok(self.app, "drift")["action"], "in_flight")
         self.assertEqual(len(self.load_db()["tasks"]), 1)
+
+    # A private canon: the declared source is served over HTTP with basic credentials only.
+
+    def private_canon(self, credentials):
+        """Serve the canon as a private host at the adopter's declared URL; with `credentials`,
+        HOME's git configuration answers them through a credential helper, as a host account
+        set up by its owner does. Returns the served directory and the server."""
+        served = self.mkdir("served")
+        git(self.tmp, "clone", "-q", "--bare", self.canon_dir, os.path.join(served, "canon.git"))
+        server = support.AuthGitServer(served, "canon-reader", PRIVATE_SECRET)
+        server.__enter__()
+        self.addCleanup(server.__exit__)
+        config = '[url "%s"]\n\tinsteadOf = https://example.invalid/canon\n' % server.url(
+            "canon.git")
+        if credentials:
+            helper = os.path.join(self.tmp, "credential-helper")
+            self.write(self.tmp, "credential-helper",
+                       '#!/bin/sh\n[ "$1" = get ] || exit 0\n'
+                       'printf "username=canon-reader\\npassword=%s\\n"\n' % PRIVATE_SECRET)
+            os.chmod(helper, 0o700)
+            config += "[credential]\n\thelper = %s\n" % helper
+        self.write(self.tmp, ".gitconfig", config)
+        return served, server
+
+    def publish(self, served):
+        git(self.canon_dir, "push", "-q", os.path.join(served, "canon.git"), "agent-main")
+
+    def test_drift_without_source_credentials_holds_and_files_nothing(self):
+        served, server = self.private_canon(credentials=False)
+        self.publish(served)
+        v2 = self.bump_canon()
+        self.publish(served)
+        out = self.ok(self.app, "drift")
+        self.assertGreater(server.refused, 0)
+        self.assertEqual((out["action"], out["task_id"], out["canon_commit"]), ("held", None, v2))
+        hold = out["preflight"]["hold"]
+        self.assertFalse(out["preflight"]["ready"])
+        self.assertEqual(hold["code"], "canon_source_unreadable")
+        self.assertIn("as the account Orbit runs this plugin as", hold["route"])
+        self.assertIn("canon.drift again", hold["route"])
+        self.assertEqual(self.load_db()["tasks"], [])
+        self.assertNotIn("orbit.task.add", [call["tool"] for call in self.calls()])
+        self.assertNotIn(PRIVATE_SECRET, json.dumps(out))
+        self.assertTrue(hold["reason"].startswith(self.app + ": "), hold["reason"])
+        self.assertEqual(git(self.app, "status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual(os.listdir(os.path.join(self.state, "sync")), [])
+        preflight = self.ok(self.app, "sync", {"preflight": True, "canon_commit": v2})
+        self.assertEqual(preflight["preflight"]["hold"]["code"], "canon_source_unreadable")
+        self.assertEqual(schema.validate(schema.load("sync.response"), preflight), [])
+
+    def test_a_credentialed_source_proves_the_exact_commit_then_vendors_it(self):
+        served, server = self.private_canon(credentials=True)
+        self.publish(served)
+        v2 = self.bump_canon()
+        self.publish(served)
+        preflight = self.ok(self.app, "sync", {"preflight": True, "canon_commit": v2})
+        self.assertGreater(server.refused, 0)
+        self.assertEqual(schema.validate(schema.load("sync.response"), preflight), [])
+        record = preflight["preflight"]
+        self.assertEqual((record["ready"], record["commit"], record["hold"]), (True, v2, None))
+        self.assertEqual(record["url"], "https://example.invalid/canon")
+        self.assertIn("docs/standards/canon.lock", record["changed"])
+        self.assertEqual(git(self.app, "status", "--porcelain", "--untracked-files=all"), "")
+        drifted = self.ok(self.app, "drift")
+        self.assertEqual(schema.validate(schema.load("drift.response"), drifted), [])
+        self.assertEqual((drifted["action"], drifted["preflight"]["commit"]), ("filed", v2))
+        task = self.task(drifted["task_id"])
+        self.assertIn("Source proof: canon.sync preflight read %s from "
+                      "https://example.invalid/canon" % v2, task["description"])
+        self.assertEqual(self.ok(self.app, "drift")["action"], "none")
+        synced = self.ok(self.app, "sync", {"canon_commit": v2})
+        self.assertEqual(synced["sync"]["commit"], v2)
+        self.assertTrue(synced["check"]["ok"], synced["check"])
+        self.assertIn('commit = "%s"' % v2, self.read(self.app, "docs/standards/canon.lock"))
+        self.assertIn("`STD-01@2`", self.read(self.app, "AGENTS.md"))
+
+    def test_a_commit_not_on_the_private_source_is_held_before_any_write(self):
+        served, _ = self.private_canon(credentials=True)
+        self.publish(served)
+        local = self.bump_canon()
+        out = self.ok(self.app, "drift")
+        self.assertEqual(out["action"], "held")
+        self.assertEqual(out["preflight"]["hold"]["code"], "canon_commit_unpublished")
+        self.assertIn(local, out["preflight"]["hold"]["route"])
+        self.assertEqual(self.load_db()["tasks"], [])
+        self.publish(served)
+        self.assertEqual(self.ok(self.app, "drift")["action"], "filed")
 
     def test_drift_refuses_a_workspace_that_is_not_an_adopter(self):
         other = self.mkdir("other")
