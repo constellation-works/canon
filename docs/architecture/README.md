@@ -20,7 +20,7 @@ For why the code is shaped this way, see the feature design docs on the [feature
 | Crate | Page | Owns |
 |---|---|---|
 | `canon` | [canon.md](canon.md) | The binary, the CLI command tree, payload rendering, and the MCP server |
-| `canon-core` | [canon-core.md](canon-core.md) | The 18 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
+| `canon-core` | [canon-core.md](canon-core.md) | The 20 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
 | `canon-store` | [canon-store.md](canon-store.md) | The data directory, SQLite database, schema migrations, private repositories, and record shapes |
 
 ## Data flow

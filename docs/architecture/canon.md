@@ -44,7 +44,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 - **CLI executable (`canon`):** `main`, then `canon::run`.
 - **MCP server (`canon mcp`):** `mcp::serve`, speaking MCP on stdin and stdout.
-- **Library exports (for tests):** `run`, `every_command` (the clap command tree), `mcp_server` (the server over a `Runtime`), and `env_table` (the Markdown environment-variable table checked against `docs/reference.md`).
+- **Library exports (for tests):** `run`, `every_command` (the clap command tree), `mcp_server` (the server over a `Runtime`), and `env_table` (the Markdown environment-variable table checked against `docs/reference/settings.md`).
 
 ## `canon` (binary)
 
@@ -80,7 +80,7 @@ error.rs             Defines surface failures and remedies; imports no sibling m
 
 A command handler maps parsed arguments to an app's `Command`, calls `canon_core::app::<app>::exec` with the runtime and `Origin`, converts the `Outcome` into a payload, renders it, and settles the audit record (returning any `AuditWarning`). It opens no store, resolves no path, reads no environment variable, and enforces no domain rule.
 
-`main` asks `canon-core` to capture the process environment once (`canon_core::capture_env()`, over `cw_app::Env::capture()`), then reads process arguments once; no environment read lives in this crate (STD-02 R7). `lib.rs` probes streams once and lets `cw-cli`'s `Terminal::decide` interpret `CANON_FORMAT`, `CANON_LOG`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and `COLUMNS` to pick colour, width, and output mode.
+`main` asks `canon-core` to capture the process environment once (`canon_core::capture_env()`, over `cw_app::Env::capture()`), then reads process arguments once; no environment read lives in this crate (STD-02 R7). `lib.rs` probes streams once and lets `cw-cli`'s `Terminal::decide` interpret `CANON_FORMAT`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, and `COLUMNS` to pick colour, width, and output mode; `cw-cli`'s logging setup reads `CANON_LOG`.
 
 `canon` keeps no terminal detection, colour logic, sink, table layout, or logging setup of its own. Errors reach stderr and their exit codes only through `cw-cli`'s `Sink::report`, which returns the `Exit` for the error's `Kind`; `error.rs` supplies only the remedy text and surface-own error codes.
 
