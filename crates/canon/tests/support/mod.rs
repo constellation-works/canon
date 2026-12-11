@@ -25,13 +25,16 @@ pub(crate) mod pause;
 pub(crate) mod script;
 
 use cw_testkit::TempRoot;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// Maximum time a test waits for a child or its pipe readers.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long a spawn keeps retrying `ETXTBSY` before it reports the error.
+const BUSY_WAIT: Duration = Duration::from_secs(10);
 
 /// The binary under test, exactly as cargo built it (STD-01 R24).
 pub const BIN: &str = env!("CARGO_BIN_EXE_canon");
@@ -202,7 +205,7 @@ pub trait CommandDeadline {
 
 impl CommandDeadline for Command {
     fn output_with_deadline(&mut self) -> std::io::Result<Output> {
-        let child = self.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let child = spawn_when_not_busy(self.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
         Ok(ChildGuard::new(child).finish())
     }
 }
@@ -308,6 +311,25 @@ fn reap(child: &mut Child) {
             Ok(Some(_)) | Err(_) => return,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) => return,
+        }
+    }
+}
+
+/// Spawn `command`, retrying while the kernel reports `ETXTBSY` (Linux error
+/// 26, `ExecutableFileBusy`). A script this process has just written can stay
+/// open for writing in a child that another test thread forked before that
+/// child reached its `exec`, and `execve` refuses a file open for writing. The
+/// wait is bounded, so a failure that does not clear still surfaces.
+pub fn spawn_when_not_busy(command: &mut Command) -> std::io::Result<Child> {
+    let deadline = Instant::now() + BUSY_WAIT;
+    loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
         }
     }
 }
