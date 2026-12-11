@@ -679,3 +679,25 @@ test harness cannot reach it: a test of it has to run a nested `cargo build` of 
 - The index behavior is not verified on macOS or Windows; the evidence above is Linux only.
 - Revisit this when the build script becomes reachable from the test harness, or when another
   git call is added to it.
+
+## canon declines the UI and UX standard
+
+**Recorded:** 2026-12-10 · approved by the repository owner.
+**Code anchors:** `canon.toml::adopt.declined`
+**Principles:** CP-1 over CP-3 because the profile should describe the interfaces canon ships.
+
+### Context
+
+canon is a CLI and stdio service with no screen. STD-07@20 governs UI and UX.
+
+### Decision
+
+Decline STD-07 at version 20 and declare the profile `cli`, `rust`, `service` and
+`stateful`; do not declare `ui`. The admiral approved this profile, the decline,
+and constellation commit `71850df38581443ee4d6a7a92581a7543e559f4d` together.
+
+### Alternative and cost
+
+The alternative was to keep the default UI profile and adopt STD-07 now.
+
+**Cost:** A future screen requires a fresh profile and STD-07 review before it ships.
