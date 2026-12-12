@@ -1,17 +1,17 @@
 ---
 type: guide
-summary: Operator procedure for validating, tagging and publishing a canon release from a reviewed commit, and smoke-testing its installer.
+summary: Operator procedure for validating, tagging and publishing a canon GitHub release and @orbit-tools/canon npm package, and smoke-testing both installers.
 reader: "An operator validating, tagging, and publishing a canon release"
-question: "How do you validate a release candidate, publish a GitHub release, and smoke-test its installer?"
+question: "How do you validate a release candidate, publish a GitHub release and npm package, and smoke-test both?"
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 ---
 
 # Releasing canon
 
 Validate the exact reviewed commit on `agent-main` with CI and version checks, push an annotated `vX.Y.Z` tag so the release workflow builds and drafts the GitHub release, then publish and smoke-test the installer.
 
-Publication is an operator action; preparation creates no tag or GitHub release. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`, depending on the `cw-kit` satellites by git revision): a release is the tag, its GitHub release, and `install.sh`.
+Publication is an operator action; preparation creates no tag, GitHub release, or npm publication. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`, depending on the `cw-kit` satellites by git revision): a release is the tag, its GitHub release (`install.sh` and four platform binaries), and the `@orbit-tools/canon` npm proxy package.
 
 ## Validate the candidate
 
@@ -26,9 +26,10 @@ Publication is an operator action; preparation creates no tag or GitHub release.
 | File(s) | What must match | Automated check |
 | --- | --- | --- |
 | `Cargo.toml` | `[workspace.package] version` | Source of truth |
-| `Cargo.lock` | Entries for `canon`, `canon-core`, and `canon-store` | `--locked` builds |
-| `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make plugin-check` |
-| `orbit-plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make orbit-plugin-check` |
+| `Cargo.lock` | Entries for `canon`, `canon-core`, and `canon-store` | `make release-version-check`, `--locked` builds |
+| `npm/package.json` | `version` (names the GitHub Release tag `v<version>` it downloads) | `make release-version-check`, `npm test --prefix npm` |
+| `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make release-version-check`, `make plugin-check` |
+| `orbit-plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
 
 ## Publish after confirmation
@@ -59,6 +60,42 @@ The workflow creates a GitHub **draft** release containing `install.sh`, one `ca
 
 5. Advance `main`, which receives only releases, to the tagged commit.
 
+## Publish to npm
+
+`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-<target>` and `canon-<target>.sha256` from the GitHub Release whose tag is `v` plus the package version, and installs the binary only when the digest matches. Publication is an operator action; no workflow publishes, and an agent never runs `npm publish`.
+
+You need publish rights on the `@orbit-tools` npm scope and its one-time password. The manifest sets `publishConfig.access` to `public`. npm versions are immutable.
+
+Do these steps in order after the GitHub Release is public (not a draft):
+
+1. Work from a clean checkout of the tagged commit and confirm version alignment:
+
+   ```sh
+   git status --short
+   python3 -I scripts/check-release-version.py
+   ```
+
+2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets. **npm must never be ahead of its release.**
+3. Run the local npm tests, offline smoke checks, and dry run (none publishes):
+
+   ```sh
+   npm test --prefix npm
+   scripts/smoke-npm-install.sh --local-package-check
+   cargo build --locked --release --bin canon
+   scripts/smoke-npm-install.sh --local-binary-check target/release/canon
+   (cd npm && npm publish --dry-run)
+   ```
+
+   The dry run must list five files: `LICENSE`, `README.md`, `bin/canon.js`, `package.json`, and `scripts/install-binary.js`.
+
+4. Publish from `npm/` as an authorized publisher (supplying your OTP if prompted):
+
+   ```sh
+   (cd npm && npm publish)
+   ```
+
+5. Smoke-test the published package on all four runners with Actions -> `smoke npm install` -> **Run workflow** (or `gh workflow run smoke-npm-install.yml --repo constellation-works/canon --ref agent-main -f version=X.Y.Z`). All four jobs (`macos-15`, `macos-15-intel`, `ubuntu-22.04-arm`, `ubuntu-22.04`) must pass. If a published version is broken, fix forward with a patch release and `npm deprecate` the broken version.
+
 ### Tag collisions and broken releases
 
 Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken release forward with a patch release, and mark the broken draft or published release as such in its notes.
@@ -69,4 +106,4 @@ Start Actions -> `release binaries` -> **Run workflow** — or open a pull reque
 
 ## Install
 
-See the [install reference](docs/reference/install.md): `sh install.sh vX.Y.Z` for a release binary, or `cargo install --git https://github.com/constellation-works/canon --locked canon` from source.
+See the [install reference](docs/reference/install.md): `npm install -g @orbit-tools/canon` for the npm proxy, `sh install.sh vX.Y.Z` for a release binary, or `cargo install --git https://github.com/constellation-works/canon --locked canon` from source.

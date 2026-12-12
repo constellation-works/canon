@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -50,6 +50,7 @@ help:
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
+	@echo "  make release-version-check  Check Cargo.lock, npm and plugin versions match Cargo.toml"
 	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
 	@echo "  make installer-test   Run install.sh against the built canon with a fake download (no network)"
@@ -222,6 +223,12 @@ plugin-check:
 plugin-sync:
 	python3 -I scripts/sync-plugin.py
 
+# Every shipped manifest (npm/package.json, plugin manifests, marketplace,
+# orbit-plugin/plugin.yaml) and workspace entry in Cargo.lock carries the
+# exact [workspace.package].version from Cargo.toml (RELEASING.md).
+release-version-check:
+	python3 -I scripts/check-release-version.py
+
 # The Orbit adapter (orbit-plugin/, its README): the unit tests need python3,
 # git and a compatible system ps for the native-child fixtures (README, Tests);
 # orbit-plugin-test runs every tool against fixture repositories with
@@ -245,7 +252,7 @@ feature-board:
 doc-index:
 	python3 scripts/generate-doc-index.py
 
-ci-fast: fmt-check structure standards-check docs-check plugin-check orbit-plugin-check
+ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check orbit-plugin-check
 
 ci-lint: clippy deny
 

@@ -4,3 +4,4 @@
 .orbit/
 .DS_Store
 __pycache__/
+npm/binaries/

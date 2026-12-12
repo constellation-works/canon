@@ -1,0 +1,52 @@
+{
+  "name": "@orbit-tools/canon",
+  "version": "0.1.0",
+  "description": "npm proxy for the canon CLI. Downloads the matching native binary from GitHub Releases on install, verifies its SHA-256 and forwards all invocations.",
+  "bin": {
+    "canon": "bin/canon.js"
+  },
+  "scripts": {
+    "postinstall": "node scripts/install-binary.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "files": [
+    "bin/",
+    "scripts/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/constellation-works/canon.git",
+    "directory": "npm"
+  },
+  "homepage": "https://github.com/constellation-works/canon",
+  "bugs": "https://github.com/constellation-works/canon/issues",
+  "license": "MIT",
+  "keywords": [
+    "canon",
+    "standards",
+    "agents",
+    "coding-agents",
+    "cli"
+  ],
+  "config": {
+    "canon": {
+      "binaryRepo": "constellation-works/canon"
+    }
+  }
+}
