@@ -4,6 +4,7 @@ created_date: 2026-11-29
 updated_date: 2026-11-29
 codebase: canon
 owner: daniel
+tier: core
 summary: Git-only CLI that keeps a canon of versioned engineering rules, vendors pinned copies into adopting repositories, and reports whether each rule is checked, used and worth keeping.
 status: active
 stack: Rust
