@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -445,16 +445,13 @@ gap is filed in the constellation inbox and takes the FR id it is given, as
 FR-0216 and FR-0219 did. A deviation needs the owner's decision and an `[[adopt.deviation]]`
 entry; none is recorded here, and `canon.toml` carries none for these points.
 
-**Gaps, decided; filing pending.** The agent run that decided these four could
-not file them: its `canon.gap` call was refused for lack of the operator or
-runner capability, so no FR id exists yet. Filing the four and adding their FR
-ids here is a separate follow-up task, tracked in Orbit. An operator files each from an
-operator shell with `orbit --workspace ws_constellation tool run canon.gap`,
-which returns the FR id; a bare `canon gap` from this checkout writes to the
-local store or files friction instead, so it is not the route. The follow-up
-replaces "filing pending" below with the FR id.
+**Gaps, decided and filed.** Each gap below is filed in the constellation inbox
+under the FR id it names. File a further gap the same way:
+`orbit --workspace ws_constellation tool run canon.gap` returns the FR id. A bare
+`canon gap` from this checkout writes to the local store or files friction
+instead, so it is not the route.
 
-- **STD-03@3 §R8, §R9: gap, filing pending.** `setup` writes a provider's files,
+- **STD-03@3 §R8, §R9: gap, FR-0371.** `setup` writes a provider's files,
   then commits that provider's receipt (`app/setup/flow.rs:119–120`, files in
   `install_files`, receipt in `commit`). An interruption between them leaves
   files with no receipt. A rerun of the same release keeps files whose bytes
@@ -463,7 +460,7 @@ replaces "filing pending" below with the FR id.
   "not written by setup", and is never updated or removed. Whether §R8 reaches
   files written outside a store is not settled by the standard, so the item asks
   for that reading as well as for canon's fix.
-- **STD-03@3 §R1 for store locks: gap, filing pending.** `setup`
+- **STD-03@3 §R1 for store locks: gap, FR-0372.** `setup`
   (`app/setup/flow.rs:71`, :152) holds its store lock across provider file
   writes. `amend` (`app/amend/canon.rs:378`) holds its lock across the `git`
   reads of HEAD and the canon tree (`Repository::commit`, `Repository::tree`)
@@ -472,13 +469,13 @@ replaces "filing pending" below with the FR id.
   single-flight exception. The spans are unmeasured and the exception is not
   claimed. The item asks to bound the spans or to claim the exception in a
   decision.
-- **STD-03@3 §R13: gap in the kit, filing pending.** The kit's `reap` returns
+- **STD-03@3 §R13: gap in the kit, FR-0373.** The kit's `reap` returns
   without reaping the leader when the leader is still alive after the 2-second
   `REAP_WAIT` (`cw-supervise` `run/group.rs:21`, `reap` at :122, rev 99619ff).
   The leader is SIGKILLed first, so this path is reached only when it outlives
   SIGKILL past that wait. The fix belongs to the satellites owner, and canon does
   not fork the kit; the item is filed for the kit and the pin moves when it lands.
-- **STD-03@3 §R15, onward text: gap, filing pending.** `first_line`
+- **STD-03@3 §R15, onward text: gap, FR-0374.** `first_line`
   (`script/call.rs:180`) keeps the first stderr line of `Why::Exited`
   (`script/call.rs:98`), which the error carries onward. It marks no
   truncation, and the full text is kept nowhere durable.
