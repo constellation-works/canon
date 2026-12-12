@@ -1,15 +1,26 @@
 ---
 type: guide
-summary: How to install canon from a release binary or build from source, and what canon --version prints.
+summary: How to install canon through npm, a release binary, or from source, and what canon --version prints.
 reader: "Someone installing canon on a workstation or in CI, or checking which build is installed"
 question: "How do you install canon, and what does canon --version report?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 ---
 
 # Install
 
-Install `canon` with the release installer `install.sh` on macOS or glibc Linux, or build it from source with Cargo, and check your build with `canon --version`.
+Install `canon` through the `@orbit-tools/canon` npm package or the release installer `install.sh` on macOS or glibc Linux, or build it from source with Cargo, and check your build with `canon --version`.
+
+## Install with npm
+
+Install the `@orbit-tools/canon` proxy package globally (requires Node 18 or newer):
+
+```sh
+npm install -g @orbit-tools/canon
+canon --version
+```
+
+The package carries no native binary: its postinstall downloads `canon-<target>` and `canon-<target>.sha256` from the matching `v<version>` GitHub Release and verifies the SHA-256 checksum before installing. Under npm 12 or `--ignore-scripts`, the first `canon` command downloads and verifies the binary the same way, or approve postinstall with `npm install -g --allow-scripts=@orbit-tools/canon @orbit-tools/canon`. See [npm/README.md](../../npm/README.md) for `CANON_BINARY` and `CANON_SKIP_DOWNLOAD`.
 
 ## Install from a release
 
