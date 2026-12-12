@@ -4,7 +4,7 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 ---
 
 # Using canon
@@ -104,11 +104,11 @@ Add `--json` to any of these commands for scripting or to paste structured outpu
 ## Install
 
 ```sh
-sh install.sh vX.Y.Z
+npm install -g @orbit-tools/canon
 canon setup
 ```
 
-Download `install.sh` from a [GitHub release](https://github.com/constellation-works/canon/releases). It verifies the SHA-256 checksum and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`). It supports macOS and Linux with glibc; on a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
+The `@orbit-tools/canon` package needs Node.js 18 or newer. It downloads the release binary for your platform and verifies its SHA-256 checksum before installing it. Without npm, download `install.sh` from a [GitHub release](https://github.com/constellation-works/canon/releases) and run `sh install.sh vX.Y.Z`. It verifies the checksum the same way and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`). Both support macOS and Linux with glibc on arm64 or x86_64. On a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
 
 `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command that registers the Model Context Protocol (MCP) server; for Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart. Open a new chat afterwards.
 

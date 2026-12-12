@@ -12,15 +12,14 @@ Canon keeps your engineering standards in one git repository and gives each adop
 
 ## Quick start
 
-Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, with `curl` and `sha256sum` or `shasum`.
+Prerequisites: macOS, or Linux with glibc (not musl), on arm64 or x86_64, with Node.js 18 or newer for npm.
 
 ```sh
-curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
-sh install.sh vX.Y.Z
+npm install -g @orbit-tools/canon
 canon setup
 ```
 
-1. Replace `vX.Y.Z` with a release tag. `install.sh` verifies the SHA-256 checksum and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
+1. `npm install -g @orbit-tools/canon` downloads the release binary for your platform, checks its SHA-256 and puts `canon` on `PATH` ([npm package](npm/README.md)).
 2. `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart; for Antigravity it writes the plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart.
 3. Open a new chat and ask an agent to adopt a standard in your repository, or create a canon of your own to get a first result:
 
@@ -28,6 +27,20 @@ canon setup
 canon init my-rules our-canon
 canon lint our-canon
 ```
+
+<details>
+<summary>Install without npm</summary>
+
+With `curl` and `sha256sum` or `shasum`:
+
+```sh
+curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
+sh install.sh vX.Y.Z
+canon setup
+```
+
+Replace `vX.Y.Z` with a tag from [releases](https://github.com/constellation-works/canon/releases). `install.sh` verifies the SHA-256 checksum and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
+</details>
 
 <details>
 <summary>Build from source</summary>
