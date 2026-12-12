@@ -160,8 +160,19 @@ def _stop(child):
             os.killpg(child.pid, sig)
         except ProcessLookupError:
             break
+        except PermissionError:
+            # On Darwin, killpg on a process group whose only member is an
+            # unreaped zombie leader returns EPERM rather than ESRCH.
+            if child.poll() is not None:
+                break
+            raise
         try:
             child.wait(timeout=KILL_GRACE_SECONDS)
             break
         except subprocess.TimeoutExpired:
             continue
+    if child.returncode is None:
+        try:
+            child.wait(timeout=KILL_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass

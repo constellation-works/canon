@@ -1,6 +1,7 @@
 """The adapter's pure parts, with no canon program: schemas, config, scope checks, the note,
 the inbox item's friction form, the envelope's refusals and the export script."""
 
+import errno
 import hashlib
 import json
 import os
@@ -601,6 +602,83 @@ class Process(unittest.TestCase):
             self.child("import sys; sys.stderr.write('e' * 100)", output_cap=8)
         self.assertEqual(caught.exception.code, "program_output_too_large")
         self.assertEqual(caught.exception.detail["stream"], "stderr")
+
+    def _wait_until_zombie(self, pid, timeout=5):
+        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+            return
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            stat = subprocess.check_output(
+                ["ps", "-o", "stat=", "-p", str(pid)], text=True
+            ).strip()
+            if stat.startswith("Z"):
+                return
+            time.sleep(0.01)
+        self.fail("child %d did not exit into zombie state within %ds" % (pid, timeout))
+
+    def test_zombie_leader_killpg_eperm_preserves_cap_tool_error_and_reaps(self):
+        real_popen = subprocess.Popen
+        spawned = []
+
+        def record_popen(*args, **kwargs):
+            child = real_popen(*args, **kwargs)
+            spawned.append(child)
+            return child
+
+        def wait_then_eperm(pgid, sig):
+            # Force the child to exit into an unreaped zombie before killpg,
+            # then raise Darwin's EPERM so both Linux and macOS cover the path.
+            self.assertTrue(spawned)
+            self._wait_until_zombie(spawned[-1].pid)
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        with mock.patch.object(process.subprocess, "Popen", side_effect=record_popen), \
+                mock.patch.object(process.os, "killpg", side_effect=wait_then_eperm):
+            with self.assertRaises(ToolError) as caught:
+                self.child("import sys; sys.stderr.write('e' * 100)", output_cap=8)
+        self.assertEqual(caught.exception.code, "program_output_too_large")
+        self.assertEqual(caught.exception.detail["stream"], "stderr")
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].returncode)
+
+    def test_stop_reaps_exited_zombie_leader_with_real_killpg(self):
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", "import sys; sys.exit(0)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            # Wait for the child to exit while keeping it unreaped (zombie).
+            self._wait_until_zombie(child.pid)
+            process._stop(child)
+            self.assertEqual(child.returncode, 0)
+
+    def test_stop_reraises_killpg_eperm_while_child_is_still_running(self):
+        real_killpg = os.killpg
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            try:
+                with mock.patch.object(
+                    process.os,
+                    "killpg",
+                    side_effect=PermissionError(errno.EPERM, "Operation not permitted"),
+                ):
+                    with self.assertRaises(PermissionError):
+                        process._stop(child)
+                self.assertIsNone(child.poll())
+            finally:
+                try:
+                    real_killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait(timeout=5)
 
     def test_a_large_stdin_and_large_stdout_do_not_deadlock(self):
         payload = "z" * (1024 * 1024)
