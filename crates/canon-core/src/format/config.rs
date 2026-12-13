@@ -182,16 +182,6 @@ impl Canon {
             .any(|entry| entry.id == id && entry.until.is_none())
     }
 
-    /// The last version the retired standard held under `id` before the
-    /// renumbering gave the number to another standard.
-    #[must_use]
-    pub fn held_until(&self, id: &str) -> Option<u32> {
-        self.retired
-            .iter()
-            .filter(|entry| entry.id == id)
-            .find_map(|entry| entry.until)
-    }
-
     /// The retired entry for `id` that applies to an adopter holding
     /// `pinned` (`None` when the adopter holds no pin for `id`): an entry
     /// for a reissued number when `pinned <= until`, or an entry whose
