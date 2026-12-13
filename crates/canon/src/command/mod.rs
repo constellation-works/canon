@@ -31,10 +31,11 @@ mod status;
 mod sync;
 mod upkeep;
 
-use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
 use std::path::PathBuf;
+
+use crate::output::Output;
 
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
