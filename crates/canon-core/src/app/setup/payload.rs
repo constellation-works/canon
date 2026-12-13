@@ -14,10 +14,11 @@ macro_rules! plugin {
 
 /// The skill's files, relative to its directory, `SKILL.md` last so the
 /// entry point appears after every file it links to.
-pub(super) const SKILL: [(&str, &[u8]); 7] = [
+pub(super) const SKILL: [(&str, &[u8]); 8] = [
     plugin!("skills/canon/", "evals/cases.md"),
     plugin!("skills/canon/", "references/adopt.md"),
     plugin!("skills/canon/", "references/amend.md"),
+    plugin!("skills/canon/", "references/discovery.md"),
     plugin!("skills/canon/", "references/foresight.md"),
     plugin!("skills/canon/", "references/inbox-triage.md"),
     plugin!("skills/canon/", "references/upkeep.md"),
