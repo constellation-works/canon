@@ -1261,8 +1261,16 @@ fn status_notes_a_citation_of_a_retired_rule_outside_the_vendored_copy() {
     fx.git(&adopter, &["init", "-q"]);
     publish(&fx, &adopter, "adopt");
     let clean = status(&fx, &dir, &clones);
-    let findings = forwarded(named(&clean, "example-app"));
+    let clean_adopter = named(&clean, "example-app");
+    let findings = forwarded(clean_adopter);
     assert!(findings.is_empty(), "{findings:?}");
+    assert!(
+        clean_adopter["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|finding| finding["code"] != "citation_scan_incomplete")
+    );
 
     std::fs::create_dir_all(adopter.join("docs")).unwrap();
     std::fs::write(
@@ -1296,4 +1304,96 @@ fn status_notes_a_citation_of_a_retired_rule_outside_the_vendored_copy() {
             "docs/wrapped.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
         ]
     );
+}
+
+#[test]
+fn status_reports_incomplete_citation_scan_for_missing_promised_blob() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(Path::new(CANON_TWO), &dir);
+    fx.git(&dir, &["init", "-q"]);
+    commit(&fx, &dir, "canon");
+    let source = fx.elsewhere("source");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\ncanon = \"{}\"\nstandards = [\"STD-01\"]\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(source.join("guide.md"), "Follow STD-03 §R1.\n").unwrap();
+    std::fs::write(source.join("available.md"), "Also follow STD-03 §R1.\n").unwrap();
+    fx.git(&source, &["init", "-q", "-b", "main"]);
+    commit(&fx, &source, "adopt and cite");
+    fx.git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let clones = fx.elsewhere("clones");
+    std::fs::create_dir_all(&clones).unwrap();
+    let adopter = clones.join("example-app");
+    fx.git(
+        &clones,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &format!("file://{}", source.display()),
+            &adopter.display().to_string(),
+        ],
+    );
+    // Hydrate the adoption record and one citation, then take the promisor offline.
+    fx.git(&adopter, &["cat-file", "-p", "HEAD:canon.toml"]);
+    fx.git(&adopter, &["cat-file", "-p", "HEAD:available.md"]);
+    fx.git(
+        &adopter,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "/nonexistent/canon-test-remote",
+        ],
+    );
+    let missing = fx
+        .command("git")
+        .arg("-C")
+        .arg(&adopter)
+        .args(["cat-file", "-e", "HEAD:guide.md"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let out = fx.run(&[
+        "status",
+        &dir.display().to_string(),
+        "--clones",
+        &clones.display().to_string(),
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let adopter = named(&read, "example-app");
+    assert_eq!(adopter["state"], "read", "{adopter}");
+    assert!(
+        adopter["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["code"] == "citation_scan_incomplete"),
+        "{adopter}"
+    );
+    assert!(text(&out.stderr).contains("citation scan"));
+    assert_eq!(
+        forwarded(adopter),
+        ["available.md: STD-03 §R1 is retired; it ends in STD-01 §R1"]
+    );
+    let still_missing = fx
+        .command("git")
+        .arg("-C")
+        .arg(clones.join("example-app"))
+        .args(["cat-file", "-e", "HEAD:guide.md"])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .unwrap();
+    assert!(!still_missing.status.success());
 }

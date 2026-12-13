@@ -69,7 +69,7 @@ For each adopter pin, `status` computes `current` (the canon's version), `behind
 
 Without a `canon.lock`, pins come from each vendored standard's frontmatter, and an equal version reads `current`.
 
-In format 2, an adopter's `findings` array reports decisions and declarations needing review — including `decline_due` for a decline needing review, `debt_due` for an expired debt, and undeclared profiles (`profile_undeclared`) or retired standards (`standard_retired`). Each finding also prints as a warning on stderr.
+In format 2, an adopter's `findings` array reports decisions and declarations needing review — including `decline_due` for a decline needing review, `debt_due` for an expired debt, and undeclared profiles (`profile_undeclared`) or retired standards (`standard_retired`). Each finding also prints as a warning on stderr. A `citation_scan_incomplete` finding means at least one tracked blob is unavailable locally, so citation coverage may be incomplete; other adopter data remains available, and status does not fetch them.
 
 Date-based debts are checked against today's UTC date, while task-based debts use the ids you pass with `--closed-task <ID>` so `status` stays offline. `principles_distance` reports whether the adopter's active principles are `current` or `behind`.
 
