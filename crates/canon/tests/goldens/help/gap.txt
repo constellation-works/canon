@@ -25,7 +25,7 @@ Global options:
 
 Examples:
   canon gap --rule 'STD-02@11 §R32' --text 'one bad row hid the rest'
-  canon gap --rule new --text 'nothing covers retries' --repo orbit --at src/run.rs:40
+  canon gap --rule new --text 'nothing covers retries' --repo example --at src/run.rs:40
   canon gap --miss --rule 'STD-04@2 §R16' --text 'said tested' --at 'PR 53'
   canon gap --correction --rule new --text 'ask once' --quote 'one ask' --source s-12
 

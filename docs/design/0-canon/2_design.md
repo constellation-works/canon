@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 status: Accepted
 feature: 0-canon
 type: design
@@ -973,6 +973,8 @@ The adapter's tools are named `canon.*`. The umbrella plugin keeps the other int
 renamed in the same reinstall.
 
 ### 12.2 Scribe
+
+The [Scribe waiver](4_decisions.md#scribe-import-and-legacy-citations) covers both import transports.
 
 `canon inbox import --from scribe` reads new scribe `standard` entries and files each as a
 `correction`, with the verbatim words the entry holds as its quote (scribe's `quote` when it

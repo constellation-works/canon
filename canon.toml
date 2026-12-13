@@ -39,3 +39,9 @@ kind = "waiver"
 scope = "The canon build script index-lock fix."
 rule = "STD-04@3 §R2"
 decision = "docs/design/0-canon/4_decisions.md#the-build-scripts-index-fix-has-no-committed-regression-test"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Existing Scribe inbox import via CLI and relay, including pickup and public surfaces, and migration of legacy Scribe citations."
+rule = "STD-02@15 §R55"
+decision = "docs/design/0-canon/4_decisions.md#scribe-import-and-legacy-citations"
