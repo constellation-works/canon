@@ -1077,6 +1077,7 @@ names.
 | `deviation_lapsed` | warning | `status` | A deviation names a retired rule with no single rule as successor |
 | `standard_retired` | error | `status`, `sync` | The record adopts a retired standard; the message names where each of its rules went |
 | `citation_forwarded` | note | `status` | A citation in the repository names a retired id; the message gives the live rule or principle |
+| `citation_scan_incomplete` | warning | `status` | A tracked blob needed for citation scanning is unavailable locally, so citation coverage may be incomplete; status does not fetch it |
 
 ### 9.10 Vendoring and distance
 
