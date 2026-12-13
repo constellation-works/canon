@@ -10,6 +10,7 @@
 
 use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
@@ -33,10 +34,6 @@ fn replace_with_sentinel(full: &Path) {
 }
 
 #[test]
-#[expect(
-    clippy::print_stderr,
-    reason = "a skipped test names the missing capability (STD-04 R8)"
-)]
 fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     let temp = TempRoot::new("CANON").unwrap();
     let root = temp.path().join("repo");
@@ -47,10 +44,12 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o300)).unwrap();
     if std::fs::File::open(&directory).is_ok() {
         std::fs::set_permissions(&directory, original).unwrap();
-        eprintln!(
-            "skip: directory sync cannot be forced to fail on this host, \
-             so the replacement check did not run"
+        let reason = concat!(
+            "skip: this caller can bypass directory read permissions; the rollback ",
+            "assertions did not run (needs a caller without DAC read/search privilege)",
         );
+        assert!(std::env::var_os("CI").is_none(), "{reason}");
+        writeln!(std::io::stderr().lock(), "{reason}").unwrap();
         return;
     }
 

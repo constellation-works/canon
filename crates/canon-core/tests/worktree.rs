@@ -19,6 +19,7 @@
 use canon_core::format::FileKind;
 use canon_core::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
+use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 
@@ -318,6 +319,12 @@ fn a_failed_directory_sync_after_link_removes_rules_and_config_files() {
         if std::fs::File::open(&directory).is_ok() {
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(original_mode))
                 .unwrap();
+            let reason = concat!(
+                "skip: this caller can bypass directory read permissions; the rollback ",
+                "assertions did not run (needs a caller without DAC read/search privilege)",
+            );
+            assert!(std::env::var_os("CI").is_none(), "{reason}");
+            writeln!(std::io::stderr().lock(), "{reason}").unwrap();
             return;
         }
 
