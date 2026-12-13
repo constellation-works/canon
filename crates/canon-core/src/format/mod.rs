@@ -132,5 +132,12 @@ pub(crate) fn toml_string(text: &str) -> String {
     out
 }
 
+/// A TOML parser message as one line: each run of whitespace, line breaks
+/// included, becomes one space. Callers pass the message (`err.to_string()`,
+/// with any prefix already added) and wrap the result in their own error.
+pub(crate) fn toml_error_line(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests;

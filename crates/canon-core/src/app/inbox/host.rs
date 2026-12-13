@@ -3,6 +3,7 @@
 //! items; with one, the command it names does, and the store is never read
 //! or written for items (design §7, one backend per deployment).
 
+use crate::format::toml_error_line;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -44,7 +45,7 @@ impl Backend {
 /// Parse `config.toml`'s bytes, or say in one line why not.
 pub(super) fn parse(bytes: &[u8]) -> Result<Host, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| String::from("not UTF-8"))?;
-    let host: Host = toml::from_str(text).map_err(|err| one_line(&err.to_string()))?;
+    let host: Host = toml::from_str(text).map_err(|err| toml_error_line(&err.to_string()))?;
     if let Some(backend) = &host.inbox {
         if backend.command.first().is_none_or(String::is_empty) {
             return Err(String::from(
@@ -78,9 +79,4 @@ fn variable(name: &str) -> bool {
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-/// A TOML error as one line.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

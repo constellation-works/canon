@@ -6,6 +6,7 @@
 
 use super::{Source, Standard};
 use crate::format::config::FORMAT;
+use crate::format::toml_error_line;
 use crate::format::toml_string as quoted;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -100,7 +101,7 @@ impl Lock {
     /// supported range; otherwise [`Unreadable::Invalid`], a one-line
     /// reason, when the text is not a lock.
     pub fn parse(text: &str) -> Result<Self, Unreadable> {
-        let invalid = |err: toml::de::Error| Unreadable::Invalid(one_line(&err.to_string()));
+        let invalid = |err: toml::de::Error| Unreadable::Invalid(toml_error_line(&err.to_string()));
         let table: toml::Table = toml::from_str(text).map_err(invalid)?;
         if let Some(found) = table.get("format").and_then(toml::Value::as_integer)
             && !(1..=i64::from(crate::format::config::LATEST)).contains(&found)
@@ -220,9 +221,4 @@ pub struct Pin {
     pub version: u32,
     /// The git tree id of its directory.
     pub tree: String,
-}
-
-/// A multi-line parser message as one line.
-fn one_line(message: &str) -> String {
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
