@@ -208,25 +208,6 @@ pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
     Ok(selected)
 }
 
-/// Everything a sync writes for `selected` from `source`, with `trees`
-/// giving each selected directory's git tree id, for the declaration
-/// `adopt` and the tool `tool` (`canon <version>`).
-///
-/// # Errors
-///
-/// [`Refusal::Invalid`] when a selected standard holds a link or a
-/// submodule, has no rules file, or its version or title is not one the
-/// format reads.
-pub fn vendor(
-    source: &Source<'_>,
-    selected: &[Selected],
-    trees: &BTreeMap<String, String>,
-    adopt: &Adopt,
-    tool: &str,
-) -> Result<Vendored, Refusal> {
-    generate(source, selected, trees, adopt, tool, None)
-}
-
 pub(crate) fn generate(
     source: &Source<'_>,
     selected: &[Selected],

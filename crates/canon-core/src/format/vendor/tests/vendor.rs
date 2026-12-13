@@ -1,5 +1,5 @@
 use crate::format::config::Adopt;
-use crate::format::vendor::{Refusal, Selected, Source, select, vendor};
+use crate::format::vendor::{Refusal, Selected, Source, generate, select};
 use crate::format::{FileKind, Tree};
 use std::collections::BTreeMap;
 
@@ -58,7 +58,7 @@ fn vendor_copies_the_standards_and_instructions_and_lists_every_file_in_the_sums
     let selected = select(&tree, &["STD-01".to_owned(), "STD-02".to_owned()]).unwrap_or_default();
     let trees = BTreeMap::from([("STD-01-a".to_owned(), "t1".to_owned())]);
 
-    let vendored = vendor(&source, &selected, &trees, &adopt(), "canon 0")
+    let vendored = generate(&source, &selected, &trees, &adopt(), "canon 0", None)
         .unwrap_or_else(|refusal| panic!("{}", refusal.message()));
 
     let paths: Vec<&str> = vendored.files.files.keys().map(String::as_str).collect();
@@ -117,7 +117,14 @@ fn a_link_or_a_missing_version_is_refused() {
             commit: "abc",
             tree: &tree,
         };
-        let refused = vendor(&source, &[selected], &BTreeMap::new(), &adopt(), "canon 0");
+        let refused = generate(
+            &source,
+            &[selected],
+            &BTreeMap::new(),
+            &adopt(),
+            "canon 0",
+            None,
+        );
         assert!(matches!(refused, Err(Refusal::Invalid(_))), "{refused:?}");
     }
 }
