@@ -372,7 +372,7 @@ STD-03@3:
   `CommandDeadline::output_with_deadline` (`crates/canon/tests/support/mod.rs:203–207`)
   makes one `spawn` and returns its error at once, so a launch error such as
   `ExecutableFileBusy` is not retried. The 120-second `CHILD_TIMEOUT`
-  (`support/mod.rs:34`) starts after the spawn and is one deadline for both the
+  (`support/mod.rs:38`) starts after the spawn and is one deadline for both the
   child's exit and its pipe drain (`ChildGuard::finish` and
   `finish_with_timeout`, `support/mod.rs:237–246`; deadline :261;
   `try_wait` poll :287–293; pipe readers :263–284 and results :294–300).
@@ -396,9 +396,9 @@ STD-03@3:
   threads and collects their results (:263–284, :294–300), and polls
   `try_wait` to the deadline (:287–292), so a stalled `which` counts as missing
   instead of blocking. Other direct test waits remain unbounded: `check.rs` has
-  17 direct `Command::output()` or `status()` calls at lines 574, 599, 623,
-  717, 765, 941, 954, 1022, 1072, 1141, 1473, 1490, 1533, 1543, 1561, 1573
-  and 1825. No test polls a child through a shell loop, and no Rust source under
+  17 direct `Command::output()` or `status()` calls at lines 584, 609, 633,
+  727, 775, 951, 964, 1032, 1082, 1151, 1483, 1500, 1543, 1553, 1571, 1583
+  and 1835. No test polls a child through a shell loop, and no Rust source under
   `crates/` re-execs itself (`current_exe` appears in no `.rs` file). The
   fixtures start a child from a cleared environment with four defaults:
   `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES`
