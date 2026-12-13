@@ -201,7 +201,7 @@ impl Stamp {
     /// The version the stamp records: `Some` for a known stamp, `None` for
     /// `"unknown"`.
     #[must_use]
-    pub fn version(&self) -> Option<u32> {
+    pub(crate) fn version(&self) -> Option<u32> {
         match self {
             Self::Known(dated) => Some(dated.version),
             Self::Unknown(_) => None,
