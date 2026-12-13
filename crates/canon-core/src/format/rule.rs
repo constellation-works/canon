@@ -166,8 +166,24 @@ fn first_sentence(text: &str) -> &str {
         let ends = chars.peek().is_none_or(|(_, next)| next.is_whitespace());
         let in_code = spans.iter().any(|span| span.contains(&index));
         if matches!(ch, '.' | '!' | '?') && !in_code && ends {
-            let before = text[..index].to_lowercase();
-            if ch == '.' && ABBREVIATIONS.iter().any(|word| before.ends_with(word)) {
+            let before = &text[..index];
+            let abbreviation = ABBREVIATIONS.iter().any(|word| {
+                let Some(start) = before.len().checked_sub(word.len()) else {
+                    return false;
+                };
+                let Some(prefix) = before.get(..start) else {
+                    return false;
+                };
+                let Some(suffix) = before.get(start..) else {
+                    return false;
+                };
+                suffix.eq_ignore_ascii_case(word)
+                    && prefix
+                        .chars()
+                        .next_back()
+                        .is_none_or(|character| !character.is_alphanumeric())
+            });
+            if ch == '.' && abbreviation {
                 continue;
             }
             return &text[..index + ch.len_utf8()];
