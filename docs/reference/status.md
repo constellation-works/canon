@@ -4,7 +4,7 @@ summary: Command reference for canon status, reporting adopter pins, integrity, 
 reader: "Someone maintaining a canon who audits adopter pins, integrity, upkeep cadence, inbox backlog or status reports"
 question: "How does canon status report adopter pins, offline integrity, upkeep cadence, inbox counts and Markdown reports?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # Status
