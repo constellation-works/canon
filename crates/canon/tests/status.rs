@@ -1276,4 +1276,24 @@ fn status_notes_a_citation_of_a_retired_rule_outside_the_vendored_copy() {
         forwarded(named(&read, "example-app")),
         ["docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R1"]
     );
+
+    // Each accepted spelling is the only citation in its own tracked file.
+    // `§` on the next line, and a nonbreaking space before `§`, are citations
+    // the line-based section-sign search used to drop.
+    std::fs::write(adopter.join("docs/plain.md"), "STD-03 R1\n").unwrap();
+    std::fs::write(adopter.join("docs/wrapped.md"), "STD-03\n§R1\n").unwrap();
+    std::fs::write(adopter.join("docs/nbsp.md"), "STD-03\u{00a0}§R1\n").unwrap();
+    publish(&fx, &adopter, "spellings");
+    let read = status(&fx, &dir, &clones);
+    let mut notes = forwarded(named(&read, "example-app"));
+    notes.sort();
+    assert_eq!(
+        notes,
+        [
+            "docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+            "docs/nbsp.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+            "docs/plain.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+            "docs/wrapped.md: STD-03 §R1 is retired; it ends in STD-01 §R1",
+        ]
+    );
 }
