@@ -157,9 +157,10 @@ impl Repository {
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, ""))?;
-        // grep exits 1 both for no matches and for unreadable blobs, and the
-        // kit's accepted reply does not retain stderr. ls-tree marks missing
-        // blob sizes BAD without fetching (the sealed Git disables lazy fetch).
+        // ls-tree marks missing blob sizes BAD without fetching (the sealed
+        // Git disables lazy fetch). Some Git builds make `grep` die on such a
+        // blob instead of skipping it, so an incomplete tree is not grepped:
+        // every available blob is a candidate, and status reads each whole.
         let listing = git
             .run(
                 &Call::new("ls-tree")
@@ -170,16 +171,31 @@ impl Repository {
                     .stdout_cap(HISTORY_CAP),
             )
             .map_err(|err| translate(err, ""))?;
-        let incomplete = listing.stdout.split(|byte| *byte == 0).any(|entry| {
-            entry
-                .split(|byte| *byte == b'\t')
-                .next()
-                .is_some_and(|meta| {
-                    meta.split(|byte| *byte == b' ')
-                        .rfind(|part| !part.is_empty())
-                        == Some(b"BAD".as_slice())
-                })
-        });
+        let mut incomplete = false;
+        let mut available = Vec::new();
+        for entry in listing.stdout.split(|byte| *byte == 0) {
+            let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+                continue;
+            };
+            let (meta, path) = (&entry[..tab], &entry[tab + 1..]);
+            let mut parts = meta
+                .split(|byte| *byte == b' ')
+                .filter(|part| !part.is_empty());
+            let kind = parts.nth(1);
+            if parts.next_back() == Some(b"BAD".as_slice()) {
+                incomplete = true;
+            } else if kind == Some(b"blob".as_slice())
+                && let Ok(path) = std::str::from_utf8(path)
+            {
+                available.push(path.to_owned());
+            }
+        }
+        if incomplete {
+            return Ok(CitationPaths {
+                paths: available,
+                incomplete,
+            });
+        }
         let reply = git
             .run(
                 &Call::new(CALL)
