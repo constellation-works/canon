@@ -26,6 +26,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
+
 use support::pause::{Release, WAIT, pausing_shim, within_wait};
 use support::{ChildGuard, Fixture, tree, write_executable, write_executable_with};
 
