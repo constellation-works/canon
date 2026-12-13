@@ -9,8 +9,9 @@ one line for each rule it has warnings on, and exits 0 whatever it found:
 It covers R31 to R36 and R39. A person may pass one argument:
 
     --list            print each page that has a warning, and what it is
-    --write-contents  write the contents list R36 asks of each record that
-                      lacks a correct one, and change nothing else
+
+It writes nothing. The contents lists R36 asks of records are written by
+scripts/write-contents.py, a separate command that no check runs.
 
 It exits 2 when it cannot run.
 """
@@ -46,9 +47,6 @@ RECORD_TYPES = {"design", "decision", "principle", "lesson", "incident", "rca", 
 SKIP_FOLDERS = ("docs/standards/", "docs/agents/")
 SKIP_NAMES = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 GENERATED = re.compile(r"^(<!--\s*)?generated (by|from)\b", re.I | re.M)
-
-BEGIN = "<!-- contents: written by project-docs.py -->"
-END = "<!-- contents end -->"
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -307,39 +305,13 @@ def check(pages):
     return sorted(found, key=lambda warning: (warning[1], warning[0]))
 
 
-def with_contents(page):
-    """The text of `page` with its contents list written or refreshed."""
-    text = re.sub(re.escape(BEGIN) + r"\n.*?" + re.escape(END) + r"\n\n?", "", page.text, flags=re.S)
-    bare = Page(page.path, text)
-    first = next((at for at, title in bare.sections()), None)
-    if first is None:
-        return page.text
-    entries = [f"- [{plain(title)}](#{slug})" for slug, title in bare.anchors()]
-    lines = text.split("\n")
-    lines[first - 1 : first - 1] = [BEGIN, "", "**Contents**", "", *entries, "", END, ""]
-    return "\n".join(lines)
-
-
-def plain(title):
-    """A heading as a link's text: its own links unwrapped."""
-    return re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", title)
-
-
 def main(arguments):
-    if arguments not in ([], ["--list"], ["--write-contents"]):
-        print("usage: project-docs.py [--list | --write-contents]", file=sys.stderr)
+    if arguments not in ([], ["--list"]):
+        print("usage: project-docs.py [--list]", file=sys.stderr)
         return 2
     if not Path("docs").is_dir():
         return 0
     pages = read_pages()
-    if arguments == ["--write-contents"]:
-        for path, page in pages.items():
-            if kind_of(page) == "record" and (needs_contents(page) or BEGIN in page.text):
-                text = with_contents(page)
-                if text != page.text:
-                    Path(path).write_text(text, encoding="utf-8")
-                    print(f"wrote the contents list of {path}")
-        return 0
     found = check(pages)
     if arguments == ["--list"]:
         for rule, path, line, what in found:

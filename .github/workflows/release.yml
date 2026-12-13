@@ -1,9 +1,10 @@
 name: release binaries
 
-# A `v*` tag push builds the four targets and drafts the GitHub release; the
-# operator publishes it (RELEASING.md). A manual run and a pull request
-# touching the release machinery build and smoke-test the same way and create
-# nothing.
+# A `v*` tag push builds the four targets and, once every build and installer
+# smoke test passed, publishes the verified GitHub release with its CHANGELOG
+# notes (scripts/release-publish.sh, STD-16 R2 to R7). A manual run and a pull
+# request touching the release machinery build and smoke-test the same way and
+# publish nothing; so does any branch push, `main` included.
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -15,6 +16,7 @@ on:
       - 'crates/**'
       - 'install.sh'
       - 'scripts/test-install.sh'
+      - 'scripts/release-publish.sh'
   workflow_dispatch:
   push:
     tags:
@@ -86,8 +88,8 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  draft:
-    name: Draft GitHub release
+  publish:
+    name: Publish GitHub release
     if: github.ref_type == 'tag' && github.event_name == 'push' && github.repository == 'constellation-works/canon'
     needs: build
     runs-on: ubuntu-22.04
@@ -104,18 +106,7 @@ jobs:
           pattern: binary-*
           path: dist
           merge-multiple: true
-      - name: Attach the installer and verified binaries
-        shell: bash
+      - name: Verify and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          assets=(install.sh)
-          for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
-            binary="dist/canon-$target"
-            digest=$(sha256sum < "$binary" | cut -d ' ' -f 1)
-            test "$digest" = "$(cat "$binary.sha256")"
-            assets+=("$binary" "$binary.sha256")
-          done
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft \
-            --title "canon $GITHUB_REF_NAME" --generate-notes
+        run: bash scripts/release-publish.sh "$GITHUB_REF_NAME" dist
