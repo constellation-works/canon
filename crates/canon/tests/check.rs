@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
 use support::pause::{Release, WAIT, pausing_shim, within_wait};
-use support::{ChildGuard, Fixture, tree, write_executable};
+use support::{ChildGuard, Fixture, tree, write_executable, write_executable_with};
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
@@ -239,6 +239,23 @@ fn published_executable_runs_with_an_inherited_writer() {
         .output_with_deadline()
         .unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound);
+}
+
+/// A copier that never finishes fails the fixture at its deadline. The `exec`
+/// makes `sleep` the copier process itself, so killing the guarded child ends
+/// the stall.
+#[test]
+#[should_panic(expected = "executable copy did not finish within")]
+fn a_stalled_executable_copy_fails_the_fixture_at_its_deadline() {
+    let fx = Fixture::new();
+    let stall = fx.elsewhere("bin/stall");
+    write_executable(&stall, "#!/bin/sh\nexec sleep 600\n");
+    write_executable_with(
+        &stall,
+        &fx.elsewhere("bin/never"),
+        "#!/bin/sh\nexit 0\n",
+        Duration::from_millis(200),
+    );
 }
 
 /// The goldens folder.

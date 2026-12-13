@@ -366,14 +366,22 @@ STD-03@3:
   and the fixture's `run`, `ok` and `git` are bounded by it. A timeout panics,
   and `ChildGuard`'s drop kills and reaps the child (`impl Drop`, :291–298).
   `ChildGuard::read_line` has its own 120-second bound per line (:219–230).
-  Not bounded: a direct `Command::output()` or `status()` in a test, such as
-  `check.rs:85`, and the `cp` that `write_executable` waits for with `status()`
-  (`support/mod.rs:333`). How many direct calls exist is not counted here. No
-  test polls a child through a shell loop, and no Rust source under `crates/`
-  re-execs itself (`current_exe` appears in no `.rs` file). The fixtures pass a
-  child only `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES` (:7).
-  The wait polls `try_wait` in-process to the deadline, which is the liveness
-  check §R17 asks for.
+  The executable copy in `write_executable` (:317; `write_executable_with`,
+  :324) is a separate wait under the same `CHILD_TIMEOUT`: its spawn makes one
+  attempt and panics at once on a launch error, the child is owned by a
+  `ChildGuard` (:343–349), and `try_wait` is polled to a deadline set after the
+  spawn (:350–361). A copy still running then panics with
+  `executable copy did not finish within`; the guard's drop kills it, and
+  `reap` waits at most 5 seconds for it (:300–309). Not bounded: a direct
+  `Command::output()` or `status()` in a test, such as `check.rs:85`. How many
+  direct calls exist is not counted here. No test polls a child through a shell
+  loop, and no Rust
+  source under `crates/` re-execs itself (`current_exe` appears in no `.rs`
+  file). The fixtures pass a child only `HOME`, `PATH`, `CANON_ROOT` and
+  `GIT_CEILING_DIRECTORIES` (:7; `cw-testkit`'s `child::isolated` clears the
+  environment, read at the pinned revision `99619ff`, not in this tree). The
+  wait polls `try_wait` in-process to the deadline, which is the liveness check
+  §R17 asks for.
 - **§R22: met for wall-clock deadlines; ceilings wait for the owner.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
   `script/mod.rs:111`), inbox calls take `[inbox] timeout`
