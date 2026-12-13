@@ -369,40 +369,45 @@ STD-03@3:
   and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is a
   gap in [Open points](#open-points).
 - **§R17 to §R20: met for the test fixtures.** The spawn has no deadline:
-  `CommandDeadline::output_with_deadline` (`crates/canon/tests/support/mod.rs:200`)
+  `CommandDeadline::output_with_deadline` (`crates/canon/tests/support/mod.rs:203–207`)
   makes one `spawn` and returns its error at once, so a launch error such as
-  `ExecutableFileBusy` is not retried. The 120-second `CHILD_TIMEOUT` (:34)
-  starts after the spawn and is one deadline for both the child's exit and its
-  pipe drain (`finish_with_timeout`, :237; deadline :265; `try_wait` poll
-  :266–274; pipe reads :277–281). `output_with_deadline`, `ChildGuard::finish`
-  and the fixture's `run`, `ok` and `git` are bounded by it. A timeout panics,
-  and `ChildGuard`'s drop kills and reaps the child (`impl Drop`, :291–298).
-  `ChildGuard::read_line` has its own 120-second bound per line (:219–230).
-  The executable copy in `write_executable` (:317; `write_executable_with`,
-  :324) is a separate wait under the same `CHILD_TIMEOUT`: its spawn makes one
-  attempt and panics at once on a launch error, the child is owned by a
-  `ChildGuard` (:343–349), and `try_wait` is polled to a deadline set after the
-  spawn (:350–361). A copy still running then panics with
-  `executable copy did not finish within`; the guard's drop kills it, and
-  `reap` waits at most 5 seconds for it (:300–309). The checksum probe itself
-  is guarded: `Checksum::backing` delegates to `backing_in`
-  (`crates/canon/tests/check.rs:91–99`), which resolves either tool through
-  `which_lookup_in` (`:129–163`). That lookup owns the spawned child with a
-  `ChildGuard` (`:138–141`), polls `try_wait` to `WHICH_TIMEOUT` (`:70`,
-  :142–163), and drains output with `finish_with_timeout` (:148), so a stalled
-  `which` counts as missing instead of blocking. Other direct test waits remain
-  unbounded: `check.rs` has 17 direct `Command::output()` or `status()` calls
-  at lines 485, 510, 534, 628, 676, 852, 865, 933, 983, 1052, 1384, 1401,
-  1444, 1454, 1472, 1484 and 1736. No test polls a child through a shell
-  loop, and no Rust
-  source under `crates/` re-execs itself (`current_exe` appears in no `.rs`
-  file). The fixtures start a child from a cleared environment with four
-  defaults: `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES` (:7–8;
-  `cw-testkit`'s `child::isolated` clears the environment and sets them, read
-  at the pinned revision `99619ff`, not in this tree). Named additions go on
-  top of the defaults: `Fixture::git` adds `GIT_CONFIG_NOSYSTEM` and the Git
-  author and committer identity (`support/mod.rs:161–165`). The wait polls
-  `try_wait` in-process to the deadline, which is the liveness check §R17 asks
+  `ExecutableFileBusy` is not retried. The 120-second `CHILD_TIMEOUT`
+  (`support/mod.rs:34`) starts after the spawn and is one deadline for both the
+  child's exit and its pipe drain (`ChildGuard::finish` and
+  `finish_with_timeout`, `support/mod.rs:237–246`; deadline :261;
+  `try_wait` poll :287–293; pipe readers :263–284 and results :294–300).
+  `output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok`
+  and `git` are bounded by it. A timeout panics, and `ChildGuard`'s drop kills
+  and reaps the child (`impl Drop`, :310–316; `reap`, :339–347).
+  `ChildGuard::read_line` has its own 120-second bound per line (:222–234).
+  The executable copy in `write_executable` (:350–358;
+  `write_executable_with`, :360–368) is a separate wait under the same
+  `CHILD_TIMEOUT`: its spawn makes one attempt and panics at once on a launch
+  error, the child is owned by a `ChildGuard` (:382–388), and `try_wait` is
+  polled to a deadline set after the spawn (:389–400). A copy still running
+  then panics with `executable copy did not finish within`; the guard's drop
+  kills it, and `reap` waits at most 5 seconds for it (:339–347). The checksum
+  probe itself is guarded: `Checksum::backing` delegates to `backing_in`
+  (`crates/canon/tests/check.rs:103–105`), which resolves either tool through
+  `which_lookup_in` (:109–127, :141–163). That lookup owns the spawned child
+  with a `ChildGuard` (:150–153) and calls `finish_bounded` with
+  `WHICH_TIMEOUT` (:70, :157; `support/mod.rs:248–255`). Its `collect` helper
+  starts the deadline after the spawn (:257–262), drains both pipes in reader
+  threads and collects their results (:263–284, :294–300), and polls
+  `try_wait` to the deadline (:287–292), so a stalled `which` counts as missing
+  instead of blocking. Other direct test waits remain unbounded: `check.rs` has
+  17 direct `Command::output()` or `status()` calls at lines 574, 599, 623,
+  717, 765, 941, 954, 1022, 1072, 1141, 1473, 1490, 1533, 1543, 1561, 1573
+  and 1825. No test polls a child through a shell loop, and no Rust source under
+  `crates/` re-execs itself (`current_exe` appears in no `.rs` file). The
+  fixtures start a child from a cleared environment with four defaults:
+  `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES`
+  (`support/mod.rs:6–10`; `cw-testkit`'s `child::isolated` clears the
+  environment and sets them, read at the pinned revision `99619ff`, not in
+  this tree). Named additions go on top of the defaults: `Fixture::git` adds
+  `GIT_CONFIG_NOSYSTEM` and the Git author and committer identity
+  (`support/mod.rs:161–166`). The wait polls `try_wait` in-process to the
+  deadline (`support/mod.rs:287–292`), which is the liveness check §R17 asks
   for.
 - **§R22: met for wall-clock deadlines; ceilings wait for the owner.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
