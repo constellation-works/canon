@@ -384,9 +384,16 @@ STD-03@3:
   `ChildGuard` (:343–349), and `try_wait` is polled to a deadline set after the
   spawn (:350–361). A copy still running then panics with
   `executable copy did not finish within`; the guard's drop kills it, and
-  `reap` waits at most 5 seconds for it (:300–309). Not bounded: a direct
-  `Command::output()` or `status()` in a test, such as `check.rs:85`. How many
-  direct calls exist is not counted here. No test polls a child through a shell
+  `reap` waits at most 5 seconds for it (:300–309). The checksum probe itself
+  is guarded: `Checksum::backing` delegates to `backing_in`
+  (`crates/canon/tests/check.rs:91–99`), which resolves either tool through
+  `which_lookup_in` (`:129–163`). That lookup owns the spawned child with a
+  `ChildGuard` (`:138–141`), polls `try_wait` to `WHICH_TIMEOUT` (`:70`,
+  :142–163), and drains output with `finish_with_timeout` (:148), so a stalled
+  `which` counts as missing instead of blocking. Other direct test waits remain
+  unbounded: `check.rs` has 17 direct `Command::output()` or `status()` calls
+  at lines 485, 510, 534, 628, 676, 852, 865, 933, 983, 1052, 1384, 1401,
+  1444, 1454, 1472, 1484 and 1736. No test polls a child through a shell
   loop, and no Rust
   source under `crates/` re-execs itself (`current_exe` appears in no `.rs`
   file). The fixtures start a child from a cleared environment with four
