@@ -11,7 +11,7 @@ use crate::app::fetch::declared;
 use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::frontmatter::{self, Binds};
-use crate::format::index::{self, Check, Index as Facts, Stamp, State};
+use crate::format::index::{self, Check, Index as Facts, State};
 use crate::format::lint::adopter;
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
 use crate::format::vendor::lock::{Lock, Unreadable};
@@ -219,10 +219,7 @@ impl Loaded {
             .iter()
             .map(|line| {
                 let entry = facts.and_then(|facts| facts.get(&line.number));
-                let added = match entry.map(|entry| &entry.added) {
-                    Some(Stamp::Known(dated)) => dated.version,
-                    Some(Stamp::Unknown(_)) | None => 0,
-                };
+                let added = entry.and_then(|entry| entry.added.version()).unwrap_or(0);
                 let changed = entry
                     .and_then(|entry| entry.changed.as_ref())
                     .map_or(0, |dated| dated.version);

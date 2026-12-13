@@ -877,10 +877,7 @@ pub fn view(canon: &Canon, tree: &Tree) -> View {
 /// added, changed or retired.
 fn latest(facts: &Facts, key: Option<&str>) -> u32 {
     let stamps = |added: &Stamp, changed: Option<u32>, retired: Option<u32>| {
-        let added = match added {
-            Stamp::Known(dated) => dated.version,
-            Stamp::Unknown(_) => 0,
-        };
+        let added = added.version().unwrap_or(0);
         added.max(changed.unwrap_or(0)).max(retired.unwrap_or(0))
     };
     let rules = facts
@@ -1277,10 +1274,7 @@ fn reach_lint(
                 continue;
             };
             let own = facts.rules.get(&number).map_or(0, |entry| {
-                let added = match &entry.added {
-                    Stamp::Known(dated) => dated.version,
-                    Stamp::Unknown(_) => 0,
-                };
+                let added = entry.added.version().unwrap_or(0);
                 added.max(entry.changed.as_ref().map_or(0, |dated| dated.version))
             });
             if let Some(changed) = realized

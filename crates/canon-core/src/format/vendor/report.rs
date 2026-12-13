@@ -9,7 +9,7 @@ use super::lock::{Lock, Unreadable};
 use super::{LOCK, Standard};
 use crate::format::adopt::parse_citation;
 use crate::format::config::Deviation;
-use crate::format::index::{self, Stamp};
+use crate::format::index;
 use crate::format::{Tree, frontmatter, rule, standard_id};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -206,12 +206,8 @@ pub fn deviations(deviations: &[Deviation], standards: &[Standard], new: &Tree) 
         else {
             continue;
         };
-        let added = match entry.added {
-            Stamp::Known(dated) => Some(dated.version),
-            Stamp::Unknown(_) => None,
-        };
         let last = [
-            added,
+            entry.added.version(),
             entry.changed.map(|dated| dated.version),
             entry.retired.map(|dated| dated.version),
         ]
