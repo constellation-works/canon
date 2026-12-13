@@ -53,6 +53,9 @@ struct Comparison<'a> {
     current: Option<&'a Tree>,
     view: Option<lint::View>,
     principles: Option<PrinciplesPin>,
+    /// The canon's principles, which an adopter's citation of a retired one
+    /// is resolved against.
+    principle_set: Option<crate::format::principle::Principles>,
     today: String,
     closed_tasks: std::collections::BTreeSet<String>,
 }
@@ -84,9 +87,11 @@ pub(super) fn read(
         });
     }
     let current = (canon.format == 2).then_some(&tree);
-    let active_version = current
+    let principle_set = current
         .and_then(|tree| tree.text(crate::format::principle::FILE))
-        .map(|text| crate::format::principle::parse(&text).0)
+        .map(|text| crate::format::principle::parse(&text).0);
+    let active_version = principle_set
+        .as_ref()
         .filter(|item| item.status.as_deref() == Some("active"))
         .and_then(|item| item.version);
     let principles = match active_version {
@@ -102,6 +107,7 @@ pub(super) fn read(
         current,
         view: current.map(|tree| lint::view(&canon, tree)),
         principles,
+        principle_set,
         today: ctx.now().date().to_string(),
         closed_tasks,
     };
@@ -476,6 +482,13 @@ fn vendored(
             &comparison.today,
             &comparison.closed_tasks,
         ));
+        findings.extend(citations(
+            repository,
+            commit,
+            &adopt.path,
+            view,
+            comparison.principle_set.as_ref(),
+        )?);
         if let Some(lock) = &lock {
             let pinned = std::cell::OnceCell::new();
             for pin in &mut pins {
@@ -513,6 +526,42 @@ fn vendored(
         scripts,
         baseline: baseline_at(repository, commit),
     })
+}
+
+/// The `citation_forwarded` notes for the adopter's tracked text files at
+/// `commit`: the tree at the ref, without the vendored copy under `path`
+/// and without `canon.toml`, whose deviations have their own findings
+/// (design §8.2). A file that cannot be read whole (past the size cap, or
+/// with a name that is not plain) is skipped: it is no tamper of the copy.
+fn citations(
+    repository: &Repository,
+    commit: &str,
+    path: &str,
+    view: &lint::View,
+    principles: Option<&crate::format::principle::Principles>,
+) -> Result<Vec<lint::Problem>, GitError> {
+    let vendored = format!("{path}/");
+    let mut notes = Vec::new();
+    for file in repository.citing_paths(commit)? {
+        if file.starts_with(&vendored) || file == config::FILE {
+            continue;
+        }
+        let bytes = match repository.read(commit, &file) {
+            Ok(bytes) => bytes,
+            Err(
+                GitError::NotFound { .. }
+                | GitError::NotRegular { .. }
+                | GitError::TooLarge { .. }
+                | GitError::OutsideRoot { .. }
+                | GitError::NameInvalid { .. },
+            ) => continue,
+            Err(err) => return Err(err),
+        };
+        if let Ok(text) = String::from_utf8(bytes) {
+            notes.extend(lint::adopter::citations(&file, &text, view, principles));
+        }
+    }
+    Ok(notes)
 }
 
 /// The total `canon.baseline` at `commit` records for each rule, from git

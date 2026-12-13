@@ -25,6 +25,13 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use support::{Fixture, text, tree};
 
+/// The format 2 fixture canon, which retired `STD-03` into `STD-01 §R1`
+/// and `CP-1`.
+const CANON_TWO: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../canon-core/tests/fixture/canon-two"
+);
+
 /// The adopters the canon declares: three cloned in the clones directory,
 /// one not cloned.
 const ADOPTERS: &str = r#"
@@ -1213,4 +1220,60 @@ fn fetched_is_when_the_ref_was_updated_not_when_its_commit_was_made() {
     let adopter = named(&read, "second");
     assert_eq!(adopter["commit"], newer.as_str(), "{adopter}");
     assert!(adopter["fetched"].is_null(), "{adopter}");
+}
+
+/// The `citation_forwarded` messages in `adopter`'s findings.
+fn forwarded(adopter: &Value) -> Vec<String> {
+    adopter["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|problem| problem["code"] == "citation_forwarded")
+        .map(|problem| problem["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn status_notes_a_citation_of_a_retired_rule_outside_the_vendored_copy() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(Path::new(CANON_TWO), &dir);
+    fx.git(&dir, &["init", "-q"]);
+    commit(&fx, &dir, "canon");
+    let clones = fx.elsewhere("clones");
+    let adopter = clones.join("example-app");
+    std::fs::create_dir_all(adopter.join("docs/standards/STD-01-commit-messages")).unwrap();
+    std::fs::write(
+        adopter.join("canon.toml"),
+        format!(
+            "[adopt]\nformat = 2\ncanon = \"{}\"\nstandards = [\"STD-01\"]\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(adopter.join("README.md"), "No citation here.\n").unwrap();
+    // The retired id is cited only inside the vendored copy.
+    std::fs::write(
+        adopter.join("docs/standards/STD-01-commit-messages/STD-01.md"),
+        "Once STD-03 §R1 said so.\n",
+    )
+    .unwrap();
+    fx.git(&adopter, &["init", "-q"]);
+    publish(&fx, &adopter, "adopt");
+    let clean = status(&fx, &dir, &clones);
+    let findings = forwarded(named(&clean, "example-app"));
+    assert!(findings.is_empty(), "{findings:?}");
+
+    std::fs::create_dir_all(adopter.join("docs")).unwrap();
+    std::fs::write(
+        adopter.join("docs/guide.md"),
+        "Follow STD-03 §R1 and STD-01 §R1 here.\n",
+    )
+    .unwrap();
+    publish(&fx, &adopter, "cite");
+    let read = status(&fx, &dir, &clones);
+    assert_eq!(
+        forwarded(named(&read, "example-app")),
+        ["docs/guide.md: STD-03 §R1 is retired; it ends in STD-01 §R1"]
+    );
 }

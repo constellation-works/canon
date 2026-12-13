@@ -14,6 +14,9 @@ const HISTORY_CAP: usize = 64 << 20;
 /// read narrows to before the parser reads it whole.
 const CITED: &str = "[Ss][Tt][Dd]-[0-9]+(@[0-9]+)?[[:space:]]*§";
 
+/// The extended pattern of a principle citation's start, `CP-n`.
+const PRINCIPLE: &str = "[Cc][Pp]-[0-9]";
+
 /// A citation-bearing line of a tracked file at a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cited {
@@ -87,6 +90,45 @@ impl Repository {
                     path: path.to_owned(),
                     line: line.to_owned(),
                 })
+            })
+            .collect())
+    }
+
+    /// Every text file tracked at `commit` that may cite a rule or a
+    /// principle, `STD-nn §` or `CP-n`, in path order. A file listed may
+    /// still cite nothing once read whole.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the commit is unknown, or `git` fails or prints past
+    /// its cap.
+    pub fn citing_paths(&self, commit: &str) -> Result<Vec<String>, Error> {
+        const CALL: &str = "grep";
+        let git = self.git(CALL)?;
+        let commit = object(&git, commit)?;
+        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, ""))?;
+        let reply = git
+            .run(
+                &Call::new(CALL)
+                    .flag("-I")
+                    .flag("-l")
+                    .flag("--null")
+                    .flag("--no-color")
+                    .flag("-E")
+                    .value("-e", CITED)
+                    .value("-e", PRINCIPLE)
+                    .rev(&rev)
+                    .exits(&[0, 1])
+                    .stdout_cap(HISTORY_CAP),
+            )
+            .map_err(|err| translate(err, ""))?;
+        let prefix = format!("{}:", commit.as_str());
+        Ok(reply
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter_map(|record| {
+                let path = std::str::from_utf8(record).ok()?.strip_prefix(&prefix)?;
+                Some(path.to_owned())
             })
             .collect())
     }
