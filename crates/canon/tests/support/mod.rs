@@ -238,9 +238,27 @@ impl ChildGuard {
         self.finish_with_timeout(CHILD_TIMEOUT)
     }
 
-    pub fn finish_with_timeout(mut self, timeout: Duration) -> Output {
+    pub fn finish_with_timeout(self, timeout: Duration) -> Output {
+        match self.collect(timeout, None) {
+            Ok(output) => output,
+            Err(stalled) => panic!("{stalled}"),
+        }
+    }
+
+    /// [`finish_with_timeout`](Self::finish_with_timeout) for a caller that
+    /// treats a stall as an answer: exit and both pipes share one deadline
+    /// from the call, each stream keeps at most `limit` bytes and the rest is
+    /// read and dropped so a chatty child never blocks on a full pipe. A stall
+    /// returns `None` and the guard kills the child as it drops.
+    pub fn finish_bounded(self, timeout: Duration, limit: usize) -> Option<Output> {
+        self.collect(timeout, Some(limit)).ok()
+    }
+
+    /// Drain both pipes while polling for exit, all under one deadline.
+    fn collect(mut self, timeout: Duration, limit: Option<usize>) -> Result<Output, &'static str> {
         let child = self.child();
         drop(child.stdin.take());
+        let deadline = Instant::now() + timeout;
         let (send, recv) = std::sync::mpsc::sync_channel(2);
         for (index, pipe) in [
             child
@@ -259,36 +277,33 @@ impl ChildGuard {
             std::thread::spawn(move || {
                 let mut data = Vec::new();
                 let result = match pipe {
-                    Some(mut pipe) => pipe.read_to_end(&mut data).map(|_| data),
+                    Some(mut pipe) => read_capped(&mut pipe, &mut data, limit).map(|()| data),
                     None => Ok(data),
                 };
                 let _ = send.send((index, result));
             });
         }
         drop(send);
-        let deadline = Instant::now() + timeout;
         let status = loop {
             match child.try_wait().expect("poll child") {
                 Some(status) => break status,
                 None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                None => {
-                    panic!("child timed out");
-                }
+                None => return Err("child timed out"),
             }
         };
         let mut streams = [Vec::new(), Vec::new()];
         for _ in 0..2 {
             let (index, result) = recv
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("child pipe timed out");
+                .map_err(|_| "child pipe timed out")?;
             streams[index] = result.expect("read child pipe");
         }
         let [stdout, stderr] = streams;
-        Output {
+        Ok(Output {
             status,
             stdout,
             stderr,
-        }
+        })
     }
 }
 
@@ -298,6 +313,26 @@ impl Drop for ChildGuard {
             let _ = child.kill();
             reap(&mut child);
         }
+    }
+}
+
+/// Read `pipe` to its end, keeping at most `limit` bytes (all when `None`).
+fn read_capped(
+    pipe: &mut dyn Read,
+    data: &mut Vec<u8>,
+    limit: Option<usize>,
+) -> std::io::Result<()> {
+    let Some(limit) = limit else {
+        return pipe.read_to_end(data).map(|_| ());
+    };
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = pipe.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
+        }
+        let keep = read.min(limit.saturating_sub(data.len()));
+        data.extend_from_slice(&chunk[..keep]);
     }
 }
 

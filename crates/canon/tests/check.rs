@@ -69,6 +69,10 @@ const CHECK_TOOLS: &[&str] = &[
 /// `cargo test`, where no outer runner timeout watches the fixture.
 const WHICH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The most bytes a `which` probe's stdout or stderr keeps; a path is short
+/// and the rest is read and dropped.
+const WHICH_CAPTURE_LIMIT: usize = 64 * 1024;
+
 /// The checksum utilities the vendored check accepts: it prefers
 /// `sha256sum` and falls back to `shasum -a 256`.
 #[derive(Clone, Copy)]
@@ -143,32 +147,19 @@ fn which_lookup_in(fx: &Fixture, tool: &str, path: Option<&OsStr>) -> Option<Str
     }
     cmd.arg(tool);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut guard = match cmd.spawn() {
+    let guard = match cmd.spawn() {
         Ok(child) => ChildGuard::new(child),
         Err(_) => return None,
     };
-    let deadline = Instant::now() + WHICH_TIMEOUT;
-    loop {
-        match guard.child().try_wait() {
-            Ok(Some(status)) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let drain = remaining.max(Duration::from_secs(2));
-                let output = guard.finish_with_timeout(drain);
-                if !status.success() {
-                    return None;
-                }
-                let found = text(&output.stdout).trim().to_owned();
-                return (!found.is_empty()).then_some(found);
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(_) => return None,
-        }
+    // Exit and both pipes share one deadline from the spawn, and the pipes
+    // drain while the child runs, so a probe that writes past a pipe buffer
+    // finishes and a stalled one counts as missing.
+    let output = guard.finish_bounded(WHICH_TIMEOUT, WHICH_CAPTURE_LIMIT)?;
+    if !output.status.success() {
+        return None;
     }
+    let found = text(&output.stdout).trim().to_owned();
+    (!found.is_empty()).then_some(found)
 }
 
 /// A folder holding the host's `which` and only `tool`, linked to the host's
@@ -300,6 +291,68 @@ fn a_stalled_checksum_lookup_does_not_hang_the_fixture() {
     assert!(
         elapsed < WHICH_TIMEOUT + Duration::from_secs(30),
         "a stalled lookup stayed bounded: {elapsed:?}"
+    );
+}
+
+/// `PATH` for a lookup that finds the shim in `dir` first and keeps the
+/// fixture's own `PATH` behind it for the shim's utilities.
+fn shim_path(fx: &Fixture, dir: &Path) -> std::ffi::OsString {
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .expect("the fixture sets PATH");
+    let mut path = dir.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+    path
+}
+
+/// A `which` that writes past a pipe buffer on stderr before it prints a path
+/// is accepted: the pipes drain while the child runs, within the deadline.
+#[test]
+fn a_chatty_checksum_lookup_is_accepted_within_the_deadline() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("chatty-which");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(
+        &dir.join("which"),
+        "#!/bin/sh\nhead -c 2097152 /dev/zero >&2\necho /opt/chatty/sha256sum\n",
+    );
+
+    let started = Instant::now();
+    let found = which_lookup_in(&fx, "sha256sum", Some(&shim_path(&fx, &dir)));
+    let elapsed = started.elapsed();
+
+    assert_eq!(found.as_deref(), Some("/opt/chatty/sha256sum"));
+    assert!(
+        elapsed < WHICH_TIMEOUT,
+        "the lookup beat its deadline: {elapsed:?}"
+    );
+}
+
+/// A `which` that exits but leaves a background child holding its stderr open
+/// counts as missing at the one deadline, instead of panicking from the pipe
+/// drain, and the checksum fallback stays available.
+#[test]
+fn a_lookup_that_retains_its_pipe_counts_as_missing() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("retained-which");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(
+        &dir.join("which"),
+        "#!/bin/sh\nsleep 20 &\necho /opt/retained/sha256sum\n",
+    );
+
+    let started = Instant::now();
+    let found = which_lookup_in(&fx, "sha256sum", Some(&shim_path(&fx, &dir)));
+    let elapsed = started.elapsed();
+
+    assert!(found.is_none(), "a retained pipe counts as missing");
+    assert!(
+        elapsed < WHICH_TIMEOUT + Duration::from_secs(5),
+        "the retained pipe stayed within the one deadline: {elapsed:?}"
     );
 }
 
