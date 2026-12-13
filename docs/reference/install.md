@@ -32,7 +32,7 @@ sh install.sh vX.Y.Z
 
 Run `sh install.sh --help` to see its usage line.
 
-The installer downloads that release's `canon-<target>` binary and its `.sha256` checksum over HTTPS, verifies the SHA-256 digest, and installs `canon` into `$CANON_INSTALL_DIR` (default `~/.local/bin`). Put that directory on your `PATH`.
+The installer downloads the release's `canon-checksums.txt` and `canon-checksums.txt.sig` over HTTPS and verifies the signature (RSA over SHA-256, with `openssl`) against the release signing key built into `install.sh`, the one committed as [`release-signing.pub`](../../release-signing.pub). Only then does it read the binary's SHA-256 from that list, download `canon-<target>`, verify its digest, and install `canon` into `$CANON_INSTALL_DIR` (default `~/.local/bin`). Put that directory on your `PATH`.
 
 It supports macOS and Linux with glibc on `arm64` (`aarch64`) and `x86_64` (`amd64`). The Linux binaries are GNU builds and do not run on musl systems such as Alpine; build from source there.
 
@@ -62,13 +62,14 @@ The [MCP server](mcp.md) reports that same version-and-commit string without the
 
 ## What the installer checks and refuses
 
-`install.sh` never runs a downloaded script. It downloads only the release binary and its `.sha256` file over HTTPS and exits 1 without installing on any of these conditions:
+`install.sh` never runs a downloaded script. It downloads only the signed checksum list, its signature and the release binary over HTTPS and exits 1 without installing on any of these conditions:
 
 | Condition | Why the installer refuses |
 |---|---|
 | Tag is not `vMAJOR.MINOR.PATCH` | Rejects missing tags, extra arguments, leading zeros or other characters |
 | Unsupported OS or CPU | Only macOS and Linux on `arm64`/`aarch64` or `x86_64`/`amd64` are supported |
 | Linux on musl or unconfirmed glibc | GNU binaries fail on musl; `ldd --version` must confirm glibc |
-| Missing `curl` or SHA-256 tool | Requires `curl` and either `sha256sum` or `shasum` on `PATH` |
-| Invalid or mismatched `.sha256` | Requires 64 lowercase hex digits matching the downloaded binary |
+| Missing `curl`, `openssl` or SHA-256 tool | Requires `curl`, `openssl` and either `sha256sum` or `shasum` on `PATH` |
+| Checksum list or signature missing, or the signature does not verify | The list must be signed by the canon release key before any checksum in it is trusted |
+| List does not name the binary exactly once, or the digest is invalid or mismatched | Requires one entry of 64 lowercase hex digits matching the downloaded binary |
 | Destination is a link or directory | Refuses to replace a symlink or directory at `$CANON_INSTALL_DIR/canon` |

@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check release-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check release-key-check release-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -51,6 +51,7 @@ help:
 	@echo "  make plugin-check     Check the plugin's skill mirror, versions and MCP entries"
 	@echo "  make plugin-sync      Mirror skills/canon/ into plugin/skills/canon/"
 	@echo "  make release-version-check  Check Cargo.lock, npm and plugin versions match Cargo.toml"
+	@echo "  make release-key-check    Check install.sh trusts exactly release-signing.pub"
 	@echo "  make release-test         The release publish and promotion scripts, offline"
 	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
@@ -230,6 +231,11 @@ plugin-sync:
 release-version-check:
 	python3 -I scripts/check-release-version.py
 
+# install.sh embeds the one release signing public key committed as
+# release-signing.pub (RELEASING.md, Release signing key).
+release-key-check:
+	sh scripts/check-installer-pubkey.sh
+
 # The release publish and promotion scripts against a fake gh and scratch
 # repositories (STD-16 R3 to R10); needs bash and Git 2.38 or later.
 release-test:
@@ -258,7 +264,7 @@ feature-board:
 doc-index:
 	python3 scripts/generate-doc-index.py
 
-ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check release-test orbit-plugin-check
+ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check release-key-check release-test orbit-plugin-check
 
 ci-lint: clippy deny
 

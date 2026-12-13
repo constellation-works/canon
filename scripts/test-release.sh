@@ -75,28 +75,41 @@ esac
 EOF
 chmod +x "$work/bin/gh"
 
-# A candidate: a checkout with CHANGELOG.md and install.sh, and a dist
-# directory holding every target's binary and checksum.
+# A candidate: a checkout with CHANGELOG.md, install.sh and the release
+# signing public key (the fixture's own throwaway key pair, whose private half
+# is key.pem), and a dist directory holding every target's binary and checksum.
 candidate() {
     local dir=$1
     rm -rf "$dir" && mkdir -p "$dir/dist" "$dir/gh"
     printf '# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-12-13\n\n- The notes.\n\n## 1.2.2 - 2026-12-01\n\n- Older.\n' >"$dir/CHANGELOG.md"
     echo 'echo install' >"$dir/install.sh"
+    openssl genrsa -out "$dir/key.pem" 2048 >/dev/null 2>&1
+    openssl rsa -in "$dir/key.pem" -pubout -out "$dir/release-signing.pub" >/dev/null 2>&1
     for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
         echo "binary $target" >"$dir/dist/canon-$target"
         sha256 "$dir/dist/canon-$target" >"$dir/dist/canon-$target.sha256"
     done
 }
 
-publish() {
-    local dir=$1 tag=$2
+# publish_signed_by DIR TAG PEM: run the publish script with PEM as the signing
+# secret ("" leaves it empty).
+publish_signed_by() {
+    local dir=$1 tag=$2 pem=$3
     (cd "$dir" && PATH="$work/bin:$PATH" FAKE_GH="$dir/gh" REPO=example/canon \
+        CANON_RELEASE_SIGNING_KEY_PEM="$pem" \
         bash "$root/scripts/release-publish.sh" "$tag" dist)
 }
 
-# The release view a public release with exactly the candidate's assets gives.
+publish() {
+    publish_signed_by "$1" "$2" "$(cat "$1/key.pem")"
+}
+
+# The release view a public release with exactly the candidate's assets gives:
+# the script's own run supplies the signed checksum files, and its recorded
+# create call is cleared so a retry can be seen to write nothing.
 public_release() {
     local dir=$1
+    publish "$dir" v1.2.3 && rm "$dir/gh/create" || return 1
     {
         echo false
         for asset in "$dir/install.sh" "$dir"/dist/*; do
@@ -109,11 +122,62 @@ fresh_tag_publishes_every_asset_with_its_notes() {
     local dir=$work/fresh
     candidate "$dir"
     publish "$dir" v1.2.3 &&
-        [[ $(grep -c '^dist/canon-' "$dir/gh/create") -eq 8 ]] &&
+        [[ $(grep -c '^dist/canon-' "$dir/gh/create") -eq 10 ]] &&
         grep -qx install.sh "$dir/gh/create" &&
+        grep -qx dist/canon-checksums.txt "$dir/gh/create" &&
+        grep -qx dist/canon-checksums.txt.sig "$dir/gh/create" &&
         ! grep -qx -- --draft "$dir/gh/create" &&
         grep -qx -- '- The notes.' "$dir/gh/notes" &&
         ! grep -q Older "$dir/gh/notes"
+}
+
+# The signed list covers every asset but itself and its signature, install.sh
+# included, in `sha256sum` format; the signature verifies against the committed
+# public key and fails against a changed list.
+checksums_list_every_asset_and_verify() {
+    local dir list
+    dir=$work/signed
+    candidate "$dir"
+    publish "$dir" v1.2.3 || return 1
+    list=$dir/dist/canon-checksums.txt
+    [[ $(wc -l <"$list") -eq 9 ]] &&
+        grep -qx "$(sha256 "$dir/install.sh")  install.sh" "$list" &&
+        for asset in "$dir"/dist/canon-*-*; do
+            grep -qx "$(sha256 "$asset")  $(basename "$asset")" "$list" || return 1
+        done &&
+        openssl dgst -sha256 -verify "$dir/release-signing.pub" \
+            -signature "$dir/dist/canon-checksums.txt.sig" "$list" &&
+        echo tampered >>"$list" &&
+        ! openssl dgst -sha256 -verify "$dir/release-signing.pub" \
+            -signature "$dir/dist/canon-checksums.txt.sig" "$list"
+}
+
+unset_signing_key_refuses() {
+    local dir=$work/nokey said
+    candidate "$dir"
+    ! said=$(publish_signed_by "$dir" v1.2.3 "" 2>&1) && [[ ! -f "$dir/gh/create" ]] &&
+        grep -q CANON_RELEASE_SIGNING_KEY_PEM <<<"$said"
+}
+
+key_that_does_not_match_the_public_key_refuses() {
+    local dir=$work/wrongkey said
+    candidate "$dir"
+    openssl genrsa -out "$dir/other.pem" 2048 >/dev/null 2>&1
+    ! said=$(publish_signed_by "$dir" v1.2.3 "$(cat "$dir/other.pem")" 2>&1) &&
+        [[ ! -f "$dir/gh/create" ]] && grep -q 'does not verify' <<<"$said"
+}
+
+garbage_signing_key_refuses() {
+    local dir=$work/garbagekey
+    candidate "$dir"
+    ! publish_signed_by "$dir" v1.2.3 'not a key' && [[ ! -f "$dir/gh/create" ]]
+}
+
+missing_public_key_refuses() {
+    local dir=$work/nopub
+    candidate "$dir"
+    rm "$dir/release-signing.pub"
+    ! publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
 }
 
 missing_asset_refuses() {
@@ -276,7 +340,10 @@ inherited_git_environment_leaves_caller_untouched() {
     done
 }
 
-for case in fresh_tag_publishes_every_asset_with_its_notes missing_asset_refuses \
+for case in fresh_tag_publishes_every_asset_with_its_notes \
+    checksums_list_every_asset_and_verify unset_signing_key_refuses \
+    key_that_does_not_match_the_public_key_refuses garbage_signing_key_refuses \
+    missing_public_key_refuses missing_asset_refuses \
     checksum_mismatch_refuses no_changelog_section_refuses non_version_tag_refuses \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
     existing_draft_refuses gate_passes_for_a_tag_on_agent_main gate_refuses_a_tag_off_agent_main \

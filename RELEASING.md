@@ -11,7 +11,7 @@ updated_date: 2026-12-13
 
 Validate the exact reviewed commit on `agent-main` with CI and version checks, then push an annotated `vX.Y.Z` tag: the release workflow builds, verifies and publishes the GitHub release. Promote the tag to `main` afterwards, as a separate step. Canon follows [STD-16](docs/standards/STD-16-release-engineering/STD-16.md).
 
-Pushing the tag is the operator action that publishes; preparation, pull requests, manual workflow runs and merges to `main` create no GitHub release, and nothing publishes npm. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`, depending on the `cw-kit` satellites by git revision): a release is the tag, its GitHub release (`install.sh` and four platform binaries), and the `@orbit-tools/canon` npm proxy package.
+Pushing the tag is the operator action that publishes; preparation, pull requests, manual workflow runs and merges to `main` create no GitHub release, and nothing publishes npm. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`, depending on the `cw-kit` satellites by git revision): a release is the tag, its GitHub release (`install.sh`, four platform binaries and a signed checksum list), and the `@orbit-tools/canon` npm proxy package.
 
 ## Validate the candidate
 
@@ -31,6 +31,7 @@ Pushing the tag is the operator action that publishes; preparation, pull request
 | `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make release-version-check`, `make plugin-check` |
 | `plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
+| `release-signing.pub`, `install.sh` | The embedded release signing public key | `make release-key-check` |
 
 ## Publish after confirmation
 
@@ -43,10 +44,10 @@ git push origin vX.Y.Z
 
 The tag push triggers the [release workflow](.github/workflows/release.yml). It fails if the tag does not match `v` plus the second word of `canon --version` (the commit follows in parentheses). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`.
 
-When every build passed, the workflow's publish job runs [`scripts/release-publish.sh`](scripts/release-publish.sh). It refuses, writing nothing, if an asset is missing, a binary does not match its `.sha256`, or `CHANGELOG.md` has no section for the version. Otherwise it publishes `install.sh`, the four `canon-<target>` binaries and their `.sha256` files, with that section as the notes, in one public release; there is no draft to publish by hand. A re-run never replaces a release: it finishes without writing when the public release's asset digests equal the rebuilt ones, and fails otherwise or when a draft exists for the tag.
+When every build passed, the workflow's publish job runs [`scripts/release-publish.sh`](scripts/release-publish.sh). It refuses, writing nothing, if an asset is missing, a binary does not match its `.sha256`, `CHANGELOG.md` has no section for the version, or the signing secret is missing. Otherwise it writes `canon-checksums.txt`, signs it, checks the signature against the committed `release-signing.pub` (see [Release signing key](#release-signing-key)), and publishes `install.sh`, the four `canon-<target>` binaries, their `.sha256` files, `canon-checksums.txt` and `canon-checksums.txt.sig`, with that section as the notes, in one public release; there is no draft to publish by hand. A re-run never replaces a release: it finishes without writing when the public release's asset digests equal the rebuilt ones, and fails otherwise or when a draft exists for the tag.
 
-1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets plus `install.sh`.
-2. Smoke-test the published release in a disposable directory with `CANON_INSTALL_DIR` and confirm the installed binary prints the expected version:
+1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig` and `install.sh`.
+2. Smoke-test the published release in a disposable directory with `CANON_INSTALL_DIR` and confirm the installed binary prints the expected version (the installer refuses unless the checksum signature verifies; it needs `openssl`):
 
    ```sh
    dir=$(mktemp -d)
@@ -57,6 +58,36 @@ When every build passed, the workflow's publish job runs [`scripts/release-publi
    ```
 
 3. Promote the tag to `main` (below).
+
+## Release signing key
+
+Every release carries `canon-checksums.txt`, a [`sha256sum`](https://www.gnu.org/software/coreutils/manual/html_node/sha256sum-invocation.html)-format list of every other asset (`install.sh` included, but not itself or its signature), and `canon-checksums.txt.sig`, a detached RSA PKCS#1 v1.5 signature over its SHA-256 made as Orbit's release is:
+
+```sh
+openssl dgst -sha256 -sign "$key" -out canon-checksums.txt.sig canon-checksums.txt
+openssl dgst -sha256 -verify release-signing.pub -signature canon-checksums.txt.sig canon-checksums.txt
+```
+
+- **Public key.** [`release-signing.pub`](release-signing.pub) (key id `canon-release-key-1`; RSA 3072-bit, DER SHA-256 `82b413a94819422839126be7d14ab338c583e6d695c53b45503b4b93ca1fc16c`). `install.sh` embeds the same bytes and trusts no other key; `make release-key-check` fails when the two differ. The constellation CLI compiles the key into itself to install canon.
+- **Private key.** Actions secret `CANON_RELEASE_SIGNING_KEY_PEM` of `constellation-works/canon`, a PEM private key whose public half is `release-signing.pub`. It is canon's own key, not shared with another tool. The publish job passes it only to `scripts/release-publish.sh`, which refuses to publish when it is missing or its signature does not verify against the committed key.
+- **Verification.** `install.sh` downloads `canon-checksums.txt` and its signature, verifies the signature with the embedded key, and only then reads the binary's checksum from the list; it refuses a missing or invalid signature, a list that does not name the binary exactly once, or a binary that does not match. `openssl` is required. `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key for tests, and only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. The `@orbit-tools/canon` npm package still checks only the per-binary `.sha256` file and does not verify this signature.
+
+### Set up the key (one-time, operator)
+
+Generating the key pair and storing the secret is the operator's act; no task or agent does it, and none needs the private key:
+
+1. Generate the pair offline: `openssl genrsa -out canon-release-key.pem 3072`, then `openssl rsa -in canon-release-key.pem -pubout -out release-signing.pub`.
+2. Store the private key as the Actions secret: `gh secret set CANON_RELEASE_SIGNING_KEY_PEM --repo constellation-works/canon < canon-release-key.pem`. Keep an offline backup in custody independent of GitHub, then remove the working copy.
+3. Commit `release-signing.pub` and the same block in `install.sh`; run `make release-key-check`.
+
+### Rotate or revoke the key
+
+Each release's `install.sh` embeds the key that signed that release, so published releases keep installing after a rotation. Rotation changes who is trusted, so it is the operator's decision:
+
+1. Generate the successor pair offline, with custody independent of the old private key.
+2. Replace `release-signing.pub` and the embedded block in `install.sh` together, name the new key `canon-release-key-N+1` here, and update `CANON_RELEASE_SIGNING_KEY_PEM`. Run `make release-key-check` and `make release-test`.
+3. Cut a release; it is the first signed by the successor. Tell the constellation CLI's owner to compile in the new key before that release, or it cannot install it.
+4. After a compromise, publish a patch signed by the new key, and delete or mark the exposed releases as broken in their notes.
 
 ## Promote to main
 
@@ -123,7 +154,7 @@ Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken r
 
 ## A dry run
 
-Start Actions -> `release binaries` -> **Run workflow** — or open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/**`, `install.sh`, `scripts/test-install.sh`, or `scripts/release-publish.sh`. It builds and smoke-tests all four targets exactly as a tag does, and publishes nothing.
+Start Actions -> `release binaries` -> **Run workflow** — or open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/**`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub`. It builds and smoke-tests all four targets exactly as a tag does, and publishes and signs nothing.
 
 ## Install
 
