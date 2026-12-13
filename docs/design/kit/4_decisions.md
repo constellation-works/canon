@@ -263,15 +263,27 @@ call sites.
 - No authorization, escape hatch, consent, plugin registry or security token:
   STD-05@1 §R3, §R4, §R21, §R22 and §R25. Staging names are not tokens
   (`git/mirror.rs:451`).
-- No capability-dependent tests: no test checks the host at run time and
-  returns early (STD-04@3 §R8). One test is a compile-time platform gate:
-  `published_executable_runs_with_an_inherited_writer`
-  (`crates/canon/tests/check.rs:202`) is `cfg(target_os = "linux")`. The Ubuntu
-  `ci` job (`.github/workflows/ci.yml`) runs it. The macOS `ci` job
-  (`.github/workflows/ci-macos.yml`) runs the same `make ci` but compiles the
-  test out, and that job is skipped for a pull request that changes only
-  Markdown (its `scope` job). So the inherited-writer `ETXTBSY` regression has
-  Linux coverage only.
+- Capability-dependent tests skip visibly (STD-04@3 §R8): no silent early
+  return. The relay suite probes the host at run time:
+  `a_relay_pickup_that_cannot_be_queued_is_warned_and_retried_by_each_import`
+  (`crates/canon/tests/inbox.rs:1388`) returns early through
+  `directory_mode_binds` (:1457), which writes a probe into the mode-0500
+  outbox and, when the caller bypasses directory permissions (root or
+  `CAP_DAC_OVERRIDE`), prints the missing capability to stderr and asserts
+  `CI` is unset so the skip fails in CI. Two further tests are compile-time
+  platform gates (`cfg(target_os = "linux")`), compiled out on macOS rather
+  than skipped at run time: `published_executable_runs_with_an_inherited_writer`
+  (`crates/canon/tests/check.rs:202`) and
+  `a_tree_refuses_a_name_that_is_not_utf8`
+  (`crates/canon-core/tests/worktree.rs:219`). The Ubuntu `ci` job
+  (`.github/workflows/ci.yml`) runs all three. The macOS `ci` job
+  (`.github/workflows/ci-macos.yml`) runs the same `make ci` with the two
+  Linux-gated tests compiled out, and its `scope` job skips it only for a
+  pull request whose every changed path — renames counted through
+  `previous_filename` — is root Markdown or Markdown under `docs/`
+  (`^([^/]+|docs/.+)\.md$` at `ci-macos.yml:42`); a pull request touching
+  Markdown elsewhere (for example `skills/canon/SKILL.md` alone) still runs
+  macOS. So the inherited-writer `ETXTBSY` regression has Linux coverage only.
 
 ### Exercised rules
 
