@@ -11,7 +11,7 @@ pub use structure::{Gone, PartSummary, Summary, View, view};
 
 use crate::format::adopt;
 use crate::format::config::{self, Canon};
-use crate::format::index::{self, Check, Entry, Index, Stamp, State};
+use crate::format::index::{self, Check, Dated, Entry, Index, Stamp, State};
 use crate::format::rule::{self, Bullet};
 use crate::format::{FileKind, Tree, date, frontmatter, wrap};
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,6 +96,14 @@ pub struct Standard {
     pub title: Option<String>,
     /// The number of live rules.
     pub live: usize,
+}
+
+/// Inputs shared by the per-rule checks.
+struct RuleEntryContext<'a> {
+    id: &'a str,
+    parsed: &'a Index,
+    version: Option<u32>,
+    scripts: &'a BTreeSet<String>,
 }
 
 /// The problems of one standard, collected under its id.
@@ -579,60 +587,25 @@ fn lint_index(
     }
     let mut named_scripts = BTreeSet::new();
     for (number, entry) in parsed {
-        let Some(bullet) = by_number.get(number) else {
-            findings.error(
-                "index_extra",
-                format!("{id}: rules.toml has [R{number}], which no rule bullet defines"),
-            );
-            continue;
-        };
-        for reason in entry_problems(entry, version) {
-            findings.error(
-                "index_invalid",
-                format!("{id}: rules.toml [R{number}]: {reason}"),
-            );
-        }
-        let state_matches = (entry.state == State::Retired) == bullet.retired;
-        if !state_matches || entry.cluster != bullet.cluster {
-            findings.error(
-                "index_mismatch",
-                format!(
-                    "{id}: rules.toml [R{number}] disagrees with its bullet on state or cluster"
-                ),
-            );
-        }
-        if entry.state == State::Live && entry.merged_into.is_some() {
-            findings.error(
-                "merge_invalid",
-                format!("{id}: R{number} is live, so it cannot be merged into another rule"),
-            );
-        } else if let Some(target) = &entry.merged_into
-            && let Err(reason) = merge_chain(parsed, *number, target)
+        let bullet = by_number.get(number).copied();
+        lint_rule_entry(
+            findings,
+            &RuleEntryContext {
+                id,
+                parsed,
+                version,
+                scripts,
+            },
+            *number,
+            entry,
+            bullet,
+            (false, "state or cluster"),
+            why.get(number).map_or("", String::as_str),
+        );
+        if bullet.is_some()
+            && let Some(script) = &entry.script
         {
-            findings.error(
-                "merge_invalid",
-                format!("{id}: R{number} merged_into {target}: {reason}"),
-            );
-        }
-        if let Some(script) = &entry.script {
             named_scripts.insert(script.clone());
-            if !scripts.contains(script) {
-                findings.error(
-                    "script_missing",
-                    format!("{id}: R{number} names {script}, which does not exist"),
-                );
-            }
-        }
-        let entry_text = why.get(number).map_or("", String::as_str);
-        for reference in entry
-            .refs
-            .iter()
-            .filter(|reference| !entry_text.contains(reference.as_str()))
-        {
-            findings.error(
-                "ref_unstated",
-                format!("{id}: R{number} ref {reference:?} is not in its why.md entry"),
-            );
         }
     }
     for script in scripts.difference(&named_scripts) {
@@ -643,15 +616,94 @@ fn lint_index(
     }
 }
 
-/// What is wrong with one index entry on its own.
-fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
+/// Check the facts shared by both formats, leaving script ownership to the caller.
+fn lint_rule_entry(
+    findings: &mut Findings<'_>,
+    context: &RuleEntryContext<'_>,
+    number: u32,
+    entry: &Entry,
+    bullet: Option<&Bullet>,
+    mismatch: (bool, &str),
+    entry_text: &str,
+) {
+    let RuleEntryContext {
+        id,
+        parsed,
+        version,
+        scripts,
+    } = context;
+    let Some(bullet) = bullet else {
+        findings.error(
+            "index_extra",
+            format!("{id}: rules.toml has [R{number}], which no rule bullet defines"),
+        );
+        return;
+    };
+    for reason in entry_problems(entry, *version) {
+        findings.error(
+            "index_invalid",
+            format!("{id}: rules.toml [R{number}]: {reason}"),
+        );
+    }
+    let state_matches = (entry.state == State::Retired) == bullet.retired;
+    if !state_matches || entry.cluster != bullet.cluster || mismatch.0 {
+        findings.error(
+            "index_mismatch",
+            format!(
+                "{id}: rules.toml [R{number}] disagrees with its bullet on {}",
+                mismatch.1
+            ),
+        );
+    }
+    if entry.state == State::Live && entry.merged_into.is_some() {
+        findings.error(
+            "merge_invalid",
+            format!("{id}: R{number} is live, so it cannot be merged into another rule"),
+        );
+    } else if let Some(target) = &entry.merged_into
+        && let Err(reason) = merge_chain(parsed, number, target)
+    {
+        findings.error(
+            "merge_invalid",
+            format!("{id}: R{number} merged_into {target}: {reason}"),
+        );
+    }
+    if let Some(script) = &entry.script
+        && !scripts.contains(script)
+    {
+        findings.error(
+            "script_missing",
+            format!("{id}: R{number} names {script}, which does not exist"),
+        );
+    }
+    for reference in entry
+        .refs
+        .iter()
+        .filter(|reference| !entry_text.contains(reference.as_str()))
+    {
+        findings.error(
+            "ref_unstated",
+            format!("{id}: R{number} ref {reference:?} is not in its why.md entry"),
+        );
+    }
+}
+
+/// Check dates, versions and retirement state for either kind of entry.
+fn stamp_problems(
+    added: &Stamp,
+    changed: Option<&Dated>,
+    retired: Option<&Dated>,
+    state: State,
+    version: Option<u32>,
+    noun: &str,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let mut dated = Vec::new();
-    if let Stamp::Known(added) = &entry.added {
+    if let Stamp::Known(added) = added {
         dated.push(("added", added));
     }
-    dated.extend(entry.changed.iter().map(|changed| ("changed", changed)));
-    dated.extend(entry.retired.iter().map(|retired| ("retired", retired)));
+    dated.extend(changed.map(|changed| ("changed", changed)));
+    dated.extend(retired.map(|retired| ("retired", retired)));
     for (name, stamp) in dated {
         if !date::is_date(&stamp.date) {
             problems.push(format!("{name}.date {:?} is not YYYY-MM-DD", stamp.date));
@@ -663,15 +715,28 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
             ));
         }
     }
-    match entry.state {
-        State::Live if entry.retired.is_some() => {
-            problems.push("a live rule has no retired date".to_owned());
+    match state {
+        State::Live if retired.is_some() => {
+            problems.push(format!("a live {noun} has no retired date"))
         }
-        State::Retired if entry.retired.is_none() => {
-            problems.push("a retired rule needs retired".to_owned())
+        State::Retired if retired.is_none() => {
+            problems.push(format!("a retired {noun} needs retired"))
         }
         State::Live | State::Retired => {}
     }
+    problems
+}
+
+/// What is wrong with one index entry on its own.
+fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
+    let mut problems = stamp_problems(
+        &entry.added,
+        entry.changed.as_ref(),
+        entry.retired.as_ref(),
+        entry.state,
+        version,
+        "rule",
+    );
     match entry.check {
         Check::Portable if entry.script.is_none() => {
             problems.push("a portable rule needs script".to_owned())
