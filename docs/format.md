@@ -902,7 +902,7 @@ The binding files are `STD-nn.md` and each subgroup's `rules.md`. The first line
 generator that wrote it:
 
 ```markdown
-<!-- canon index generator 3: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
+<!-- canon index generator 4: written by canon from STD-02.md, its subgroups and rules.toml; do not edit -->
 
 # STD-02 index
 
