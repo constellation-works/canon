@@ -29,18 +29,13 @@ pub(crate) struct LintArgs {
     /// The directory holding the canon's canon.toml; with --rev, the
     /// repository's root
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
     /// Read the canon at this commit instead of the working tree: a branch,
     /// a tag or a commit id [default: the working tree]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `lint` through the `lint` app against `runtime` for `origin`, pass

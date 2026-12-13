@@ -38,13 +38,8 @@ pub(crate) struct MigrateArgs {
     pub(crate) path: Option<String>,
     /// The repository's root, where canon.toml goes
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `migrate` through the `migrate` app against `runtime` for `origin`,

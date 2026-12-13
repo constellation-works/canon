@@ -71,13 +71,8 @@ pub(crate) struct GapArgs {
     pub(crate) canon: Option<String>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `gap` through the `inbox` app against `runtime` for `origin`, pass

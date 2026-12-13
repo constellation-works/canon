@@ -34,6 +34,7 @@ mod upkeep;
 use crate::output::Output;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
+use std::path::PathBuf;
 
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
@@ -155,6 +156,11 @@ impl Command {
             Self::Setup(_) => "setup",
         }
     }
+}
+
+/// The default directory: the one the command runs in.
+pub(super) fn here() -> PathBuf {
+    PathBuf::from(".")
 }
 
 /// Run one command against `runtime` for the client `origin`, render its

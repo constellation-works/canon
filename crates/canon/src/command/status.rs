@@ -38,7 +38,7 @@ adopter with no clone or ref is listed as unread, with the reason. Exits
 pub(crate) struct StatusArgs {
     /// The canon repository's root
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
     /// Read the canon at this commit: a branch, a tag or a commit id
     /// [default: HEAD]
@@ -59,11 +59,6 @@ pub(crate) struct StatusArgs {
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) report: Option<PathBuf>,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `status` through the `status` app against `runtime` for `origin`,

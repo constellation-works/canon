@@ -34,13 +34,8 @@ pub(crate) struct FetchArgs {
         default_value = ".",
         hide_default_value = true
     )]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `fetch` through the `fetch` app against `runtime` for `origin`, pass
