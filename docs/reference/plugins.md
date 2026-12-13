@@ -9,7 +9,7 @@ updated_date: 2026-12-13
 
 # Plugins
 
-Install or remove the `canon` skill and MCP server for Claude Code, Codex, or Antigravity with `canon setup` (or install from a checkout's marketplace), or connect an Orbit workspace with the Orbit adapter in `orbit-plugin/`.
+Install or remove the `canon` skill and MCP server for Claude Code, Codex, or Antigravity with `canon setup` (or install from a checkout's marketplace), or connect an Orbit workspace with the Orbit adapter in `plugin/.orbit-plugin/`.
 
 ## Agent plugin
 
