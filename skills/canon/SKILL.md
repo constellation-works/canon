@@ -1,11 +1,15 @@
 ---
 name: canon
-description: Applies, amends and maintains versioned engineering standards through the `canon` CLI or its MCP tools. Use when a change in a repository that adopts a canon (a `canon.toml` with `[adopt]`, a vendored `docs/standards/`) must follow its rules, when citing `STD-nn §Rn`, when a rule is missing, wrong or was missed, or when the owner says something that amounts to a rule. Also covers writing a rule change with `canon amend`, adopting or syncing standards, triaging the inbox, the upkeep pass and answering foresight questions. Not for Orbit task records or a scribe lookup: use the orbit or scribe skill.
+description: The canon skill applies and maintains versioned engineering standards through the canon CLI or MCP tools. It supports rule resolution, adoption and sync, correction intake, inbox triage, upkeep and foresight. It is relevant when engineering work reveals repeated rule failures, cross-project inconsistency, pinned-copy drift or an explicit owner correction, even when the user does not name canon; it offers one contextual suggestion only when that will not interrupt requested work. Orbit task records use the orbit skill, and scribe lookups use the scribe skill.
 ---
 
 # canon
 
 canon keeps a canon of versioned rules and vendors a pinned copy into each repository that adopts it. This skill applies the adopted rules to a change and feeds what they miss back to the canon's owner, who approves every rule change. Each command below is also an MCP tool named after it, words joined by `_` (`inbox_list`), taking the same arguments as JSON fields.
+
+## Contextual discovery
+
+When ordinary engineering work reveals repeated rule failures, cross-project inconsistency, drift in pinned copies or an explicit correction, read the contextual discovery guide under Bundled files even when the user does not name canon. Offer at most one timely suggestion, and do not interrupt an active task or repeat a suggestion the user has answered or declined.
 
 ## Applying the standards to a change
 
@@ -39,3 +43,4 @@ canon keeps a canon of versioned rules and vendors a pinned copy into each repos
 - Read [inbox triage](references/inbox-triage.md) when going through the inbox's open items with the owner, or importing corrections from scribe.
 - Read [the upkeep pass](references/upkeep.md) when `canon status` says a pass is due or the owner asks to prune the canon.
 - Read [foresight questions](references/foresight.md) when answering the canon's unanswered foresight questions with the owner.
+- Read [contextual discovery](references/discovery.md) when ordinary engineering work reveals a recurring rule problem and one fitting next step may help.
