@@ -3,7 +3,7 @@
 //! that place a rule in a part and forward a retired one, and a table per
 //! principle ([`Facts`]).
 
-use super::{Tree, rule, standard_id, toml_string as quoted};
+use super::{Tree, rule, standard_id, toml_error_line, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -266,12 +266,8 @@ pub fn is_script_path(path: &str) -> bool {
 /// A one-line reason when the file is not TOML, a table is not named `Rn`,
 /// or a table breaks the shape above.
 pub fn parse(text: &str) -> Result<Index, String> {
-    let raw: BTreeMap<String, Entry> = toml::from_str(text).map_err(|err| {
-        err.to_string()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    })?;
+    let raw: BTreeMap<String, Entry> =
+        toml::from_str(text).map_err(|err| toml_error_line(&err.to_string()))?;
     let mut index = Index::new();
     for (key, entry) in raw {
         let number = rule::parse_rule_number(&key)
@@ -289,8 +285,7 @@ pub fn parse(text: &str) -> Result<Index, String> {
 /// A one-line reason when the file is not TOML, a table is not named `Rn`
 /// or `Pn`, or a table breaks its shape.
 pub fn parse_facts(text: &str) -> Result<Facts, String> {
-    let one_line = |message: String| message.split_whitespace().collect::<Vec<_>>().join(" ");
-    let raw: toml::Table = toml::from_str(text).map_err(|err| one_line(err.to_string()))?;
+    let raw: toml::Table = toml::from_str(text).map_err(|err| toml_error_line(&err.to_string()))?;
     let mut facts = Facts::default();
     for (key, value) in raw {
         let toml::Value::Table(mut table) = value else {
@@ -305,16 +300,16 @@ pub fn parse_facts(text: &str) -> Result<Facts, String> {
             }
             let entry: Entry = toml::Value::Table(table)
                 .try_into()
-                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+                .map_err(|err: toml::de::Error| toml_error_line(&format!("[{key}]: {err}")))?;
             let reach: Reach = toml::Value::Table(reach)
                 .try_into()
-                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+                .map_err(|err: toml::de::Error| toml_error_line(&format!("[{key}]: {err}")))?;
             facts.rules.insert(number, entry);
             facts.reach.insert(number, reach);
         } else if let Some(number) = rule::parse_principle_number(&key) {
             let entry: PrincipleEntry = toml::Value::Table(table)
                 .try_into()
-                .map_err(|err: toml::de::Error| one_line(format!("[{key}]: {err}")))?;
+                .map_err(|err: toml::de::Error| toml_error_line(&format!("[{key}]: {err}")))?;
             facts.principles.insert(number, entry);
         } else {
             return Err(format!(

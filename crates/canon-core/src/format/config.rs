@@ -117,6 +117,7 @@ mod one {
     }
 }
 
+use super::toml_error_line;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -474,7 +475,7 @@ pub fn read(text: &str) -> Result<Config, Refusal> {
 /// Parse `canon.toml`, each table in a format from 1 to `newest`.
 pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
     let table: toml::Table =
-        toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error_line(&err.to_string())))?;
     let known = |found: i64| (1..=i64::from(newest)).contains(&found);
     let canon_format = match table.get("canon").and_then(toml::Value::as_table) {
         Some(canon) => {
@@ -508,9 +509,9 @@ pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
         (false, true) => toml::from_str::<one::AdoptOnly>(text).map(drop),
         (false, false) => Ok(()),
     };
-    strict.map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+    strict.map_err(|err| Refusal::Invalid(toml_error_line(&err.to_string())))?;
     let config: Config =
-        toml::from_str(text).map_err(|err| Refusal::Invalid(one_line(&err.to_string())))?;
+        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error_line(&err.to_string())))?;
     if let Some(canon) = &config.canon {
         if !valid_name(&canon.name) {
             return Err(Refusal::Invalid(name_rule(&canon.name)));
@@ -589,9 +590,4 @@ fn default_path() -> String {
 /// The default instruction file.
 fn default_instruction_file() -> String {
     "AGENTS.md".to_owned()
-}
-
-/// A multi-line parser message as one line.
-fn one_line(message: &str) -> String {
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }

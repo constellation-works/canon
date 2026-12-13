@@ -2,6 +2,7 @@
 //! name subgroups and fill a repository's profile, and the topic keys that
 //! only help find standards.
 
+use super::toml_error_line;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,11 +98,7 @@ pub fn parse(text: &str) -> (Vocabulary, Vec<String>) {
     let raw: Raw = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(err) => {
-            let reason = err
-                .to_string()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let reason = toml_error_line(&err.to_string());
             return (Vocabulary::default(), vec![format!("{FILE}: {reason}")]);
         }
     };
