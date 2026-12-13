@@ -4,7 +4,7 @@ summary: How to set up a checkout of canon, the checks a change must pass, and h
 reader: "A contributor or coding agent setting up a checkout and preparing a pull request"
 question: "How do you set up a checkout of canon, which checks must a change pass, and how may coding agents contribute?"
 created_date: 2026-11-22
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # Contributing
@@ -30,7 +30,7 @@ Before handing a change over, run the relevant gates:
 
 | Command | What it checks |
 | --- | --- |
-| `make ci-fast` | Formatting, structure, source style, docs, standards, plugin mirror, and Orbit plugin unit tests (no compile) |
+| `make ci-fast` | Formatting, structure, source style, docs, standards, plugin mirror, release version and offline release-script tests, and Orbit plugin unit tests (no compile) |
 | `make ci-lint` | Clippy (`-D warnings`) and `cargo-deny` |
 | `make test` | `cargo-nextest` (or plain Cargo tests locally) and doctests |
 | `make goldens` | `--help`, version, MCP tool list, and environment table goldens against the built binary |

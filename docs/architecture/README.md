@@ -4,14 +4,14 @@ summary: How one canon invocation flows end to end through the three crates, wit
 reader: "Someone tracing a canon CLI or MCP invocation from entry to output"
 question: "How does one canon command flow through the three crates, and where is each crate documented?"
 created_date: 2026-11-25
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # Architecture overview
 
 Every canon invocation enters through `canon`, builds a runtime and runs an app in `canon-core`, then renders output back in `canon`; when an app needs persistent records, it accesses them through `canon-store`. Each crate has its own page below.
 
-This folder describes the code as it is now. The enforced layering rules and dependency table live in one place only: the root [ARCHITECTURE.md](../../ARCHITECTURE.md).
+This folder describes the code as it is now. The enforced layering rules and dependency table live in the root [ARCHITECTURE.md](../../ARCHITECTURE.md); the [development rules](../development.md) restate which kit crate each crate may use.
 
 For why the code is shaped this way, see the feature design docs on the [feature board](../design/FEATURES.md). For the template's original worked example, start with its [design](../design/_archived/scaffold/2_design.md).
 

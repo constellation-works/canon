@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # canon-store
@@ -86,7 +86,7 @@ A driver sets up one storage mechanism and returns its handle; a repository is o
 
 `driver/sqlite/schema/` holds one module per table exporting named steps, while `schema/mod.rs` holds the single append-only `MIGRATIONS` list in order. A later step for an earlier table goes at the end of `MIGRATIONS`; per-table lists are never concatenated, so no shipped step is ever renumbered (STD-03 R23).
 
-A step touching two tables lives in the file of the table it creates or alters, with `schema/mod.rs` setting its order. Schema-changing statements appear only under `driver/sqlite/schema/`.
+A step touching two tables lives in the file of the table it creates or alters, with `schema/mod.rs` setting its order. In production code, schema-changing statements appear only under `driver/sqlite/schema/`; tests run their own raw SQL to change the schema.
 
 Each record has one repository (`repository/<record>.rs`), never one per command, holding its SQL and row-to-contract mapping over the reader from `Store::read` or the transaction from `Store::write`. There is no file-system driver and no audit repository; `cw-app` owns the audit log.
 
