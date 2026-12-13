@@ -15,7 +15,7 @@
 mod history;
 pub mod mirror;
 
-pub use history::{Cited, Message};
+pub use history::{CitationPaths, Cited, Message};
 
 use crate::format::{File, FileKind, Tree, is_plain_segment};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};

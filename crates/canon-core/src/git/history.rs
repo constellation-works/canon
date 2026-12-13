@@ -64,6 +64,15 @@ pub struct Cited {
     pub line: String,
 }
 
+/// Citation candidates and whether any tracked blob was unavailable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CitationPaths {
+    /// Candidate paths found in available blobs.
+    pub paths: Vec<String>,
+    /// At least one tracked blob could not be read.
+    pub incomplete: bool,
+}
+
 /// A commit whose message cites a rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
@@ -133,7 +142,8 @@ impl Repository {
     }
 
     /// Every text file tracked at `commit` that may cite a rule or a
-    /// principle, in path order. A rule citation may be `STD-nn Rn` or
+    /// principle, in path order, with an incomplete flag when a tracked blob
+    /// is unavailable locally. A rule citation may be `STD-nn Rn` or
     /// `STD-nn §Rn`, with Unicode whitespace, or an id that ends a line
     /// so the citation continues after the break. A file listed may still
     /// cite nothing once read whole.
@@ -142,11 +152,34 @@ impl Repository {
     ///
     /// [`Error`] when the commit is unknown, or `git` fails or prints past
     /// its cap.
-    pub fn citing_paths(&self, commit: &str) -> Result<Vec<String>, Error> {
+    pub fn citing_paths(&self, commit: &str) -> Result<CitationPaths, Error> {
         const CALL: &str = "grep";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, ""))?;
+        // grep exits 1 both for no matches and for unreadable blobs, and the
+        // kit's accepted reply does not retain stderr. ls-tree marks missing
+        // blob sizes BAD without fetching (the sealed Git disables lazy fetch).
+        let listing = git
+            .run(
+                &Call::new("ls-tree")
+                    .flag("-r")
+                    .flag("-l")
+                    .flag("-z")
+                    .rev(&rev)
+                    .stdout_cap(HISTORY_CAP),
+            )
+            .map_err(|err| translate(err, ""))?;
+        let incomplete = listing.stdout.split(|byte| *byte == 0).any(|entry| {
+            entry
+                .split(|byte| *byte == b'\t')
+                .next()
+                .is_some_and(|meta| {
+                    meta.split(|byte| *byte == b' ')
+                        .rfind(|part| !part.is_empty())
+                        == Some(b"BAD".as_slice())
+                })
+        });
         let reply = git
             .run(
                 &Call::new(CALL)
@@ -164,14 +197,15 @@ impl Repository {
             )
             .map_err(|err| translate(err, ""))?;
         let prefix = format!("{}:", commit.as_str());
-        Ok(reply
+        let paths = reply
             .stdout
             .split(|byte| *byte == 0)
             .filter_map(|record| {
                 let path = std::str::from_utf8(record).ok()?.strip_prefix(&prefix)?;
                 Some(path.to_owned())
             })
-            .collect())
+            .collect();
+        Ok(CitationPaths { paths, incomplete })
     }
 
     /// Every commit reachable from `commit` whose message holds a citation

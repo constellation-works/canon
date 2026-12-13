@@ -542,7 +542,16 @@ fn citations(
 ) -> Result<Vec<lint::Problem>, GitError> {
     let vendored = format!("{path}/");
     let mut notes = Vec::new();
-    for file in repository.citing_paths(commit)? {
+    let candidates = repository.citing_paths(commit)?;
+    if candidates.incomplete {
+        notes.push(lint::Problem {
+            standard: "adopt".to_owned(),
+            code: "citation_scan_incomplete",
+            severity: lint::Severity::Warning,
+            message: "citation scan incomplete: tracked blobs are unavailable locally".to_owned(),
+        });
+    }
+    for file in candidates.paths {
         if file.starts_with(&vendored) || file == config::FILE {
             continue;
         }
