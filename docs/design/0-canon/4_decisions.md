@@ -758,3 +758,41 @@ and constellation commit `71850df38581443ee4d6a7a92581a7543e559f4d` together.
 The alternative was to keep the default UI profile and adopt STD-07 now.
 
 **Cost:** A future screen requires a fresh profile and STD-07 review before it ships.
+
+## Scribe import and legacy citations
+
+**Recorded:** 2026-12-13
+**Code anchors:** `crates/canon-core/src/app/inbox/import.rs::import`,
+`crates/canon-core/src/app/inbox/scribe.rs::correction`,
+`crates/canon-core/src/app/inbox/relay.rs::Relay`,
+`crates/canon-core/src/app/migrate/rule.rs::origin` and `records`
+**Principles:** CP-1 takes precedence over CP-7 while existing pickups and evidence depend on these formats.
+
+### Context
+
+[Inbox import](2_design.md#122-scribe) has two effects. Canon files the owner's words,
+then acknowledges the entry directly or queues a relay note. A process can stop between
+them. The next run needs the same `scribe:<id>` to find the filed item and retry only the
+pickup. A one-way JSON feed would leave that second step to the operator. Separately,
+migration reads `scribe standard-N` in old reasons to recover the direction and its record
+id. Dropping that marker would change the provenance of existing rules.
+
+### Decision
+
+Take a waiver from STD-02@15 §R55 for the existing Scribe import contract and the legacy
+citation parser. Keep `--from scribe`, its CLI and MCP options and errors, the direct
+command and `SCRIBE_ROOT` forwarding, the relay spool format, and the mapping of active
+`standard` entries to corrections and pickups by `canon`. Migration only interprets text
+already in a reason. The waiver covers no new sources or other peer integrations.
+
+Moving this code into the CLI would still couple the repository to Scribe. The alternative
+is an external adapter that supplies stable source keys, owner quotes and cancellation
+state and accepts repeatable pickup requests. Retire the import waiver when that adapter
+can resume an interrupted import on both transports without changing stored keys or
+requiring a live Scribe process on a relay host.
+
+### Consequences
+
+- Existing callers keep the same command and can retry outstanding pickups after an upgrade.
+- Cost: canon maintainers must track changes to both the Scribe entry schema and the relay
+  protocol. An incompatible change can stall intake even when the inbox store is healthy.

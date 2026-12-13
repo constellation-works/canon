@@ -63,7 +63,7 @@ impl Entry {
 
     /// When its cancel window ends, while the owner can still cancel it;
     /// `None` once it has passed. An entry that does not say is treated as
-    /// open, as the Orbit intake treats it.
+    /// open until the source confirms the window has passed.
     pub(super) fn cancellable(&self) -> Option<Option<String>> {
         match &self.action {
             Some(action) if action.past_cancel_window => None,
