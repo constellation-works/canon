@@ -5,6 +5,13 @@
 # Nothing reaches GitHub. Run by `make release-test`.
 set -euo pipefail
 
+# Git's repository-local environment can override even `git -C`. Clear it
+# before any fixture command, including commands run by release-promote.sh.
+while IFS= read -r git_var; do
+    unset "$git_var"
+done < <(git rev-parse --local-env-vars)
+unset GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_NAMESPACE
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -246,6 +253,29 @@ verify_refuses_a_tree_other_than_the_tag() {
         ! said=$(promote "$work/v3" verify v1.1.0 2>&1) && grep -q 'tree differs' <<<"$said"
 }
 
+inherited_git_environment_leaves_caller_untouched() {
+    local dir=$work/outer index=$work/outer-index before_index before_refs before_file mode
+    git init -q -b main "$dir" &&
+        echo original >"$dir/version" && git -C "$dir" add version && git -C "$dir" commit -qm original &&
+        echo staged >"$dir/version" &&
+        GIT_INDEX_FILE="$index" git -C "$dir" add version &&
+        echo unstaged >"$dir/version" || return 1
+    before_index=$(sha256 "$index")
+    before_refs=$(git -C "$dir" show-ref)
+    before_file=$(sha256 "$dir/version")
+    for mode in index all; do
+        if [[ $mode == index ]]; then
+            env GIT_INDEX_FILE="$index" bash "$root/scripts/test-release.sh" --skip-isolation-regression || return 1
+        else
+            env GIT_INDEX_FILE="$index" GIT_DIR="$dir/.git" GIT_WORK_TREE="$dir" \
+                GIT_COMMON_DIR="$dir/.git" bash "$root/scripts/test-release.sh" --skip-isolation-regression || return 1
+        fi
+        [[ $(sha256 "$index") == "$before_index" && $(git -C "$dir" show-ref) == "$before_refs" &&
+            $(sha256 "$dir/version") == "$before_file" &&
+            $(GIT_INDEX_FILE="$index" git -C "$dir" show :version) == staged ]] || return 1
+    done
+}
+
 for case in fresh_tag_publishes_every_asset_with_its_notes missing_asset_refuses \
     checksum_mismatch_refuses no_changelog_section_refuses non_version_tag_refuses \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
@@ -255,5 +285,8 @@ for case in fresh_tag_publishes_every_asset_with_its_notes missing_asset_refuses
     verify_refuses_a_tree_other_than_the_tag; do
     check "$case" "$case"
 done
+if [[ ${1:-} != --skip-isolation-regression ]]; then
+    check inherited_git_environment_leaves_caller_untouched inherited_git_environment_leaves_caller_untouched
+fi
 [[ $failures -eq 0 ]] || { echo "test-release: $failures failed" >&2; exit 1; }
 echo "test-release: all passed"
