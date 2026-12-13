@@ -147,7 +147,8 @@ pub fn held(bytes: &[u8], check: Option<&[u8]>) -> bool {
     } else {
         &[current, legacy]
     };
-    sets.iter().any(|(begin, end)| spanned(bytes, begin, end))
+    sets.iter()
+        .any(|(begin, end)| extracted(bytes, begin, end).is_some())
 }
 
 /// The first marked block as the generated checker's awk prints it.
@@ -168,22 +169,6 @@ fn extracted(bytes: &[u8], begin: &str, end: &str) -> Option<Vec<u8>> {
         }
     }
     None
-}
-
-/// Whether a line equal to `begin` comes before a line equal to `end`, as
-/// the script's `awk` reads lines.
-fn spanned(bytes: &[u8], begin: &str, end: &str) -> bool {
-    let mut opened = false;
-    for line in bytes.split(|byte| *byte == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let line = trim_space_tab(line);
-        if !opened && line == begin.as_bytes() {
-            opened = true;
-        } else if opened && line == end.as_bytes() {
-            return true;
-        }
-    }
-    false
 }
 
 /// `line` without leading or trailing spaces and tabs.
