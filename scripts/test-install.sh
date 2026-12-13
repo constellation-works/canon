@@ -1,8 +1,11 @@
 #!/bin/sh
 
 # Exercise install.sh without network access: a fake `curl` serves the
-# release assets from a fixture directory, and a fake `uname` stands in for an
-# unsupported platform.
+# release assets and their signed checksum list from a fixture directory, and a
+# fake `uname` stands in for an unsupported platform. The checksum list is
+# signed with a throwaway key the installer trusts through its acknowledged
+# CANON_RELEASE_PUBLIC_KEY_FILE override; the committed key's private half is
+# the operator's, so the cases that need it use the real key to refuse.
 #
 #   sh scripts/test-install.sh [ARTIFACT [VERSION]]
 #
@@ -56,6 +59,27 @@ if [ "$asset" != "$gnu_asset" ]; then
     cp "$fixture/assets/$asset" "$fixture/assets/$gnu_asset"
     cp "$fixture/assets/$asset.sha256" "$fixture/assets/$gnu_asset.sha256"
 fi
+# The release's signed checksum list, signed by a throwaway key: `sha256sum`
+# format over the binaries, then a detached signature. The signing is the
+# release script's: `openssl dgst -sha256 -sign`.
+command -v openssl >/dev/null 2>&1 || { printf 'test-install: openssl is required\n' >&2; exit 1; }
+openssl genrsa -out "$fixture/key.pem" 2048 >/dev/null 2>&1
+openssl rsa -in "$fixture/key.pem" -pubout -out "$fixture/key.pub" >/dev/null 2>&1
+openssl genrsa -out "$fixture/other-key.pem" 2048 >/dev/null 2>&1
+sign_checksums() {
+    # sign_checksums KEY: sign assets/canon-checksums.txt with KEY.
+    openssl dgst -sha256 -sign "$1" -out "$fixture/assets/canon-checksums.txt.sig" \
+        "$fixture/assets/canon-checksums.txt"
+}
+write_checksums() {
+    : > "$fixture/assets/canon-checksums.txt"
+    for name in "$asset" "$gnu_asset"; do
+        printf '%s  %s\n' "$(sed 's/ .*//' "$fixture/assets/$name.sha256")" "$name"
+    done | sort -u >> "$fixture/assets/canon-checksums.txt"
+}
+write_checksums
+sign_checksums "$fixture/key.pem"
+
 # `canon <semver>`, then the build's commit in parentheses when it has one.
 version=${2:-"v$("$binary" --version | cut -d ' ' -f 2)"}
 
@@ -68,7 +92,8 @@ url=$3
 printf '%s\n' "$url" >> "$FIXTURE_LOG"
 case "$url" in
     https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/"$EXPECTED_ASSET" | \
-    https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/"$EXPECTED_ASSET".sha256)
+    https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/canon-checksums.txt | \
+    https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/canon-checksums.txt.sig)
         cp "$FIXTURE_ASSETS/${url##*/}" "$output"
         ;;
     *)
@@ -154,6 +179,8 @@ export PATH="$fixture/bin:$PATH"
 export EXPECTED_TAG="$version" EXPECTED_ASSET="$asset" FIXTURE_ASSETS="$fixture/assets"
 export FIXTURE_LOG="$fixture/downloads"
 export CANON_INSTALL_DIR="$fixture/install"
+export CANON_RELEASE_PUBLIC_KEY_FILE="$fixture/key.pub"
+export CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1
 : > "$FIXTURE_LOG"
 
 fail() {
@@ -274,10 +301,91 @@ grep -F 'need glibc and this system uses musl' "$fixture/error" > /dev/null || f
 cmp "$binary" "$installed"
 
 # A bad download must fail before replacing the previously installed binary.
+cp "$fixture/assets/$EXPECTED_ASSET" "$fixture/good-binary"
 printf 'damaged\n' >> "$fixture/assets/$EXPECTED_ASSET"
 if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an invalid checksum"
 fi
 grep -F 'SHA-256 mismatch' "$fixture/error" > /dev/null || fail "no checksum error"
+cmp "$binary" "$installed"
+cp "$fixture/good-binary" "$fixture/assets/$EXPECTED_ASSET"
+
+# A checksum list whose signature does not verify is refused before the binary
+# is downloaded, and nothing is installed over the previous binary. Each case
+# starts from a good, signed list.
+install_refused() {
+    # install_refused CASE MESSAGE: the installer exits 1 with MESSAGE, never
+    # fetches the binary and leaves the installed one alone.
+    : > "$FIXTURE_LOG"
+    if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc \
+        sh install.sh "$version" > "$fixture/error" 2>&1; then
+        fail "installer accepted $1"
+    fi
+    grep -F "$2" "$fixture/error" > /dev/null || fail "no actionable error for $1"
+    if grep -F "/$EXPECTED_ASSET" "$FIXTURE_LOG" | grep -v 'canon-checksums' > /dev/null; then
+        fail "installer downloaded the binary after refusing $1"
+    fi
+    cmp "$binary" "$installed"
+}
+restore_signed() {
+    write_checksums
+    sign_checksums "$fixture/key.pem"
+}
+
+# A tampered list: a digest swapped after signing.
+sed "s/^[0-9a-f]\{64\}/$(printf '%064d' 0)/" "$fixture/assets/canon-checksums.txt" > "$fixture/tampered"
+cp "$fixture/tampered" "$fixture/assets/canon-checksums.txt"
+install_refused "a checksum list altered after signing" "does not verify"
+restore_signed
+
+# A list signed by some other key.
+sign_checksums "$fixture/other-key.pem"
+install_refused "a checksum list signed by an untrusted key" "does not verify"
+restore_signed
+
+# A garbage signature.
+printf 'not a signature\n' > "$fixture/assets/canon-checksums.txt.sig"
+install_refused "a malformed signature" "does not verify"
+restore_signed
+
+# A missing signature or list is a failed download, not a pass.
+mv "$fixture/assets/canon-checksums.txt.sig" "$fixture/sig.away"
+install_refused "a release without a signature" "could not download"
+mv "$fixture/sig.away" "$fixture/assets/canon-checksums.txt.sig"
+mv "$fixture/assets/canon-checksums.txt" "$fixture/list.away"
+install_refused "a release without a checksum list" "could not download"
+mv "$fixture/list.away" "$fixture/assets/canon-checksums.txt"
+
+# A correctly signed list that omits or repeats the asset gives no checksum to trust.
+grep -v " $EXPECTED_ASSET\$" "$fixture/assets/canon-checksums.txt" > "$fixture/short" || :
+cp "$fixture/short" "$fixture/assets/canon-checksums.txt"
+sign_checksums "$fixture/key.pem"
+install_refused "a signed list without the asset" "must list $EXPECTED_ASSET exactly once"
+restore_signed
+cat "$fixture/assets/canon-checksums.txt" > "$fixture/twice"
+grep " $EXPECTED_ASSET\$" "$fixture/assets/canon-checksums.txt" >> "$fixture/twice"
+cp "$fixture/twice" "$fixture/assets/canon-checksums.txt"
+sign_checksums "$fixture/key.pem"
+install_refused "a signed list naming the asset twice" "must list $EXPECTED_ASSET exactly once"
+restore_signed
+
+# Without the override, the installer trusts only its embedded canon release
+# key: a list signed by any other key, this fixture's included, is refused.
+: > "$FIXTURE_LOG"
+if env -u CANON_RELEASE_PUBLIC_KEY_FILE -u CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE \
+    FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc \
+    sh install.sh "$version" > "$fixture/error" 2>&1; then
+    fail "installer trusted a key other than the embedded release key"
+fi
+grep -F 'canon release signing key' "$fixture/error" > /dev/null || fail "no error for an untrusted signer"
+cmp "$binary" "$installed"
+
+# A replacement key needs its acknowledgement.
+if env -u CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE \
+    FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc \
+    sh install.sh "$version" > "$fixture/error" 2>&1; then
+    fail "installer accepted a replacement key without acknowledgement"
+fi
+grep -F 'ACKNOWLEDGE_TRUST_CHANGE' "$fixture/error" > /dev/null || fail "no acknowledgement error"
 cmp "$binary" "$installed"
 printf 'test-install: ok\n'
