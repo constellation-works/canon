@@ -3,10 +3,14 @@
 //! binary's name, the records the goldens are seeded with, and store files
 //! written by hand.
 //!
-//! Every child runs through `TempRoot::command`: a cleared environment with
-//! only `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES`
-//! pointing into the fixture, so no test can read or write the real home or
-//! inherit the developer's `CANON_*`, `NO_COLOR` or `TERM` (STD-03 R20).
+//! Every child runs through `TempRoot::command`, which clears the environment
+//! to four defaults: `HOME`, `PATH`, `CANON_ROOT` and
+//! `GIT_CEILING_DIRECTORIES`. The fixture's folders back `HOME`, `CANON_ROOT`
+//! and `GIT_CEILING_DIRECTORIES`; `PATH` is the fixture's `bin` folder, then
+//! `/usr/bin` and `/bin` on Unix. Named additions go on top of those defaults,
+//! such as the Git identity and `GIT_CONFIG_NOSYSTEM` that `Fixture::git`
+//! sets. Clearing the environment keeps a child from inheriting the
+//! developer's `CANON_*`, `NO_COLOR` or `TERM` (STD-03 R20).
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
