@@ -325,7 +325,7 @@ pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) {
 /// [`write_executable`] with the copier program and the wait's deadline named,
 /// so a test can stall the copy.
 #[cfg(unix)]
-pub fn write_executable_with(
+pub(super) fn write_executable_with(
     copier: impl AsRef<std::ffi::OsStr>,
     path: &Path,
     contents: impl AsRef<[u8]>,
