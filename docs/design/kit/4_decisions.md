@@ -229,7 +229,8 @@ the kit does not take.
 **Recorded:** 2026-09
 **Audited:** 2026-12-08 against STD-03@3 and STD-05@1; 2026-12-10 for the open
 points, the STD-02@14 §R33 recovery paths and the STD-01@6, STD-02@14,
-STD-04@3 and STD-09@6 citations
+STD-04@3 and STD-09@6 citations; 2026-12-12 for the STD-04@3 §R8 platform note
+and the §R17 to §R20 child-wait bounds
 
 ### Context
 
@@ -262,8 +263,15 @@ call sites.
 - No authorization, escape hatch, consent, plugin registry or security token:
   STD-05@1 §R3, §R4, §R21, §R22 and §R25. Staging names are not tokens
   (`git/mirror.rs:451`).
-- No capability-dependent tests: every test runs on every CI runner, so
-  there is nothing to skip (STD-04@3 §R8).
+- No capability-dependent tests: no test checks the host at run time and
+  returns early (STD-04@3 §R8). One test is a compile-time platform gate:
+  `published_executable_runs_with_an_inherited_writer`
+  (`crates/canon/tests/check.rs:202`) is `cfg(target_os = "linux")`. The Ubuntu
+  `ci` job (`.github/workflows/ci.yml`) runs it. The macOS `ci` job
+  (`.github/workflows/ci-macos.yml`) runs the same `make ci` but compiles the
+  test out, and that job is skipped for a pull request that changes only
+  Markdown (its `scope` job). So the inherited-writer `ETXTBSY` regression has
+  Linux coverage only.
 
 ### Exercised rules
 
@@ -348,15 +356,24 @@ STD-03@3:
   `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
   and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is a
   gap in [Open points](#open-points).
-- **§R17 to §R20: met for the test fixtures.** Child waits take a 120-second
-  deadline (`crates/canon/tests/support/mod.rs:33`; `output_with_deadline` at
-  :197), and no test polls a child through a shell loop. `ChildGuard` kills and
-  reaps its child on drop (:294–297). The fixtures run `CARGO_BIN_EXE_canon`
-  (:36), and no product code re-execs itself (`current_exe` appears only in the
-  tests). The fixtures pass a child only `HOME`, `PATH`, `CANON_ROOT` and
-  `GIT_CEILING_DIRECTORIES` (:7). The wait polls `try_wait` in-process to the
-  deadline (`finish_with_timeout`, :269–277), which is the liveness check §R17
-  asks for.
+- **§R17 to §R20: met for the test fixtures.** The spawn has no deadline:
+  `CommandDeadline::output_with_deadline` (`crates/canon/tests/support/mod.rs:200`)
+  makes one `spawn` and returns its error at once, so a launch error such as
+  `ExecutableFileBusy` is not retried. The 120-second `CHILD_TIMEOUT` (:34)
+  starts after the spawn and is one deadline for both the child's exit and its
+  pipe drain (`finish_with_timeout`, :237; deadline :265; `try_wait` poll
+  :266–274; pipe reads :277–281). `output_with_deadline`, `ChildGuard::finish`
+  and the fixture's `run`, `ok` and `git` are bounded by it. A timeout panics,
+  and `ChildGuard`'s drop kills and reaps the child (`impl Drop`, :291–298).
+  `ChildGuard::read_line` has its own 120-second bound per line (:219–230).
+  Not bounded: a direct `Command::output()` or `status()` in a test, such as
+  `check.rs:85`, and the `cp` that `write_executable` waits for with `status()`
+  (`support/mod.rs:333`). How many direct calls exist is not counted here. No
+  test polls a child through a shell loop, and no Rust source under `crates/`
+  re-execs itself (`current_exe` appears in no `.rs` file). The fixtures pass a
+  child only `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES` (:7).
+  The wait polls `try_wait` in-process to the deadline, which is the liveness
+  check §R17 asks for.
 - **§R22: met for wall-clock deadlines; ceilings wait for the owner.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
   `script/mod.rs:111`), inbox calls take `[inbox] timeout`
