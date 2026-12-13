@@ -85,6 +85,14 @@ impl Checksum {
         }
     }
 
+    /// The arguments that make this utility checksum its operand with SHA-256.
+    fn sha256_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Sha256sum => &[],
+            Self::Shasum => &["-a", "256"],
+        }
+    }
+
     /// The program the pausing shim runs once released: the host's own tool
     /// when it has one, else the other utility behind the same arguments, so
     /// either variant runs on a host that carries only one of the two.
@@ -163,79 +171,107 @@ fn which_lookup_in(fx: &Fixture, tool: &str, path: Option<&OsStr>) -> Option<Str
     }
 }
 
-/// The checksum lookup still prefers the host tool and shims the missing one,
-/// so a host with only one of the two still runs either check variant.
-#[test]
-fn checksum_lookup_keeps_the_missing_tool_fallback() {
+/// A folder holding the host's `which` and only `tool`, linked to the host's
+/// `real` copy, so a lookup under it sees that one checksum utility.
+fn only_checksum_path(
+    fx: &Fixture,
+    real_which: &str,
+    tool: Checksum,
+    real: &str,
+) -> std::ffi::OsString {
     use std::os::unix::fs::symlink;
+
+    let dir = fx.elsewhere(&format!("only-{}", tool.name()));
+    std::fs::create_dir_all(&dir).unwrap();
+    symlink(real_which, dir.join("which")).unwrap();
+    symlink(real, dir.join(tool.name())).unwrap();
+    dir.into_os_string()
+}
+
+/// The arguments `tool` takes to checksum `input` with SHA-256.
+fn sha256_request(tool: Checksum, input: &str) -> Vec<&str> {
+    let mut args = tool.sha256_args().to_vec();
+    args.push(input);
+    args
+}
+
+/// The digest `tool` prints for `args` when run in the fixture's environment,
+/// which must succeed.
+fn checksum_digest(fx: &Fixture, tool: impl AsRef<OsStr>, args: &[&str]) -> String {
     use support::CommandDeadline;
 
+    let mut cmd = fx.command(tool);
+    cmd.args(args);
+    let out = cmd.output_with_deadline().expect("run checksum tool");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    text(&out.stdout)
+        .split_whitespace()
+        .next()
+        .expect("a checksum digest")
+        .to_owned()
+}
+
+/// One fallback direction: the lookup sees only `present` (the host's `real`
+/// copy), so it uses that copy directly and builds a shim for `missing`. The
+/// shim must run with the arguments `missing` takes and print the digest that
+/// `present` prints for the same request.
+fn fallback_direction(
+    fx: &Fixture,
+    real_which: &str,
+    input: &str,
+    present: Checksum,
+    real: &str,
+    missing: Checksum,
+) {
+    let only = only_checksum_path(fx, real_which, present, real);
+    assert!(
+        which_lookup_in(fx, missing.name(), Some(&only)).is_none(),
+        "the fixture PATH hides {}",
+        missing.name()
+    );
+    let found = which_lookup_in(fx, present.name(), Some(&only))
+        .unwrap_or_else(|| panic!("{} stays visible", present.name()));
+    assert_eq!(
+        present.backing_in(fx, Some(&only)),
+        found,
+        "the present tool is used directly"
+    );
+    let shim = missing.backing_in(fx, Some(&only));
+    assert_eq!(
+        checksum_digest(fx, &shim, &sha256_request(missing, input)),
+        checksum_digest(fx, real, &sha256_request(present, input)),
+        "the {} shim checksums like {}",
+        missing.name(),
+        present.name()
+    );
+}
+
+/// The checksum lookup still prefers the host tool and shims the missing one,
+/// so a host with only one of the two still runs either check variant. Each
+/// direction is set up from its own host tool alone, so a host without the
+/// other tool still runs it. A direction whose present tool the host lacks is
+/// skipped, and the lookup panics on a host with neither tool, so at least one
+/// direction always runs.
+#[test]
+fn checksum_lookup_keeps_the_missing_tool_fallback() {
     let fx = Fixture::new();
     let real_which = which_lookup(&fx, "which").expect("the fixture finds which");
-    let real_sha256sum = which_lookup(&fx, "sha256sum").expect("the host has sha256sum");
-    let real_shasum = which_lookup(&fx, "shasum").expect("the host has shasum");
-    let only = |name: &str, tool: &str, real: &str| {
-        let dir = fx.elsewhere(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        symlink(&real_which, dir.join("which")).unwrap();
-        symlink(real, dir.join(tool)).unwrap();
-        dir.into_os_string()
-    };
     let input = fx.elsewhere("fallback-input");
     std::fs::write(&input, "hello fixture\n").unwrap();
-    let digest = |program: &str, args: &[&str]| {
-        let mut cmd = fx.command(program);
-        cmd.args(args);
-        let out = cmd.output_with_deadline().expect("run checksum tool");
-        assert!(out.status.success(), "{}", text(&out.stderr));
-        text(&out.stdout)
-            .split_whitespace()
-            .next()
-            .expect("a checksum digest")
-            .to_owned()
-    };
+    let input = input.to_str().unwrap();
 
-    let only_shasum = only("only-shasum", "shasum", &real_shasum);
-    assert!(which_lookup_in(&fx, "sha256sum", Some(&only_shasum)).is_none());
-    let found_shasum =
-        which_lookup_in(&fx, "shasum", Some(&only_shasum)).expect("shasum stays visible");
-    assert_eq!(
-        Checksum::Shasum.backing_in(&fx, Some(&only_shasum)),
-        found_shasum,
-        "the present tool is used directly"
-    );
-    let shim = Checksum::Sha256sum.backing_in(&fx, Some(&only_shasum));
-    let script = std::fs::read_to_string(&shim).expect("read the fallback shim");
-    assert!(
-        script.contains(&format!("exec {found_shasum:?}")) && script.contains("-a 256"),
-        "the sha256sum shim delegates to shasum: {script}"
-    );
-    assert_eq!(
-        digest(&shim, &[input.to_str().unwrap()]),
-        digest(&real_shasum, &["-a", "256", input.to_str().unwrap()]),
-        "the sha256sum shim checksums like shasum"
-    );
-
-    let only_sha256sum = only("only-sha256sum", "sha256sum", &real_sha256sum);
-    assert!(which_lookup_in(&fx, "shasum", Some(&only_sha256sum)).is_none());
-    let found_sha256sum =
-        which_lookup_in(&fx, "sha256sum", Some(&only_sha256sum)).expect("sha256sum stays visible");
-    assert_eq!(
-        Checksum::Sha256sum.backing_in(&fx, Some(&only_sha256sum)),
-        found_sha256sum,
-        "the present tool is used directly"
-    );
-    let shim = Checksum::Shasum.backing_in(&fx, Some(&only_sha256sum));
-    let script = std::fs::read_to_string(&shim).expect("read the fallback shim");
-    assert!(
-        script.contains(&format!("exec {found_sha256sum:?}")) && script.contains("shift 2"),
-        "the shasum shim delegates to sha256sum: {script}"
-    );
-    assert_eq!(
-        digest(&shim, &["-a", "256", input.to_str().unwrap()]),
-        digest(&real_sha256sum, &[input.to_str().unwrap()]),
-        "the shasum shim checksums like sha256sum"
-    );
+    let mut ran = 0;
+    for (present, missing) in [
+        (Checksum::Shasum, Checksum::Sha256sum),
+        (Checksum::Sha256sum, Checksum::Shasum),
+    ] {
+        let Some(real) = which_lookup(&fx, present.name()) else {
+            continue;
+        };
+        ran += 1;
+        fallback_direction(&fx, &real_which, input, present, &real, missing);
+    }
+    assert!(ran > 0, "the host has neither checksum tool");
 }
 
 /// A `which` that never answers counts as missing within the fixture's bound,
