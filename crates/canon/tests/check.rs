@@ -22,6 +22,7 @@
 mod support;
 
 use cw_testkit::Goldens;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
@@ -61,6 +62,12 @@ const CHECK_TOOLS: &[&str] = &[
     "sh", "dirname", "env", "find", "sed", "awk", "sort", "grep", "sleep",
 ];
 
+/// How long a `which` probe for a checksum tool may take before it counts as
+/// missing (STD-03 §R17, §R22): `which` answers at once, so a stall is a
+/// broken lookup, not a slow host. The bound holds under plain
+/// `cargo test`, where no outer runner timeout watches the fixture.
+const WHICH_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The checksum utilities the vendored check accepts: it prefers
 /// `sha256sum` and falls back to `shasum -a 256`.
 #[derive(Clone, Copy)]
@@ -81,12 +88,13 @@ impl Checksum {
     /// when it has one, else the other utility behind the same arguments, so
     /// either variant runs on a host that carries only one of the two.
     fn backing(self, fx: &Fixture) -> String {
-        let find = |tool: &str| {
-            let real = fx.command("which").arg(tool).output().unwrap();
-            real.status
-                .success()
-                .then(|| text(&real.stdout).trim().to_owned())
-        };
+        self.backing_in(fx, None)
+    }
+
+    /// [`backing`](Self::backing) with the `which` probe's `PATH` overridden,
+    /// so a test pins which checksum tools the lookup sees.
+    fn backing_in(self, fx: &Fixture, path: Option<&OsStr>) -> String {
+        let find = |tool: &str| which_lookup_in(fx, tool, path);
         if let Some(real) = find(self.name()) {
             return real;
         }
@@ -105,6 +113,197 @@ impl Checksum {
         write_executable(&path, script);
         path.display().to_string()
     }
+}
+
+/// A `which` probe for `tool` with the fixture's guarded bound (STD-03 §R17,
+/// §R22): the child is owned by a [`ChildGuard`], polled with a liveness
+/// check, and a stall counts as missing instead of blocking the fixture.
+fn which_lookup(fx: &Fixture, tool: &str) -> Option<String> {
+    which_lookup_in(fx, tool, None)
+}
+
+/// [`which_lookup`] with the probe's `PATH` overridden, so a test pins what
+/// the lookup sees: a directory holding only one checksum tool, or a `which`
+/// shim that never answers.
+fn which_lookup_in(fx: &Fixture, tool: &str, path: Option<&OsStr>) -> Option<String> {
+    use std::process::Stdio;
+
+    let mut cmd = fx.command("which");
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
+    cmd.arg(tool);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut guard = match cmd.spawn() {
+        Ok(child) => ChildGuard::new(child),
+        Err(_) => return None,
+    };
+    let deadline = Instant::now() + WHICH_TIMEOUT;
+    loop {
+        match guard.child().try_wait() {
+            Ok(Some(status)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let drain = remaining.max(Duration::from_secs(2));
+                let output = guard.finish_with_timeout(drain);
+                if !status.success() {
+                    return None;
+                }
+                let found = text(&output.stdout).trim().to_owned();
+                return (!found.is_empty()).then_some(found);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// The checksum lookup still prefers the host tool and shims the missing one,
+/// so a host with only one of the two still runs either check variant.
+#[test]
+fn checksum_lookup_keeps_the_missing_tool_fallback() {
+    use std::os::unix::fs::symlink;
+    use support::CommandDeadline;
+
+    let fx = Fixture::new();
+    let real_which = which_lookup(&fx, "which").expect("the fixture finds which");
+    let real_sha256sum = which_lookup(&fx, "sha256sum").expect("the host has sha256sum");
+    let real_shasum = which_lookup(&fx, "shasum").expect("the host has shasum");
+    let only = |name: &str, tool: &str, real: &str| {
+        let dir = fx.elsewhere(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        symlink(&real_which, dir.join("which")).unwrap();
+        symlink(real, dir.join(tool)).unwrap();
+        dir.into_os_string()
+    };
+    let input = fx.elsewhere("fallback-input");
+    std::fs::write(&input, "hello fixture\n").unwrap();
+    let digest = |program: &str, args: &[&str]| {
+        let mut cmd = fx.command(program);
+        cmd.args(args);
+        let out = cmd.output_with_deadline().expect("run checksum tool");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        text(&out.stdout)
+            .split_whitespace()
+            .next()
+            .expect("a checksum digest")
+            .to_owned()
+    };
+
+    let only_shasum = only("only-shasum", "shasum", &real_shasum);
+    assert!(which_lookup_in(&fx, "sha256sum", Some(&only_shasum)).is_none());
+    let found_shasum =
+        which_lookup_in(&fx, "shasum", Some(&only_shasum)).expect("shasum stays visible");
+    assert_eq!(
+        Checksum::Shasum.backing_in(&fx, Some(&only_shasum)),
+        found_shasum,
+        "the present tool is used directly"
+    );
+    let shim = Checksum::Sha256sum.backing_in(&fx, Some(&only_shasum));
+    let script = std::fs::read_to_string(&shim).expect("read the fallback shim");
+    assert!(
+        script.contains(&format!("exec {found_shasum:?}")) && script.contains("-a 256"),
+        "the sha256sum shim delegates to shasum: {script}"
+    );
+    assert_eq!(
+        digest(&shim, &[input.to_str().unwrap()]),
+        digest(&real_shasum, &["-a", "256", input.to_str().unwrap()]),
+        "the sha256sum shim checksums like shasum"
+    );
+
+    let only_sha256sum = only("only-sha256sum", "sha256sum", &real_sha256sum);
+    assert!(which_lookup_in(&fx, "shasum", Some(&only_sha256sum)).is_none());
+    let found_sha256sum =
+        which_lookup_in(&fx, "sha256sum", Some(&only_sha256sum)).expect("sha256sum stays visible");
+    assert_eq!(
+        Checksum::Sha256sum.backing_in(&fx, Some(&only_sha256sum)),
+        found_sha256sum,
+        "the present tool is used directly"
+    );
+    let shim = Checksum::Shasum.backing_in(&fx, Some(&only_sha256sum));
+    let script = std::fs::read_to_string(&shim).expect("read the fallback shim");
+    assert!(
+        script.contains(&format!("exec {found_sha256sum:?}")) && script.contains("shift 2"),
+        "the shasum shim delegates to sha256sum: {script}"
+    );
+    assert_eq!(
+        digest(&shim, &["-a", "256", input.to_str().unwrap()]),
+        digest(&real_sha256sum, &[input.to_str().unwrap()]),
+        "the shasum shim checksums like sha256sum"
+    );
+}
+
+/// A `which` that never answers counts as missing within the fixture's bound,
+/// so a stalled lookup cannot hang the test before it exercises check.
+#[test]
+fn a_stalled_checksum_lookup_does_not_hang_the_fixture() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("stall-which");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(&dir.join("which"), "#!/bin/sh\nexec sleep 600\n");
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .expect("the fixture sets PATH");
+    let mut path = dir.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+
+    let started = Instant::now();
+    let found = which_lookup_in(&fx, "sha256sum", Some(&path));
+    let elapsed = started.elapsed();
+
+    assert!(found.is_none(), "a stalled which counts as missing");
+    assert!(
+        elapsed < WHICH_TIMEOUT + Duration::from_secs(30),
+        "a stalled lookup stayed bounded: {elapsed:?}"
+    );
+}
+
+/// The checksum backing built on a stalled `which` fails fast with the
+/// missing-tool panic instead of blocking the fixture before the check runs.
+#[test]
+fn a_stalled_checksum_backing_fails_fast_instead_of_hanging() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("stall-which-backing");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_executable(&dir.join("which"), "#!/bin/sh\nexec sleep 600\n");
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .expect("the fixture sets PATH");
+    let mut path = dir.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+
+    let started = Instant::now();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Checksum::Sha256sum.backing_in(&fx, Some(&path))
+    }));
+    let elapsed = started.elapsed();
+
+    let panic = outcome.expect_err("a stalled backing panics missing-tool");
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.contains("host has neither checksum tool"),
+        "the stall fails as missing tools, not as a hang: {message}"
+    );
+    assert!(
+        elapsed < 2 * WHICH_TIMEOUT + Duration::from_secs(30),
+        "a stalled backing stayed bounded: {elapsed:?}"
+    );
 }
 
 #[test]
