@@ -10,6 +10,21 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
 
+# Isolated Git configuration for the promotion fixtures (STD-04 R7): the
+# scratch repositories must not read the developer's global or system config
+# (e.g. commit.gpgsign), and no host hook may run. The fixed identity keeps
+# the fixture commits reproducible. Inherited by release-promote.sh, which
+# runs in a subshell of each promotion case.
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0=core.hooksPath
+export GIT_CONFIG_VALUE_0=/dev/null
+export GIT_AUTHOR_NAME=test
+export GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test
+export GIT_COMMITTER_EMAIL=test@example.invalid
+
 # Each case runs as an `if` condition, where `set -e` does not apply, so a case
 # joins its assertions with `&&`.
 check() {
@@ -168,29 +183,32 @@ gate_passes_for_a_tag_on_agent_main() {
 }
 
 gate_refuses_a_tag_off_agent_main() {
-    history "$work/p2"
+    local said
+    history "$work/p2" || return 1
     g() { git -C "$work/p2" -c user.name=t -c user.email=t@example.com "$@"; }
-    g checkout -q -b side refs/remotes/origin/main
-    echo side >"$work/p2/version" && g commit -qam side && g tag v1.2.0
-    ! promote "$work/p2" gate v1.2.0
+    g checkout -q -b side refs/remotes/origin/main &&
+        echo side >"$work/p2/version" && g commit -qam side && g tag v1.2.0 &&
+        ! said=$(promote "$work/p2" gate v1.2.0 2>&1) && grep -q 'is not on' <<<"$said"
 }
 
 gate_refuses_main_content_the_tag_lacks() {
-    history "$work/p3"
+    local said
+    history "$work/p3" || return 1
     g() { git -C "$work/p3" -c user.name=t -c user.email=t@example.com "$@"; }
-    g checkout -q -b hotfix refs/remotes/origin/main
-    echo fix >"$work/p3/hotfix" && g add hotfix && g commit -qm hotfix
-    g update-ref refs/remotes/origin/main HEAD
-    ! promote "$work/p3" gate v1.1.0
+    g checkout -q -b hotfix refs/remotes/origin/main &&
+        echo fix >"$work/p3/hotfix" && g add hotfix && g commit -qm hotfix &&
+        g update-ref refs/remotes/origin/main HEAD &&
+        ! said=$(promote "$work/p3" gate v1.1.0 2>&1) && grep -q 'changes the tagged tree' <<<"$said"
 }
 
 gate_refuses_a_conflict() {
-    history "$work/p4"
+    local said
+    history "$work/p4" || return 1
     g() { git -C "$work/p4" -c user.name=t -c user.email=t@example.com "$@"; }
-    g checkout -q -b hotfix refs/remotes/origin/main
-    echo 1.0.1 >"$work/p4/version" && g commit -qam 1.0.1
-    g update-ref refs/remotes/origin/main HEAD
-    ! promote "$work/p4" gate v1.1.0
+    g checkout -q -b hotfix refs/remotes/origin/main &&
+        echo 1.0.1 >"$work/p4/version" && g commit -qam 1.0.1 &&
+        g update-ref refs/remotes/origin/main HEAD &&
+        ! said=$(promote "$work/p4" gate v1.1.0 2>&1) && grep -q 'conflicts' <<<"$said"
 }
 
 gate_refuses_without_main() {
@@ -215,15 +233,17 @@ verify_passes_for_a_merge_commit_of_the_tag() {
 }
 
 verify_refuses_a_squash() {
-    history "$work/v2"
-    land "$work/v2" v1.1.0^{tree} -p refs/remotes/origin/main
-    ! promote "$work/v2" verify v1.1.0
+    local said
+    history "$work/v2" || return 1
+    land "$work/v2" v1.1.0^{tree} -p refs/remotes/origin/main &&
+        ! said=$(promote "$work/v2" verify v1.1.0 2>&1) && grep -q 'is not a merge commit' <<<"$said"
 }
 
 verify_refuses_a_tree_other_than_the_tag() {
-    history "$work/v3"
-    land "$work/v3" refs/remotes/origin/main^{tree} -p refs/remotes/origin/main -p v1.1.0
-    ! promote "$work/v3" verify v1.1.0
+    local said
+    history "$work/v3" || return 1
+    land "$work/v3" refs/remotes/origin/main^{tree} -p refs/remotes/origin/main -p v1.1.0 &&
+        ! said=$(promote "$work/v3" verify v1.1.0 2>&1) && grep -q 'tree differs' <<<"$said"
 }
 
 for case in fresh_tag_publishes_every_asset_with_its_notes missing_asset_refuses \
