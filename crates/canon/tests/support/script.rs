@@ -1,14 +1,12 @@
 //! Helpers for integration tests that copy and run repository gate scripts.
 #![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_types,
     reason = "integration-test helpers set up fixtures and run copied scripts"
 )]
 
-use super::CommandDeadline;
+use super::{CommandDeadline, write_executable};
 use cw_testkit::TempRoot;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The repository root containing the `scripts/` directory.
@@ -28,9 +26,10 @@ pub(crate) fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
     let destination = dest_root.join("scripts").join(name);
     fs::create_dir_all(destination.parent().expect("script has a parent directory"))
         .expect("create fixture script directory");
-    fs::copy(&source, &destination).expect("copy fixture script");
-    fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
-        .expect("make fixture script executable");
+    write_executable(
+        &destination,
+        fs::read(&source).expect("read fixture script"),
+    );
     if name.ends_with(".py") {
         copy_packages(&repo_root().join("scripts"), &dest_root.join("scripts"));
     }

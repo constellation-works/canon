@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
 use support::pause::{Release, WAIT, pausing_shim, within_wait};
-use support::{ChildGuard, Fixture, spawn_when_not_busy, tree};
+use support::{ChildGuard, Fixture, tree, write_executable};
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
 const TRUE: &str = "/usr/bin/true";
@@ -102,11 +102,7 @@ impl Checksum {
         };
         let script = format!("#!/bin/sh\n{drop_algorithm}exec {real:?} {args}\n");
         let path = fx.elsewhere(&format!("backing/{}", self.name()));
-        std::fs::write(&path, script).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
+        write_executable(&path, script);
         path.display().to_string()
     }
 }
@@ -151,12 +147,11 @@ fn a_shim_that_waits_after_the_release_was_dropped_still_runs() {
     assert!(!ready.exists(), "the shim has not started yet");
 
     let mut child = ChildGuard::new(
-        spawn_when_not_busy(
-            std::process::Command::new(&shim)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .unwrap(),
+        fx.command(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
     );
     let deadline = Instant::now() + WAIT;
     let status = loop {
@@ -183,12 +178,11 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     let shim = fx.elsewhere("bin/shim");
     pausing_shim(&shim, TRUE, &ready, &release, &marker);
     let mut child = ChildGuard::new(
-        spawn_when_not_busy(
-            std::process::Command::new(&shim)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .unwrap(),
+        fx.command(&shim)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
     );
     within_wait(&mut child, &ready).unwrap();
     drop(Release::new(&release));
@@ -203,35 +197,48 @@ fn a_shim_still_waiting_when_its_fixture_is_removed_stops() {
     }
 }
 
-/// On Linux, `execve` refuses a script that is open for writing, as it is while
-/// another test thread's forked child holds the descriptor between `fork` and
-/// `exec`. This test closes its own writer after spawn starts, so the spawn
-/// retries and the script runs.
+/// Keep a writer to the previous inode in a child while publishing and
+/// executing its replacement. The pipes order the overlap without timing.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_script_still_open_for_writing_runs_once_the_writer_closes() {
-    use std::io::ErrorKind;
-    use std::os::unix::fs::PermissionsExt;
+fn published_executable_runs_with_an_inherited_writer() {
+    use std::io::{ErrorKind, Write};
+    use std::process::Stdio;
     use support::CommandDeadline as _;
 
     let fx = Fixture::new();
     let script = fx.elsewhere("bin/just-written.sh");
-    std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let writer = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&script)
-        .unwrap();
-    let busy = fx.command(&script).spawn().unwrap_err();
-    assert_eq!(busy.kind(), ErrorKind::ExecutableFileBusy, "{busy}");
-    let closer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        drop(writer);
-    });
-
+    write_executable(&script, "#!/bin/sh\nexit 1\n");
+    let mut holder = ChildGuard::new(
+        fx.command("sh")
+            .args(["-c", "exec 3>\"$1\"; echo ready; read release", "holder"])
+            .arg(&script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(holder.read_line().trim(), "ready");
+    assert_eq!(
+        fx.command(&script).spawn().unwrap_err().kind(),
+        ErrorKind::ExecutableFileBusy
+    );
+    write_executable(&script, "#!/bin/sh\nexit 0\n");
     let out = fx.command(&script).output_with_deadline().unwrap();
-    closer.join().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(out.status.success());
+    holder
+        .child()
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"release\n")
+        .unwrap();
+    assert!(holder.finish().status.success());
+    let missing = fx
+        .command(fx.elsewhere("missing"))
+        .output_with_deadline()
+        .unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
 }
 
 /// The goldens folder.
@@ -1486,15 +1493,13 @@ fn integrity_runs_no_git_and_a_selected_script_keeps_its_own_dependencies() {
     // PATH the check passes it.
     let shim = fx.elsewhere("bin/git");
     let called = fx.elsewhere("git-called");
-    std::fs::write(
+    write_executable(
         &shim,
         format!(
             "#!/bin/sh\necho \"$*\" >> {:?}\nexit 0\n",
             called.display().to_string()
         ),
-    )
-    .unwrap();
-    chmod(&fx, "755", &shim);
+    );
     let inherited = fx
         .command("true")
         .get_envs()
