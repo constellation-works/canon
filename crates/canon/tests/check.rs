@@ -228,6 +228,16 @@ fn fallback_direction(
         "the present tool is used directly"
     );
     let shim = missing.backing_in(fx, Some(&only));
+    let expected_shim = fx
+        .elsewhere(&format!("backing/{}", missing.name()))
+        .display()
+        .to_string();
+    assert_eq!(
+        shim,
+        expected_shim,
+        "{} falls back to the fixture shim when it is hidden from PATH",
+        missing.name()
+    );
     assert_eq!(
         checksum_digest(fx, &shim, &sha256_request(missing, input)),
         checksum_digest(fx, real, &sha256_request(present, input)),
