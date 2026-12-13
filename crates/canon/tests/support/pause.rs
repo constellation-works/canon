@@ -4,11 +4,10 @@
 //! sleep or load.
 #![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_types,
     reason = "a test writes the shim and its release files"
 )]
 
-use super::{ChildGuard, Fixture, text};
+use super::{ChildGuard, Fixture, text, write_executable};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -58,10 +57,8 @@ pub(crate) fn pausing_shim_when(
     release: &Path,
     marker: &Path,
 ) {
-    use std::os::unix::fs::PermissionsExt;
-
     let folder = release.parent().expect("the release has a folder");
-    std::fs::write(
+    write_executable(
         path,
         format!(
             "#!/bin/sh\nif {when} && [ ! -e {marker:?} ]; then\n : > {marker:?}\n : > {ready:?}\n \
@@ -72,10 +69,7 @@ pub(crate) fn pausing_shim_when(
             release = release.display().to_string(),
             folder = folder.display().to_string(),
         ),
-    )
-    .expect("write the shim");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-        .expect("make the shim executable");
+    );
 }
 
 /// Wait for the shim's `ready` marker while watching the CLI for an early exit.

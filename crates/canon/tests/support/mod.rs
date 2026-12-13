@@ -25,16 +25,13 @@ pub(crate) mod pause;
 pub(crate) mod script;
 
 use cw_testkit::TempRoot;
-use std::io::{BufRead, BufReader, ErrorKind, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// Maximum time a test waits for a child or its pipe readers.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// How long a spawn keeps retrying `ETXTBSY` before it reports the error.
-const BUSY_WAIT: Duration = Duration::from_secs(10);
 
 /// The binary under test, exactly as cargo built it (STD-01 R24).
 pub const BIN: &str = env!("CARGO_BIN_EXE_canon");
@@ -107,18 +104,14 @@ impl Fixture {
     pub fn fake_scribe(&self, list: &serde_json::Value) -> std::ffi::OsString {
         let bin = self.elsewhere("bin/scribe");
         let dir = bin.parent().expect("bin has a parent").to_path_buf();
-        std::fs::write(
+        write_executable(
             &bin,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls:?}\ncase \"$1 $2\" in\n  \"entry list\") cat {list:?} ;;\n  \"entry pickup\") echo '{{}}' ;;\n  *) exit 2 ;;\nesac\n",
                 calls = dir.join("calls").display().to_string(),
                 list = dir.join("list.json").display().to_string(),
             ),
-        )
-        .expect("write the fake scribe");
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700))
-            .expect("make the fake scribe executable");
+        );
         std::fs::write(dir.join("list.json"), list.to_string()).expect("write its list");
         let inherited = self
             .command("true")
@@ -205,7 +198,7 @@ pub trait CommandDeadline {
 
 impl CommandDeadline for Command {
     fn output_with_deadline(&mut self) -> std::io::Result<Output> {
-        let child = spawn_when_not_busy(self.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        let child = self.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         Ok(ChildGuard::new(child).finish())
     }
 }
@@ -315,23 +308,34 @@ fn reap(child: &mut Child) {
     }
 }
 
-/// Spawn `command`, retrying while the kernel reports `ETXTBSY` (Linux error
-/// 26, `ExecutableFileBusy`). A script this process has just written can stay
-/// open for writing in a child that another test thread forked before that
-/// child reached its `exec`, and `execve` refuses a file open for writing. The
-/// wait is bounded, so a failure that does not clear still surfaces.
-pub fn spawn_when_not_busy(command: &mut Command) -> std::io::Result<Child> {
-    let deadline = Instant::now() + BUSY_WAIT;
-    loop {
-        match command.spawn() {
-            Err(error)
-                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => return result,
-        }
-    }
+/// Publish an executable without ever opening its inode for writing in the
+/// multithreaded test process. The single-purpose `cp` child creates the inode;
+/// an inherited writer to the input or an older destination cannot hold it busy.
+#[cfg(unix)]
+pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp = TempRoot::new(PREFIX).expect("create executable input root");
+    let input = temp.path().join("input");
+    std::fs::write(&input, contents).expect("write executable input");
+    let name = format!(
+        ".canon-executable-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let staged = path.parent().expect("executable has parent").join(name);
+    let status = temp
+        .command("cp")
+        .arg(&input)
+        .arg(&staged)
+        .status()
+        .expect("copy executable");
+    assert!(status.success(), "copy executable: {status}");
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o700))
+        .expect("set executable mode");
+    std::fs::rename(&staged, path).expect("publish executable");
 }
 
 pub fn text(bytes: &[u8]) -> String {
