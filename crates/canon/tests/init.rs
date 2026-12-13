@@ -20,6 +20,7 @@ mod support;
 
 use cw_testkit::Goldens;
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
 use support::Fixture;
@@ -203,8 +204,15 @@ fn a_failure_after_the_template_is_written_removes_what_init_created() {
     let dir = work(&fx).join("locked");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    if std::fs::write(dir.join("probe"), "").is_ok() {
-        // Running as a user the mode does not bind: nothing to test.
+    let probe = dir.join("probe");
+    if std::fs::write(&probe, "").is_ok() {
+        std::fs::remove_file(probe).unwrap();
+        let reason = concat!(
+            "skip: this caller can bypass directory mode 0555 (for example, via ",
+            "CAP_DAC_OVERRIDE); the rollback assertions did not run",
+        );
+        assert!(std::env::var_os("CI").is_none(), "{reason}");
+        writeln!(std::io::stderr().lock(), "{reason}").unwrap();
         return;
     }
     let out = run_in(&fx, &dir, &["init", "my-rules", "--json"]);
