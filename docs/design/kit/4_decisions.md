@@ -389,11 +389,14 @@ STD-03@3:
   direct calls exist is not counted here. No test polls a child through a shell
   loop, and no Rust
   source under `crates/` re-execs itself (`current_exe` appears in no `.rs`
-  file). The fixtures pass a child only `HOME`, `PATH`, `CANON_ROOT` and
-  `GIT_CEILING_DIRECTORIES` (:7; `cw-testkit`'s `child::isolated` clears the
-  environment, read at the pinned revision `99619ff`, not in this tree). The
-  wait polls `try_wait` in-process to the deadline, which is the liveness check
-  §R17 asks for.
+  file). The fixtures start a child from a cleared environment with four
+  defaults: `HOME`, `PATH`, `CANON_ROOT` and `GIT_CEILING_DIRECTORIES` (:7–8;
+  `cw-testkit`'s `child::isolated` clears the environment and sets them, read
+  at the pinned revision `99619ff`, not in this tree). Named additions go on
+  top of the defaults: `Fixture::git` adds `GIT_CONFIG_NOSYSTEM` and the Git
+  author and committer identity (`support/mod.rs:161–165`). The wait polls
+  `try_wait` in-process to the deadline, which is the liveness check §R17 asks
+  for.
 - **§R22: met for wall-clock deadlines; ceilings wait for the owner.** Every git call and
   the `check.sh` run carry a deadline (`git/mirror.rs:316`,
   `script/mod.rs:111`), inbox calls take `[inbox] timeout`
