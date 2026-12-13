@@ -30,13 +30,8 @@ Exits 0 whatever is answered.";
 pub(crate) struct ForesightArgs {
     /// The directory holding the canon's canon.toml
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `foresight` through the `foresight` app against `runtime` for

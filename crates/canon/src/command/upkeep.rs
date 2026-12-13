@@ -64,7 +64,7 @@ impl UpkeepArgs {
         Self {
             action: Some(action),
             pass: PassArgs {
-                dir: here(),
+                dir: super::here(),
                 rev: None,
                 clones: None,
             },
@@ -79,7 +79,7 @@ impl UpkeepArgs {
 pub(crate) struct PassArgs {
     /// The canon repository's root
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
     /// Read the canon at this commit: a branch, a tag or a commit id
     /// [default: HEAD]
@@ -117,7 +117,7 @@ pub(crate) struct KeepArgs {
     pub(crate) reason: String,
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
 }
 
@@ -128,13 +128,8 @@ pub(crate) struct KeepArgs {
 pub(crate) struct CloseArgs {
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `upkeep` through the `upkeep` app against `runtime` for `origin`,

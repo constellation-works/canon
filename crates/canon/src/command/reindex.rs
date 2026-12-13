@@ -37,13 +37,8 @@ pub(crate) struct ReindexArgs {
     pub(crate) standard: Option<String>,
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `reindex` through the `reindex` app against `runtime` for `origin`,

@@ -46,13 +46,8 @@ pub(crate) struct BaselineArgs {
         default_value = ".",
         hide_default_value = true
     )]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `baseline` through the `baseline` app against `runtime` for

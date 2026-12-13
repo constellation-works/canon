@@ -58,13 +58,8 @@ pub(crate) struct AmendArgs {
     pub(crate) change: Option<Value>,
     /// The canon's root, which holds canon.toml and is a git checkout
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-}
-
-/// The default root: the directory the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run `amend` through the `amend` app against `runtime` for `origin`, pass

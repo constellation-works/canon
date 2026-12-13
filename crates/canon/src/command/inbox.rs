@@ -124,7 +124,7 @@ pub(crate) struct InboxListArgs {
     pub(crate) canon: Option<String>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
 }
 
@@ -227,18 +227,13 @@ pub(crate) struct InboxImportArgs {
     pub(crate) scribe_root: Option<PathBuf>,
     /// The directory whose canon.toml names the canon
     #[arg(value_name = "DIR", default_value = ".")]
-    #[serde(default = "here")]
+    #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
 }
 
 /// The default scribe program.
 fn scribe() -> String {
     String::from("scribe")
-}
-
-/// The default directory: the one the command runs in.
-fn here() -> PathBuf {
-    PathBuf::from(".")
 }
 
 /// Run one `inbox` verb through the `inbox` app against `runtime` for
