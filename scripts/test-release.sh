@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# scripts/test-release.sh — offline tests for scripts/release-publish.sh and
+# scripts/release-promote.sh (STD-16 R3 to R10). A fake `gh` keeps one release
+# in a scratch directory; the promotion cases run on scratch repositories.
+# Nothing reaches GitHub. Run by `make release-test`.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+# Each case runs as an `if` condition, where `set -e` does not apply, so a case
+# joins its assertions with `&&`.
+check() {
+    local name=$1
+    shift
+    if "$@" >"$work/out" 2>&1; then
+        echo "ok   $name"
+    else
+        echo "FAIL $name" >&2
+        sed 's/^/     /' "$work/out" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+sha256() {
+    if command -v sha256sum >/dev/null; then sha256sum <"$1" | cut -d ' ' -f 1; else shasum -a 256 <"$1" | cut -d ' ' -f 1; fi
+}
+
+# The fake `gh`: `release view` prints the stored release as the publish
+# script's --jq asks for, or fails when there is none; `release create`
+# records its arguments and notes, and fails when a release exists.
+mkdir -p "$work/bin"
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=$FAKE_GH
+case "$1 $2" in
+    "release view")
+        [[ -f "$state/release" ]] || { echo "release not found" >&2; exit 1; }
+        cat "$state/release" ;;
+    "release create")
+        [[ ! -f "$state/release" ]] || { echo "already exists" >&2; exit 1; }
+        shift 2
+        printf '%s\n' "$@" >"$state/create"
+        while [[ $# -gt 0 ]]; do
+            [[ $1 == --notes-file ]] && cp "$2" "$state/notes"
+            shift
+        done ;;
+    *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin/gh"
+
+# A candidate: a checkout with CHANGELOG.md and install.sh, and a dist
+# directory holding every target's binary and checksum.
+candidate() {
+    local dir=$1
+    rm -rf "$dir" && mkdir -p "$dir/dist" "$dir/gh"
+    printf '# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-12-13\n\n- The notes.\n\n## 1.2.2 - 2026-12-01\n\n- Older.\n' >"$dir/CHANGELOG.md"
+    echo 'echo install' >"$dir/install.sh"
+    for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+        echo "binary $target" >"$dir/dist/canon-$target"
+        sha256 "$dir/dist/canon-$target" >"$dir/dist/canon-$target.sha256"
+    done
+}
+
+publish() {
+    local dir=$1 tag=$2
+    (cd "$dir" && PATH="$work/bin:$PATH" FAKE_GH="$dir/gh" REPO=example/canon \
+        bash "$root/scripts/release-publish.sh" "$tag" dist)
+}
+
+# The release view a public release with exactly the candidate's assets gives.
+public_release() {
+    local dir=$1
+    {
+        echo false
+        for asset in "$dir/install.sh" "$dir"/dist/*; do
+            printf '%s sha256:%s\n' "$(basename "$asset")" "$(sha256 "$asset")"
+        done
+    } >"$dir/gh/release"
+}
+
+fresh_tag_publishes_every_asset_with_its_notes() {
+    local dir=$work/fresh
+    candidate "$dir"
+    publish "$dir" v1.2.3 &&
+        [[ $(grep -c '^dist/canon-' "$dir/gh/create") -eq 8 ]] &&
+        grep -qx install.sh "$dir/gh/create" &&
+        ! grep -qx -- --draft "$dir/gh/create" &&
+        grep -qx -- '- The notes.' "$dir/gh/notes" &&
+        ! grep -q Older "$dir/gh/notes"
+}
+
+missing_asset_refuses() {
+    local dir=$work/missing
+    candidate "$dir"
+    rm "$dir/dist/canon-x86_64-apple-darwin.sha256"
+    ! publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
+}
+
+checksum_mismatch_refuses() {
+    local dir=$work/mismatch
+    candidate "$dir"
+    echo tampered >>"$dir/dist/canon-aarch64-unknown-linux-gnu"
+    ! publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
+}
+
+no_changelog_section_refuses() {
+    local dir=$work/notes
+    candidate "$dir"
+    ! publish "$dir" v9.9.9 && [[ ! -f "$dir/gh/create" ]]
+}
+
+non_version_tag_refuses() {
+    local dir=$work/tag
+    candidate "$dir"
+    ! publish "$dir" latest && [[ ! -f "$dir/gh/create" ]]
+}
+
+retry_of_identical_public_release_writes_nothing() {
+    local dir=$work/identical
+    candidate "$dir"
+    public_release "$dir"
+    publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
+}
+
+retry_with_different_assets_refuses() {
+    local dir=$work/different
+    candidate "$dir"
+    public_release "$dir"
+    echo rebuilt >>"$dir/dist/canon-x86_64-unknown-linux-gnu"
+    sha256 "$dir/dist/canon-x86_64-unknown-linux-gnu" >"$dir/dist/canon-x86_64-unknown-linux-gnu.sha256"
+    ! publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
+}
+
+existing_draft_refuses() {
+    local dir=$work/draft
+    candidate "$dir"
+    public_release "$dir"
+    sed -i.bak '1s/false/true/' "$dir/gh/release"
+    ! publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
+}
+
+# Promotion: a repository whose remote-tracking refs stand in for origin.
+# main is at the first release; agent-main moved on and v1.1.0 tags it.
+history() {
+    local dir=$1
+    rm -rf "$dir" && git init -q -b agent-main "$dir"
+    g() { git -C "$dir" -c user.name=t -c user.email=t@example.com "$@"; }
+    echo 1.0 >"$dir/version" && g add version && g commit -qm 1.0
+    g update-ref refs/remotes/origin/main HEAD
+    echo 1.1 >"$dir/version" && g commit -qam 1.1 && g tag v1.1.0
+    g update-ref refs/remotes/origin/agent-main HEAD
+}
+
+promote() {
+    local dir=$1
+    shift
+    (cd "$dir" && bash "$root/scripts/release-promote.sh" "$@")
+}
+
+gate_passes_for_a_tag_on_agent_main() {
+    history "$work/p1"
+    promote "$work/p1" gate v1.1.0
+}
+
+gate_refuses_a_tag_off_agent_main() {
+    history "$work/p2"
+    g() { git -C "$work/p2" -c user.name=t -c user.email=t@example.com "$@"; }
+    g checkout -q -b side refs/remotes/origin/main
+    echo side >"$work/p2/version" && g commit -qam side && g tag v1.2.0
+    ! promote "$work/p2" gate v1.2.0
+}
+
+gate_refuses_main_content_the_tag_lacks() {
+    history "$work/p3"
+    g() { git -C "$work/p3" -c user.name=t -c user.email=t@example.com "$@"; }
+    g checkout -q -b hotfix refs/remotes/origin/main
+    echo fix >"$work/p3/hotfix" && g add hotfix && g commit -qm hotfix
+    g update-ref refs/remotes/origin/main HEAD
+    ! promote "$work/p3" gate v1.1.0
+}
+
+gate_refuses_a_conflict() {
+    history "$work/p4"
+    g() { git -C "$work/p4" -c user.name=t -c user.email=t@example.com "$@"; }
+    g checkout -q -b hotfix refs/remotes/origin/main
+    echo 1.0.1 >"$work/p4/version" && g commit -qam 1.0.1
+    g update-ref refs/remotes/origin/main HEAD
+    ! promote "$work/p4" gate v1.1.0
+}
+
+gate_refuses_without_main() {
+    history "$work/p5"
+    git -C "$work/p5" update-ref -d refs/remotes/origin/main
+    local said
+    ! said=$(promote "$work/p5" gate v1.1.0 2>&1) && grep -q 'no main branch' <<<"$said"
+}
+
+# What merging the promotion pull request leaves on main.
+land() {
+    local dir=$1 tree=$2
+    shift 2
+    git -C "$dir" update-ref refs/remotes/origin/main \
+        "$(git -C "$dir" -c user.name=t -c user.email=t@example.com commit-tree "$tree" "$@" -m promote)"
+}
+
+verify_passes_for_a_merge_commit_of_the_tag() {
+    history "$work/v1"
+    land "$work/v1" v1.1.0^{tree} -p refs/remotes/origin/main -p v1.1.0
+    promote "$work/v1" verify v1.1.0
+}
+
+verify_refuses_a_squash() {
+    history "$work/v2"
+    land "$work/v2" v1.1.0^{tree} -p refs/remotes/origin/main
+    ! promote "$work/v2" verify v1.1.0
+}
+
+verify_refuses_a_tree_other_than_the_tag() {
+    history "$work/v3"
+    land "$work/v3" refs/remotes/origin/main^{tree} -p refs/remotes/origin/main -p v1.1.0
+    ! promote "$work/v3" verify v1.1.0
+}
+
+for case in fresh_tag_publishes_every_asset_with_its_notes missing_asset_refuses \
+    checksum_mismatch_refuses no_changelog_section_refuses non_version_tag_refuses \
+    retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
+    existing_draft_refuses gate_passes_for_a_tag_on_agent_main gate_refuses_a_tag_off_agent_main \
+    gate_refuses_main_content_the_tag_lacks gate_refuses_a_conflict gate_refuses_without_main \
+    verify_passes_for_a_merge_commit_of_the_tag verify_refuses_a_squash \
+    verify_refuses_a_tree_other_than_the_tag; do
+    check "$case" "$case"
+done
+[[ $failures -eq 0 ]] || { echo "test-release: $failures failed" >&2; exit 1; }
+echo "test-release: all passed"
