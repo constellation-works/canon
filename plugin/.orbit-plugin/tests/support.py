@@ -15,9 +15,8 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCE = os.path.dirname(HERE)
-PLUGIN = os.path.join(SOURCE, ".orbit-plugin")
-REPO = os.path.dirname(SOURCE)
+PLUGIN = os.path.dirname(HERE)
+REPO = os.path.dirname(os.path.dirname(PLUGIN))
 BACKEND = os.path.join(PLUGIN, "bin", "canon-orbit")
 FIXTURE_CANON = os.path.join(REPO, "crates", "canon", "tests", "fixture", "canon")
 # Seconds a child process (an adapter invocation or a native canon call) may run before its wait
@@ -482,7 +481,7 @@ class Sandbox(unittest.TestCase):
 def agent_refused_tools():
     """The manifest's mutating tools not marked agent_callable. Real Orbit refuses each of them as
     a task's required tool, because agent work cannot call them, and so does the fake."""
-    path = os.path.join(HERE, os.pardir, ".orbit-plugin", "plugin.yaml")
+    path = os.path.join(PLUGIN, "plugin.yaml")
     refused, name, mutating, agent = set(), None, False, False
     with open(path, encoding="utf-8") as handle:
         for line in list(handle) + ["    - name: end\n"]:

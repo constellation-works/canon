@@ -471,7 +471,7 @@ class Export(unittest.TestCase):
         os.makedirs(os.path.join(repo, "scripts"))
         shutil.copy(os.path.join(support.REPO, "scripts", "export-orbit-plugin.py"),
                     os.path.join(repo, "scripts"))
-        shutil.copytree(support.SOURCE, os.path.join(repo, "orbit-plugin"),
+        shutil.copytree(support.PLUGIN, os.path.join(repo, "plugin", ".orbit-plugin"),
                         ignore=shutil.ignore_patterns("__pycache__"))
         with open(os.path.join(repo, "other.txt"), "w") as handle:
             handle.write("not exported\n")
@@ -507,17 +507,17 @@ class Export(unittest.TestCase):
                 members = sorted(member.name[len("canon-adapter/"):]
                                  for member in tar.getmembers() if member.isfile())
             self.assertEqual(members, sorted(item["path"] for item in manifest["files"]))
-            self.assertIn("orbit-plugin/.orbit-plugin/plugin.yaml", members)
-            self.assertIn("orbit-plugin/.orbit-plugin/bin/canon-orbit", members)
-            self.assertIn("orbit-plugin/README.md", members)
+            self.assertIn("plugin/.orbit-plugin/plugin.yaml", members)
+            self.assertIn("plugin/.orbit-plugin/bin/canon-orbit", members)
+            self.assertIn("plugin/.orbit-plugin/README.md", members)
             self.assertFalse([name for name in members
-                              if "/tests/" in name or not name.startswith("orbit-plugin/")])
+                              if "/tests/" in name or not name.startswith("plugin/.orbit-plugin/")])
             self.assertFalse(manifest["goldens"]["shipped"])
 
     def test_a_private_task_id_refuses_the_export(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, _ = self.commit_plugin(tmp)
-            with open(os.path.join(repo, "orbit-plugin", "README.md"), "a") as handle:
+            with open(os.path.join(repo, "plugin", ".orbit-plugin", "README.md"), "a") as handle:
                 handle.write("See " + "ORB" + "-1.\n")
             support.git(repo, "commit", "-q", "-am", "leak")
             out = os.path.join(tmp, "out")

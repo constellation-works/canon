@@ -60,7 +60,7 @@ When an agent finds a rule missing or wrong, it files a gap. A standard you stat
 - [Guide](docs/usage.md): what to ask your agents for, the commands worth running yourself, and where decisions come back to you.
 - [Command reference](docs/reference/README.md): every command, flag, output field, refusal code, and [configuration](docs/reference/settings.md#configuration) variable.
 - [Format](docs/format.md): how a canon and an adopting repository lay out their files.
-- [Orbit adapter](orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
+- [Orbit adapter](plugin/.orbit-plugin/README.md): canon's intake and inbox in an Orbit workspace.
 - [Documentation index](docs/INDEX.md), [architecture](ARCHITECTURE.md), and the [feature board](docs/design/FEATURES.md).
 - [Changelog](CHANGELOG.md): release history.
 

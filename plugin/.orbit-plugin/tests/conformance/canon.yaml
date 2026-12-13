@@ -3,7 +3,7 @@
 # PATH (Orbit links it in as a granted program). A canon-backed call needs a canon checkout at a
 # path only the caller knows, so these are the tools' refusals and their scope checks: input the
 # schema refuses, paths outside the workspace, and canon's own `adopt_not_declared` for an
-# empty workspace. The tests under orbit-plugin/tests/ run every tool against fixture
+# empty workspace. The tests under plugin/.orbit-plugin/tests/ run every tool against fixture
 # repositories with the real canon and a fake orbit.
 schemaVersion: 1
 kind: PluginTest

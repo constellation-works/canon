@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-11
+updated_date: 2026-12-13
 status: Accepted
 feature: 0-canon
 type: design
@@ -685,8 +685,8 @@ test harness cannot reach it: a test of it has to run a nested `cargo build` of 
 **Recorded:** 2026-12-10 · a standards adoption run stopped without edits because the git in
 its sandbox could not authenticate to the canon's private HTTPS source, after a clean pilot
 
-**Code anchors:** `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
-`staged_sync`, `hold`, `redact`), `orbit-plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
+**Code anchors:** `plugin/.orbit-plugin/lib/canon_orbit/tools/sync.py` (`preflight`,
+`staged_sync`, `hold`, `redact`), `plugin/.orbit-plugin/lib/canon_orbit/tools/drift.py`
 (`reconcile`, `_hold`, `_current`, `render`)
 **Principles:** CP-1, CP-3 and CP-5 over CP-4: the credential stays with the owner,
 sandboxed work re-vendors through one path on proved readiness, at the price of a staged

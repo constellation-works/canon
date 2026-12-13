@@ -4,7 +4,7 @@ summary: Operator procedure for validating, tagging and publishing a canon GitHu
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, publish a GitHub release and npm package, and smoke-test both?"
 created_date: 2026-12-08
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 ---
 
 # Releasing canon
@@ -29,7 +29,7 @@ Publication is an operator action; preparation creates no tag, GitHub release, o
 | `Cargo.lock` | Entries for `canon`, `canon-core`, and `canon-store` | `make release-version-check`, `--locked` builds |
 | `npm/package.json` | `version` (names the GitHub Release tag `v<version>` it downloads) | `make release-version-check`, `npm test --prefix npm` |
 | `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make release-version-check`, `make plugin-check` |
-| `orbit-plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
+| `plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
 
 ## Publish after confirmation

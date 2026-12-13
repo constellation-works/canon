@@ -1,13 +1,13 @@
 # canon's Orbit adapter
 
 An Orbit plugin, namespace `canon`, that puts canon's rules to work in an Orbit workspace
-([design, section 12.1](../docs/design/0-canon/2_design.md#121-orbit)). Every reading about
+([design, section 12.1](../../docs/design/0-canon/2_design.md#121-orbit)). Every reading about
 standards is a `canon --json` call; the adapter adds only the Orbit half: the sandbox grants, the
 task worktree a sync writes into, the tasks it files and notes, and an inbox kept as Orbit
 frictions. Orbit keeps dispatch and worktree authority: no tool starts a run, picks a worktree or
 names another workspace, and every callback is bound to the workspace the call runs in.
 
-The plugin itself is [`.orbit-plugin/`](.orbit-plugin/plugin.yaml): Python 3 standard library
+The plugin itself is this directory, [`plugin.yaml`](plugin.yaml): Python 3 standard library
 (3.9 or later) behind `bin/canon-orbit`, no network. `canon` itself must be on the backend's
 `PATH`. The plugin's version is the workspace version in `Cargo.toml`, so one commit names both
 the adapter and the binary it was tested with.
@@ -28,9 +28,9 @@ the adapter and the binary it was tested with.
 | `canon.gap` | mutating | `canon gap`: a gap, a correction (`correction: {quote, source}`) or a miss (`miss: {task_id}`) |
 | `canon.intake` | mutating | In the canon's own workspace, imports scribe corrections, then files a decision task and an amend task for each open correction; any other workspace is refused `workspace_not_canon` |
 
-Each tool's input and output are in `.orbit-plugin/schemas/`. A refusal keeps canon's own code
+Each tool's input and output are in `schemas/`. A refusal keeps canon's own code
 (`adopt_not_declared`, `format_unsupported`, `concurrent_edit` and the rest of
-[the user guide](../docs/reference/README.md)); the adapter's own codes are `not_configured`,
+[the user guide](../../docs/reference/README.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`, `commit_mismatch` (a preflight hold only),
 `workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`, `bind_incomplete`,
@@ -169,7 +169,7 @@ ls-remote`), the owner:
 ## The inbox
 
 The adapter's canon data directory, under plugin state, names `bin/canon-orbit inbox-backend` as
-its inbox command ([A command backend](../docs/reference/inbox.md#a-command-backend)), so every item canon
+its inbox command ([A command backend](../../docs/reference/inbox.md#a-command-backend)), so every item canon
 files is an Orbit friction. Each friction's title is `[canon] <kind> <rule>: <text>`, at most 120
 characters (Orbit's limit): a longer one is cut on a word and ends in `…`. A header that is longer
 than the limit by itself (a long rule reference) is cut the same way, so the title may lose all or
@@ -186,7 +186,7 @@ and a friction stored without a key still reads. A draft or resolve compares the
 ## Routines
 
 The plugin ships the jobs `canon_drift`, `canon_bind` (bind, then misses) and `canon_intake`.
-Routine names are unique on a host, so the routines in `.orbit-plugin/definitions/routines/` are
+Routine names are unique on a host, so the routines in `definitions/routines/` are
 templates. To use one, copy it into an adopting workspace's `.orbit/routines/` as
 `canon-<job>-<workspace>.yaml`, set `name` to match, and enable it there. `intake` is the
 exception: copy it as `canon-intake.yaml` into the canon's own workspace (the checkout
@@ -221,12 +221,12 @@ it imports or files anything.
 - The `ps` requirement belongs to the test fixtures, not to the shipped adapter. The native-child
   tests (`NativeChild` in `tests/test_unit.py`) start real child processes and read the process
   table through `tests/support.py`, which runs `ps -A -o pid=,ppid=,pgid=,stat=,lstart=`. Without a
-  compatible `ps` the tests that read the process table fail; none of them skips. The shipped adapter in `.orbit-plugin/`
+  compatible `ps` the tests that read the process table fail; none of them skips. The shipped adapter in this directory
   runs on Python 3.9 or later and starts only `canon` and `orbit`, so it needs no `ps`.
 - `make orbit-plugin-test` builds canon and runs every tool against fixture repositories, with a
   fake `orbit` that keeps tasks, frictions and artifacts in a file. It runs in `make ci`.
 - `make orbit-plugin-conformance` runs `orbit plugin validate` and `orbit plugin test` on the
-  goldens in `.orbit-plugin/tests/conformance/` with the built canon on `PATH`. It needs an
+  goldens in `tests/conformance/` with the built canon on `PATH`. It needs an
   installed `orbit`, so it stays local.
 
 ## Export a revision
@@ -234,11 +234,11 @@ it imports or files anything.
 `make orbit-plugin-export REV=<commit> OUT=<dir>` writes `canon-adapter-export.tar.gz` and
 `canon-adapter-export.json` from git objects, so one commit always gives the same bytes and
 no local output reaches the archive. The archive holds the runnable plugin,
-`orbit-plugin/.orbit-plugin/` without its `tests/`, and this README under the prefix
+`plugin/.orbit-plugin/` without its `tests/`, this README included, under the prefix
 `canon-adapter/`. It leaves out every test and fixture file: the conformance goldens in
-`.orbit-plugin/tests/conformance/` and the suite in `orbit-plugin/tests/`. The export refuses
+`tests/conformance/` and the suite beside them in `tests/`. The export refuses
 a commit whose exported files name a private task id. The JSON manifest names the commit, the
-adapter's git tree id (`git rev-parse <commit>:orbit-plugin`), the binary revision (the same
+adapter's git tree id (`git rev-parse <commit>:plugin/.orbit-plugin`), the binary revision (the same
 commit) and how to build it, the archive's SHA-256, the excluded paths, where `orbit plugin
 test` expects goldens, and every exported file with its blob id. Two commits with the same tree
 id ship the same adapter. The digest that `orbit plugin validate` prints covers `plugin.yaml`
@@ -249,14 +249,14 @@ To check and install an export:
 ```sh
 tar -xzf canon-adapter-export.tar.gz -C <an empty directory outside any git checkout>
 cargo install --git https://github.com/constellation-works/canon --rev <commit> --locked canon
-orbit plugin validate canon-adapter/orbit-plugin
-# goldens of your own in canon-adapter/orbit-plugin/.orbit-plugin/tests/conformance/, then:
-orbit plugin test canon-adapter/orbit-plugin --grant fs,orbit_tools,agent_tools
-orbit plugin add canon-adapter/orbit-plugin
+orbit plugin validate canon-adapter/plugin
+# goldens of your own in canon-adapter/plugin/.orbit-plugin/tests/conformance/, then:
+orbit plugin test canon-adapter/plugin --grant fs,orbit_tools,agent_tools
+orbit plugin add canon-adapter/plugin
 ```
 
 Without goldens `orbit plugin validate` passes with a warning and `orbit plugin test` refuses;
-copying this commit's `.orbit-plugin/tests/conformance/canon.yaml` in gives the checks
+copying this commit's `tests/conformance/canon.yaml` in gives the checks
 `make orbit-plugin-conformance` runs.
 
 Orbit refuses to install from inside a workspace's repository, hence the directory outside any

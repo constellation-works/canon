@@ -2,7 +2,7 @@
 type: guide
 summary: Start page for canon's documentation, organized by subject from setup and adoption through checking, authoring and maintainer guides.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # canon documentation
@@ -16,7 +16,7 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 - [Plugins](reference/plugins.md): `canon setup` for Claude Code, Codex and Antigravity, plus the Orbit plugin overview.
 - [MCP server](reference/mcp.md): serving canon commands as MCP tools and the tool access table.
 - [Settings](reference/settings.md): environment variables, the data directory, the audit log and troubleshooting.
-- [Orbit adapter](../orbit-plugin/README.md): configuration, grants, sync staging, inbox bridge and routines in an Orbit workspace.
+- [Orbit adapter](../plugin/.orbit-plugin/README.md): configuration, grants, sync staging, inbox bridge and routines in an Orbit workspace.
 
 ## Adopting a canon
 

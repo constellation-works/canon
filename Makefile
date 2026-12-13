@@ -224,23 +224,23 @@ plugin-sync:
 	python3 -I scripts/sync-plugin.py
 
 # Every shipped manifest (npm/package.json, plugin manifests, marketplace,
-# orbit-plugin/plugin.yaml) and workspace entry in Cargo.lock carries the
+# plugin/.orbit-plugin/plugin.yaml) and workspace entry in Cargo.lock carries the
 # exact [workspace.package].version from Cargo.toml (RELEASING.md).
 release-version-check:
 	python3 -I scripts/check-release-version.py
 
-# The Orbit adapter (orbit-plugin/, its README): the unit tests need python3,
+# The Orbit adapter (plugin/.orbit-plugin/, its README): the unit tests need python3,
 # git and a compatible system ps for the native-child fixtures (README, Tests);
 # orbit-plugin-test runs every tool against fixture repositories with
 # the built canon and a fake orbit. The conformance goldens need an installed
 # orbit, which CI does not have, so orbit-plugin-conformance stays local.
-ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s orbit-plugin/tests
+ORBIT_PLUGIN_TESTS := python3 -I -B -m unittest discover -s plugin/.orbit-plugin/tests
 orbit-plugin-check:
 	$(ORBIT_PLUGIN_TESTS) -p 'test_unit.py'
 
 orbit-plugin-conformance:
-	orbit plugin validate orbit-plugin
-	PATH="$(CURDIR)/target/debug:$$PATH" orbit plugin test orbit-plugin --grant fs,orbit_tools,agent_tools
+	orbit plugin validate plugin
+	PATH="$(CURDIR)/target/debug:$$PATH" orbit plugin test plugin --grant fs,orbit_tools,agent_tools
 
 orbit-plugin-export:
 	@[ -n "$(REV)" ] && [ -n "$(OUT)" ] || { echo "usage: make orbit-plugin-export REV=<commit> OUT=<dir>" >&2; exit 2; }

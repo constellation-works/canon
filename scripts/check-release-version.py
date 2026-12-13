@@ -26,7 +26,7 @@ SHIPPED = (
     ("plugin/.claude-plugin/plugin.json", "json"),
     ("plugin/.codex-plugin/plugin.json", "json"),
     (".claude-plugin/marketplace.json", "marketplace"),
-    ("orbit-plugin/.orbit-plugin/plugin.yaml", "yaml"),
+    ("plugin/.orbit-plugin/plugin.yaml", "yaml"),
 )
 
 
