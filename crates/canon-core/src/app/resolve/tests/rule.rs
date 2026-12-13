@@ -146,6 +146,20 @@ fn a_summary_is_the_first_sentence_after_an_italic_name() {
 }
 
 #[test]
+fn a_summary_only_skips_abbreviations_at_word_boundaries() {
+    assert_eq!(
+        summary(" Keep secrets out of envs. Next."),
+        "Keep secrets out of envs."
+    );
+    assert_eq!(summary(" Ship to devs. Next."), "Ship to devs.");
+    assert_eq!(
+        summary(" Use a tool, e.g. grep. Next."),
+        "Use a tool, e.g. grep."
+    );
+    assert_eq!(summary(" A vs. B is chosen. Next."), "A vs. B is chosen.");
+}
+
+#[test]
 fn a_summary_keeps_a_star_inside_a_code_span() {
     assert_eq!(
         summary(
