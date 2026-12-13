@@ -380,7 +380,7 @@ fn canon_cases() -> Vec<Case> {
                 edit(tree, &listing_of(STD02), "- R2 · review", "- R2 · local");
             },
             miss: |_, tree| {
-                edit(tree, &listing_of(STD02), "generator 3:", "generator 4:");
+                edit(tree, &listing_of(STD02), "generator 4:", "generator 5:");
                 edit(tree, &listing_of(STD02), "- R2 · review", "- R2 · local");
             },
         },
@@ -868,7 +868,7 @@ fn asterisk_canon(index: impl FnOnce(&str) -> String) -> (String, Tree) {
 fn an_index_the_previous_generator_wrote_is_not_stale_after_an_upgrade() {
     // Generator 1 dropped the `*` inside the code span and left it empty.
     let (config, tree) = asterisk_canon(|fresh| {
-        let old = fresh.replacen("generator 3:", "generator 1:", 1).replacen(
+        let old = fresh.replacen("generator 4:", "generator 1:", 1).replacen(
             "never `*` alone",
             "never `` alone",
             1,
@@ -881,6 +881,70 @@ fn an_index_the_previous_generator_wrote_is_not_stale_after_an_upgrade() {
 
     assert!(
         with_code(&report.problems, "index_stale").is_empty(),
+        "{:#?}",
+        report.problems
+    );
+}
+
+/// The fixture with STD-02's R2 reading `Keep secrets out of envs. Next.`,
+/// and its `INDEX.md` set to `index`.
+fn envs_canon(index: impl FnOnce(&str) -> String) -> (String, Tree) {
+    let (config, mut tree) = fixture();
+    edit(
+        &mut tree,
+        &main(STD02),
+        "A TODO SHOULD say what is left in one sentence.",
+        "Keep secrets out of envs. Next.",
+    );
+    let parts = part::parts(&tree, STD02, &main(STD02)[STD02.len() + 1..]);
+    let facts = index::parse_facts(&tree.text(&facts(STD02)).unwrap()).unwrap();
+    let fresh = listing::render(&STD02[..6], &parts, &facts);
+    put(&mut tree, &listing_of(STD02), &index(&fresh));
+    (config, tree)
+}
+
+#[test]
+fn a_generator_3_envs_index_stays_valid_and_the_current_generator_reports_stale() {
+    let parent_line = "- R2 · review · Keep secrets out of envs. Next.";
+    let corrected = "- R2 · review · Keep secrets out of envs.";
+
+    let (config, tree) = envs_canon(str::to_owned);
+    let fresh = tree.text(&listing_of(STD02)).unwrap();
+    assert_eq!(listing::generator(&fresh), Some(listing::GENERATOR));
+    assert!(fresh.lines().any(|line| line == corrected), "{fresh}");
+    assert!(lint::canon(&config, &tree).problems.is_empty());
+
+    // Generator 3 matched `vs` as a suffix of `envs`, so the index it wrote
+    // for this rule kept the following sentence.
+    let (config, tree) = envs_canon(|fresh| {
+        let old = fresh
+            .replacen(
+                &format!("generator {}:", listing::GENERATOR),
+                "generator 3:",
+                1,
+            )
+            .replacen(corrected, parent_line, 1);
+        assert_ne!(old, fresh);
+        assert_eq!(listing::generator(&old), Some(3));
+        assert!(old.lines().any(|line| line == parent_line), "{old}");
+        old
+    });
+    let report = lint::canon(&config, &tree);
+    assert!(
+        with_code(&report.problems, "index_stale").is_empty(),
+        "{:#?}",
+        report.problems
+    );
+
+    let (config, tree) = envs_canon(|fresh| fresh.replacen(corrected, parent_line, 1));
+    assert_eq!(
+        listing::generator(&tree.text(&listing_of(STD02)).unwrap()),
+        Some(listing::GENERATOR)
+    );
+    let report = lint::canon(&config, &tree);
+    assert_eq!(
+        with_code(&report.problems, "index_stale").len(),
+        1,
         "{:#?}",
         report.problems
     );
