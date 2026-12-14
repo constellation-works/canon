@@ -18,36 +18,65 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Whether a pull request changes documents alone: Markdown at the root or
-  # under docs/, which Linux checks. Its macOS job then shows as skipped, never
-  # as passed (STD-04 R15). Any other answer, an error included, runs macOS.
-  # A closed pull request's run only cancels the ones before it.
-  scope:
+  # Inspect both sides of the merge diff. Any uncertainty keeps native CI.
+  changes:
     if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      pull-requests: read
     outputs:
-      documents: ${{ steps.files.outputs.documents }}
+      portable: ${{ steps.detect.outputs.portable }}
     steps:
-      - id: files
-        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - id: detect
         env:
-          GH_TOKEN: ${{ github.token }}
-          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          set -euo pipefail
-          changed=$(gh api --paginate "$FILES" --jq '.[] | .filename, (.previous_filename // empty)')
-          others=$(grep -vE '^([^/]+|docs/.+)\.md$' <<<"$changed" || true)
-          if [[ -n "$changed" && -z "$others" ]]; then
-            echo "documents=only" >>"$GITHUB_OUTPUT"
-          fi
+          python3 -I - <<'PY'
+          import os
+          import re
+          import subprocess
 
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          # Only ordinary text, pure core modules and tests qualify. In particular,
+          # inspect removed lines and both sides of moves, without interpreting filenames.
+          def portable(header, filename):
+              old_mode, new_mode, old, new, status = header[1:].split()
+              if status not in (b"A", b"M", b"D") or {old_mode, new_mode} - {b"100644", b"000000"}:
+                  return False
+              path = filename.decode()
+              if re.fullmatch(r"(?:docs/|npm/)?[^/\n]+\.md|docs/.+\.md", path):
+                  return True
+              if not re.fullmatch(r"crates/(?:[\w-]+-core/src/(?:app|format)/|cw-base/src/|[\w-]+/(?:src/)?tests/)[\w./-]+\.rs", path):
+                  return False
+              risk = re.compile(r"macos|darwin|apple|unix|windows|linux|cfg(?:!|\s*\((?!test\)))|target_|unsafe|libc|nix::|osstr|objc|mach_|spawn|exec|temp|daemon|pty|tty|waitpid|unicode_normalization|extern|process|command|shell|signal|socket|thread|timeout|path|file|dir|lock|permission|symlink|sqlite|sandbox|std::os|\b(?:fs|env|io)\b|include_|#\[link", re.I)
+              if risk.search(path):
+                  return False
+              for oid in (old, new):
+                  if oid.strip(b"0"):
+                      source = git("cat-file", "blob", oid).decode()
+                      if "\0" in source or risk.search(source):
+                          return False
+              return True
+
+          base = os.environ["BASE"]
+          if not re.fullmatch(r"[0-9a-f]{40}", base):
+              raise ValueError("missing PR base")
+          raw = git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", base, "HEAD", "--")
+          items = raw.split(b"\0")[:-1]
+          skip = bool(items) and len(items) % 2 == 0 and all(
+              portable(h, p) for h, p in zip(items[::2], items[1::2])
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("portable=" + str(skip).lower(), file=output)
+          PY
   ci:
+    # Native file handling and process behavior differ from Linux.
     name: ci (macos-latest)
-    needs: scope
-    if: ${{ !cancelled() && github.event.action != 'closed' && needs.scope.outputs.documents != 'only' }}
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.portable != 'true') && github.event.action != 'closed' }}
     runs-on: macos-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
     # per-test timeouts are the inner bound.
