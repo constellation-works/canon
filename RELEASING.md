@@ -11,7 +11,7 @@ updated_date: 2026-12-14
 
 Validate the exact reviewed commit on `agent-main` with CI and version checks, then push an annotated `vX.Y.Z` tag: the release workflow builds, verifies and publishes the GitHub release. Promote the tag to `main` afterwards, as a separate step. Canon follows [STD-16](docs/standards/STD-16-release-engineering/STD-16.md).
 
-Pushing the tag is the operator action that publishes; preparation, pull requests, manual workflow runs and merges to `main` create no GitHub release, and nothing publishes npm. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`, depending on the `cw-kit` satellites by git revision): a release is the tag, its GitHub release (`install.sh`, four platform binaries and a signed checksum list), and the `@orbit-tools/canon` npm proxy package.
+Pushing the tag is the operator action that publishes; preparation, pull requests, manual workflow runs and merges to `main` create no GitHub release, and nothing publishes npm. Choose an unused version and use the exact commit from the release handoff. Canon is not published to crates.io (`publish = false`): a release is the tag, its GitHub release (`install.sh`, four platform binaries and a signed checksum list), and the `@orbit-tools/canon` npm proxy package.
 
 ## Validate the candidate
 

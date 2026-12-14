@@ -53,7 +53,7 @@ Boundaries have one enforcement mechanism each ([`ARCHITECTURE.md`](../ARCHITECT
 
 ## Crates and the cw-kit
 
-The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, pinned to one git commit in the root `Cargo.toml`.
+The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, pinned to version `0.1.0` from crates.io in the root `Cargo.toml`.
 
 | Kit crate | Allowed in | Role |
 | --- | --- | --- |

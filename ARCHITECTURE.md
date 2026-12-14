@@ -104,7 +104,7 @@ Non-test source scans and companion scripts in `make structure` hold the rules C
 
 ## The cw-kit
 
-The `cw-kit` crates live outside this workspace in [constellation-works/satellites](https://github.com/constellation-works/satellites). No registry release is published yet; the root `Cargo.toml` pins all nine kit crates to one commit (`99619ff5476e2ac78d5519eb5ac7bba3ca2375c7`), and moving the pin is its own change. Each crate's README in `satellites` is its contract.
+The `cw-kit` crates live outside this workspace in [constellation-works/satellites](https://github.com/constellation-works/satellites). The root `Cargo.toml` pins all nine crates to version 0.1.0 from crates.io. Each crate's README in `satellites` is its contract.
 
 | Kit crate | Used by | Role |
 |---|---|---|
