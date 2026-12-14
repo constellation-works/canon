@@ -3,7 +3,7 @@
 //! then hold, and write the files that differ.
 
 use super::{Error, Outcome, Standard, Status};
-use crate::app::amend::canon::{self, Canon};
+use crate::app::amend::{Canon, Write, open_canon_for};
 use crate::composition::Ctx;
 use crate::format::lint::{self, Severity};
 use crate::format::{FileKind, cite, config, index, listing, part};
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 /// an index a newer generator number wrote is left alone, and one an older
 /// number wrote is rewritten.
 pub(super) fn write(ctx: &Ctx<'_>, dir: PathBuf, only: Option<&str>) -> Result<Outcome, Error> {
-    let canon = canon::open_for(ctx, dir.clone(), None)?;
+    let canon = open_canon_for(ctx, dir.clone(), None)?;
     let (directories, _) = canon.directories();
     let chosen: Vec<(String, String)> = match only {
         Some(text) => {
@@ -50,7 +50,7 @@ pub(super) fn write(ctx: &Ctx<'_>, dir: PathBuf, only: Option<&str>) -> Result<O
         });
     }
     let mut tree = canon.tree.clone();
-    let mut files: Vec<canon::Write> = Vec::new();
+    let mut files: Vec<Write> = Vec::new();
     for (id, directory) in chosen {
         let (status, fresh) = render(&canon, &id, &directory)?;
         if status == Status::Written {

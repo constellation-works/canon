@@ -340,6 +340,13 @@ for app in "$CORE"/app/*/mod.rs; do
   grep -q 'cw_app::exec::<' "$app" || err "${app#"$CORE"/}: exec must forward to cw_app::exec"
 done
 ban crates           '(App|App>)::run\b|cw_app::(Pending|audit::)|AuditLog::new|\.append\('  "a command runs only through cw_app::exec, and only the kit writes the audit log"
+# An app reaches another only through what its mod.rs exports: its
+# submodules are private (`mod x;`), and mod.rs re-exports what another app
+# needs, so rustc's visibility check holds the seam (STD-02 R6).
+for app in "$CORE"/app/*/mod.rs; do
+  [[ -e "$app" ]] || continue
+  ban "$app" '^[[:space:]]*pub(\([^)]*\))?[[:space:]]+mod\b' "${app#"$CORE"/}: an app's submodules are private; re-export what another app needs from mod.rs"
+done
 # There is no shared app: code two apps need goes to the lower app.
 for shared in common shared util; do
   [[ -e "$CORE/app/$shared" || -e "$CORE/app/$shared.rs" ]] && err "core/app/$shared: put shared code in the lower app"

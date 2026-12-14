@@ -8,7 +8,7 @@
 //! time is [`Reading::Unavailable`] with a reason, never a zero.
 
 mod read;
-pub(crate) mod rule;
+mod rule;
 
 pub use crate::app::status::Error;
 pub use crate::app::status::Unread;

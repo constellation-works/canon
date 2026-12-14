@@ -8,7 +8,7 @@
 use super::rule::{self, Filed, Held, Item, Ruled, Signal, Via, Worded};
 use super::{Candidate, CandidateKind, Error, Pass, RuleRef, Selection, Source, Unread};
 use crate::app::inbox::{self, Filter};
-use crate::app::status::read::{Located, declaration, lint_at, locate, upkeep};
+use crate::app::status::{Located, declaration, lint_at, locate, upkeep};
 use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::cite;

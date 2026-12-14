@@ -262,7 +262,7 @@ Each app implements `cw_app::App` on a crate-private marker naming its runtime s
 
 A flow receives `Ctx` (`cw_app::Ctx<'_, State>`) for `State`, the clock, and the actor. Store-backed flows load from `store.read()` (or `read_before_write()`), decide with pure `rule` functions, and commit in `store.write(|tx| …)`, re-checking atomic invariants inside the closure.
 
-An app may call another app only through what the other app's `mod.rs` exports. There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
+An app may call another app only through what the other app's `mod.rs` exports. Every app declares its submodules private (`mod name;`) and re-exports what other apps need with `pub(crate) use`; `scripts/check-dependency-direction.sh` rejects a `pub` or `pub(crate)` submodule in any `app/*/mod.rs`. There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
 
 ### Error translation
 
