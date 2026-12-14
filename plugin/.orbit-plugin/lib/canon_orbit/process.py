@@ -9,6 +9,7 @@ import time
 from .errors import ToolError
 
 KILL_GRACE_SECONDS = 5
+EXIT_SETTLE_SECONDS = 0.5
 OUTPUT_CAP = 16 * 1024 * 1024
 CHUNK = 64 * 1024
 
@@ -160,12 +161,16 @@ def _stop(child):
             os.killpg(child.pid, sig)
         except ProcessLookupError:
             break
-        except PermissionError:
-            # On Darwin, killpg on a process group whose only member is an
-            # unreaped zombie leader returns EPERM rather than ESRCH.
-            if child.poll() is not None:
+        except PermissionError as refused:
+            # On Darwin, killpg on a process group whose only member is a
+            # zombie leader, or a leader still exiting and not yet waitable,
+            # returns EPERM rather than ESRCH. Give an exiting leader a moment
+            # to become waitable; EPERM from a live one is real.
+            try:
+                child.wait(timeout=EXIT_SETTLE_SECONDS)
                 break
-            raise
+            except subprocess.TimeoutExpired:
+                raise refused from None
         try:
             child.wait(timeout=KILL_GRACE_SECONDS)
             break

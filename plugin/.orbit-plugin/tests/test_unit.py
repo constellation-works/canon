@@ -655,6 +655,25 @@ class Process(unittest.TestCase):
             process._stop(child)
             self.assertEqual(child.returncode, 0)
 
+    def test_stop_waits_out_killpg_eperm_while_the_leader_is_exiting(self):
+        # Darwin can return EPERM before an exiting leader is waitable, so
+        # poll() still reports it running; _stop must let it finish exiting.
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", "import time; time.sleep(0.1)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            self.assertIsNone(child.poll())
+            with mock.patch.object(
+                process.os,
+                "killpg",
+                side_effect=PermissionError(errno.EPERM, "Operation not permitted"),
+            ):
+                process._stop(child)
+            self.assertEqual(child.returncode, 0)
+
     def test_stop_reraises_killpg_eperm_while_child_is_still_running(self):
         real_killpg = os.killpg
         with subprocess.Popen(
