@@ -656,22 +656,37 @@ class Process(unittest.TestCase):
             self.assertEqual(child.returncode, 0)
 
     def test_stop_waits_out_killpg_eperm_while_the_leader_is_exiting(self):
-        # Darwin can return EPERM before an exiting leader is waitable, so
-        # poll() still reports it running; _stop must let it finish exiting.
+        # Hold the leader alive through EPERM, then release it when _stop
+        # enters the bounded wait. The old poll-only cleanup must raise.
         with subprocess.Popen(
-            [sys.executable, "-I", "-c", "import time; time.sleep(0.1)"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            [sys.executable, "-I", "-c",
+             "import sys; print('ready', flush=True); sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            text=True,
         ) as child:
-            self.assertIsNone(child.poll())
-            with mock.patch.object(
-                process.os,
-                "killpg",
-                side_effect=PermissionError(errno.EPERM, "Operation not permitted"),
-            ):
-                process._stop(child)
+            self.assertEqual(child.stdout.readline(), "ready\n")
+            real_wait = child.wait
+
+            def eperm(pgid, sig):
+                self.assertEqual((pgid, sig), (child.pid, signal.SIGTERM))
+                self.assertIsNone(child.poll())
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+
+            def release_and_wait(timeout=None):
+                self.assertEqual(timeout, process.EXIT_SETTLE_SECONDS)
+                child.stdin.close()
+                return real_wait(timeout=timeout)
+
+            try:
+                with mock.patch.object(process.os, "killpg", side_effect=eperm), \
+                        mock.patch.object(child, "wait", side_effect=release_and_wait) as wait:
+                    process._stop(child)
+                wait.assert_called_once()
+            finally:
+                child.stdin.close()
             self.assertEqual(child.returncode, 0)
 
     def test_stop_reraises_killpg_eperm_while_child_is_still_running(self):
