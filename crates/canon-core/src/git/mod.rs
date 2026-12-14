@@ -13,9 +13,7 @@
 //! environment and discovers no root (STD-02 R3).
 
 mod history;
-pub mod mirror;
-
-pub use history::{CitationPaths, Cited, Message};
+pub(crate) mod mirror;
 
 use crate::format::{File, FileKind, Tree, is_plain_segment};
 use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
@@ -48,7 +46,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `git` fails.
-    pub fn origin(&self) -> Result<Option<String>, Error> {
+    pub(crate) fn origin(&self) -> Result<Option<String>, Error> {
         origin(&self.git("config")?)
     }
 
@@ -58,7 +56,7 @@ impl Repository {
     /// redirects the working tree elsewhere, a missing `git` and any other
     /// failure are `false`.
     #[must_use]
-    pub fn is_checkout(&self) -> bool {
+    pub(crate) fn is_checkout(&self) -> bool {
         const CALL: &str = "rev-parse";
         let Ok(git) = self.git(CALL) else {
             return false;
@@ -97,7 +95,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, the commit is unknown,
     /// `git` fails, or its listing cannot be read.
-    pub fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn paths(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
         const CALL: &str = "ls-tree";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -219,7 +217,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] as [`Repository::tree`], except that absence is not one.
-    pub fn tree_or_empty(&self, commit: &str, path: &str) -> Result<Tree, Error> {
+    pub(crate) fn tree_or_empty(&self, commit: &str, path: &str) -> Result<Tree, Error> {
         match self.tree(commit, path) {
             Err(Error::NotFound { .. } | Error::NotDirectory { .. }) => Ok(Tree::default()),
             other => other,
@@ -233,7 +231,7 @@ impl Repository {
     /// [`Error`] when `path` is not plain segments, names nothing or no
     /// regular file at the commit, passes [`FILE_CAP`], the commit is
     /// unknown, or `git` fails.
-    pub fn read(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn read(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
         let git = self.git("rev-parse")?;
         let commit = object(&git, commit)?;
         let path = plain(path)?;
@@ -266,7 +264,7 @@ impl Repository {
     ///
     /// As [`Repository::read`]; a link that leaves the repository, or a chain
     /// of more than eight, is [`Error::NotFound`].
-    pub fn read_followed(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn read_followed(&self, commit: &str, path: &str) -> Result<Vec<u8>, Error> {
         let git = self.git("rev-parse")?;
         let object_id = object(&git, commit)?;
         let mut path = plain(path)?;
@@ -300,7 +298,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, the commit is unknown,
     /// or `git` fails.
-    pub fn last_change(&self, commit: &str, path: &str) -> Result<Option<String>, Error> {
+    pub(crate) fn last_change(&self, commit: &str, path: &str) -> Result<Option<String>, Error> {
         const CALL: &str = "log";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -329,7 +327,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `git` fails or prints neither `true` nor `false`.
-    pub fn is_shallow(&self) -> Result<bool, Error> {
+    pub(crate) fn is_shallow(&self) -> Result<bool, Error> {
         shallow(&self.git("rev-parse")?)
     }
 
@@ -575,7 +573,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, names no directory at
     /// the commit, the commit is unknown, or `git` fails.
-    pub fn tree_id(&self, commit: &str, path: &str) -> Result<String, Error> {
+    pub(crate) fn tree_id(&self, commit: &str, path: &str) -> Result<String, Error> {
         const CALL: &str = "ls-tree";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -622,7 +620,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `commit` is not an object id or `git` fails.
-    pub fn on_origin(&self, commit: &str) -> Result<Option<bool>, Error> {
+    pub(crate) fn on_origin(&self, commit: &str) -> Result<Option<bool>, Error> {
         const CALL: &str = "for-each-ref";
         let git = self.git(CALL)?;
         let reply = git
@@ -663,7 +661,7 @@ impl Repository {
     /// # Errors
     ///
     /// [`Error`] when `reference` names no ref or `git` fails.
-    pub fn fetched(&self, reference: &str, commit: &str) -> Result<Option<i64>, Error> {
+    pub(crate) fn fetched(&self, reference: &str, commit: &str) -> Result<Option<i64>, Error> {
         const CALL: &str = "reflog";
         let git = self.git(CALL)?;
         let mut full = format!("refs/remotes/{reference}");

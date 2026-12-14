@@ -12,11 +12,11 @@ use std::time::Duration;
 
 /// The variables every call gets, beside the ones its caller allows: the
 /// program is found on `PATH`, and `HOME` holds its own configuration.
-pub const CALL_VARS: [&str; 2] = ["PATH", "HOME"];
+pub(crate) const CALL_VARS: [&str; 2] = ["PATH", "HOME"];
 
 /// The most bytes of a call's stdout kept. A longer answer is refused: a
 /// cut JSON document is not an answer.
-pub const ANSWER_CAP: usize = 16 << 20;
+pub(crate) const ANSWER_CAP: usize = 16 << 20;
 
 /// The most bytes of a call's stderr kept, for the failure's one line.
 const STDERR_CAP: usize = 64 << 10;
@@ -24,7 +24,7 @@ const STDERR_CAP: usize = 64 << 10;
 /// One program, its fixed arguments, its deadline and the variables it
 /// gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Call {
+pub(crate) struct Call {
     program: String,
     args: Vec<OsString>,
     deadline: Duration,

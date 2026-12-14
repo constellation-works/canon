@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The ref a mirror's default commit is read from.
-pub const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
+pub(crate) const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
 
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -37,7 +37,7 @@ static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A canon's mirror.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mirror {
+pub(crate) struct Mirror {
     url: String,
     canons: PathBuf,
     key: String,
@@ -55,7 +55,11 @@ impl Mirror {
     /// [`Error::UrlUnsupported`] when it is not `https://`, `ssh://`,
     /// `git://` or the ssh form `[user@]host:path`, so a local path, `file://`
     /// or a remote helper (`<helper>::`) is never fetched.
-    pub fn new(url: &str, canons: PathBuf, vars: Vec<(OsString, OsString)>) -> Result<Self, Error> {
+    pub(crate) fn new(
+        url: &str,
+        canons: PathBuf,
+        vars: Vec<(OsString, OsString)>,
+    ) -> Result<Self, Error> {
         let invalid = || Error::UrlInvalid {
             url: url.to_owned(),
         };
@@ -78,13 +82,13 @@ impl Mirror {
 
     /// The mirror's directory.
     #[must_use]
-    pub fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         self.canons.join(&self.key)
     }
 
     /// Whether the mirror has been fetched.
     #[must_use]
-    pub fn exists(&self) -> bool {
+    pub(crate) fn exists(&self) -> bool {
         let mirror = Worktree::new(self.path());
         mirror.holds_git() && matches!(mirror.exists(UNSETTLED), Ok(false))
     }
@@ -96,7 +100,7 @@ impl Mirror {
     ///
     /// [`Error::MirrorMismatch`] when the mirror was cloned from another
     /// URL; [`Error`] when `git` fails.
-    pub fn repository(&self, search_path: Option<OsString>) -> Result<Repository, Error> {
+    pub(crate) fn repository(&self, search_path: Option<OsString>) -> Result<Repository, Error> {
         let repository = Repository::new(self.path(), search_path);
         self.verify(repository.origin()?)?;
         Ok(repository)
@@ -107,7 +111,7 @@ impl Mirror {
     /// # Errors
     ///
     /// [`Error`] when the canons directory cannot be made or `git` fails.
-    pub fn fetch(&self) -> Result<Fetched, Error> {
+    pub(crate) fn fetch(&self) -> Result<Fetched, Error> {
         if self.exists() {
             let root = resolved(&Worktree::new(self.path()), "fetch")?;
             let git = self.git(root);
@@ -213,7 +217,7 @@ impl Mirror {
 
 /// What a fetch did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fetched {
+pub(crate) enum Fetched {
     /// The mirror was cloned.
     Cloned,
     /// An existing mirror was updated.
@@ -298,7 +302,7 @@ impl WithdrawalFailure {
 /// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds a
 /// control character or names a remote helper; [`Error`] when the remote
 /// cannot be listed or fetched from, or `git` fails.
-pub fn published(
+pub(crate) fn published(
     repository: &Repository,
     url: &str,
     commit: &str,
@@ -660,7 +664,7 @@ fn resolved(worktree: &Worktree, call: &'static str) -> Result<PathBuf, Error> {
 /// `-` and the first 8 hex digits of the SHA-256 of the whole URL, so two
 /// URLs that fold to one name keep two mirrors.
 #[must_use]
-pub fn key(url: &str) -> Option<String> {
+pub(crate) fn key(url: &str) -> Option<String> {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest
         .split_once('@')
