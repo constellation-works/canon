@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "canon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Versioned engineering rules for the repositories agents work in. Adds the canon skill and canon's MCP tools: resolve and cite the rules that bind a change, file gaps, and amend, adopt and maintain a canon.",
   "author": {
     "name": "constellation-works",
