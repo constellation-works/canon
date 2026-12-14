@@ -57,7 +57,7 @@ const CITED_AT_END: &str = concat!("[Ss][Tt][Dd]-[0-9]+(@[0-9]+)?", cited_break!
 
 /// A citation-bearing line of a tracked file at a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cited {
+pub(crate) struct Cited {
     /// The file, relative to the root.
     pub path: String,
     /// The line, whole.
@@ -66,7 +66,7 @@ pub struct Cited {
 
 /// Citation candidates and whether any tracked blob was unavailable.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CitationPaths {
+pub(crate) struct CitationPaths {
     /// Candidate paths found in available blobs.
     pub paths: Vec<String>,
     /// At least one tracked blob could not be read.
@@ -75,7 +75,7 @@ pub struct CitationPaths {
 
 /// A commit whose message cites a rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Message {
+pub(crate) struct Message {
     /// The commit id.
     pub commit: String,
     /// The committer time, in seconds since the epoch.
@@ -91,7 +91,7 @@ impl Repository {
     ///
     /// [`Error`] when the commit is unknown or `git` fails or prints no
     /// time.
-    pub fn commit_time(&self, commit: &str) -> Result<i64, Error> {
+    pub(crate) fn commit_time(&self, commit: &str) -> Result<i64, Error> {
         const CALL: &str = "log";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -109,7 +109,7 @@ impl Repository {
     ///
     /// [`Error`] when the commit is unknown, or `git` fails or prints past
     /// its cap.
-    pub fn cited_lines(&self, commit: &str) -> Result<Vec<Cited>, Error> {
+    pub(crate) fn cited_lines(&self, commit: &str) -> Result<Vec<Cited>, Error> {
         const CALL: &str = "grep";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -152,7 +152,7 @@ impl Repository {
     ///
     /// [`Error`] when the commit is unknown, or `git` fails or prints past
     /// its cap.
-    pub fn citing_paths(&self, commit: &str) -> Result<CitationPaths, Error> {
+    pub(crate) fn citing_paths(&self, commit: &str) -> Result<CitationPaths, Error> {
         const CALL: &str = "grep";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -231,7 +231,7 @@ impl Repository {
     ///
     /// [`Error`] when the commit is unknown, or `git` fails or prints past
     /// its cap.
-    pub fn cited_messages(&self, commit: &str) -> Result<Vec<Message>, Error> {
+    pub(crate) fn cited_messages(&self, commit: &str) -> Result<Vec<Message>, Error> {
         const CALL: &str = "log";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -269,7 +269,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, the commit is unknown,
     /// or `git` fails or prints past its cap.
-    pub fn commits(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
+    pub(crate) fn commits(&self, commit: &str, path: &str) -> Result<Vec<String>, Error> {
         const CALL: &str = "log";
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
@@ -300,7 +300,7 @@ impl Repository {
     ///
     /// [`Error`] when `path` is not plain segments, the commit is unknown,
     /// or `git` fails.
-    pub fn changed_at(&self, commit: &str, path: &str) -> Result<Option<i64>, Error> {
+    pub(crate) fn changed_at(&self, commit: &str, path: &str) -> Result<Option<i64>, Error> {
         self.time_of(commit, path, None)
     }
 
@@ -311,7 +311,12 @@ impl Repository {
     /// # Errors
     ///
     /// As for [`Repository::changed_at`].
-    pub fn added_at(&self, commit: &str, path: &str, pattern: &str) -> Result<Option<i64>, Error> {
+    pub(crate) fn added_at(
+        &self,
+        commit: &str,
+        path: &str,
+        pattern: &str,
+    ) -> Result<Option<i64>, Error> {
         self.time_of(commit, path, Some(pattern))
     }
 
