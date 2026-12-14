@@ -1,6 +1,6 @@
 {
   "name": "@orbit-tools/canon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "npm proxy for the canon CLI. Downloads the matching native binary from GitHub Releases on install, verifies its SHA-256 and forwards all invocations.",
   "bin": {
     "canon": "bin/canon.js"

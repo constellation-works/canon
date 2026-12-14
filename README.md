@@ -2,7 +2,7 @@
   <a href="https://canon.constellation-works.com"><img src="docs/assets/logo.svg" alt="canon" width="96" height="96"></a>
   <h1>canon</h1>
   <p>Versioned engineering rules for the repositories agents work in.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.1.0-blue" alt="Version"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.1.1-blue" alt="Version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT licence"></a>
 </div>
 

@@ -4,7 +4,7 @@ summary: Operator procedure for validating and tagging a canon release, which CI
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 ---
 
 # Releasing canon
@@ -31,6 +31,7 @@ Pushing the tag is the operator action that publishes; preparation, pull request
 | `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Manifest and marketplace `version` | `make release-version-check`, `make plugin-check` |
 | `plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
+| `crates/canon/tests/goldens/version/with-commit.txt`, `without-commit.txt` | The printed version | `make goldens` (the first only; the second is checked when built without a commit) |
 | `release-signing.pub`, `install.sh` | The embedded release signing public key | `make release-key-check` |
 
 ## Publish after confirmation

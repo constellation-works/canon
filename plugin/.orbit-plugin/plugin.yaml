@@ -7,7 +7,7 @@ schemaVersion: 2
 kind: Plugin
 metadata:
   name: canon
-  version: 0.1.0
+  version: 0.1.1
   description: >-
     canon's engineering rules in Orbit: reports the canon and every adopter's pins, resolves which
     adopted rules bind a change, writes one rule change, re-vendors the calling workspace, keeps its
