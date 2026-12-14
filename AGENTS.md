@@ -19,6 +19,9 @@ Loaded as both `AGENTS.md` and `CLAUDE.md` (a symlink). canon is a git-only CLI 
 
 ## Gates
 
+- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body or, for direct commits, in the change record. CI checks the fields on ready PRs. Reviewers check the substance.
+- Start at the public boundary. Extend an existing table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners and use no count ceiling.
+
 - `make ci-fast` (no compile; `make help` lists its checks), `make ci-lint` and `make goldens` must pass before a task moves to review.
 - After an intended change to help or output, run `make goldens UPDATE=1` and review the diff as a contract change.
 - `make ci` (everything, including tests and doctests) runs in CI on Linux and macOS.
