@@ -99,10 +99,17 @@ git fetch origin --tags
 scripts/release-promote.sh gate vX.Y.Z
 git push origin "vX.Y.Z^{commit}:refs/heads/promote/vX.Y.Z"
 gh pr create --repo constellation-works/canon --base main --head promote/vX.Y.Z \
-    --title "Promote vX.Y.Z to main" --body "Promotes the tagged commit vX.Y.Z."
+    --title "Promote vX.Y.Z to main" --body-file - <<'EOF'
+Promotes the tagged commit vX.Y.Z.
+
+Cases: Unchanged; this PR promotes the already tested tagged tree.
+Coverage: The promotion gate verifies the tag and resulting tree; release validation covers the tagged commit.
+Cost: The tagged tree adds no tests; promotion runs the normal PR checks.
+Validation: Candidate CI and release checks, published release smoke test, and promotion gate passed as described in the release procedure.
+EOF
 ```
 
-The gate refuses unless the tag is on `origin/agent-main` and merging `origin/main` into it is clean and yields exactly the tagged tree. A refusal means `main` holds something the release lacks, such as an unreconciled hotfix: reconcile it on `agent-main` and cut a new release; do not force anything. Merge the pull request with **Create a merge commit**, never squash or rebase, then check the result:
+The evidence in the body describes the preceding release steps; include links or details of the actual results, and correct it if any check was not run. The gate refuses unless the tag is on `origin/agent-main` and merging `origin/main` into it is clean and yields exactly the tagged tree. A refusal means `main` holds something the release lacks, such as an unreconciled hotfix: reconcile it on `agent-main` and cut a new release; do not force anything. Merge the pull request with **Create a merge commit**, never squash or rebase, then check the result:
 
 ```sh
 git fetch origin

@@ -248,6 +248,38 @@ promote() {
     (cd "$dir" && bash "$root/scripts/release-promote.sh" "$@")
 }
 
+# Exercise the documented body against the actual workflow step, offline.
+promotion_body_satisfies_evidence_workflow() {
+    python3 - "$root" "$work" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
+
+root, work = map(Path, sys.argv[1:])
+guide = (root / "RELEASING.md").read_text(encoding="utf-8")
+promotion = guide.split("## Promote to main\n", 1)[1].split("```sh\n", 1)[1].split("\n```", 1)[0]
+command, body = promotion.split("--body-file - <<'EOF'\n", 1)
+body, _ = body.split("\nEOF", 1)
+assert "gh pr create" in command and "--draft" not in command
+workflow = (root / ".github/workflows/test-evidence.yml").read_text(encoding="utf-8")
+step = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
+event = work / "evidence-event.json"
+env = {**os.environ, "GITHUB_EVENT_PATH": str(event)}
+for label, candidate, expected in (
+    ("promotion", body, 0),
+    ("contributor missing evidence", "A contributor change without evidence.", 1),
+    ("blank template", (root / ".github/pull_request_template.md").read_text(encoding="utf-8"), 1),
+):
+    event.write_text(json.dumps({"pull_request": {"draft": False, "body": candidate}}), encoding="utf-8")
+    result = subprocess.run([sys.executable, "-c", step], env=env, capture_output=True, text=True)
+    if result.returncode != expected:
+        raise AssertionError(f"{label}: exit {result.returncode}, expected {expected}: {result.stderr}")
+PY
+}
+
 gate_passes_for_a_tag_on_agent_main() {
     history "$work/p1"
     promote "$work/p1" gate v1.1.0
@@ -346,7 +378,7 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     missing_public_key_refuses missing_asset_refuses \
     checksum_mismatch_refuses no_changelog_section_refuses non_version_tag_refuses \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
-    existing_draft_refuses gate_passes_for_a_tag_on_agent_main gate_refuses_a_tag_off_agent_main \
+    existing_draft_refuses promotion_body_satisfies_evidence_workflow gate_passes_for_a_tag_on_agent_main gate_refuses_a_tag_off_agent_main \
     gate_refuses_main_content_the_tag_lacks gate_refuses_a_conflict gate_refuses_without_main \
     verify_passes_for_a_merge_commit_of_the_tag verify_refuses_a_squash \
     verify_refuses_a_tree_other_than_the_tag; do
