@@ -70,8 +70,13 @@ def run(argv, stdin=None, cwd=None, env=None, timeout=60, pass_fds=(), output_ca
                 "%s did not finish within %d s" % (os.path.basename(argv[0]), timeout),
                 retryable=True,
             )
-    except BaseException:
-        _stop(child)
+    except BaseException as error:
+        try:
+            _stop(child)
+        except OSError as cleanup_error:
+            if not isinstance(error, ToolError):
+                raise
+            raise error from cleanup_error
         raise
     finally:
         for thread in threads:
@@ -156,28 +161,34 @@ def _await(child, threads, over, deadline):
 
 
 def _stop(child):
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    # Reaping releases the PID that identifies this group. Keep it reserved through the sweep,
+    # even when TERM has already ended the leader.
+    if child.returncode is not None:
+        return
+    try:
         try:
-            os.killpg(child.pid, sig)
+            os.killpg(child.pid, signal.SIGTERM)
+        except PermissionError:
+            pass  # Darwin can return EPERM while the leader is exiting. Still try the sweep.
+        else:
+            time.sleep(KILL_GRACE_SECONDS)
+        try:
+            os.killpg(child.pid, 0)
         except ProcessLookupError:
-            break
-        except PermissionError as refused:
-            # On Darwin, killpg on a process group whose only member is a
-            # zombie leader, or a leader still exiting and not yet waitable,
-            # returns EPERM rather than ESRCH. Give an exiting leader a moment
-            # to become waitable; EPERM from a live one is real.
-            try:
-                child.wait(timeout=EXIT_SETTLE_SECONDS)
-                break
-            except subprocess.TimeoutExpired:
-                raise refused from None
+            raise
+        except OSError:
+            pass  # An inconclusive probe still calls for escalation.
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError as refused:
+        # A group containing only a zombie or exiting leader can give EPERM on Darwin.
         try:
-            child.wait(timeout=KILL_GRACE_SECONDS)
-            break
+            child.wait(timeout=EXIT_SETTLE_SECONDS)
         except subprocess.TimeoutExpired:
-            continue
-    if child.returncode is None:
-        try:
-            child.wait(timeout=KILL_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
+            raise refused from None
+        return
+    try:
+        child.wait(timeout=KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass

@@ -114,8 +114,10 @@ check. It answers `{"preflight": {...}}`:
 The `canon sync` child of a preflight has a 60-second deadline, inside the backend's 120-second
 call budget. Some of the preflight's time is outside that deadline: the wait for the workspace's
 sync lock (up to 20 seconds), the staging copy made before the child starts, the comparison and
-removal of the staging copy after it, and, after a timeout, the process runner's cleanup (up to
-5 seconds per signal wait and per stream join). So one preflight can take longer than 60 seconds.
+removal of the staging copy after it, and the process runner's cleanup after a timeout or
+output-limit refusal. The runner gives the child group up to 5 seconds after SIGTERM, probes
+the group and sends SIGKILL if it may still have members. It then waits up to 5 seconds to reap
+the leader and up to 5 seconds per pipe thread to join. So one preflight can take longer than 60 seconds.
 A held worktree lock (`sync_locked`) is still a refusal: retry it.
 
 `canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task

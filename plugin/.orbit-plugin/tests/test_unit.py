@@ -603,6 +603,61 @@ class Process(unittest.TestCase):
         self.assertEqual(caught.exception.code, "program_output_too_large")
         self.assertEqual(caught.exception.detail["stream"], "stderr")
 
+    def test_timeout_and_output_cap_sweep_the_group_before_reaping_its_leader(self):
+        cases = (
+            ({"timeout": 0}, "program_timeout", True, None),
+            ({"output_cap": 8}, "program_output_too_large", False,
+             {"stream": "stdout", "limit_bytes": 8}),
+        )
+        for options, code, retryable, detail in cases:
+            with self.subTest(code=code), tempfile.TemporaryFile() as stdout, \
+                    tempfile.TemporaryFile() as stderr:
+                stdout.write(b"output beyond the cap")
+                stdout.seek(0)
+                child = mock.Mock(pid=123, returncode=None, stdin=None,
+                                  stdout=stdout, stderr=stderr)
+                events = []
+                leader_exited = False
+                descendant_alive = True
+
+                def signal_group(pgid, sig):
+                    nonlocal leader_exited, descendant_alive
+                    self.assertEqual(pgid, child.pid)
+                    self.assertIsNone(child.returncode, "group signalled after leader reap")
+                    events.append(sig)
+                    if sig == signal.SIGTERM:
+                        leader_exited = True
+                    elif sig == signal.SIGKILL:
+                        self.assertTrue(leader_exited)
+                        descendant_alive = False
+                    elif not descendant_alive:
+                        raise ProcessLookupError
+                    elif code == "program_output_too_large":
+                        raise PermissionError(errno.EPERM, "Group probe unavailable")
+
+                def reap(timeout):
+                    self.assertTrue(leader_exited)
+                    events.append(("reap", timeout))
+                    child.returncode = -signal.SIGTERM
+                    return child.returncode
+
+                child.wait.side_effect = reap
+                with mock.patch.object(process.subprocess, "Popen", return_value=child), \
+                        mock.patch.object(process.os, "killpg", side_effect=signal_group), \
+                        mock.patch.object(process, "time", wraps=time) as clock:
+                    clock.sleep.side_effect = lambda delay: events.append(("grace", delay))
+                    with self.assertRaises(ToolError) as caught:
+                        process.run(["fixture"], **options)
+
+                error = caught.exception
+                self.assertEqual((error.code, error.retryable, error.detail),
+                                 (code, retryable, detail))
+                self.assertEqual(events, [
+                    signal.SIGTERM, ("grace", process.KILL_GRACE_SECONDS), 0,
+                    signal.SIGKILL, ("reap", process.KILL_GRACE_SECONDS),
+                ])
+                self.assertFalse(descendant_alive)
+
     def _wait_until_zombie(self, pid, timeout=5):
         if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
             os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
@@ -669,10 +724,12 @@ class Process(unittest.TestCase):
         ) as child:
             self.assertEqual(child.stdout.readline(), "ready\n")
             real_wait = child.wait
+            signals = []
 
             def eperm(pgid, sig):
-                self.assertEqual((pgid, sig), (child.pid, signal.SIGTERM))
+                self.assertEqual(pgid, child.pid)
                 self.assertIsNone(child.poll())
+                signals.append(sig)
                 raise PermissionError(errno.EPERM, "Operation not permitted")
 
             def release_and_wait(timeout=None):
@@ -685,6 +742,7 @@ class Process(unittest.TestCase):
                         mock.patch.object(child, "wait", side_effect=release_and_wait) as wait:
                     process._stop(child)
                 wait.assert_called_once()
+                self.assertEqual(signals, [signal.SIGTERM, 0, signal.SIGKILL])
             finally:
                 child.stdin.close()
             self.assertEqual(child.returncode, 0)
