@@ -182,59 +182,26 @@ fn a_rule_answer_must_name_a_live_rule_of_the_canon() {
 }
 
 #[test]
-fn an_answer_to_a_question_not_shipped_is_a_warning() {
-    let found = problems("[Q-secrets-99]\nnot_applicable = \"x\"\n");
-    assert_eq!(
-        found,
-        [(
-            "foresight_question_unknown",
-            Severity::Warning,
-            "foresight.toml: [Q-secrets-99] answers no question this release ships".to_owned()
-        )]
-    );
-}
-
-#[test]
-fn an_answer_to_a_question_not_shipped_ignores_its_rule_citations() {
-    let found = problems("[Q-secrets-99]\nrule = \"STD-05 §R99\"\n");
-    assert_eq!(
-        found,
-        [(
-            "foresight_question_unknown",
-            Severity::Warning,
-            "foresight.toml: [Q-secrets-99] answers no question this release ships".to_owned()
-        )]
-    );
-}
-
-#[test]
-fn an_answer_to_a_merged_question_names_the_question_that_asks_it_now() {
-    let found = problems("[Q-installing-4]\nnot_applicable = \"x\"\n");
-    assert_eq!(
-        found,
-        [(
-            "foresight_question_unknown",
-            Severity::Warning,
-            "foresight.toml: [Q-installing-4] answers a question merged into Q-secrets-3; \
-             answer Q-secrets-3 instead"
-                .to_owned()
-        )]
-    );
-}
-
-#[test]
-fn an_answer_to_a_merged_question_ignores_its_rule_citations() {
-    let found = problems("[Q-installing-4]\nrule = \"STD-05 §R99\"\n");
-    assert_eq!(
-        found,
-        [(
-            "foresight_question_unknown",
-            Severity::Warning,
-            "foresight.toml: [Q-installing-4] answers a question merged into Q-secrets-3; \
-             answer Q-secrets-3 instead"
-                .to_owned()
-        )]
-    );
+fn inactive_questions_warn_without_validating_their_answer() {
+    for (question, reason) in [
+        ("Q-secrets-99", "answers no question this release ships"),
+        (
+            "Q-installing-4",
+            "answers a question merged into Q-secrets-3; answer Q-secrets-3 instead",
+        ),
+    ] {
+        for answer in [r#"not_applicable = "x""#, r#"rule = "STD-05 §R99""#] {
+            assert_eq!(
+                problems(&format!("[{question}]\n{answer}\n")),
+                [(
+                    "foresight_question_unknown",
+                    Severity::Warning,
+                    format!("foresight.toml: [{question}] {reason}"),
+                )],
+                "{question}: {answer}"
+            );
+        }
+    }
 }
 
 #[test]
