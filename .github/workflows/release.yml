@@ -12,9 +12,6 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'crates/**'
       - 'install.sh'
       - 'scripts/test-install.sh'
       - 'scripts/release-publish.sh'
