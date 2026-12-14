@@ -8,7 +8,7 @@
 use super::rule::{self, Change};
 use super::{Adopter, Error, Health, Reading, Unread, Upkeep};
 use crate::app::inbox::{self, Filter};
-use crate::app::status::read::{Located, UPKEEP, declaration, lint_at, locate, upkeep};
+use crate::app::status::{Located, UPKEEP, declaration, lint_at, locate, upkeep};
 use crate::composition::Ctx;
 use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::index::{self, Index};

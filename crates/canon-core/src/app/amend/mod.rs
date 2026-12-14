@@ -13,7 +13,7 @@
 //! `retire.rs` (retire-standard) and `renumber.rs`. The prose writers are
 //! the pure `text/`, and `rules.toml` is written through `format::index`.
 
-pub(crate) mod canon;
+mod canon;
 mod change;
 mod convert;
 mod create;
@@ -29,6 +29,7 @@ mod shape;
 mod subgroup;
 mod text;
 
+pub(crate) use canon::{Canon, Write, open as open_canon, open_for as open_canon_for};
 pub use change::Op;
 
 use crate::composition::{Ctx, Runtime, State};

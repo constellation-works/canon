@@ -6,9 +6,12 @@
 //! adopter's clone from git objects; `rule.rs` decides the pins' distance
 //! and the upkeep count from what it read.
 
-pub(crate) mod read;
+mod read;
 mod report;
-pub(crate) mod rule;
+mod rule;
+
+pub(crate) use read::{Located, UPKEEP, declaration, lint_at, locate, upkeep};
+pub(crate) use rule::changes;
 
 use crate::app::inbox::Unresolved;
 use crate::composition::{Ctx, Runtime, State};

@@ -4,7 +4,7 @@
 //! no version: `kept` is a fact of the index, not of the rule's text.
 
 use super::{Error, Kept, refused, rule};
-use crate::app::amend::canon;
+use crate::app::amend::open_canon;
 use crate::composition::Ctx;
 use crate::format::index::{self, Kept as Fact, State};
 use crate::format::rule::bullets;
@@ -31,7 +31,7 @@ pub(super) fn keep(ctx: &Ctx<'_>, dir: PathBuf, text: &str, reason: &str) -> Res
             format!("{text:?} names no rule; give it as STD-nn §Rn, such as STD-07 §R4"),
         ));
     };
-    let canon = canon::open(ctx, dir.clone())?;
+    let canon = open_canon(ctx, dir.clone())?;
     let (directories, _) = canon.directories();
     let Some(directory) = directories.get(&id) else {
         return Err(refused(

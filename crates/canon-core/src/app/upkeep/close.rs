@@ -6,9 +6,8 @@
 //! one line; any other uncommitted change to the file is refused.
 
 use super::{Closed, Counts, Error, refused, rule};
-use crate::app::amend::canon;
-use crate::app::status::read::UPKEEP;
-use crate::app::status::rule::changes;
+use crate::app::amend::open_canon;
+use crate::app::status::{UPKEEP, changes};
 use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::index;
@@ -18,7 +17,7 @@ use std::path::PathBuf;
 
 /// Close the pass of the canon in `dir`.
 pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {
-    let canon = canon::open(ctx, dir.clone())?;
+    let canon = open_canon(ctx, dir.clone())?;
     let repository = Repository::new(dir.clone(), ctx.state().search_path().cloned());
     if repository.is_shallow()? {
         return Err(refused(
