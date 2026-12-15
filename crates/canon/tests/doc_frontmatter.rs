@@ -806,8 +806,13 @@ while True:
     .unwrap();
     // Runs in the checker's own process: the group must get SIGTERM, then
     // SIGKILL, both before the leader is reaped, and the leader must be reaped.
+    // The driver's cancellation signals must reach the checker, so they start
+    // at SIG_DFL whatever the test process inherited (a `nohup` parent ignores
+    // SIGHUP, and the checker keeps ignored signals ignored).
     let recorder = r#"
-import os, runpy, subprocess, sys
+import os, runpy, signal, subprocess, sys
+for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
+    signal.signal(getattr(signal, name), signal.SIG_DFL)
 real_killpg = os.killpg
 real_popen = subprocess.Popen
 children = {}
@@ -825,7 +830,6 @@ os.killpg = record
 try:
     runpy.run_path(sys.argv[1], run_name='__main__')
 finally:
-    import signal
     assert signals[-2:] == [signal.SIGTERM, signal.SIGKILL], signals
     leader = next(child for child in children.values() if 'show' in child.args)
     assert leader.returncode is not None, 'leader was not reaped'
