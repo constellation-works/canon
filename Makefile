@@ -184,6 +184,7 @@ orbit-plugin-test:
 # (STD-12 R1) and the source style rustfmt cannot check
 # (STD-12 R12, R13, R16, R19, R21, R22, R26).
 structure:
+	python3 -I .github/test_ci_docs.py
 	python3 scripts/check-test-children.py
 	python3 scripts/check-unit-test-reasons.py
 	./scripts/check-architecture-map.sh
