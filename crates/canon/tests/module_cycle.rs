@@ -65,3 +65,28 @@ fn check_module_cycles_catches_grouped_imports_and_deep_sibling_cycles() {
         assert!(stderr.contains(expected), "{expected}: {stderr}");
     }
 }
+
+#[test]
+fn check_module_cycles_sees_a_path_after_a_char_quote_literal() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let root = temp.path();
+    let script = copy_script("check-module-cycles.sh", root);
+
+    let src = root.join("crates/quote/src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("lib.rs"), "//! Quote.\nmod alpha;\nmod beta;\n").unwrap();
+    // The only edge alpha -> beta follows a '"' char literal. The literal must not
+    // open a string that hides the path up to the next double quote.
+    fs::write(
+        src.join("alpha.rs"),
+        "const QUOTE: char = '\"';\npub type Hidden = crate::beta::Item;\nconst NAME: &str = \"alpha\";\n",
+    )
+    .unwrap();
+    fs::write(src.join("beta.rs"), "use crate::alpha::Hidden;\n").unwrap();
+
+    let out = temp.command(&script).output_with_deadline().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let expected = "quote: top-level modules: alpha -> beta -> alpha";
+    assert!(stderr.contains(expected), "{expected}: {stderr}");
+}
