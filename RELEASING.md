@@ -32,7 +32,7 @@ Pushing the tag is the operator action that publishes; preparation, pull request
 | `plugin/.orbit-plugin/plugin.yaml` | `metadata.version` | `make release-version-check`, `make orbit-plugin-check` |
 | `README.md` | Version badge | `make docs-check` |
 | `crates/canon/tests/goldens/version/with-commit.txt`, `without-commit.txt` | The printed version | `make goldens` (the first only; the second is checked when built without a commit) |
-| `release-signing.pub`, `install.sh` | The embedded release signing public key | `make release-key-check` |
+| `release-signing.pub`, `install.sh`, `npm/scripts/install-binary.js` | Both installers' embedded release signing public keys match the committed public key | `make release-key-check` |
 
 ## Publish after confirmation
 
@@ -69,7 +69,7 @@ openssl dgst -sha256 -sign "$key" -out canon-checksums.txt.sig canon-checksums.t
 openssl dgst -sha256 -verify release-signing.pub -signature canon-checksums.txt.sig canon-checksums.txt
 ```
 
-- **Public key.** [`release-signing.pub`](release-signing.pub) (key id `canon-release-key-1`; RSA 3072-bit, DER SHA-256 `82b413a94819422839126be7d14ab338c583e6d695c53b45503b4b93ca1fc16c`). `install.sh` embeds the same bytes and trusts no other key; `make release-key-check` fails when the two differ. The constellation CLI compiles the key into itself to install canon.
+- **Public key.** [`release-signing.pub`](release-signing.pub) (key id `canon-release-key-1`; RSA 3072-bit, DER SHA-256 `82b413a94819422839126be7d14ab338c583e6d695c53b45503b4b93ca1fc16c`). Both installers, `install.sh` and `npm/scripts/install-binary.js`, embed these bytes; `make release-key-check` fails when either copy differs from the committed key. The constellation CLI compiles the key into itself to install canon.
 - **Private key.** Actions secret `CANON_RELEASE_SIGNING_KEY_PEM` of `constellation-works/canon`, a PEM private key whose public half is `release-signing.pub`. It is canon's own key, not shared with another tool. The publish job passes it only to `scripts/release-publish.sh`, which refuses to publish when it is missing or its signature does not verify against the committed key.
 - **Verification.** `install.sh` downloads `canon-checksums.txt` and its signature, verifies the signature with the embedded key, and only then reads the binary's checksum from the list; it refuses a missing or invalid signature, a list that does not name the binary exactly once, or a binary that does not match. `openssl` is required. `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key for tests, and only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. The `@orbit-tools/canon` npm package does the same with Node's `crypto` and its own embedded copy of the key (`npm/scripts/install-binary.js`), so it needs no `openssl`; neither installer reads the per-binary `.sha256` files.
 
@@ -135,7 +135,7 @@ Do these steps in order after the GitHub Release is public:
    python3 -I scripts/check-release-version.py
    ```
 
-2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets. **npm must never be ahead of its release.**
+2. Confirm the GitHub Release for `vX.Y.Z` is public and holds all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig`, and `install.sh`. **npm must never be ahead of its release.**
 3. Run the local npm tests, offline smoke checks, and dry run (none publishes):
 
    ```sh
