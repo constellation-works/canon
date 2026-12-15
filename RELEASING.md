@@ -162,7 +162,7 @@ Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken r
 
 ## A dry run
 
-Start Actions -> `release binaries` -> **Run workflow** — or open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/**`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub`. It builds and smoke-tests all four targets exactly as a tag does, and publishes and signs nothing.
+Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and smoke-tests all four targets exactly as a tag does, and publishes and signs nothing.
 
 ## Install
 
