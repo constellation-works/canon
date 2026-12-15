@@ -163,6 +163,33 @@ fn rejects_python_children_without_an_effective_timeout() {
 }
 
 #[test]
+fn python_aliases_respect_lexical_scope() {
+    let fixture = Fixture::new();
+    let root = fixture.elsewhere("tree");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    write(&root, "scripts/test-children.baseline", "");
+    let python = "plugin/.orbit-plugin/tests/zz_plant.py";
+    write(
+        &root,
+        python,
+        "from subprocess import run as outer_run\n\
+def imported():\n    from subprocess import run\n    run(['true'], timeout=5)\n\
+def callback(run, outer_run):\n    run()\n    outer_run()\n\
+def unrelated():\n    run()\n\
+def nested():\n    from subprocess import check_call as child\n    def inner():\n        child(['true'])\n\
+def shadow_module(sp):\n    sp.run()\n\
+def local_module():\n    import subprocess as sp\n    sp.run(['true'], timeout=5)\n",
+    );
+    let result = guard(&fixture, &root);
+    assert_eq!(result.status.code(), Some(1));
+    let errors = text(&result.stderr);
+    assert_eq!(errors.lines().count(), 1, "{errors}");
+    assert!(errors.contains("zz_plant.py:13:check_call"), "{errors}");
+}
+
+#[test]
 fn baseline_tracks_call_content_not_line_number() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");
