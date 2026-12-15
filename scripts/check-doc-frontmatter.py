@@ -608,7 +608,13 @@ def _ref_exists(full_ref):
         # from for-each-ref do not describe the requested ref.
         symbolic = _git_run("symbolic-ref", "--quiet", "--no-recurse", full_ref)
         if symbolic.returncode == 1:
-            return False
+            # Git omits an all-zero or otherwise broken exact ref from the listing
+            # and symbolic-ref reports it as not symbolic; only show-ref's 1 means absent.
+            probe = _git_run("show-ref", "--verify", "--quiet", full_ref)
+            if probe.returncode == 1:
+                return False
+            detail = probe.stderr.decode("utf-8", "replace").strip() or "no error output"
+            raise GitError(f"`git show-ref --verify {full_ref}` exited {probe.returncode}: {detail}")
         if symbolic.returncode != 0:
             detail = symbolic.stderr.decode("utf-8", "replace").strip() or "no error output"
             raise GitError(f"`git symbolic-ref {full_ref}` exited {symbolic.returncode}: {detail}")

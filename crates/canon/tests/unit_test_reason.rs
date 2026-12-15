@@ -229,11 +229,14 @@ fn fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
         for contents in [
             "not an object id\n".to_owned(),
             format!("{}\n", "a".repeat(40)),
+            format!("{}\n", "0".repeat(40)),
         ] {
             std::fs::write(&ref_path, contents).unwrap();
             let errors = failed_on_git(&guard(&fixture, &root));
             assert!(
-                errors.contains("symbolic-ref") || errors.contains("rev-parse --verify"),
+                errors.contains("symbolic-ref")
+                    || errors.contains("show-ref --verify")
+                    || errors.contains("rev-parse --verify"),
                 "{errors}"
             );
         }
