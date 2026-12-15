@@ -16,7 +16,6 @@ from .orbit_cli import Orbit
 UNSET_ROOT = "/var/tmp"
 DEFAULT_CANON_REF = "origin/agent-main"
 REF = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/@{}~^-]{0,199}$")
-TASK_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,15}-[0-9]{1,12}$")
 LOCK_WAIT_SECONDS = 20
 
 
