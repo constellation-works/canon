@@ -423,13 +423,16 @@ fn check_doc_frontmatter_fails_when_base_ref_is_malformed_or_points_to_a_missing
         for contents in [
             "not an object id\n".to_owned(),
             format!("{}\n", "a".repeat(40)),
+            format!("{}\n", "0".repeat(40)),
         ] {
             fs::write(&ref_path, contents).unwrap();
             let (code, stdout, stderr) = run_check(&temp, &script);
             assert_eq!(code, 1, "{stdout}{stderr}");
             assert!(
                 stderr.contains("content-edit check: git failed")
-                    && (stderr.contains("symbolic-ref") || stderr.contains("rev-parse --verify")),
+                    && (stderr.contains("symbolic-ref")
+                        || stderr.contains("show-ref --verify")
+                        || stderr.contains("rev-parse --verify")),
                 "{stderr}"
             );
             assert!(
