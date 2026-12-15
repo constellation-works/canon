@@ -4,7 +4,7 @@ summary: How to set up a checkout of canon, the checks a change must pass, and h
 reader: "A contributor or coding agent setting up a checkout and preparing a pull request"
 question: "How do you set up a checkout of canon, which checks must a change pass, and how may coding agents contribute?"
 created_date: 2026-11-22
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 ---
 
 # Contributing
@@ -24,7 +24,11 @@ Both [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-ma
 
 ## Required checks
 
-Pull requests target `agent-main`. [Linux CI](.github/workflows/ci.yml) runs `make ci` and `make msrv`. [macOS CI](.github/workflows/ci-macos.yml) runs `make ci`, except that it is skipped on pull requests changing only Markdown files at the repository root or under `docs/`.
+Pull requests target `agent-main`. [Linux CI](.github/workflows/ci.yml) runs `make ci` and `make msrv`. [macOS CI](.github/workflows/ci-macos.yml) runs `make ci` unless every changed file in a pull request meets the portable-diff rules below. A skipped macOS job is intentional; Linux CI remains required.
+
+The portable exception covers ordinary text additions, modifications, and deletions consisting only of Markdown files at the repository root, under `docs/`, or directly under `npm/`, plus eligible Rust paths. Rust files qualify under `*-core/src/app/`, `*-core/src/format/`, `cw-base/src/`, or crate test directories. Their paths and old or new contents must contain no portability-risk markers, such as platform APIs or filesystem and process behavior.
+
+The workflow checks diffs on Ubuntu and runs macOS CI if detection fails or cannot establish that every changed file is portable. Other paths, binary or symlink changes, and Rust changes with risk markers keep native coverage enabled. To request native coverage for an otherwise portable pull request, ask a maintainer to dispatch the `ci macos` workflow on the pull request's head ref.
 
 Before handing a change over, run the relevant gates:
 
