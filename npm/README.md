@@ -2,7 +2,7 @@
 
 npm proxy for the [canon](https://github.com/constellation-works/canon) CLI.
 
-The package holds no native binary. On install, it downloads the `canon-<target>` binary from the GitHub Release whose tag is `v` plus this package's version, checks it against the release's `canon-<target>.sha256` sidecar and exposes it as the `canon` command. A missing asset, an invalid sidecar, a digest mismatch or an unsupported platform fails the install and installs no binary. The sidecar comes from the same release as the binary: it detects corruption but does not independently authenticate a compromised release.
+The package holds no native binary. On install, it downloads the `canon-<target>` binary from the GitHub Release whose tag is `v` plus this package's version, checks it and exposes it as the `canon` command. It first downloads the release's `canon-checksums.txt` and `canon-checksums.txt.sig` and verifies the RSA PKCS#1 v1.5 / SHA-256 signature with the canon release public key embedded in the package (the same key `install.sh` trusts, [`release-signing.pub`](../release-signing.pub)). Only then does it read the binary's digest from that list, which must name the binary exactly once, and compare the downloaded binary with it. A missing or invalid signature, a signature by another key, a missing or duplicated entry, a digest mismatch, a missing asset or an unsupported platform fails the install and installs no binary. The package needs no `openssl`; it uses Node's `crypto`. A release whose assets were replaced without the private signing key is refused.
 
 ## Usage
 

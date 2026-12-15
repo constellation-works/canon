@@ -71,7 +71,7 @@ openssl dgst -sha256 -verify release-signing.pub -signature canon-checksums.txt.
 
 - **Public key.** [`release-signing.pub`](release-signing.pub) (key id `canon-release-key-1`; RSA 3072-bit, DER SHA-256 `82b413a94819422839126be7d14ab338c583e6d695c53b45503b4b93ca1fc16c`). `install.sh` embeds the same bytes and trusts no other key; `make release-key-check` fails when the two differ. The constellation CLI compiles the key into itself to install canon.
 - **Private key.** Actions secret `CANON_RELEASE_SIGNING_KEY_PEM` of `constellation-works/canon`, a PEM private key whose public half is `release-signing.pub`. It is canon's own key, not shared with another tool. The publish job passes it only to `scripts/release-publish.sh`, which refuses to publish when it is missing or its signature does not verify against the committed key.
-- **Verification.** `install.sh` downloads `canon-checksums.txt` and its signature, verifies the signature with the embedded key, and only then reads the binary's checksum from the list; it refuses a missing or invalid signature, a list that does not name the binary exactly once, or a binary that does not match. `openssl` is required. `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key for tests, and only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. The `@orbit-tools/canon` npm package still checks only the per-binary `.sha256` file and does not verify this signature.
+- **Verification.** `install.sh` downloads `canon-checksums.txt` and its signature, verifies the signature with the embedded key, and only then reads the binary's checksum from the list; it refuses a missing or invalid signature, a list that does not name the binary exactly once, or a binary that does not match. `openssl` is required. `CANON_RELEASE_PUBLIC_KEY_FILE` replaces the key for tests, and only with `CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. The `@orbit-tools/canon` npm package does the same with Node's `crypto` and its own embedded copy of the key (`npm/scripts/install-binary.js`), so it needs no `openssl`; neither installer reads the per-binary `.sha256` files.
 
 ### Set up the key (one-time, operator)
 
@@ -79,14 +79,14 @@ Generating the key pair and storing the secret is the operator's act; no task or
 
 1. Generate the pair offline: `openssl genrsa -out canon-release-key.pem 3072`, then `openssl rsa -in canon-release-key.pem -pubout -out release-signing.pub`.
 2. Store the private key as the Actions secret: `gh secret set CANON_RELEASE_SIGNING_KEY_PEM --repo constellation-works/canon < canon-release-key.pem`. Keep an offline backup in custody independent of GitHub, then remove the working copy.
-3. Commit `release-signing.pub` and the same block in `install.sh`; run `make release-key-check`.
+3. Commit `release-signing.pub` and the same block in `install.sh` and in `npm/scripts/install-binary.js`; run `make release-key-check`.
 
 ### Rotate or revoke the key
 
-Each release's `install.sh` embeds the key that signed that release, so published releases keep installing after a rotation. Rotation changes who is trusted, so it is the operator's decision:
+Each release's `install.sh` embeds the key that signed that release, so published releases keep installing after a rotation. The npm package of a version embeds the key of the release it was published from; publish it only after the GitHub Release is public, with the key that signed that release. Rotation changes who is trusted, so it is the operator's decision:
 
 1. Generate the successor pair offline, with custody independent of the old private key.
-2. Replace `release-signing.pub` and the embedded block in `install.sh` together, name the new key `canon-release-key-N+1` here, and update `CANON_RELEASE_SIGNING_KEY_PEM`. Run `make release-key-check` and `make release-test`.
+2. Replace `release-signing.pub` and the embedded blocks in `install.sh` and `npm/scripts/install-binary.js` together, name the new key `canon-release-key-N+1` here, and update `CANON_RELEASE_SIGNING_KEY_PEM`. Run `make release-key-check` and `make release-test`.
 3. Cut a release; it is the first signed by the successor. Tell the constellation CLI's owner to compile in the new key before that release, or it cannot install it.
 4. After a compromise, publish a patch signed by the new key, and delete or mark the exposed releases as broken in their notes.
 
@@ -122,7 +122,7 @@ scripts/release-promote.sh verify vX.Y.Z
 
 ## Publish to npm
 
-`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-<target>` and `canon-<target>.sha256` from the GitHub Release whose tag is `v` plus the package version, and installs the binary only when the digest matches. Publication is an operator action; no workflow publishes, and an agent never runs `npm publish`.
+`@orbit-tools/canon` ([npm/](npm/README.md)) is a proxy and carries no binary. Its postinstall downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from the GitHub Release whose tag is `v` plus the package version, verifies the signature with the key embedded in the package, then downloads `canon-<target>` and installs it only when its digest matches the signed list. Publication is an operator action; no workflow publishes, and an agent never runs `npm publish`.
 
 You need publish rights on the `@orbit-tools` npm scope and its one-time password. The manifest sets `publishConfig.access` to `public`. npm versions are immutable.
 

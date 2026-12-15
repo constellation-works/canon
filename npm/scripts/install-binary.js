@@ -2,8 +2,10 @@
 'use strict';
 
 // Postinstall: downloads the canon binary for this platform from the GitHub Release whose tag
-// is `v` plus the package version, checks it against the release's SHA-256 sidecar and only then
-// installs it at `binaries/canon`. Any failure exits non-zero and installs nothing.
+// is `v` plus the package version and installs it at `binaries/canon` only after two checks: the
+// release's `canon-checksums.txt` carries a valid signature by the canon release key embedded
+// below, and the binary matches the digest that signed list gives for it. Any failure exits
+// non-zero and installs nothing.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,8 +20,26 @@ const BINARY_REPO = PKG.config.canon.binaryRepo;
 const BINARY_VERSION = `v${PKG.version}`;
 const BIN_DIR = path.resolve(__dirname, '..', 'binaries');
 
-// Release assets are raw `canon-<target>` executables, each with a `canon-<target>.sha256`
-// sidecar holding the bare lowercase digest (.github/workflows/release.yml).
+// The release signing key (RSA, `canon-release-key-1`). release-signing.pub in the repository
+// holds the same bytes, and scripts/check-installer-pubkey.sh keeps them equal. `install.sh`
+// trusts the same key.
+const RELEASE_PUBLIC_KEY = `\
+-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7D3rxwwElVUqOdbcsW9f
+bxML9KH9232QsG3ClLJMaiVhTKRAHixYjdNKaulk89W25Y02jVCgFEwOJ3Iiz8Zd
+5pzPgrGp72J5cMdm+BrOMsQdh87VzVMPfHGlCYBVj5HXZ+1ugtOOcwBdtN69HPyM
+DsrBG1/tHm1LYGR7lOW+ya6GMf3VujsaM+oO4fVraJoyE4PYPzT+uzKyh26QjkQz
+Np0GQk5l3LcdvgSa21mYo44qZIax6TDxmtAII+tRmv3QHI/ZHKytL+l+8XYnK34l
+eckVHQgsPbl2yKqDSpbG1FKiU6MLEmCqK/EBewzIPD98PHOisBBFl+0bXqnhxL0B
+VXrLM68B0J/fJBjeY5vL4evGXImPXdSF7x1ZLZu+W21ICXHn8NBSlw34FORrWKkg
+IFvgyyI8ROtA/ZH1tJvQ7q6MVe5Gzv/e8L7MuYqFWGUsfFR3SxvcUWAlAQts9DYk
+sCQX5Qo3n01teP/ocKo8w3YK83jpLhX2M+uR691DC0FFAgMBAAE=
+-----END PUBLIC KEY-----
+`;
+
+// Release assets are raw `canon-<target>` executables. The release also carries
+// `canon-checksums.txt` (`sha256sum` format) and `canon-checksums.txt.sig`, a detached RSA
+// PKCS#1 v1.5 / SHA-256 signature over it (scripts/release-publish.sh).
 const TARGETS = Object.freeze({
   'darwin-arm64': 'aarch64-apple-darwin',
   'darwin-x64': 'x86_64-apple-darwin',
@@ -27,7 +47,8 @@ const TARGETS = Object.freeze({
   'linux-x64': 'x86_64-unknown-linux-gnu',
 });
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
-const MAX_CHECKSUM_BYTES = 1024;
+const MAX_CHECKSUMS_BYTES = 64 * 1024;
+const MAX_SIGNATURE_BYTES = 4096;
 const RETRY_DELAYS_MS = [4000, 8000, 16000];
 const MAX_REDIRECTS = 5;
 // An idle limit: it restarts while bytes arrive, so a slow live download finishes.
@@ -57,21 +78,25 @@ async function install({
   repo = BINARY_REPO,
   binDir = BIN_DIR,
   fetch = fetchBuffer,
+  publicKey = RELEASE_PUBLIC_KEY,
 } = {}) {
   if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error(`invalid release version: ${version}`);
   }
 
   const target = resolveTarget(platform, arch, glibc);
-  const { asset, binaryUrl, checksumUrl } = releaseUrls(repo, version, target);
+  const { asset, binaryUrl, checksumsUrl, signatureUrl } = releaseUrls(repo, version, target);
   log(`installing canon ${version} for ${target}...`);
 
-  const checksumText = (await fetchAsset(fetch, checksumUrl, MAX_CHECKSUM_BYTES)).toString('utf8');
-  // Refuse a bad sidecar before spending the binary download on it.
-  parseChecksum(checksumText, asset);
+  const checksums = await fetchAsset(fetch, checksumsUrl, MAX_CHECKSUMS_BYTES);
+  const signature = await fetchAsset(fetch, signatureUrl, MAX_SIGNATURE_BYTES);
+  // No digest in the list is read before the list is authenticated, and a list that does not
+  // name the asset exactly once is refused before the binary download.
+  verifySignature(checksums, signature, publicKey, version);
+  const expected = parseChecksums(checksums.toString('utf8'), asset);
 
   const binary = await fetchAsset(fetch, binaryUrl, MAX_BINARY_BYTES);
-  verifyBinary(asset, binary, checksumText);
+  verifyBinary(asset, binary, expected);
 
   fs.mkdirSync(binDir, { recursive: true });
   const destPath = path.join(binDir, 'canon');
@@ -108,7 +133,12 @@ function releaseUrls(repo, version, target) {
   const asset = `canon-${target}`;
   const base = `https://github.com/${repo}/releases/download/${version}`;
 
-  return { asset, binaryUrl: `${base}/${asset}`, checksumUrl: `${base}/${asset}.sha256` };
+  return {
+    asset,
+    binaryUrl: `${base}/${asset}`,
+    checksumsUrl: `${base}/canon-checksums.txt`,
+    signatureUrl: `${base}/canon-checksums.txt.sig`,
+  };
 }
 
 async function fetchAsset(fetch, url, maxBytes) {
@@ -210,19 +240,45 @@ function fetchAttempt(url, maxBytes, redirectsLeft) {
   });
 }
 
-// The sidecar is the bare lowercase digest, as `install.sh` reads it, and nothing else.
-function parseChecksum(text, asset) {
-  const digest = text.replace(/\n+$/, '');
+// Checks the detached RSA PKCS#1 v1.5 / SHA-256 signature of the checksum list against the
+// release key. A missing, malformed or foreign signature all end the install.
+function verifySignature(checksums, signature, publicKey, version) {
+  let valid = false;
+
+  try {
+    valid = crypto.verify('sha256', checksums, publicKey, signature);
+  } catch {
+    valid = false;
+  }
+
+  if (!valid) {
+    throw new Error(
+      `the signature of canon-checksums.txt for ${version} does not verify against the canon ` +
+        'release signing key; refusing to install'
+    );
+  }
+}
+
+// The digest of `asset` in a `sha256sum`-format list (`<digest>  <name>` per line). The asset
+// must appear on exactly one line: a duplicate or missing entry is not a checksum to trust.
+function parseChecksums(text, asset) {
+  const lines = text.split('\n').filter((line) => line !== '');
+  const matches = lines.filter((line) => line.split(/[ \t]+/)[1] === asset);
+
+  if (matches.length !== 1) {
+    throw new Error(`canon-checksums.txt must list ${asset} exactly once`);
+  }
+
+  const digest = matches[0].split(/[ \t]+/)[0];
 
   if (!/^[0-9a-f]{64}$/.test(digest)) {
-    throw new Error(`invalid SHA-256 sidecar for ${asset}`);
+    throw new Error(`invalid SHA-256 for ${asset}`);
   }
 
   return digest;
 }
 
-function verifyBinary(asset, binary, checksumText) {
-  const expected = parseChecksum(checksumText, asset);
+function verifyBinary(asset, binary, expected) {
   const actual = sha256(binary);
 
   if (actual !== expected) {
@@ -277,12 +333,14 @@ if (require.main === module) {
 
 module.exports = {
   BINARY_VERSION,
+  RELEASE_PUBLIC_KEY,
   TARGETS,
   install,
   installBinary,
-  parseChecksum,
+  parseChecksums,
   releaseUrls,
   resolveTarget,
   sha256,
   verifyBinary,
+  verifySignature,
 };
