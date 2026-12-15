@@ -853,45 +853,80 @@ fn check_doc_frontmatter_treats_an_absent_base_path_as_a_new_document() {
 fn check_doc_frontmatter_sweeps_git_before_reaping_on_success_and_failure() {
     let (temp, script) = base_repo();
     let recorder = r#"
-import os, runpy, subprocess, sys
+import ctypes, os, runpy, signal, subprocess, sys
 real_killpg = os.killpg
 real_popen = subprocess.Popen
-children = {}
+merge_base = []
+setup_sweeps = []
+sweeps = []
 def spawn(*args, **kwargs):
     process = real_popen(*args, **kwargs)
-    children[process.pid] = process
+    if args[0][3] == 'merge-base':
+        merge_base.append(process.pid)
     return process
 subprocess.Popen = spawn
-signals = []
 def record(pid, sig):
-    assert children[pid].returncode is None, 'signal after reaping'
-    signals.append(sig)
+    if pid in merge_base and sig == signal.SIGKILL:
+        # WNOWAIT observes the kernel's child state without reaping it.
+        if hasattr(os, 'waitid'):
+            assert os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT), 'leader not exited'
+        else:
+            assert sys.platform == 'darwin'
+            info = (ctypes.c_long * 32)()
+            waitid = ctypes.CDLL(None, use_errno=True).waitid
+            assert waitid(1, pid, ctypes.byref(info), 0x04 | 0x01 | 0x20) == 0, 'leader already reaped'
+            assert ctypes.cast(info, ctypes.POINTER(ctypes.c_int))[3] == pid, 'leader not exited'
+        sweeps.append(pid)
+    elif pid not in merge_base and sig == signal.SIGKILL:
+        setup_sweeps.append(pid)
     return real_killpg(pid, sig)
 os.killpg = record
 try:
     runpy.run_path(sys.argv[1], run_name='__main__')
 finally:
-    assert signals, 'expected at least one group sweep'
+    assert setup_sweeps, 'expected setup sweeps'
+    assert len(merge_base) == 1 and sweeps == merge_base, 'missing merge-base sweep despite setup sweeps'
 "#;
+    let original = fs::read_to_string(&script).unwrap();
+    let sweep = concat!(
+        "                    _signal_git_group(process, signal.SIGKILL)\n",
+        "                except OSError:"
+    );
+    assert_eq!(original.matches(sweep).count(), 1);
+    let mutant = original.replace(
+        sweep,
+        "                    if args[0] != 'merge-base':\n                        _signal_git_group(process, signal.SIGKILL)\n                except OSError:",
+    );
     for (action, expected) in [(":", 0), ("echo 'fatal: broken' >&2; exit 128", 1)] {
         let (_wrapper, path) = git_that(&temp, "merge-base", action);
-        let out = temp
-            .command("python3")
-            .args(["-c", recorder])
-            .arg(&script)
-            .env("PATH", path)
-            .output_with_deadline()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(expected), "{stdout}{stderr}");
-        if expected == 0 {
-            assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
-        } else {
-            assert!(
-                stderr.contains("exited 128") && stderr.contains("fatal: broken"),
-                "{stderr}"
-            );
+        for mutated in [false, true] {
+            fs::write(&script, if mutated { &mutant } else { &original }).unwrap();
+            let out = temp
+                .command("python3")
+                .args(["-c", recorder])
+                .arg(&script)
+                .env("PATH", &path)
+                .output_with_deadline()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if mutated {
+                assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+                assert!(
+                    stderr.contains("missing merge-base sweep despite setup sweeps"),
+                    "{stderr}"
+                );
+                continue;
+            }
+            assert_eq!(out.status.code(), Some(expected), "{stdout}{stderr}");
+            if expected == 0 {
+                assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
+            } else {
+                assert!(
+                    stderr.contains("exited 128") && stderr.contains("fatal: broken"),
+                    "{stderr}"
+                );
+            }
         }
     }
 }
