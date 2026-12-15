@@ -34,8 +34,11 @@ Prints one line per breach and exits 1 when there is one.
 
 from pathlib import Path
 import re
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 try:
     import yaml  # type: ignore[import-not-found]
@@ -345,7 +348,7 @@ def body_of(data):
     return None
 
 
-def _git(*args):
+def _git(*args, env=None):
     """Run git in the root; the stdout bytes, or None when it fails."""
     try:
         done = subprocess.run(
@@ -353,6 +356,7 @@ def _git(*args):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
+            env=env,
         )
     except OSError:
         return None
@@ -371,15 +375,59 @@ def base_commit():
     return None
 
 
+def renamed_from(base, rels):
+    """Map each of `rels` that git detects as renamed since `base` to its path in `base`.
+
+    Compares the working tree with `base`, so staged, unstaged and committed
+    renames all count. A scratch copy of the index records the untracked
+    documents as intent-to-add, so a rename not yet staged is detected too.
+    """
+    if not rels:
+        return {}
+    index = _git("rev-parse", "--path-format=absolute", "--git-path", "index")
+    if index is None:
+        return {}
+    scratch = tempfile.mkdtemp(prefix="doc-frontmatter-")
+    try:
+        copy = os.path.join(scratch, "index")
+        try:
+            shutil.copyfile(index.decode("utf-8", "replace").strip(), copy)
+        except OSError:
+            pass  # an empty index still lets git compare the tracked files
+        env = {**os.environ, "GIT_INDEX_FILE": copy}
+        if _git("add", "--intent-to-add", "--", *rels, env=env) is None:
+            return {}
+        out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if out is None:
+        return {}
+    fields = out.decode("utf-8", "replace").split("\0")
+    moved = {}
+    idx = 0
+    while idx < len(fields) and fields[idx]:
+        status = fields[idx]
+        if status[0] in "RC" and idx + 2 < len(fields):
+            if status[0] == "R":
+                moved[fields[idx + 2]] = fields[idx + 1]
+            idx += 3
+        else:
+            idx += 2
+    return moved
+
+
 def check_content_edits(paths, fail):
     """STD-09 R29: a body edit against the base needs a changed, not earlier, `updated_date`."""
     base = base_commit()
     if base is None:
         print("doc-frontmatter: skip content-edit check: no base ref (origin/agent-main or agent-main)")
         return
-    for path in paths:
-        rel = path.relative_to(ROOT).as_posix()
+    rels = [path.relative_to(ROOT).as_posix() for path in paths]
+    moved = renamed_from(base, rels)
+    for path, rel in zip(paths, rels):
         old = _git("show", f"{base}:{rel}")
+        if old is None and rel in moved:
+            old = _git("show", f"{base}:{moved[rel]}")  # renamed: compare with the pre-rename document
         if old is None:
             continue  # a new document
         new = path.read_bytes()
