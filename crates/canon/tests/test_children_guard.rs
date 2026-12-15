@@ -45,6 +45,20 @@ fn rejects_unbounded_calls_and_stale_baseline() {
     let rust = "crates/canon/tests/zz_plant.rs";
     let unit = "crates/canon-core/src/git/tests/zz_plant.rs";
     let python = "plugin/.orbit-plugin/tests/zz_plant.py";
+    let nested = "/* outer\n/* inner /* deeper */ inner */\nCommand::new(\"true\").output();\n*/\n";
+    write(&root, rust, nested);
+    let result = guard(&fixture, &root);
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    write(
+        &root,
+        rust,
+        &format!("{nested}Command::new(\"true\").spawn();\n"),
+    );
+    let result = guard(&fixture, &root);
+    assert_eq!(result.status.code(), Some(1));
+    let errors = text(&result.stderr);
+    assert!(errors.contains("zz_plant.rs:5:spawn"), "{errors}");
+    assert!(!errors.contains("zz_plant.rs:3:output"), "{errors}");
     write(
         &root,
         rust,

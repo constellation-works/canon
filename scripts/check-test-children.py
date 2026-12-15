@@ -18,7 +18,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "scripts/test-children.baseline"
 RUST_TOKEN = re.compile(
-    r'//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|'
+    r'//[^\n]*|/\*|'
     r'(?:br|r)(?P<hash>\#*)".*?"(?P=hash)|'
     r'(?:b|c)?"(?:\\.|[^"\\])*"|'
     r"(?:b)?'(?:\\.|[^'\\\n])'",
@@ -28,10 +28,34 @@ RUST_CALL = re.compile(r'\.\s*(output|status|spawn)\s*\(\s*\)')
 PYTHON_CALLS = {"run", "Popen", "check_output", "check_call", "call"}
 
 
+def rust_tokens(source):
+    """Yield comment and literal spans, including nested block comments."""
+    position = 0
+    while match := RUST_TOKEN.search(source, position):
+        start, end = match.span()
+        if match.group() == '/*':
+            depth = 1
+            while depth and end < len(source):
+                pair = source[end:end + 2]
+                if pair == '/*':
+                    depth += 1
+                    end += 2
+                elif pair == '*/':
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+        yield start, end
+        position = end
+
+
 def mask_rust(source):
-    def mask(match):
-        return ''.join('\n' if char == '\n' else ' ' for char in match.group())
-    return RUST_TOKEN.sub(mask, source)
+    masked = list(source)
+    for start, end in rust_tokens(source):
+        for position in range(start, end):
+            if masked[position] != '\n':
+                masked[position] = ' '
+    return ''.join(masked)
 
 
 RUST_TEST_GLOBS = ("*/tests/**/*.rs", "*/src/**/tests/**/*.rs")
@@ -81,11 +105,12 @@ def rust_statement(source, masked, match):
     statement = source[start:end]
     tokens = []
     position = 0
-    for token in RUST_TOKEN.finditer(statement):
-        tokens.extend(re.findall(r"\w+|[^\s]", statement[position:token.start()]))
-        if not token.group().startswith(("//", "/*")):
-            tokens.append(token.group())
-        position = token.end()
+    for start, end in rust_tokens(statement):
+        tokens.extend(re.findall(r"\w+|[^\s]", statement[position:start]))
+        token = statement[start:end]
+        if not token.startswith(("//", "/*")):
+            tokens.append(token)
+        position = end
     tokens.extend(re.findall(r"\w+|[^\s]", statement[position:]))
     return repr(tokens)
 
