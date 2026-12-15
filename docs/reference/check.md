@@ -4,7 +4,7 @@ summary: Command reference for canon check, canon audit and canon baseline, runn
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-11
+updated_date: 2026-12-14
 ---
 
 # Check
