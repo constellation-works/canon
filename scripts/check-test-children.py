@@ -220,10 +220,30 @@ def identity(relative, name, content):
     return f"{relative}:{name}:{digest}"
 
 
+def statement_start(masked, position):
+    """Return where the statement containing position begins.
+
+    Closed groups before position (call arguments and any blocks inside them)
+    stay in the statement, so the braces of Command::new({ "one" }) cannot end
+    it. Only a semicolon, brace or the start of the file outside every group
+    does.
+    """
+    groups = []
+    for index in range(position - 1, -1, -1):
+        char = masked[index]
+        if char in ')]' or (char == '}' and groups):
+            groups.append(char)
+        elif char in '([{' and groups:
+            groups.pop()
+        elif not groups and char in ';{}':
+            return index + 1
+    return 0
+
+
 def rust_statement(source, masked, match):
     # Delimiters in comments and literals were masked, so they cannot split a
     # statement. Preserve literal bytes and token boundaries in the identity.
-    start = max(masked.rfind(char, 0, match.start()) for char in ";{}") + 1
+    start = statement_start(masked, match.start())
     end = masked.find(";", match.end())
     if end < 0:
         end = match.end()
