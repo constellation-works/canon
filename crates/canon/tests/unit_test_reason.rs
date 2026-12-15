@@ -339,3 +339,37 @@ fn fails_when_git_timeout_is_not_positive() {
         assert!(text(&result.stdout).is_empty(), "{}", text(&result.stdout));
     }
 }
+
+#[test]
+fn compares_with_the_branch_when_a_tag_shares_its_short_name() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    fixture.git(&root, &["checkout", "-b", "topic"]);
+    write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
+    fixture.git(&root, &["add", "-A"]);
+    fixture.git(&root, &["commit", "-m", "add test"]);
+    fixture.git(&root, &["tag", "agent-main", "HEAD"]);
+    assert!(rejected(&guard(&fixture, &root)).contains(UNIT));
+
+    // A missing object behind the branch fails even though the tag is readable.
+    let branch = root.join(".git/refs/heads/agent-main");
+    std::fs::write(branch, format!("{}\n", "a".repeat(40))).unwrap();
+    let errors = failed_on_git(&guard(&fixture, &root));
+    assert!(errors.contains("rev-parse --verify"), "{errors}");
+}
+
+#[test]
+fn prefers_the_remote_tracking_ref_over_a_same_named_local_branch() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    fixture.git(
+        &root,
+        &["update-ref", "refs/remotes/origin/agent-main", "HEAD"],
+    );
+    fixture.git(&root, &["checkout", "-b", "topic"]);
+    write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
+    fixture.git(&root, &["add", "-A"]);
+    fixture.git(&root, &["commit", "-m", "add test"]);
+    fixture.git(&root, &["branch", "-f", "agent-main", "HEAD"]);
+    assert!(rejected(&guard(&fixture, &root)).contains(UNIT));
+}

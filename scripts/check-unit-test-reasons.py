@@ -75,19 +75,19 @@ def git_output(*args):
     return done.stdout
 
 
-def ref_exists(ref):
-    """True when `ref` names a commit, False when it is absent.
+# Full ref names, so a tag with the same short name cannot stand in for a branch.
+BASE_REFS = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
+
+
+def ref_exists(full_ref):
+    """True when the full ref name `full_ref` names a commit, False when it is absent.
 
     Enumerating the full ref name distinguishes an absent ref from one that
     exists but has malformed contents. Once present, it must also resolve to
     a commit; a missing or invalid target is a Git failure, not absence.
     """
-    full_ref = {
-        "origin/agent-main": "refs/remotes/origin/agent-main",
-        "agent-main": "refs/heads/agent-main",
-    }.get(ref)
-    if full_ref is None:
-        raise GitError(f"unsupported base ref `{ref}`")
+    if full_ref not in BASE_REFS:
+        raise GitError(f"unsupported base ref `{full_ref}`")
 
     listed = git("for-each-ref", "--format=%(refname)", full_ref)
     if listed.returncode != 0:
@@ -117,7 +117,7 @@ def ref_exists(ref):
 
 def base():
     """The merge base with the first base ref that exists, else None."""
-    for ref in ("origin/agent-main", "agent-main"):
+    for ref in BASE_REFS:
         if ref_exists(ref):
             return git_output("merge-base", "HEAD", ref).strip()
     return None

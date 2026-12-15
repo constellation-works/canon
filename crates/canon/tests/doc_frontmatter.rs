@@ -899,3 +899,56 @@ print('driver-ok')
         );
     }
 }
+
+fn commit_body_edit(temp: &cw_testkit::TempRoot) {
+    git(temp, &["checkout", "-q", "-b", "topic"]);
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    git(temp, &["commit", "-q", "-am", "edit"]);
+}
+
+#[test]
+fn check_doc_frontmatter_compares_with_the_branch_when_a_tag_shares_its_short_name() {
+    let (temp, script) = base_repo();
+    commit_body_edit(&temp);
+    git(&temp, &["tag", "agent-main", "HEAD"]);
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+
+    // A missing object behind the branch fails even though the tag is readable.
+    fs::write(
+        temp.path().join(".git/refs/heads/agent-main"),
+        format!("{}\n", "a".repeat(40)),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed") && stderr.contains("rev-parse --verify"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_doc_frontmatter_prefers_the_remote_tracking_ref_over_a_same_named_local_branch() {
+    let (temp, script) = base_repo();
+    git(
+        &temp,
+        &["update-ref", "refs/remotes/origin/agent-main", "HEAD"],
+    );
+    commit_body_edit(&temp);
+    git(&temp, &["branch", "-f", "agent-main", "HEAD"]);
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+}
