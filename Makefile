@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check release-key-check release-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
+.PHONY: help build test goldens fmt fmt-check clippy deny msrv msrv-version structure standards-check docs-check plugin-check plugin-sync release-version-check release-key-check release-test portable-diff-test orbit-plugin-check orbit-plugin-test orbit-plugin-conformance orbit-plugin-export installer-test feature-board doc-index ci-fast ci-lint ci install clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -53,6 +53,7 @@ help:
 	@echo "  make release-version-check  Check Cargo.lock, npm and plugin versions match Cargo.toml"
 	@echo "  make release-key-check    Check install.sh and the npm installer trust exactly release-signing.pub"
 	@echo "  make release-test         The release publish and promotion scripts, offline"
+	@echo "  make portable-diff-test   The macOS CI portable-diff detector against fixture repositories"
 	@echo "  make orbit-plugin-check  The Orbit adapter's unit tests (python3, git, ps; no compile)"
 	@echo "  make orbit-plugin-test   The Orbit adapter's tests against the built canon"
 	@echo "  make installer-test   Run install.sh against the built canon with a fake download (no network)"
@@ -241,6 +242,11 @@ release-key-check:
 release-test:
 	bash scripts/test-release.sh
 
+# The macOS CI portable-diff detector (.github/workflows/ci-macos.yml), extracted
+# verbatim and run against scratch repositories; needs python3 and git.
+portable-diff-test:
+	python3 -I scripts/test-macos-portable-diff.py
+
 # The Orbit adapter (plugin/.orbit-plugin/, its README): the unit tests need python3,
 # git and a compatible system ps for the native-child fixtures (README, Tests);
 # orbit-plugin-test runs every tool against fixture repositories with
@@ -264,7 +270,7 @@ feature-board:
 doc-index:
 	python3 scripts/generate-doc-index.py
 
-ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check release-key-check release-test orbit-plugin-check
+ci-fast: fmt-check structure standards-check docs-check plugin-check release-version-check release-key-check release-test portable-diff-test orbit-plugin-check
 
 ci-lint: clippy deny
 
