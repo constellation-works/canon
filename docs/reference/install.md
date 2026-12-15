@@ -4,7 +4,7 @@ summary: How to install canon through npm, a release binary, or from source, and
 reader: "Someone installing canon on a workstation or in CI, or checking which build is installed"
 question: "How do you install canon, and what does canon --version report?"
 created_date: 2026-12-10
-updated_date: 2026-12-12
+updated_date: 2026-12-14
 ---
 
 # Install
