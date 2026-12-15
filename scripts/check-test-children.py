@@ -205,6 +205,9 @@ def canonical_dump(node):
     ast.dump() shows empty list fields as `[]` through 3.12 and omits them from
     3.13, which changes the digest of an identical call. Empty lists and unset
     optional fields are left out here; every other value keeps its field name.
+    Leaf values use ascii(), not repr(): repr() escapes a code point only when
+    the interpreter's Unicode database classes it as unprintable, which differs
+    between versions, while ascii() escapes every non-ASCII code point by value.
     """
     if isinstance(node, ast.AST):
         fields = []
@@ -216,7 +219,7 @@ def canonical_dump(node):
         return f"{type(node).__name__}({', '.join(fields)})"
     if isinstance(node, list):
         return f"[{', '.join(canonical_dump(item) for item in node)}]"
-    return repr(node)
+    return ascii(node)
 
 
 def identity(relative, name, content):

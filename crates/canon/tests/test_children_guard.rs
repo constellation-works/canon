@@ -324,4 +324,31 @@ fn python_identity_is_the_same_on_every_interpreter() {
         errors.contains("stale test-child baseline entry"),
         "{errors}"
     );
+
+    // U+1CC00 is unassigned in Unicode 15.0 (Python 3.12) and printable in 16.0
+    // (Python 3.14), so repr() differs. Pinned as ascii() renders it on both.
+    let baseline =
+        format!("{python}:run:d22770cd369abb60c1b4a97240f0082ac2cd8344b8e3bdebc54653bc188afae3\n");
+    write(&root, "scripts/test-children.baseline", &baseline);
+    write(
+        &root,
+        python,
+        "import subprocess\nsubprocess.run(['\\U0001cc00'], check=True)\n",
+    );
+    let result = guard(&fixture, &root);
+    assert!(result.status.success(), "{}", text(&result.stderr));
+
+    write(
+        &root,
+        python,
+        "import subprocess\nsubprocess.run(['\\U0001cc01'], check=True)\n",
+    );
+    let result = guard(&fixture, &root);
+    let errors = text(&result.stderr);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(errors.contains(&format!("{python}:2:run")), "{errors}");
+    assert!(
+        errors.contains("stale test-child baseline entry"),
+        "{errors}"
+    );
 }
