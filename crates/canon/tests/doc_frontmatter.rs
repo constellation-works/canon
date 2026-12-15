@@ -586,6 +586,96 @@ fn check_doc_frontmatter_stops_git_helpers_on_timeout() {
 }
 
 #[test]
+fn check_doc_frontmatter_timeout_does_not_wait_for_detached_writers() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let helper = temp.path().join("retained-writer.py");
+    fs::write(
+        &helper,
+        r#"import os, pathlib, signal, sys, time
+ready = pathlib.Path(sys.argv[1])
+if os.fork() == 0:
+    os.setsid()
+    # Keep only the selected output open, even after the leader is killed.
+    with open(os.devnull, 'w') as null:
+        os.dup2(null.fileno(), 2 if sys.argv[2] == 'stdout' else 1)
+    signal.alarm(8)  # Bounds the old, broken implementation too.
+    ready.write_text(str(os.getpid()))
+    signal.pause()
+    os._exit(0)
+while not ready.exists():
+    time.sleep(0.01)
+signal.pause()
+"#,
+    )
+    .unwrap();
+    let recorder = r#"
+import os, runpy, subprocess, sys
+real_popen = subprocess.Popen
+children = []
+def spawn(*args, **kwargs):
+    child = real_popen(*args, **kwargs)
+    children.append(child)
+    return child
+subprocess.Popen = spawn
+try:
+    runpy.run_path(sys.argv[1], run_name='__main__')
+finally:
+    leader = next(child for child in children if 'show' in child.args)
+    assert leader.returncode is not None, 'leader was not reaped'
+    try:
+        os.waitpid(leader.pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    else:
+        raise AssertionError('leader remains waitable')
+"#;
+    for stream in ["stdout", "stderr"] {
+        let ready = temp.path().join(format!("ready-{stream}"));
+        let action = format!("exec python3 {helper:?} {ready:?} {stream}");
+        let (_wrapper, path) = git_that(&temp, "show", &action);
+        let started = std::time::Instant::now();
+        let out = temp
+            .command("python3")
+            .args(["-c", recorder])
+            .arg(&script)
+            .env("PATH", &path)
+            .env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "1")
+            .output_with_deadline()
+            .unwrap();
+        let elapsed = started.elapsed();
+        let pid = fs::read_to_string(&ready).unwrap();
+        let cleanup = temp
+            .command("python3")
+            .args([
+                "-c",
+                "import os, signal, sys\ntry: os.kill(int(sys.argv[1]), signal.SIGTERM)\n\
+                 except ProcessLookupError: pass",
+                &pid,
+            ])
+            .output_with_deadline()
+            .unwrap();
+        assert!(cleanup.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("did not finish within 1 seconds"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("leader was not reaped"), "{stderr}");
+        assert!(!stderr.contains("leader remains waitable"), "{stderr}");
+        assert!(
+            elapsed < std::time::Duration::from_secs(6),
+            "{stream}: {elapsed:?}"
+        );
+    }
+}
+
+#[test]
 fn check_doc_frontmatter_treats_an_absent_base_path_as_a_new_document() {
     let (temp, script) = base_repo();
     fs::remove_file(temp.path().join("docs/guide.md")).unwrap();
