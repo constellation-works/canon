@@ -88,6 +88,16 @@ def strip_comments_and_strings(text):
                 index += 1
             out.append(" ")
             continue
+        if ch == chr(39) and index + 1 < length:
+            # Skip char/byte literals like chr(39)+double-quote+chr(39) without consuming quotes.
+            if text[index + 1] == "\\" and index + 3 < length and text[index + 3] == chr(39):
+                out.append(" ")
+                index += 4
+                continue
+            if text[index + 1] != "\\" and index + 2 < length and text[index + 2] == chr(39):
+                out.append(" ")
+                index += 3
+                continue
         out.append(ch)
         index += 1
     return "".join(out)
