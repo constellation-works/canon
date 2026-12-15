@@ -195,6 +195,26 @@ def has_effective_timeout(call):
                for keyword in call.keywords)
 
 
+def canonical_dump(node):
+    """Render an AST like Python 3.13+ ast.dump(), identically on every version.
+
+    ast.dump() shows empty list fields as `[]` through 3.12 and omits them from
+    3.13, which changes the digest of an identical call. Empty lists and unset
+    optional fields are left out here; every other value keeps its field name.
+    """
+    if isinstance(node, ast.AST):
+        fields = []
+        for name in node._fields:
+            value = getattr(node, name, None)
+            if value == [] or (value is None and getattr(type(node), name, ...) is None):
+                continue
+            fields.append(f"{name}={canonical_dump(value)}")
+        return f"{type(node).__name__}({', '.join(fields)})"
+    if isinstance(node, list):
+        return f"[{', '.join(canonical_dump(item) for item in node)}]"
+    return repr(node)
+
+
 def identity(relative, name, content):
     digest = hashlib.sha256(content.encode()).hexdigest()
     return f"{relative}:{name}:{digest}"
@@ -257,7 +277,7 @@ def sites():
                 continue
             name = calls.subprocess_call(node.func, scope)
             if name and not has_effective_timeout(node):
-                found.append((identity(relative, name, ast.dump(node, include_attributes=False)),
+                found.append((identity(relative, name, canonical_dump(node)),
                               f"{relative}:{node.lineno}:{name}"))
     return found
 
