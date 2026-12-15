@@ -531,13 +531,29 @@ fn check_doc_frontmatter_fails_when_git_cannot_stage_the_scratch_index() {
         DOC_OLD.replace("Old body.", "New body."),
     )
     .unwrap();
-    let (_wrapper, path) = git_that(&temp, "add", "echo 'fatal: index broken' >&2; exit 128");
+    let (_wrapper, path) = git_that(
+        &temp,
+        "add",
+        "printf 'fatal: index broken\\nhint: first hint\\nhint: second hint\\n' >&2; exit 128",
+    );
     let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(
         stderr.contains("content-edit check: git failed")
             && stderr.contains("exited 128")
-            && stderr.contains("fatal: index broken"),
+            && stderr.contains("fatal: index broken\\nhint: first hint\\nhint: second hint"),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr
+            .matches("doc-frontmatter: content-edit check: git failed")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("doc-frontmatter: 1 breach(es)"), "{stderr}");
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("hint:")),
         "{stderr}"
     );
     assert!(!stdout.contains("ok ("), "{stdout}");
