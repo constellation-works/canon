@@ -155,10 +155,14 @@ fn check_doc_frontmatter_refuses_invalid_yaml() {
 }
 
 fn git(temp: &cw_testkit::TempRoot, args: &[&str]) {
+    git_in(temp, temp.path(), args);
+}
+
+fn git_in(temp: &cw_testkit::TempRoot, dir: &std::path::Path, args: &[&str]) {
     let out = temp
         .command("git")
         .arg("-C")
-        .arg(temp.path())
+        .arg(dir)
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "test")
@@ -174,13 +178,20 @@ fn git(temp: &cw_testkit::TempRoot, args: &[&str]) {
 /// script, with the checkout on that commit.
 fn base_repo() -> (cw_testkit::TempRoot, std::path::PathBuf) {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
-    let script = copy_script("check-doc-frontmatter.py", temp.path());
-    fs::create_dir_all(temp.path().join("docs")).unwrap();
-    fs::write(temp.path().join("docs/guide.md"), DOC_OLD).unwrap();
-    git(&temp, &["init", "-q", "-b", "agent-main"]);
-    git(&temp, &["add", "-A"]);
-    git(&temp, &["commit", "-q", "-m", "base"]);
+    let script = base_repo_in(&temp, temp.path());
     (temp, script)
+}
+
+/// [`base_repo`]'s repository, made in `dir` (an existing directory under
+/// `temp`) instead of the temp root itself; returns the script's path.
+fn base_repo_in(temp: &cw_testkit::TempRoot, dir: &std::path::Path) -> std::path::PathBuf {
+    let script = copy_script("check-doc-frontmatter.py", dir);
+    fs::create_dir_all(dir.join("docs")).unwrap();
+    fs::write(dir.join("docs/guide.md"), DOC_OLD).unwrap();
+    git_in(temp, dir, &["init", "-q", "-b", "agent-main"]);
+    git_in(temp, dir, &["add", "-A"]);
+    git_in(temp, dir, &["commit", "-q", "-m", "base"]);
+    script
 }
 
 fn run_check(temp: &cw_testkit::TempRoot, script: &std::path::Path) -> (i32, String, String) {
@@ -801,16 +812,39 @@ fn check_doc_frontmatter_stops_git_helpers_on_timeout() {
 
 #[test]
 fn check_doc_frontmatter_timeout_does_not_wait_for_detached_writers() {
-    let (temp, script) = base_repo();
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let script = base_repo_in(&temp, temp.path());
+    detached_writers_do_not_delay_the_timeout(&temp, temp.path(), &script);
+}
+
+/// A socket path is limited to 108 bytes on Linux, so the handoff must not
+/// depend on the length of the fixture's absolute path.
+#[test]
+fn check_doc_frontmatter_timeout_does_not_wait_for_detached_writers_under_a_long_root() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let long = temp.path().join("a".repeat(60)).join("b".repeat(60));
+    fs::create_dir_all(&long).unwrap();
+    assert!(long.as_os_str().len() > 108, "{long:?}");
+    let script = base_repo_in(&temp, &long);
+    detached_writers_do_not_delay_the_timeout(&temp, &long, &script);
+}
+
+/// Run the checker in the repository at `dir` (under `temp`) with each stream
+/// in turn retained by a process outside the git leader's group.
+fn detached_writers_do_not_delay_the_timeout(
+    temp: &cw_testkit::TempRoot,
+    dir: &std::path::Path,
+    script: &std::path::Path,
+) {
     fs::write(
-        temp.path().join("docs/guide.md"),
+        dir.join("docs/guide.md"),
         DOC_OLD.replace("Old body.", "New body."),
     )
     .unwrap();
     // The test owns the process that retains the stream, so no cleanup depends
     // on a bare PID. The holder is a child of this test: `ChildGuard` kills and
     // reaps it on every path, and its alarm bounds even a guard that never runs.
-    let holder_script = temp.path().join("retained-holder.py");
+    let holder_script = dir.join("retained-holder.py");
     fs::write(
         &holder_script,
         r#"import array, signal, socket, sys
@@ -837,7 +871,7 @@ signal.pause()
     // The git leader hands the holder the stream under test, then waits until
     // the holder reports it holds it, so the checker's timeout always starts
     // with the stream retained outside the leader's group.
-    let helper = temp.path().join("retained-writer.py");
+    let helper = dir.join("retained-writer.py");
     fs::write(
         &helper,
         r#"import array, signal, socket, sys, time
@@ -882,20 +916,24 @@ finally:
         raise AssertionError('leader remains waitable')
 "#;
     for stream in ["stdout", "stderr"] {
-        let socket = temp.path().join(format!("hold-{stream}.sock"));
+        // Relative to the working directory every process below shares, so the
+        // name stays within the socket path limit however long `dir` is.
+        let socket = format!("hold-{stream}.sock");
         let mut holder = temp
             .command("python3")
+            .current_dir(dir)
             .arg(&holder_script)
             .arg(&socket)
             .spawn_guarded()
             .unwrap();
         let action = format!("exec python3 {helper:?} {socket:?} {stream}");
-        let (_wrapper, path) = git_that(&temp, "show", &action);
+        let (_wrapper, path) = git_that(temp, "show", &action);
         let started = std::time::Instant::now();
         let out = temp
             .command("python3")
+            .current_dir(dir)
             .args(["-c", recorder])
-            .arg(&script)
+            .arg(script)
             .env("PATH", &path)
             .env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "1")
             .output_with_deadline()
