@@ -785,6 +785,75 @@ finally:
 }
 
 #[test]
+fn check_doc_frontmatter_distinguishes_darwin_zombies_from_refused_sweeps() {
+    let (temp, script) = base_repo();
+    let recorder = r#"
+import errno, os, runpy, signal, subprocess, sys
+scenario = sys.argv[2]
+real_killpg = os.killpg
+real_popen = subprocess.Popen
+children = {}
+def spawn(*args, **kwargs):
+    child = real_popen(*args, **kwargs)
+    children[child.pid] = child
+    return child
+def killpg(pid, sig):
+    assert children[pid].returncode is None, 'signal after reap'
+    if sig == signal.SIGKILL:
+        raise PermissionError(errno.EPERM, 'denied')
+    return real_killpg(pid, sig)
+def ps(args, **kwargs):
+    pid = next(reversed(children))
+    if scenario == 'unavailable':
+        raise subprocess.TimeoutExpired(args, 2)
+    rows = {'zombie': f'{pid} {pid} Z\n',
+            'live': f'{pid} {pid} Z\n{pid + 1} {pid} S\n',
+            'unknown': 'malformed\n'}
+    return subprocess.CompletedProcess(args, 0, rows[scenario], '')
+subprocess.Popen = spawn
+subprocess.run = ps
+os.killpg = killpg
+sys.platform = 'darwin'
+runpy.run_path(sys.argv[1], run_name='__main__')
+"#;
+    for (scenario, action, expected, detail) in [
+        ("zombie", ":", 0, "ok (1 document(s))"),
+        ("zombie", "echo fatal >&2; exit 128", 1, "exited 128"),
+        (
+            "zombie",
+            "exec sleep 30",
+            1,
+            "did not finish within 1 seconds",
+        ),
+        ("live", ":", 1, "denied"),
+        ("unknown", ":", 1, "denied"),
+        ("unavailable", ":", 1, "denied"),
+    ] {
+        let (_wrapper, path) = git_that(&temp, "merge-base", action);
+        let out = temp
+            .command("python3")
+            .args(["-c", recorder])
+            .arg(&script)
+            .arg(scenario)
+            .env("PATH", path)
+            .env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "1")
+            .output_with_deadline()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(expected),
+            "{scenario}: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains(detail) || stderr.contains(detail),
+            "{scenario}: {stdout}{stderr}"
+        );
+    }
+}
+
+#[test]
 fn check_doc_frontmatter_stops_and_reaps_git_when_cancelled() {
     let (temp, script) = base_repo();
     fs::write(

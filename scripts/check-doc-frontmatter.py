@@ -396,11 +396,34 @@ def _signal_git_group(process, sig):
     except ProcessLookupError:
         pass
     except PermissionError:
-        # Darwin refuses to signal a group whose only members are zombies,
-        # such as the exited leader this module keeps unreaped. Anything else
-        # is a real refusal.
-        if not (sys.platform == "darwin" and _git_exited(process.pid)):
+        # Darwin can refuse a group containing only zombies. An exited
+        # leader alone says nothing about surviving helpers.
+        if not (sys.platform == "darwin" and _git_exited(process.pid)
+                and _darwin_group_only_zombies(process.pid)):
             raise
+
+
+def _darwin_group_only_zombies(pgid):
+    """Accept a refused sweep only when a complete process snapshot proves it harmless."""
+    try:
+        snapshot = subprocess.run(
+            ["/bin/ps", "-axo", "pid=,pgid=,stat="],
+            capture_output=True, text=True, timeout=2, check=True,
+            env={"LC_ALL": "C"},
+        )
+        leader_seen = False
+        for line in snapshot.stdout.splitlines():
+            fields = line.split()
+            if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit() or not fields[2]:
+                return False
+            pid, group = int(fields[0]), int(fields[1])
+            if group == pgid:
+                if not fields[2].startswith("Z"):
+                    return False
+                leader_seen |= pid == pgid
+        return leader_seen
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False
 
 
 def _git_exited(pid):
@@ -493,7 +516,14 @@ def _git_run(*args, env=None):
                     _signal_git_group(process, signal.SIGTERM)
                     time.sleep(GIT_GRACE)
             finally:
-                _signal_git_group(process, signal.SIGKILL)
+                try:
+                    _signal_git_group(process, signal.SIGKILL)
+                except OSError:
+                    # Never block indefinitely on a leader that survived a
+                    # refused signal; an exited leader is safe to reap.
+                    if _git_exited(process.pid):
+                        process.wait()
+                    raise
                 process.wait()
             if pending:
                 raise Cancelled(pending[0])
