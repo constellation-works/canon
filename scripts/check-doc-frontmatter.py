@@ -34,7 +34,9 @@ document new against the base and a body equal to the base's are not checked.
 Limit: the check requires a different date, not the correct one, and cannot
 see an edit made on the same calendar day after an earlier bump.
 
-Prints one line per breach and exits 1 when there is one.
+Prints one line per breach and exits 1 when there is one. Embedded carriage
+returns and newlines in breach paths or diagnostics are shown as `\\r` and
+`\\n`, keeping each breach on one physical line.
 """
 
 from pathlib import Path
@@ -735,7 +737,9 @@ def main():
     breaches = []
 
     def fail(rel, message):
-        breaches.append(f"{rel}: {message}")
+        # Keep multiline Git diagnostics inside their one logical breach.
+        line = f"{rel}: {message}"
+        breaches.append(line.replace("\r", "\\r").replace("\n", "\\n"))
 
     covered = documents()
     for path in covered:
