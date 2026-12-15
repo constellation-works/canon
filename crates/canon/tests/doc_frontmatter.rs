@@ -624,6 +624,58 @@ fn check_doc_frontmatter_fails_when_git_times_out() {
 }
 
 #[test]
+fn check_doc_frontmatter_refuses_a_timeout_the_deadline_cannot_hold_before_git() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    // A stub Git that leaves a marker on its first call: the refusal must come
+    // at load, before any Git process starts.
+    let marker = temp.path().join("git-started");
+    let (_wrapper, path) = git_that(&temp, "rev-parse", &format!("touch '{}'", marker.display()));
+    // One more than the largest double, so `time.monotonic() + timeout` cannot be computed.
+    let timeout = format!("1{}", "0".repeat(309));
+    let env = [("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", timeout.as_str())];
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &env);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT") && !stderr.contains("Traceback"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        !marker.exists(),
+        "Git started before the timeout was refused"
+    );
+}
+
+#[test]
+fn check_doc_frontmatter_accepts_a_large_timeout_the_deadline_can_hold() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("updated_date: 2026-02-01", "updated_date: 2026-03-01"),
+    )
+    .unwrap();
+    // One tenth of the refused value: a double, so the deadline arithmetic holds it.
+    let timeout = format!("1{}", "0".repeat(308));
+    let out = temp
+        .command("python3")
+        .arg(&script)
+        .env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", &timeout)
+        .output_with_deadline()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
+}
+
+#[test]
 fn check_doc_frontmatter_fails_closed_when_git_stdout_passes_the_limit() {
     let (temp, script) = base_repo();
     fs::write(
