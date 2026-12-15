@@ -17,11 +17,24 @@ templates included) carries `title`, `owner`, `created_date`,
 `updated_date`, `status`, `feature`, `doc_role` and `summary` (the dates as
 R29 above), and `status` is `Draft`, `Accepted` or `Deprecated`.
 
+STD-09 R29 also requires `updated_date` to change with every content edit.
+For each covered document whose body (everything after the closing `---` of
+the frontmatter) differs from the base, `updated_date` must differ from the
+base value and not precede it. The base is the merge base of `HEAD` with
+`origin/agent-main`, else with local `agent-main`; the working tree is
+compared, so committed, staged, unstaged and untracked edits all count. When
+neither ref resolves, or the script's root is not a git work tree root, one
+`skip` line is printed and this check passes. A frontmatter-only change, a
+document new against the base and a body equal to the base's are not checked.
+Limit: the check requires a different date, not the correct one, and cannot
+see an edit made on the same calendar day after an earlier bump.
+
 Prints one line per breach and exits 1 when there is one.
 """
 
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 try:
@@ -302,19 +315,90 @@ def documents():
     return out
 
 
-def frontmatter(path):
-    """The parsed YAML frontmatter mapping, or None without frontmatter.
+def frontmatter_of(text):
+    """The parsed YAML frontmatter mapping of `text`, or None without frontmatter.
 
     Raises FrontmatterError when the frontmatter block is not valid YAML or
     does not parse to a mapping.
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = text.splitlines()
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
         return None
     block = "\n".join(lines[1 : lines.index("---", 1)])
     if yaml is not None:
         return _parse_with_pyyaml(block)
     return _parse_yaml_stdlib(block)
+
+
+def frontmatter(path):
+    return frontmatter_of(path.read_text(encoding="utf-8"))
+
+
+def body_of(data):
+    """The bytes after the closing `---` line of the frontmatter, or None without one."""
+    lines = data.splitlines(keepends=True)
+    if not lines or lines[0].rstrip(b"\r\n") != b"---":
+        return None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip(b"\r\n") == b"---":
+            return b"".join(lines[idx + 1 :])
+    return None
+
+
+def _git(*args):
+    """Run git in the root; the stdout bytes, or None when it fails."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def base_commit():
+    """The merge base of HEAD with origin/agent-main, else agent-main; None when neither resolves."""
+    top = _git("rev-parse", "--show-toplevel")
+    if top is None or Path(top.decode("utf-8", "replace").strip()).resolve() != ROOT:
+        return None
+    for ref in ("origin/agent-main", "agent-main"):
+        out = _git("merge-base", "HEAD", ref)
+        if out is not None and out.strip():
+            return out.decode("ascii", "replace").strip()
+    return None
+
+
+def check_content_edits(paths, fail):
+    """STD-09 R29: a body edit against the base needs a changed, not earlier, `updated_date`."""
+    base = base_commit()
+    if base is None:
+        print("doc-frontmatter: skip content-edit check: no base ref (origin/agent-main or agent-main)")
+        return
+    for path in paths:
+        rel = path.relative_to(ROOT).as_posix()
+        old = _git("show", f"{base}:{rel}")
+        if old is None:
+            continue  # a new document
+        new = path.read_bytes()
+        old_body, new_body = body_of(old), body_of(new)
+        if old_body is None or new_body is None or old_body == new_body:
+            continue
+        try:
+            old_date = (frontmatter_of(old.decode("utf-8")) or {}).get("updated_date")
+            new_date = (frontmatter_of(new.decode("utf-8")) or {}).get("updated_date")
+        except (FrontmatterError, UnicodeDecodeError):
+            continue  # the other checks report an unreadable frontmatter
+        if not (isinstance(old_date, str) and isinstance(new_date, str)):
+            continue
+        if not (DATE.fullmatch(old_date) and DATE.fullmatch(new_date)):
+            continue
+        if new_date == old_date:
+            fail(rel, "content edited, updated_date unchanged (STD-09 R29)")
+        elif new_date < old_date:
+            fail(rel, f"content edited, updated_date {new_date} precedes the base value {old_date} (STD-09 R29)")
 
 
 def check_dates(rel, fields, template, fail):
@@ -369,7 +453,8 @@ def main():
     def fail(rel, message):
         breaches.append(f"{rel}: {message}")
 
-    for path in documents():
+    covered = documents()
+    for path in covered:
         rel = path.relative_to(ROOT).as_posix()
         try:
             fields = frontmatter(path)
@@ -389,12 +474,14 @@ def main():
         if numbered and fields is not None:
             check_numbered(rel, fields, fail)
 
+    check_content_edits(covered, fail)
+
     for line in breaches:
         print(f"doc-frontmatter: {line}", file=sys.stderr)
     if breaches:
         print(f"doc-frontmatter: {len(breaches)} breach(es)", file=sys.stderr)
         return 1
-    print(f"doc-frontmatter: ok ({len(documents())} document(s))")
+    print(f"doc-frontmatter: ok ({len(covered)} document(s))")
     return 0
 
 
