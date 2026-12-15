@@ -102,3 +102,47 @@ fn rejects_unbounded_calls_and_stale_baseline() {
     assert_eq!(result.status.code(), Some(1));
     assert!(text(&result.stderr).contains("stale test-child baseline entry"));
 }
+
+#[test]
+fn rejects_python_children_without_an_effective_timeout() {
+    let fixture = Fixture::new();
+    let root = fixture.elsewhere("tree");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    write(&root, "scripts/test-children.baseline", "");
+    let python = "plugin/.orbit-plugin/tests/zz_plant.py";
+    write(
+        &root,
+        python,
+        "import subprocess as sp\n\
+         from subprocess import check_output as co\n\
+         sp.run(['true'], timeout=None)\n\
+         sp.run(['true'])\n\
+         co(['true'], timeout=None)\n\
+         co(['true'])\n",
+    );
+    let result = guard(&fixture, &root);
+    assert_eq!(result.status.code(), Some(1));
+    let errors = text(&result.stderr);
+    for expected in [
+        "zz_plant.py:3:run",
+        "zz_plant.py:4:run",
+        "zz_plant.py:5:check_output",
+        "zz_plant.py:6:check_output",
+    ] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+
+    write(
+        &root,
+        python,
+        "import subprocess as sp\n\
+         from subprocess import check_output as co\n\
+         sp.run(['true'], timeout=5)\n\
+         co(['true'], timeout=5)\n\
+         support.run_native(['true'])\n",
+    );
+    let result = guard(&fixture, &root);
+    assert!(result.status.success(), "{}", text(&result.stderr));
+}

@@ -4,8 +4,9 @@
 Rust is scanned conservatively: any zero-argument output/status/spawn method
 is a possible Command call. Rust test files are the integration tests under
 crates/*/tests and the unit tests under crates/*/src/**/tests. Comments and
-literals are ignored. Python uses its AST, including multiline calls. This is
-not a process lifecycle verifier.
+literals are ignored. Python uses its AST, including multiline calls, module
+aliases and names imported from subprocess; a missing or None timeout is
+unbounded. This is not a process lifecycle verifier.
 """
 import ast
 from pathlib import Path
@@ -34,6 +35,35 @@ def mask_rust(source):
 RUST_TEST_GLOBS = ("*/tests/**/*.rs", "*/src/**/tests/**/*.rs")
 
 
+def python_subprocess_names(tree):
+    """Local names bound to the subprocess module and to its call functions."""
+    modules, functions = set(), {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.asname or alias.name for alias in node.names
+                           if alias.name == "subprocess")
+        elif isinstance(node, ast.ImportFrom) and node.module == "subprocess" and not node.level:
+            functions.update({alias.asname or alias.name: alias.name
+                              for alias in node.names if alias.name in PYTHON_CALLS})
+    return modules, functions
+
+
+def subprocess_call(func, modules, functions):
+    if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+            and func.value.id in modules and func.attr in PYTHON_CALLS):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return functions.get(func.id)
+    return None
+
+
+def has_effective_timeout(call):
+    """A timeout keyword counts unless it is the literal None; **kwargs cannot be proven."""
+    return any(keyword.arg == "timeout"
+               and not (isinstance(keyword.value, ast.Constant) and keyword.value.value is None)
+               for keyword in call.keywords)
+
+
 def sites():
     found = []
     rust_paths = {path for pattern in RUST_TEST_GLOBS
@@ -57,14 +87,13 @@ def sites():
                     and node.name == "run_native"
                 ):
                     exempt.update(ast.walk(node))
+        modules, functions = python_subprocess_names(tree)
         for node in ast.walk(tree):
-            if (isinstance(node, ast.Call) and node not in exempt
-                and isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "subprocess"
-                and node.func.attr in PYTHON_CALLS
-                and not any(keyword.arg == "timeout" for keyword in node.keywords)):
-                found.append(f"{relative}:{node.lineno}:{node.func.attr}")
+            if not isinstance(node, ast.Call) or node in exempt:
+                continue
+            name = subprocess_call(node.func, modules, functions)
+            if name and not has_effective_timeout(node):
+                found.append(f"{relative}:{node.lineno}:{name}")
     return found
 
 
