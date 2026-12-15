@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Postinstall: downloads the canon binary for this platform from the GitHub Release whose tag
+// Postinstall: requests the canon binary for this platform at the GitHub Release URL whose tag
 // is `v` plus the package version and installs it at `binaries/canon` only after two checks: the
 // release's `canon-checksums.txt` carries a valid signature by the canon release key embedded
 // below, and the binary matches the digest that signed list gives for it. Any failure exits
@@ -15,8 +15,9 @@ const crypto = require('node:crypto');
 const PKG = require('../package.json');
 
 const BINARY_REPO = PKG.config.canon.binaryRepo;
-// The npm version equals the canon release tag without its `v`: `0.1.0` installs the binaries
-// of `v0.1.0`. A tag is never resolved any other way.
+// The npm version selects the release tag in asset URLs: `0.1.0` requests assets under `v0.1.0`.
+// The signed checksum list does not include that tag, so its signature does not authenticate the
+// requested release version.
 const BINARY_VERSION = `v${PKG.version}`;
 const BIN_DIR = path.resolve(__dirname, '..', 'binaries');
 
