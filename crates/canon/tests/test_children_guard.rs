@@ -242,3 +242,39 @@ fn baseline_tracks_call_content_not_line_number() {
         assert!(text(&result.stderr).contains("stale test-child baseline entry"));
     }
 }
+
+#[test]
+fn python_identity_is_the_same_on_every_interpreter() {
+    let fixture = Fixture::new();
+    let root = fixture.elsewhere("tree");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    let python = "plugin/.orbit-plugin/tests/zz_plant.py";
+    // Pinned digest of the call below as Python 3.13+ ast.dump renders it. The
+    // nested `str(1)` has no keywords; Python 3.12 would add `keywords=[]`.
+    let baseline =
+        format!("{python}:run:3bcb8dc7e4b1b8ce22093bb8157694eed318e18997768ec2bda1501ce8a67519\n");
+    write(&root, "scripts/test-children.baseline", &baseline);
+    write(
+        &root,
+        python,
+        "import subprocess\nsubprocess.run(['one'], cwd=str(1))\n",
+    );
+    let result = guard(&fixture, &root);
+    assert!(result.status.success(), "{}", text(&result.stderr));
+
+    write(
+        &root,
+        python,
+        "import subprocess\nsubprocess.run(['one'], cwd=str(2))\n",
+    );
+    let result = guard(&fixture, &root);
+    let errors = text(&result.stderr);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(errors.contains(&format!("{python}:2:run")), "{errors}");
+    assert!(
+        errors.contains("stale test-child baseline entry"),
+        "{errors}"
+    );
+}
