@@ -1,5 +1,17 @@
 # Existing calls retained pending migration to bounded helpers; Rust also includes
 # conservative method-name matches and already guarded spawns. Remove entries as sites disappear.
+crates/canon-core/src/app/amend/tests/write.rs:109:output
+crates/canon-core/src/app/amend/tests/write.rs:173:status
+crates/canon-core/src/app/amend/tests/write.rs:231:status
+crates/canon-core/src/app/amend/tests/write.rs:284:status
+crates/canon-core/src/app/baseline/tests/write.rs:73:output
+crates/canon-core/src/app/certify/tests/write.rs:62:output
+crates/canon-core/src/app/inbox/tests/redact.rs:420:status
+crates/canon-core/src/app/inbox/tests/write.rs:48:status
+crates/canon-core/src/app/inbox/tests/write.rs:81:output
+crates/canon-core/src/app/upkeep/tests/read.rs:124:output
+crates/canon-core/src/git/tests/mirror.rs:288:output
+crates/canon-core/src/git/tests/mod.rs:41:output
 crates/canon-core/tests/amend.rs:99:output
 crates/canon-core/tests/git.rs:69:output
 crates/canon-core/tests/git.rs:86:spawn

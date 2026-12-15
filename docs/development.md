@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-14
 ---
 
 # Development rules
@@ -137,5 +137,5 @@ A schema change adds a named step to its table's module under [`crates/canon-sto
 - **Isolated temp roots:** Tests never touch real host state. Use `cw_testkit::TempRoot` for private roots, and run every child through `TempRoot::command` (environment cleared to `HOME`, `PATH`, `CANON_ROOT`, and `GIT_CEILING_DIRECTORIES`, with only named variables added, including the script-specific integration tests under `crates/canon/tests/`; STD-03 R20).
 - **Goldens and testkit scope:** Compare goldens through `cw_testkit::Goldens` ([test support](../crates/canon/tests/support/mod.rs)). Keep `cw-testkit` as a dev-dependency only.
 - Publish executable test fixtures with `support::write_executable`; its isolated copy process creates the executable inode without a writable descriptor in the multithreaded test process. Launch errors fail the test at once, with no retry. The copy is owned by a `ChildGuard` and polled to `CHILD_TIMEOUT` (120 seconds), which starts after its spawn; a copy still running at that deadline panics with `executable copy did not finish within`, and the guard kills it and waits at most 5 seconds to reap it.
-- `scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. Rust method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
+- `scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. It scans Rust integration tests under `crates/*/tests/` and Rust unit tests under `crates/*/src/**/tests/`, and Python plugin tests. Rust method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
 - Child waits through `CommandDeadline::output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok` and `git` share one 120-second budget (`CHILD_TIMEOUT`) that starts after the spawn: the child's exit and its pipe drain must both finish within it, or the test panics. The spawn itself has no deadline. It makes one attempt and returns the error at once, `ExecutableFileBusy` included, so no helper retries a launch. A direct `Command::output()` or `status()` in a test waits with no deadline.

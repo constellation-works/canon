@@ -2,8 +2,10 @@
 """Detect unbounded test child calls; compare sites with a shrinking baseline.
 
 Rust is scanned conservatively: any zero-argument output/status/spawn method
-is a possible Command call. Comments and literals are ignored. Python uses
-its AST, including multiline calls. This is not a process lifecycle verifier.
+is a possible Command call. Rust test files are the integration tests under
+crates/*/tests and the unit tests under crates/*/src/**/tests. Comments and
+literals are ignored. Python uses its AST, including multiline calls. This is
+not a process lifecycle verifier.
 """
 import ast
 from pathlib import Path
@@ -29,9 +31,14 @@ def mask_rust(source):
     return RUST_TOKEN.sub(mask, source)
 
 
+RUST_TEST_GLOBS = ("*/tests/**/*.rs", "*/src/**/tests/**/*.rs")
+
+
 def sites():
     found = []
-    for path in sorted((ROOT / "crates").glob("*/tests/**/*.rs")):
+    rust_paths = {path for pattern in RUST_TEST_GLOBS
+                  for path in (ROOT / "crates").glob(pattern)}
+    for path in sorted(rust_paths):
         relative = path.relative_to(ROOT)
         if relative.parts[:4] == ("crates", "canon", "tests", "support"):
             continue
