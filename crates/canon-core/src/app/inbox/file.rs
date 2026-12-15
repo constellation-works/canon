@@ -48,8 +48,7 @@ pub(super) fn filed(
     new: NewItem,
     canon: &str,
 ) -> Result<Item, Error> {
-    let now = ctx.now();
-    let now = now.replace_nanosecond(0).unwrap_or(now);
+    let now = super::stamp(ctx);
     let store = ctx.state().store();
     let redactor = Redactor::from_env(ctx.state().env());
     // The id here is a placeholder, assigned again below.

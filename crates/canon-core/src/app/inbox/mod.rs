@@ -574,6 +574,12 @@ fn transition(
     Ok((item, store.path()))
 }
 
+/// Item stamp at whole seconds, matching the RFC 3339 text the store keeps and every surface shows.
+fn stamp(ctx: &Ctx<'_>) -> time::OffsetDateTime {
+    let now = ctx.now();
+    now.replace_nanosecond(0).unwrap_or(now)
+}
+
 /// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows
 /// it.
 #[must_use]
