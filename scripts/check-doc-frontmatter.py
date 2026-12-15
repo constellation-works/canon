@@ -63,8 +63,12 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _positive_int_env(name, default, unit):
-    """Validate the positive integer environment variable `name` at load (STD-02 R28)."""
+def _positive_int_env(name, default, unit, *, deadline=False):
+    """Validate the positive integer environment variable `name` at load (STD-02 R28).
+
+    A `deadline` value is added to a float clock, so it must also convert to a
+    float here; a larger one fails at load rather than after Git has started.
+    """
     raw = os.environ.get(name, str(default))
     try:
         value = int(raw)
@@ -76,10 +80,19 @@ def _positive_int_env(name, default, unit):
             file=sys.stderr,
         )
         sys.exit(1)
+    if deadline:
+        try:
+            float(value)
+        except OverflowError:
+            print(
+                f"doc-frontmatter: {name} is too large to count {unit} in a deadline, got {raw!r}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
     return value
 
 
-GIT_TIMEOUT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "seconds")
+GIT_TIMEOUT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "seconds", deadline=True)
 # Captured Git output is bounded (STD-03 R15): a stdout past the limit fails
 # closed rather than yielding a partial blob; stderr, which only feeds
 # diagnostics, has a small fixed limit.
