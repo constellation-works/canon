@@ -197,12 +197,11 @@ fn skips_when_no_base_ref_resolves() {
 
 #[test]
 fn fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
-    let fixture = Fixture::new();
-    let root = repository(&fixture, "agent-main");
-    write(&root, MODULE, "mod rule;\n");
-    write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
-
     for relative_ref in ["heads/agent-main", "remotes/origin/agent-main"] {
+        let fixture = Fixture::new();
+        let root = repository(&fixture, "agent-main");
+        write(&root, MODULE, "mod rule;\n");
+        write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
         let ref_path = root.join(".git/refs").join(relative_ref);
         std::fs::create_dir_all(ref_path.parent().unwrap()).unwrap();
         for contents in [
@@ -216,6 +215,29 @@ fn fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
                 "{errors}"
             );
         }
+    }
+}
+
+#[test]
+fn fails_when_comparison_ref_is_dangling() {
+    for relative_ref in ["remotes/origin/agent-main", "heads/agent-main"] {
+        let fixture = Fixture::new();
+        let root = repository(&fixture, "agent-main");
+        fixture.git(&root, &["checkout", "-b", "topic"]);
+        write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
+        fixture.git(&root, &["add", "-A"]);
+        fixture.git(&root, &["commit", "-m", "add test"]);
+        if relative_ref.starts_with("remotes/") {
+            fixture.git(&root, &["branch", "-f", "agent-main", "HEAD"]);
+        }
+        let ref_path = root.join(".git/refs").join(relative_ref);
+        std::fs::create_dir_all(ref_path.parent().unwrap()).unwrap();
+        std::fs::write(ref_path, "ref: refs/heads/does-not-exist\n").unwrap();
+        let errors = failed_on_git(&guard(&fixture, &root));
+        assert!(
+            errors.contains("rev-parse --verify"),
+            "{relative_ref}: {errors}"
+        );
     }
 }
 

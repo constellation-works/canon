@@ -377,14 +377,13 @@ fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
 
 #[test]
 fn check_doc_frontmatter_fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
-    let (temp, script) = base_repo();
-    fs::write(
-        temp.path().join("docs/guide.md"),
-        DOC_OLD.replace("Old body.", "New body."),
-    )
-    .unwrap();
-
     for relative_ref in ["heads/agent-main", "remotes/origin/agent-main"] {
+        let (temp, script) = base_repo();
+        fs::write(
+            temp.path().join("docs/guide.md"),
+            DOC_OLD.replace("Old body.", "New body."),
+        )
+        .unwrap();
         let ref_path = temp.path().join(".git/refs").join(relative_ref);
         fs::create_dir_all(ref_path.parent().unwrap()).unwrap();
         for contents in [
@@ -404,6 +403,38 @@ fn check_doc_frontmatter_fails_when_base_ref_is_malformed_or_points_to_a_missing
                 "{stdout}"
             );
         }
+    }
+}
+
+#[test]
+fn check_doc_frontmatter_rejects_dangling_comparison_refs() {
+    for relative_ref in ["remotes/origin/agent-main", "heads/agent-main"] {
+        let (temp, script) = base_repo();
+        git(&temp, &["checkout", "-q", "-b", "topic"]);
+        fs::write(
+            temp.path().join("docs/guide.md"),
+            DOC_OLD.replace("Old body.", "New body."),
+        )
+        .unwrap();
+        git(&temp, &["commit", "-q", "-am", "edit"]);
+        // A healthy local fallback at HEAD would conceal the committed edit.
+        if relative_ref.starts_with("remotes/") {
+            git(&temp, &["branch", "-f", "agent-main", "HEAD"]);
+        }
+        let ref_path = temp.path().join(".git/refs").join(relative_ref);
+        fs::create_dir_all(ref_path.parent().unwrap()).unwrap();
+        fs::write(ref_path, "ref: refs/heads/does-not-exist\n").unwrap();
+        let (code, stdout, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 1, "{relative_ref}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("content-edit check: git failed")
+                && stderr.contains("rev-parse --verify"),
+            "{stderr}"
+        );
+        assert!(
+            !stdout.contains("skip") && !stdout.contains("ok ("),
+            "{stdout}"
+        );
     }
 }
 

@@ -98,14 +98,20 @@ def ref_exists(ref):
     if listed.stderr:
         raise GitError(f"`git for-each-ref {full_ref}` reported: {listed.stderr.strip()}")
     if full_ref not in listed.stdout.splitlines():
-        return False
+        # for-each-ref omits dangling symbolic refs; distinguish one from absence.
+        symbolic = git("symbolic-ref", "--quiet", "--no-recurse", full_ref)
+        if symbolic.returncode == 1 and not symbolic.stderr:
+            return False
+        if symbolic.returncode != 0:
+            detail = symbolic.stderr.strip() or "no error output"
+            raise GitError(f"`git symbolic-ref {full_ref}` exited {symbolic.returncode}: {detail}")
 
-    done = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    done = git("rev-parse", "--verify", "--quiet", f"{full_ref}^{{commit}}")
     if done.returncode == 0:
         return True
     detail = done.stderr.strip() or "the ref does not resolve to a commit"
     raise GitError(
-        f"`git rev-parse --verify {ref}^{{commit}}` exited {done.returncode}: {detail}"
+        f"`git rev-parse --verify {full_ref}^{{commit}}` exited {done.returncode}: {detail}"
     )
 
 
