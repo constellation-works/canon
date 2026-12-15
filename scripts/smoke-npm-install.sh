@@ -5,7 +5,8 @@
 #       Pack npm/, inspect the tarball and install it into a temporary prefix.
 #       Its postinstall downloads a fixture binary from an offline stand-in for
 #       the GitHub Release, and the `canon` command is driven against it. A
-#       damaged download must fail the install. No network and no native binary.
+#       damaged download or a checksum list signed by another key must fail the
+#       install. No network and no native binary.
 #   scripts/smoke-npm-install.sh --local-binary-check PATH
 #       Install the packed candidate the same way, serving a built native binary
 #       (for example target/release/canon) as the release asset, and compare the
@@ -127,8 +128,10 @@ pack_candidate() {
 }
 
 # An offline stand-in for the GitHub Release of this package version: serve $1
-# as this host's asset with its sidecar. The preload replaces only Node's HTTPS
-# transport; the installer's URL, digest check and install run unchanged.
+# as this host's asset, with a checksum list signed by a throwaway key. The preload
+# replaces only Node's HTTPS transport and the public key the signature is checked
+# against (the release key has no private half here); the installer's URLs,
+# signature check, digest check and install run unchanged.
 make_offline_release() {
   local binary="$1"
   ASSET="canon-$(host_target)"
@@ -138,6 +141,12 @@ make_offline_release() {
   mkdir -p "$ASSETS"
   cp "$binary" "$ASSETS/$ASSET"
   digest_of "$ASSETS/$ASSET" >"$ASSETS/$ASSET.sha256"
+  printf '%s  %s\n' "$(cat "$ASSETS/$ASSET.sha256")" "$ASSET" >"$ASSETS/canon-checksums.txt"
+  require_bin openssl
+  openssl genrsa -out "$SCRATCH/smoke-key.pem" 3072 2>/dev/null
+  openssl rsa -in "$SCRATCH/smoke-key.pem" -pubout -out "$SCRATCH/smoke-key.pub" 2>/dev/null
+  openssl dgst -sha256 -sign "$SCRATCH/smoke-key.pem" -out "$ASSETS/canon-checksums.txt.sig" \
+    "$ASSETS/canon-checksums.txt"
   cat >"$SCRATCH/offline-release.cjs" <<'PRELOAD'
 'use strict';
 const fs = require('node:fs');
@@ -145,6 +154,11 @@ const path = require('node:path');
 const https = require('node:https');
 const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
+const crypto = require('node:crypto');
+
+const verify = crypto.verify;
+crypto.verify = (algorithm, data, key, signature) =>
+  verify(algorithm, data, fs.readFileSync(process.env.SMOKE_PUBLIC_KEY), signature);
 
 https.get = (url, options, callback) => {
   const href = String(url);
@@ -167,7 +181,7 @@ PRELOAD
 # Run a command with the offline release in place of the network.
 offline() {
   NODE_OPTIONS="--require \"$SCRATCH/offline-release.cjs\"" \
-    SMOKE_ASSETS="$ASSETS" SMOKE_RELEASE_URL="$RELEASE_URL" SMOKE_REQUEST_LOG="$REQUEST_LOG" \
+    SMOKE_ASSETS="$ASSETS" SMOKE_PUBLIC_KEY="$SCRATCH/smoke-key.pub" SMOKE_RELEASE_URL="$RELEASE_URL" SMOKE_REQUEST_LOG="$REQUEST_LOG" \
     "$@"
 }
 
@@ -192,7 +206,8 @@ check_postinstall() {
   locate_install "$prefix"
   [[ -x "$INSTALLED" ]] || fail "postinstall did not install an executable binary"
   assert_equal "postinstall requests the v$PKG_VERSION release assets" \
-    "$(printf '%s\n%s' "$RELEASE_URL/$ASSET.sha256" "$RELEASE_URL/$ASSET")" \
+    "$(printf '%s\n%s\n%s' "$RELEASE_URL/canon-checksums.txt" \
+      "$RELEASE_URL/canon-checksums.txt.sig" "$RELEASE_URL/$ASSET")" \
     "$(cat "$REQUEST_LOG")"
   assert_equal "installed binary SHA-256 equals the sidecar" \
     "$(cat "$ASSETS/$ASSET.sha256")" "$(digest_of "$INSTALLED")"
@@ -232,6 +247,20 @@ FIXTURE
     "$(offline "$CLI" --version)"
   assert_equal "first run installed the verified binary" \
     "$(cat "$ASSETS/$ASSET.sha256")" "$(digest_of "$INSTALLED")"
+
+  # A checksum list signed by another key fails the install and leaves nothing to run.
+  cp "$ASSETS/canon-checksums.txt.sig" "$SCRATCH/good.sig"
+  openssl genrsa -out "$SCRATCH/other-key.pem" 3072 2>/dev/null
+  openssl dgst -sha256 -sign "$SCRATCH/other-key.pem" -out "$ASSETS/canon-checksums.txt.sig" \
+    "$ASSETS/canon-checksums.txt"
+  status=0
+  install_candidate "$SCRATCH/prefix-forged" >"$SCRATCH/forged.log" 2>&1 || status=$?
+  [[ "$status" -ne 0 ]] || fail "the install accepted a list signed by another key"
+  grep -F "does not verify against the canon release signing key" "$SCRATCH/forged.log" >/dev/null ||
+    fail "the forged install did not report the signature: $(cat "$SCRATCH/forged.log")"
+  assert_equal "binaries left by a forged release" "" \
+    "$(find "$SCRATCH/prefix-forged" -path '*/binaries/*' 2>/dev/null)"
+  cp "$SCRATCH/good.sig" "$ASSETS/canon-checksums.txt.sig"
 
   # A damaged binary fails the install and leaves nothing to run.
   echo damaged >>"$ASSETS/$ASSET"

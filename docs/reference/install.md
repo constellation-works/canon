@@ -20,7 +20,7 @@ npm install -g @orbit-tools/canon
 canon --version
 ```
 
-The package carries no native binary: its postinstall downloads `canon-<target>` and `canon-<target>.sha256` from the matching `v<version>` GitHub Release and verifies the SHA-256 checksum before installing. Under npm 12 or `--ignore-scripts`, the first `canon` command downloads and verifies the binary the same way, or approve postinstall with `npm install -g --allow-scripts=@orbit-tools/canon @orbit-tools/canon`. See [npm/README.md](../../npm/README.md) for `CANON_BINARY` and `CANON_SKIP_DOWNLOAD`.
+The package carries no native binary: its postinstall downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from the matching `v<version>` GitHub Release, verifies the signature against the release signing key embedded in the package (the same key as `install.sh`, with Node's `crypto`; no `openssl` needed), and only then reads the binary's SHA-256 from that list, downloads `canon-<target>`, verifies its digest and installs it. Under npm 12 or `--ignore-scripts`, the first `canon` command downloads and verifies the binary the same way, or approve postinstall with `npm install -g --allow-scripts=@orbit-tools/canon @orbit-tools/canon`. See [npm/README.md](../../npm/README.md) for `CANON_BINARY` and `CANON_SKIP_DOWNLOAD`.
 
 ## Install from a release
 
