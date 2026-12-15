@@ -7,12 +7,15 @@ carry a line `//! STD-04 R23: <reason the boundary cannot prove this>` with a
 reason of at least six words. Untouched files are not checked. The change is
 the working tree against the merge base of HEAD with `origin/agent-main`, else
 local `agent-main`, counting committed, staged, unstaged and untracked files;
-with neither ref the check prints one `skip` line and passes.
+with neither ref the check prints one `skip` line and passes. Any other Git
+failure (a missing executable, a timeout, a nonzero exit) prints an `error`
+line and fails: a gate that could not look at the change has not passed it.
 
 This is a proxy: it makes the justification visible in the diff, and cannot
 decide whether the reason is true or the coverage duplicated.
 """
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -21,34 +24,66 @@ ROOT = Path(__file__).resolve().parent.parent
 UNIT_TEST = re.compile(r"^crates/[^/]+/src/(?:.+/)?tests/.+\.rs$")
 MARKER = re.compile(r"^//!\s*STD-04 R23:(.*)$")
 MIN_WORDS = 6
-GIT_TIMEOUT = 60
+GIT_TIMEOUT = int(os.environ.get("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", "60"))
+
+
+class GitError(Exception):
+    """Git could not answer a question the gate needs answered."""
 
 
 def git(*args):
-    """Return git's stdout, or None when git fails or is missing."""
+    """Run git in the repository and return the finished process.
+
+    A missing executable or a timed-out command raises GitError; the caller
+    judges the exit status.
+    """
+    command = " ".join(["git", *args])
     try:
-        done = subprocess.run(
+        return subprocess.run(
             ["git", "-C", str(ROOT), *args],
             capture_output=True, text=True, timeout=GIT_TIMEOUT,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
+    except OSError as error:
+        raise GitError(f"could not run `{command}`: {error}")
+
+
+def git_output(*args):
+    """Return git's stdout; any nonzero exit raises GitError with its stderr."""
+    done = git(*args)
+    if done.returncode != 0:
+        detail = done.stderr.strip() or "no error output"
+        raise GitError(f"`git {' '.join(args)}` exited {done.returncode}: {detail}")
+    return done.stdout
+
+
+def ref_exists(ref):
+    """True when `ref` names a commit, False when it is absent.
+
+    `rev-parse --verify --quiet` exits 1 only for a ref that does not resolve;
+    every other failure is git's, not the ref's, and raises GitError.
+    """
+    done = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    detail = done.stderr.strip() or "no error output"
+    raise GitError(f"`git rev-parse --verify {ref}` exited {done.returncode}: {detail}")
 
 
 def base():
+    """The merge base with the first base ref that exists, else None."""
     for ref in ("origin/agent-main", "agent-main"):
-        merged = git("merge-base", "HEAD", ref)
-        if merged and merged.strip():
-            return merged.strip()
+        if ref_exists(ref):
+            return git_output("merge-base", "HEAD", ref).strip()
     return None
 
 
 def changed(base_sha):
-    tracked = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", base_sha)
-    untracked = git("ls-files", "--others", "--exclude-standard", "-z")
-    if tracked is None or untracked is None:
-        return None
+    tracked = git_output("diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", base_sha)
+    untracked = git_output("ls-files", "--others", "--exclude-standard", "-z")
     names = set(tracked.split("\0")) | set(untracked.split("\0"))
     return sorted(
         name for name in names
@@ -67,14 +102,18 @@ def has_reason(path):
 
 
 def main():
-    base_sha = base()
-    if base_sha is None:
-        print("skip: no origin/agent-main or agent-main base ref resolves")
-        return 0
-    files = changed(base_sha)
-    if files is None:
-        print("skip: git could not list the changed files")
-        return 0
+    try:
+        base_sha = base()
+        if base_sha is None:
+            print("skip: no origin/agent-main or agent-main base ref resolves")
+            return 0
+        files = changed(base_sha)
+    except GitError as error:
+        print(
+            f"error: the unit-test reason gate could not check the change: {error}",
+            file=sys.stderr,
+        )
+        return 1
     failed = False
     for name in files:
         path = ROOT / name

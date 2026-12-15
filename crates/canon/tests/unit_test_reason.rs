@@ -1,5 +1,6 @@
 //! The unit-test reason guard names a touched unit-test file with no
-//! `STD-04 R23:` reason and passes once the reason has six words.
+//! `STD-04 R23:` reason and passes once the reason has six words. It skips
+//! only when no base ref exists; any Git failure fails the gate.
 #![cfg_attr(
     test,
     allow(
@@ -34,12 +35,72 @@ fn write(root: &Path, name: &str, contents: &str) {
 }
 
 fn guard(fixture: &Fixture, root: &Path) -> Output {
+    guard_with(fixture, root, "python3", None, &[])
+}
+
+/// The fixture's inherited `PATH`.
+fn inherited(fixture: &Fixture) -> std::ffi::OsString {
     fixture
-        .command("python3")
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap()
+}
+
+/// The first `program` on the fixture's `PATH`.
+fn find(fixture: &Fixture, program: &str) -> std::path::PathBuf {
+    std::env::split_paths(&inherited(fixture))
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+        .unwrap()
+}
+
+/// Run the guard with `python` and an optional replacement `PATH`.
+fn guard_with(
+    fixture: &Fixture,
+    root: &Path,
+    python: impl AsRef<std::ffi::OsStr>,
+    path: Option<&std::ffi::OsStr>,
+    env: &[(&str, &str)],
+) -> Output {
+    let mut command = fixture.command(python);
+    command
         .arg("-I")
         .arg(root.join("scripts/check-unit-test-reasons.py"))
-        .output_with_deadline()
-        .unwrap()
+        .envs(env.iter().copied());
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    command.output_with_deadline().unwrap()
+}
+
+/// A `PATH` whose `git` runs `action` (shell) when `subcommand` is among its
+/// arguments and is the real git otherwise.
+#[cfg(unix)]
+fn git_that(fixture: &Fixture, subcommand: &str, action: &str) -> std::ffi::OsString {
+    let real = find(fixture, "git");
+    let bin = fixture.elsewhere("wrapper/git");
+    support::write_executable(
+        &bin,
+        format!(
+            "#!/bin/sh\nfor a; do\n  if [ \"$a\" = {subcommand} ]; then {action}; fi\ndone\nexec {real:?} \"$@\"\n"
+        ),
+    );
+    let mut path = bin.parent().unwrap().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited(fixture));
+    path
+}
+
+fn failed_on_git(result: &Output) -> String {
+    let errors = rejected(result);
+    assert!(
+        errors.starts_with("error: the unit-test reason gate could not check the change"),
+        "{errors}"
+    );
+    assert!(text(&result.stdout).is_empty(), "{}", text(&result.stdout));
+    errors
 }
 
 /// A repository whose `main_branch` holds one committed unit-test file with
@@ -131,4 +192,58 @@ fn skips_when_no_base_ref_resolves() {
     let out = text(&result.stdout);
     assert_eq!(out.lines().count(), 1, "{out}");
     assert!(out.starts_with("skip"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fails_when_git_cannot_list_the_changed_files() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
+    let path = git_that(&fixture, "diff", "echo 'fatal: bad object' >&2; exit 128");
+    let python = find(&fixture, "python3");
+    let result = guard_with(&fixture, &root, python, Some(&path), &[]);
+    let errors = failed_on_git(&result);
+    assert!(
+        errors.contains("exited 128") && errors.contains("fatal: bad object"),
+        "{errors}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fails_when_git_cannot_resolve_a_base_ref() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    let path = git_that(&fixture, "rev-parse", "echo 'fatal: broken' >&2; exit 128");
+    let python = find(&fixture, "python3");
+    let errors = failed_on_git(&guard_with(&fixture, &root, python, Some(&path), &[]));
+    assert!(errors.contains("exited 128"), "{errors}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fails_when_git_is_missing() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    let python = find(&fixture, "python3");
+    let empty = fixture.elsewhere("empty/none");
+    let path = empty.parent().unwrap().as_os_str().to_owned();
+    let errors = failed_on_git(&guard_with(&fixture, &root, python, Some(&path), &[]));
+    assert!(errors.contains("could not run"), "{errors}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fails_when_git_times_out() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    let path = git_that(&fixture, "diff", "exec sleep 30");
+    let python = find(&fixture, "python3");
+    let env = [("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", "1")];
+    let errors = failed_on_git(&guard_with(&fixture, &root, python, Some(&path), &env));
+    assert!(
+        errors.contains("did not finish within 1 seconds"),
+        "{errors}"
+    );
 }
