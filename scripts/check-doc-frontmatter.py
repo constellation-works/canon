@@ -39,9 +39,11 @@ from pathlib import Path
 import re
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 try:
     import yaml  # type: ignore[import-not-found]
@@ -356,25 +358,42 @@ class GitError(Exception):
     """Git could not answer a question the content-edit check needs answered."""
 
 
-def _git_run(*args, env=None):
-    """Run git in the root and return the finished process.
+def _signal_git_group(process, sig):
+    """Signal the isolated Git group, including any hook still running."""
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
 
-    A missing executable or a command past GIT_TIMEOUT seconds raises
-    GitError; the caller judges the exit status.
-    """
+
+def _git_run(*args, env=None):
+    """Run git in the root with a bounded lifetime for its process group."""
     command = " ".join(["git", *args])
     try:
-        return subprocess.run(
+        process = subprocess.Popen(
             ["git", "-C", str(ROOT), *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            check=False,
             env=env,
-            timeout=GIT_TIMEOUT,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
+        try:
+            stdout, stderr = process.communicate(timeout=GIT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _signal_git_group(process, signal.SIGTERM)
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.01)
+            raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
+        finally:
+            _signal_git_group(process, signal.SIGKILL)
+            process.communicate()
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
     except OSError as err:
         raise GitError(f"could not run `{command}`: {err}")
 

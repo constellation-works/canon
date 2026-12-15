@@ -15,9 +15,9 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
+
+use support::CommandDeadline;
 use support::script::copy_script;
 
 const DOC_OLD: &str = "---\ntype: guide\nsummary: A guide.\ncreated_date: 2026-01-01\n\
@@ -461,6 +461,49 @@ fn check_doc_frontmatter_fails_when_git_times_out() {
         "{stderr}"
     );
     assert!(!stdout.contains("ok ("), "{stdout}");
+}
+
+#[test]
+fn check_doc_frontmatter_stops_git_helpers_on_timeout() {
+    let (temp, script) = base_repo();
+    let helper = temp.path().join("helper.py");
+    let marker = temp.path().join("helper-exit");
+    fs::write(
+        &helper,
+        "import pathlib, signal, sys\n\
+         marker = pathlib.Path(sys.argv[1])\n\
+         def finish(signum, frame):\n    marker.write_text(str(signum))\n    sys.exit(0)\n\
+         signal.signal(signal.SIGTERM, finish)\n\
+         signal.signal(signal.SIGALRM, finish)\n\
+         signal.alarm(5)\n\
+         signal.pause()\n",
+    )
+    .unwrap();
+    let action = format!("python3 {helper:?} {marker:?} </dev/null >/dev/null 2>&1");
+    let (_wrapper, path) = git_that(&temp, "show", &action);
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check_with(
+        &temp,
+        &script,
+        &path,
+        &[("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "1")],
+    );
+    // The helper's alarm bounds even the failing baseline and records why it exited.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while !marker.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let signal = fs::read_to_string(&marker).expect("helper must exit within its alarm");
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("did not finish within 1 seconds"),
+        "{stderr}"
+    );
+    assert_eq!(signal, "15", "helper must receive SIGTERM at timeout");
 }
 
 #[test]
