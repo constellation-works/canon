@@ -98,7 +98,7 @@ class PythonCalls(ast.NodeVisitor):
     def scoped(self, node, name, body):
         outer = self.scope
         child = next(scope for scope in outer.get_children()
-                     if scope not in self.used_scopes and scope.get_name() == name
+                     if scope not in self.used_scopes and scope_name(scope) == name
                      and scope.get_lineno() == node.lineno)
         self.used_scopes.add(child)
         self.parents[child] = outer
@@ -135,7 +135,7 @@ class PythonCalls(ast.NodeVisitor):
         body = [node.generators[0].target, *node.generators[0].ifs]
         body.extend(node.generators[1:])
         # Python 3.12+ may inline comprehensions in the symbol table.
-        if any(scope.get_name() == name and scope.get_lineno() == node.lineno
+        if any(scope_name(scope) == name and scope.get_lineno() == node.lineno
                and scope not in self.used_scopes for scope in self.scope.get_children()):
             self.scoped(node, name, [*body, *values])
         else:
@@ -190,6 +190,16 @@ class PythonCalls(ast.NodeVisitor):
             if name in PYTHON_CALLS:
                 return name
         return None
+
+
+def scope_name(scope):
+    """Name an anonymous scope as Python 3.14 and earlier do.
+
+    Python 3.15 renamed the symbol tables of lambdas and comprehensions from
+    `lambda`, `genexpr`, ... to `<lambda>`, `<genexpr>`, ...
+    """
+    name = scope.get_name()
+    return name[1:-1] if name.startswith("<") and name.endswith(">") else name
 
 
 def has_effective_timeout(call):
