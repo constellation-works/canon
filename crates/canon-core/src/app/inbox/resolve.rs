@@ -13,8 +13,7 @@ pub(super) fn resolve(
     id: &ItemId,
     resolution: &Resolution,
 ) -> Result<Outcome, Error> {
-    let now = ctx.now();
-    let now = now.replace_nanosecond(0).unwrap_or(now);
+    let now = super::stamp(ctx);
     let (item, path) = transition(ctx, id, backend::resolve, |item| {
         rule::resolved(item, resolution.clone(), now)
     })?;
