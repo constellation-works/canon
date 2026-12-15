@@ -752,22 +752,55 @@ fn check_doc_frontmatter_timeout_does_not_wait_for_detached_writers() {
         DOC_OLD.replace("Old body.", "New body."),
     )
     .unwrap();
+    // The test owns the process that retains the stream, so no cleanup depends
+    // on a bare PID. The holder is a child of this test: `ChildGuard` kills and
+    // reaps it on every path, and its alarm bounds even a guard that never runs.
+    let holder_script = temp.path().join("retained-holder.py");
+    fs::write(
+        &holder_script,
+        r#"import array, signal, socket, sys
+signal.alarm(8)  # Bounds the old, broken implementation too.
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen(1)
+conn, _ = server.accept()
+_, ancillary, _, _ = conn.recvmsg(1, socket.CMSG_SPACE(array.array('i').itemsize))
+held = [
+    fd
+    for level, kind, data in ancillary
+    if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS
+    for fd in array.array('i', data[: len(data) - len(data) % array.array('i').itemsize])
+]
+assert len(held) == 1, held
+# The stream is held only from here on: say so, then release the leader.
+print('held', flush=True)
+conn.sendall(b'k')
+signal.pause()
+"#,
+    )
+    .unwrap();
+    // The git leader hands the holder the stream under test, then waits until
+    // the holder reports it holds it, so the checker's timeout always starts
+    // with the stream retained outside the leader's group.
     let helper = temp.path().join("retained-writer.py");
     fs::write(
         &helper,
-        r#"import os, pathlib, signal, sys, time
-ready = pathlib.Path(sys.argv[1])
-if os.fork() == 0:
-    os.setsid()
-    # Keep only the selected output open, even after the leader is killed.
-    with open(os.devnull, 'w') as null:
-        os.dup2(null.fileno(), 2 if sys.argv[2] == 'stdout' else 1)
-    signal.alarm(8)  # Bounds the old, broken implementation too.
-    ready.write_text(str(os.getpid()))
-    signal.pause()
-    os._exit(0)
-while not ready.exists():
-    time.sleep(0.01)
+        r#"import array, signal, socket, sys, time
+path, stream = sys.argv[1], sys.argv[2]
+signal.alarm(8)
+sock = socket.socket(socket.AF_UNIX)
+deadline = time.monotonic() + 5
+while True:
+    try:
+        sock.connect(path)
+        break
+    except (FileNotFoundError, ConnectionRefusedError):
+        if time.monotonic() > deadline:
+            raise
+        time.sleep(0.01)
+fd = 1 if stream == 'stdout' else 2
+sock.sendmsg([b'f'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [fd]))])
+sock.recv(1)
 signal.pause()
 "#,
     )
@@ -794,8 +827,14 @@ finally:
         raise AssertionError('leader remains waitable')
 "#;
     for stream in ["stdout", "stderr"] {
-        let ready = temp.path().join(format!("ready-{stream}"));
-        let action = format!("exec python3 {helper:?} {ready:?} {stream}");
+        let socket = temp.path().join(format!("hold-{stream}.sock"));
+        let mut holder = temp
+            .command("python3")
+            .arg(&holder_script)
+            .arg(&socket)
+            .spawn_guarded()
+            .unwrap();
+        let action = format!("exec python3 {helper:?} {socket:?} {stream}");
         let (_wrapper, path) = git_that(&temp, "show", &action);
         let started = std::time::Instant::now();
         let out = temp
@@ -807,18 +846,19 @@ finally:
             .output_with_deadline()
             .unwrap();
         let elapsed = started.elapsed();
-        let pid = fs::read_to_string(&ready).unwrap();
-        let cleanup = temp
-            .command("python3")
-            .args([
-                "-c",
-                "import os, signal, sys\ntry: os.kill(int(sys.argv[1]), signal.SIGTERM)\n\
-                 except ProcessLookupError: pass",
-                &pid,
-            ])
-            .output_with_deadline()
-            .unwrap();
-        assert!(cleanup.status.success());
+        // The holder printed this only after it received the stream, and it must
+        // still hold it now that the checker has returned.
+        assert_eq!(
+            holder.read_line(),
+            "held\n",
+            "{stream}: stream not handed over"
+        );
+        assert!(
+            holder.child().try_wait().unwrap().is_none(),
+            "{stream}: the holder exited before the checker returned"
+        );
+        // Kill and reap the owned holder before judging the checker.
+        drop(holder);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{stderr}");
         assert!(
