@@ -20,6 +20,9 @@ use support::CommandDeadline;
 use std::fs;
 use support::script::copy_script;
 
+const DOC_OLD: &str = "---\ntype: guide\nsummary: A guide.\ncreated_date: 2026-01-01\n\
+                       updated_date: 2026-02-01\n---\n\n# Guide\n\nOld body.\n";
+
 #[test]
 fn design_templates_leave_last_validated_as_a_placeholder() {
     let root = support::script::repo_root();
@@ -149,4 +152,145 @@ fn check_doc_frontmatter_refuses_invalid_yaml() {
         fallback_stderr.contains("docs/unclosed.md:") && fallback_stderr.contains("YAML"),
         "{fallback_stderr}"
     );
+}
+
+fn git(temp: &cw_testkit::TempRoot, args: &[&str]) {
+    let out = temp
+        .command("git")
+        .arg("-C")
+        .arg(temp.path())
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// A repository whose `agent-main` branch holds `docs/guide.md` and the
+/// script, with the checkout on that commit.
+fn base_repo() -> (cw_testkit::TempRoot, std::path::PathBuf) {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let script = copy_script("check-doc-frontmatter.py", temp.path());
+    fs::create_dir_all(temp.path().join("docs")).unwrap();
+    fs::write(temp.path().join("docs/guide.md"), DOC_OLD).unwrap();
+    git(&temp, &["init", "-q", "-b", "agent-main"]);
+    git(&temp, &["add", "-A"]);
+    git(&temp, &["commit", "-q", "-m", "base"]);
+    (temp, script)
+}
+
+fn run_check(temp: &cw_testkit::TempRoot, script: &std::path::Path) -> (i32, String, String) {
+    let out = temp
+        .command("python3")
+        .arg(script)
+        .output_with_deadline()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn check_doc_frontmatter_requires_updated_date_with_a_content_edit() {
+    let (temp, script) = base_repo();
+    let guide = temp.path().join("docs/guide.md");
+
+    // Unstaged body edit, date unchanged.
+    fs::write(&guide, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+
+    // Still rejected once committed on a branch off agent-main.
+    git(&temp, &["checkout", "-q", "-b", "topic"]);
+    git(&temp, &["commit", "-q", "-am", "edit"]);
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("updated_date unchanged"), "{stderr}");
+
+    // An earlier date is not a bump.
+    fs::write(
+        &guide,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-01-15"),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("precedes the base value"), "{stderr}");
+
+    // A later date passes.
+    fs::write(
+        &guide,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
+    assert!(!stdout.contains("skip"), "{stdout}");
+}
+
+#[test]
+fn check_doc_frontmatter_ignores_edits_that_leave_the_body_alone() {
+    let (temp, script) = base_repo();
+    let guide = temp.path().join("docs/guide.md");
+
+    // A frontmatter-only change keeps the body equal to the base's.
+    fs::write(
+        &guide,
+        DOC_OLD.replace("summary: A guide.", "summary: A better guide."),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+
+    // A document new against the base has nothing to compare with.
+    fs::write(&guide, DOC_OLD).unwrap();
+    fs::write(temp.path().join("docs/fresh.md"), DOC_OLD).unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+
+    // Untouched documents pass.
+    fs::remove_file(temp.path().join("docs/fresh.md")).unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+}
+
+#[test]
+fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
+    // No git repository at all.
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let script = copy_script("check-doc-frontmatter.py", temp.path());
+    fs::create_dir_all(temp.path().join("docs")).unwrap();
+    fs::write(temp.path().join("docs/guide.md"), DOC_OLD).unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(stdout.matches("skip").count(), 1, "{stdout}");
+
+    // A repository with neither origin/agent-main nor agent-main.
+    git(&temp, &["init", "-q", "-b", "trunk"]);
+    git(&temp, &["add", "-A"]);
+    git(&temp, &["commit", "-q", "-m", "base"]);
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(stdout.matches("skip").count(), 1, "{stdout}");
 }
