@@ -324,6 +324,33 @@ fn check_doc_frontmatter_follows_a_renamed_document_to_its_base() {
 }
 
 #[test]
+fn check_doc_frontmatter_compares_tracked_edits_beside_an_ignored_document() {
+    let (temp, script) = base_repo();
+    // A valid document that Git's ignore rules cover; it is untracked.
+    fs::write(temp.path().join(".gitignore"), "docs/scratch.md\n").unwrap();
+    git(&temp, &["add", ".gitignore"]);
+    git(&temp, &["commit", "-q", "-m", "ignore scratch notes"]);
+    fs::write(temp.path().join("docs/scratch.md"), DOC_OLD).unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+
+    // The ignored document does not hide an edited tracked one with an unchanged date.
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("git failed"), "{stderr}");
+}
+
+#[test]
 fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
     // No git repository at all.
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
@@ -431,6 +458,26 @@ fn check_doc_frontmatter_fails_when_git_cannot_compare_renames() {
         stderr.contains("content-edit check: git failed") && stderr.contains("exited 128"),
         "{stderr}"
     );
+}
+
+#[test]
+fn check_doc_frontmatter_fails_when_git_cannot_stage_the_scratch_index() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (_wrapper, path) = git_that(&temp, "add", "echo 'fatal: index broken' >&2; exit 128");
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed")
+            && stderr.contains("exited 128")
+            && stderr.contains("fatal: index broken"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("ok ("), "{stdout}");
 }
 
 #[test]

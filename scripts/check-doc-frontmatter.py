@@ -474,7 +474,7 @@ def renamed_from(base, rels):
     Compares the working tree with `base`, so staged, unstaged and committed
     renames all count. A scratch copy of the index records the untracked
     documents as intent-to-add, so a rename not yet staged is detected too.
-    Raises GitError when git fails.
+    Ignored documents are recorded as well. Raises GitError when git fails.
     """
     if not rels:
         return {}
@@ -487,7 +487,10 @@ def renamed_from(base, rels):
         except OSError:
             pass  # an empty index still lets git compare the tracked files
         env = {**os.environ, "GIT_INDEX_FILE": copy}
-        _git("add", "--intent-to-add", "--", *rels, env=env)
+        # -f: git refuses the whole `add` when one path is ignored, which would
+        # fail the check for every tracked edit. The copy is discarded, so the
+        # real index is never touched.
+        _git("add", "--intent-to-add", "-f", "--", *rels, env=env)
         out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
