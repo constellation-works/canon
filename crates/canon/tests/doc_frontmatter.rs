@@ -347,3 +347,133 @@ fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(stdout.matches("skip").count(), 1, "{stdout}");
 }
+
+/// The fixture's `PATH` with a `git` wrapper first. The wrapper runs `action`
+/// (shell) when `subcommand` is among its arguments and is the real git
+/// otherwise. The returned root owns the wrapper and must outlive the run.
+fn git_that(
+    temp: &cw_testkit::TempRoot,
+    subcommand: &str,
+    action: &str,
+) -> (cw_testkit::TempRoot, std::ffi::OsString) {
+    let inherited = temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap();
+    let real = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .unwrap();
+    let wrapper = cw_testkit::TempRoot::new("CANON").unwrap();
+    let bin = wrapper.path().join("git");
+    support::write_executable(
+        &bin,
+        format!(
+            "#!/bin/sh\nfor a; do\n  if [ \"$a\" = {subcommand} ]; then {action}; fi\ndone\nexec {real:?} \"$@\"\n"
+        ),
+    );
+    let mut path = wrapper.path().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    (wrapper, path)
+}
+
+/// Run the check with a wrapped `PATH` and extra environment.
+fn run_check_with(
+    temp: &cw_testkit::TempRoot,
+    script: &std::path::Path,
+    path: &std::ffi::OsStr,
+    env: &[(&str, &str)],
+) -> (i32, String, String) {
+    let out = temp
+        .command("python3")
+        .arg(script)
+        .env("PATH", path)
+        .envs(env.iter().copied())
+        .output_with_deadline()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn check_doc_frontmatter_fails_when_git_cannot_read_the_base_document() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (_wrapper, path) = git_that(&temp, "show", "echo 'fatal: bad object' >&2; exit 128");
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: git cannot read the base version")
+            && stderr.contains("exited 128")
+            && stderr.contains("fatal: bad object"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("ok ("), "{stdout}");
+}
+
+#[test]
+fn check_doc_frontmatter_fails_when_git_cannot_compare_renames() {
+    let (temp, script) = base_repo();
+    let (_wrapper, path) = git_that(&temp, "diff", "echo 'fatal: broken' >&2; exit 128");
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed") && stderr.contains("exited 128"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_doc_frontmatter_fails_when_git_cannot_resolve_the_base() {
+    let (temp, script) = base_repo();
+    let (_wrapper, path) = git_that(&temp, "merge-base", "echo 'fatal: broken' >&2; exit 128");
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stderr.contains("exited 128"), "{stderr}");
+    assert!(!stdout.contains("ok ("), "{stdout}");
+}
+
+#[test]
+fn check_doc_frontmatter_fails_when_git_times_out() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (_wrapper, path) = git_that(&temp, "show", "exec sleep 30");
+    let env = [("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "1")];
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &env);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: git cannot read the base version")
+            && stderr.contains("did not finish within 1 seconds"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("ok ("), "{stdout}");
+}
+
+#[test]
+fn check_doc_frontmatter_treats_an_absent_base_path_as_a_new_document() {
+    let (temp, script) = base_repo();
+    fs::remove_file(temp.path().join("docs/guide.md")).unwrap();
+    let fresh = "---\ntype: note\nsummary: Something unrelated.\ncreated_date: 2026-03-01\n\
+                 updated_date: 2026-03-01\n---\n\n# Fresh\n\nEntirely different text here.\n\
+                 More lines so no similarity with the base document remains.\n";
+    fs::write(temp.path().join("docs/fresh.md"), fresh).unwrap();
+    // `show` is never reached for a path the base tree lacks.
+    let (_wrapper, path) = git_that(&temp, "show", "echo 'fatal: bad' >&2; exit 128");
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
+}

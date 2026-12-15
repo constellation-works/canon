@@ -24,7 +24,10 @@ base value and not precede it. The base is the merge base of `HEAD` with
 `origin/agent-main`, else with local `agent-main`; the working tree is
 compared, so committed, staged, unstaged and untracked edits all count. When
 neither ref resolves, or the script's root is not a git work tree root, one
-`skip` line is printed and this check passes. A frontmatter-only change, a
+`skip` line is printed and this check passes. Any other Git failure (a missing
+executable, a command past `CHECK_DOC_FRONTMATTER_GIT_TIMEOUT` seconds, default
+60, or a nonzero exit) is a breach, so an unreadable base never passes as a
+new document. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
 Limit: the check requires a different date, not the correct one, and cannot
 see an edit made on the same calendar day after an earlier bump.
@@ -46,6 +49,7 @@ except ImportError:
     yaml = None
 
 ROOT = Path(__file__).resolve().parent.parent
+GIT_TIMEOUT = int(os.environ.get("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "60"))
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 NUMBERED_FIELDS = (
@@ -348,31 +352,101 @@ def body_of(data):
     return None
 
 
-def _git(*args, env=None):
-    """Run git in the root; the stdout bytes, or None when it fails."""
+class GitError(Exception):
+    """Git could not answer a question the content-edit check needs answered."""
+
+
+def _git_run(*args, env=None):
+    """Run git in the root and return the finished process.
+
+    A missing executable or a command past GIT_TIMEOUT seconds raises
+    GitError; the caller judges the exit status.
+    """
+    command = " ".join(["git", *args])
     try:
-        done = subprocess.run(
+        return subprocess.run(
             ["git", "-C", str(ROOT), *args],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             check=False,
             env=env,
+            timeout=GIT_TIMEOUT,
         )
-    except OSError:
-        return None
-    return done.stdout if done.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
+    except OSError as err:
+        raise GitError(f"could not run `{command}`: {err}")
+
+
+def _git(*args, env=None):
+    """Run git in the root; the stdout bytes. A nonzero exit raises GitError with git's stderr."""
+    done = _git_run(*args, env=env)
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip() or "no error output"
+        raise GitError(f"`git {' '.join(args)}` exited {done.returncode}: {detail}")
+    return done.stdout
+
+
+def _ref_exists(ref):
+    """True when `ref` names a commit, False when it is absent.
+
+    `rev-parse --verify --quiet` exits 1 only for a ref that does not resolve;
+    every other failure is git's, not the ref's, and raises GitError.
+    """
+    done = _git_run("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    detail = done.stderr.decode("utf-8", "replace").strip() or "no error output"
+    raise GitError(f"`git rev-parse --verify {ref}` exited {done.returncode}: {detail}")
+
+
+def _in_work_tree_root():
+    """True when the script's root is the top of a git work tree; False when it is not in one.
+
+    Only git's "not a git repository" answer counts as not being in one; any
+    other failure raises GitError.
+    """
+    done = _git_run("rev-parse", "--show-toplevel", env={**os.environ, "LC_ALL": "C"})
+    stderr = done.stderr.decode("utf-8", "replace").strip()
+    if done.returncode != 0:
+        if "not a git repository" in stderr:
+            return False
+        raise GitError(f"`git rev-parse --show-toplevel` exited {done.returncode}: {stderr or 'no error output'}")
+    return Path(done.stdout.decode("utf-8", "replace").strip()).resolve() == ROOT
 
 
 def base_commit():
-    """The merge base of HEAD with origin/agent-main, else agent-main; None when neither resolves."""
-    top = _git("rev-parse", "--show-toplevel")
-    if top is None or Path(top.decode("utf-8", "replace").strip()).resolve() != ROOT:
+    """The merge base of HEAD with origin/agent-main, else agent-main.
+
+    None when the root is not a work tree root or neither ref resolves (the
+    documented no-base case). Any other Git failure raises GitError.
+    """
+    if not _in_work_tree_root():
         return None
     for ref in ("origin/agent-main", "agent-main"):
-        out = _git("merge-base", "HEAD", ref)
-        if out is not None and out.strip():
-            return out.decode("ascii", "replace").strip()
+        if _ref_exists(ref):
+            out = _git("merge-base", "HEAD", ref).decode("ascii", "replace").strip()
+            if out:
+                return out
     return None
+
+
+def base_blob(base, rel):
+    """The bytes of `rel` in `base`, or None when `base` has no such file.
+
+    The tree lookup separates an absent path (empty listing) from a Git
+    failure, which raises GitError.
+    """
+    listing = _git("ls-tree", "-z", base, "--", rel)
+    if not listing:
+        return None
+    mode_type = listing.split(b"\t", 1)[0].split()
+    if len(mode_type) < 2 or mode_type[1] != b"blob":
+        return None
+    return _git("show", f"{base}:{rel}")
 
 
 def renamed_from(base, rels):
@@ -381,12 +455,11 @@ def renamed_from(base, rels):
     Compares the working tree with `base`, so staged, unstaged and committed
     renames all count. A scratch copy of the index records the untracked
     documents as intent-to-add, so a rename not yet staged is detected too.
+    Raises GitError when git fails.
     """
     if not rels:
         return {}
     index = _git("rev-parse", "--path-format=absolute", "--git-path", "index")
-    if index is None:
-        return {}
     scratch = tempfile.mkdtemp(prefix="doc-frontmatter-")
     try:
         copy = os.path.join(scratch, "index")
@@ -395,13 +468,10 @@ def renamed_from(base, rels):
         except OSError:
             pass  # an empty index still lets git compare the tracked files
         env = {**os.environ, "GIT_INDEX_FILE": copy}
-        if _git("add", "--intent-to-add", "--", *rels, env=env) is None:
-            return {}
+        _git("add", "--intent-to-add", "--", *rels, env=env)
         out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    if out is None:
-        return {}
     fields = out.decode("utf-8", "replace").split("\0")
     moved = {}
     idx = 0
@@ -417,17 +487,28 @@ def renamed_from(base, rels):
 
 
 def check_content_edits(paths, fail):
-    """STD-09 R29: a body edit against the base needs a changed, not earlier, `updated_date`."""
-    base = base_commit()
-    if base is None:
-        print("doc-frontmatter: skip content-edit check: no base ref (origin/agent-main or agent-main)")
+    """STD-09 R29: a body edit against the base needs a changed, not earlier, `updated_date`.
+
+    A Git failure fails the check, never passes it: an unreadable base is not a new document.
+    """
+    try:
+        base = base_commit()
+        if base is None:
+            print("doc-frontmatter: skip content-edit check: no base ref (origin/agent-main or agent-main)")
+            return
+        rels = [path.relative_to(ROOT).as_posix() for path in paths]
+        moved = renamed_from(base, rels)
+    except GitError as err:
+        fail("content-edit check", f"git failed, so the base cannot be compared: {err} (STD-09 R29)")
         return
-    rels = [path.relative_to(ROOT).as_posix() for path in paths]
-    moved = renamed_from(base, rels)
     for path, rel in zip(paths, rels):
-        old = _git("show", f"{base}:{rel}")
-        if old is None and rel in moved:
-            old = _git("show", f"{base}:{moved[rel]}")  # renamed: compare with the pre-rename document
+        try:
+            old = base_blob(base, rel)
+            if old is None and rel in moved:
+                old = base_blob(base, moved[rel])  # renamed: compare with the pre-rename document
+        except GitError as err:
+            fail(rel, f"git cannot read the base version: {err} (STD-09 R29)")
+            continue
         if old is None:
             continue  # a new document
         new = path.read_bytes()
