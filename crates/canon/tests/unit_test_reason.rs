@@ -248,3 +248,48 @@ fn fails_when_git_times_out() {
         "{errors}"
     );
 }
+
+#[test]
+fn fails_when_git_timeout_is_not_numeric() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    let result = guard_with(
+        &fixture,
+        &root,
+        "python3",
+        None,
+        &[("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", "abc")],
+    );
+    let errors = rejected(&result);
+    assert!(
+        errors.contains("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT")
+            && errors.contains("positive integer"),
+        "{errors}"
+    );
+    assert!(!errors.contains("Traceback"), "{errors}");
+    assert!(text(&result.stdout).is_empty(), "{}", text(&result.stdout));
+}
+
+#[test]
+fn fails_when_git_timeout_is_not_positive() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    for timeout in ["0", "-1"] {
+        let result = guard_with(
+            &fixture,
+            &root,
+            "python3",
+            None,
+            &[("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", timeout)],
+        );
+        let errors = rejected(&result);
+        assert!(
+            errors.contains("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT")
+                && errors.contains("positive integer")
+                && errors.contains(timeout),
+            "{errors}"
+        );
+        assert!(!errors.contains("did not finish within"), "{errors}");
+        assert!(text(&result.stdout).is_empty(), "{}", text(&result.stdout));
+    }
+}
