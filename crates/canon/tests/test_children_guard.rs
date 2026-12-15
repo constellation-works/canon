@@ -42,10 +42,16 @@ fn rejects_unbounded_calls_and_stale_baseline() {
     std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
     write(&root, "scripts/test-children.baseline", "");
     let rust = "crates/canon/tests/zz_plant.rs";
+    let unit = "crates/canon-core/src/git/tests/zz_plant.rs";
     let python = "plugin/.orbit-plugin/tests/zz_plant.py";
     write(
         &root,
         rust,
+        "fn plant() { Command::new(\"true\").output(); }\n",
+    );
+    write(
+        &root,
+        unit,
         "fn plant() { Command::new(\"true\").output(); }\n",
     );
     write(
@@ -61,6 +67,10 @@ fn rejects_unbounded_calls_and_stale_baseline() {
         "{errors}"
     );
     assert!(
+        errors.contains("crates/canon-core/src/git/tests/zz_plant.rs:1:output"),
+        "{errors}"
+    );
+    assert!(
         errors.contains("plugin/.orbit-plugin/tests/zz_plant.py:2:run"),
         "{errors}"
     );
@@ -68,6 +78,11 @@ fn rejects_unbounded_calls_and_stale_baseline() {
     write(
         &root,
         rust,
+        "fn plant() { Command::new(\"true\").output_with_deadline(); }\n",
+    );
+    write(
+        &root,
+        unit,
         "fn plant() { Command::new(\"true\").output_with_deadline(); }\n",
     );
     write(
