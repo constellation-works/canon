@@ -271,6 +271,59 @@ fn check_doc_frontmatter_ignores_edits_that_leave_the_body_alone() {
 }
 
 #[test]
+fn check_doc_frontmatter_follows_a_renamed_document_to_its_base() {
+    let (temp, script) = base_repo();
+    git(&temp, &["checkout", "-q", "-b", "topic"]);
+    let renamed = temp.path().join("docs/renamed.md");
+
+    // A rename with the body edited and the date unchanged is a content edit.
+    git(&temp, &["mv", "docs/guide.md", "docs/renamed.md"]);
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+
+    // The same holds once it is committed, and for an unstaged rename.
+    git(&temp, &["commit", "-q", "-am", "rename and edit"]);
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited"),
+        "{stderr}"
+    );
+    git(&temp, &["reset", "-q", "--hard", "agent-main"]);
+    fs::rename(temp.path().join("docs/guide.md"), &renamed).unwrap();
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited"),
+        "{stderr}"
+    );
+
+    // A bumped date passes.
+    fs::write(
+        &renamed,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+
+    // A rename that leaves the body alone passes, as does a new document.
+    fs::write(&renamed, DOC_OLD).unwrap();
+    fs::write(temp.path().join("docs/fresh.md"), DOC_OLD).unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+}
+
+#[test]
 fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
     // No git repository at all.
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
