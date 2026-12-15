@@ -246,6 +246,12 @@ fn baseline_tracks_call_content_not_line_number() {
             "fn plant() {\nlet _ = 0;\nCommand::new({ let arg = \"two\"; arg }).output();\n}\n",
         ),
         (
+            "crates/canon/tests/zz_receiver.rs",
+            "fn plant() {\nlet _ = 0;\n{ Command::new(\"one\") }.output().unwrap();\n}\n",
+            "fn plant() {\n// moved\nlet _ = 0;\n{ /* note */ Command::new(\"one\") }.output().unwrap();\n}\n",
+            "fn plant() {\nlet _ = 0;\n{ Command::new(\"two\") }.output().unwrap();\n}\n",
+        ),
+        (
             "plugin/.orbit-plugin/tests/zz_plant.py",
             "import subprocess\nsubprocess.run(['one'])\n",
             "import subprocess\n# moved\nsubprocess.run(['one'])\n",

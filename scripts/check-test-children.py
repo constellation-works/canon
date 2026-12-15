@@ -228,14 +228,14 @@ def statement_start(masked, position):
     """Return where the statement containing position begins.
 
     Closed groups before position (call arguments and any blocks inside them)
-    stay in the statement, so the braces of Command::new({ "one" }) cannot end
-    it. Only a semicolon, brace or the start of the file outside every group
-    does.
+    stay in the statement. A block followed by a method or field access is
+    also part of the expression; other outer braces remain boundaries.
     """
     groups = []
     for index in range(position - 1, -1, -1):
         char = masked[index]
-        if char in ')]' or (char == '}' and groups):
+        block_receiver = (char == '}' and masked[index + 1:position + 1].lstrip().startswith('.'))
+        if char in ')]' or (char == '}' and (groups or block_receiver)):
             groups.append(char)
         elif char in '([{' and groups:
             groups.pop()
