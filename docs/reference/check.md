@@ -4,7 +4,7 @@ summary: Command reference for canon check, canon audit and canon baseline, runn
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 ---
 
 # Check
@@ -47,7 +47,9 @@ canon check --canon . --to HEAD --json
 
 `check` runs whatever `check.sh` sits in your working tree, expected to be the script `canon sync` generated. The launcher does not verify `check.sh` against `SHA256SUMS`; it only refuses a `check.sh` that is a symbolic link or has a link on the path to it (`path_link`).
 
-The integrity checks — verifying vendored files against `SHA256SUMS`, checking `canon.lock` against the bound hash, and checking the managed block — run inside `check.sh` itself. A modified `check.sh` therefore executes before anything checks it.
+With a format 2 lock, it first checks the generated-check record and declared config for freshness — that `check.sh` carries the record for the effective profile and decline list and `canon.toml` is unchanged — refusing a stale generation with `checks_stale` (a changed `canon.toml` with `concurrent_edit`) before launch (see [Locking and concurrent edits](#locking-and-concurrent-edits)). This preflight does not authenticate the script's complete contents against `sync` output; a modified script that retains the expected record can still run.
+
+The integrity checks — verifying vendored files against `SHA256SUMS`, checking `canon.lock` against the bound hash, and checking the managed block — run inside `check.sh` itself.
 
 To bound the child without authenticating it, `check` runs `check.sh` in its own process group with a 600-second deadline, a 1 MiB merged output cap, and an allow-listed environment (`PATH`, `HOME`, `LANG`, `LC_ALL` and `TMPDIR` only).
 
