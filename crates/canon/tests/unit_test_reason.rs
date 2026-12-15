@@ -195,6 +195,30 @@ fn skips_when_no_base_ref_resolves() {
     assert!(out.starts_with("skip"), "{out}");
 }
 
+#[test]
+fn fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    write(&root, MODULE, "mod rule;\n");
+    write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
+
+    for relative_ref in ["heads/agent-main", "remotes/origin/agent-main"] {
+        let ref_path = root.join(".git/refs").join(relative_ref);
+        std::fs::create_dir_all(ref_path.parent().unwrap()).unwrap();
+        for contents in [
+            "not an object id\n".to_owned(),
+            format!("{}\n", "a".repeat(40)),
+        ] {
+            std::fs::write(&ref_path, contents).unwrap();
+            let errors = failed_on_git(&guard(&fixture, &root));
+            assert!(
+                errors.contains("for-each-ref") || errors.contains("rev-parse --verify"),
+                "{errors}"
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn fails_when_git_cannot_list_the_changed_files() {
