@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-15
 ---
 
 # Adopt, fetch and sync
@@ -52,7 +52,7 @@ All requested ids change or none do. Only the bytes inside `[adopt] standards` c
 
 Comments, key order and layout everywhere else stay untouched, including comments inside the `standards` array. `adopt` parses the new text back before replacing `canon.toml` whole by staging and renaming it, preserving its file mode.
 
-`adopt` checks each id's form (`STD-nn`), that no id is repeated or already declared, and that an existing `canon.toml` parses. It reads no canon, so it does not check an id against one. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
+`adopt` checks each id's form (`STD-nn`), that no id is repeated in the request, and that an existing `canon.toml` parses. Adding an id that is already declared fails with `standard_duplicate`; removing an id that is not declared fails with `standard_not_adopted`. It reads no canon, so it does not check an id against one. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
 
 `canon sync` resolves each id against the canon commit it vendors and refuses an unknown id (`standard_unknown`) or a retired format 1 id (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
 
@@ -87,7 +87,7 @@ Every refusal below leaves `canon.toml` unchanged:
 |---|---|---|
 | `adopt_not_declared` | 1 | Adding ids when `canon.toml` is missing or has no `[adopt]` table and no `--canon-url` |
 | `standard_invalid` | 2 | An id is not `STD-nn` |
-| `standard_duplicate` | 1 | An id to add is already declared or named twice |
+| `standard_duplicate` | 1 | An id is named twice in the request in either mode, or an added id is already declared |
 | `standard_not_adopted` | 1 | An id to remove is not in `[adopt] standards` (including when no `[adopt]` exists) |
 | `adopt_ids_empty` | 2 | MCP `adopt` tool received an empty `ids` array |
 | `adopt_remove_canon_url_conflict` | 2 | MCP `adopt` tool received `remove: true` with a non-null `canon_url` |
