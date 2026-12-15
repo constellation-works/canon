@@ -23,10 +23,11 @@ use std::path::{Path, PathBuf};
 /// directory (`$HOME/.canon`).
 pub const APP: &str = "canon";
 
-/// The variables a fetch's `git` gets from the captured environment, so
+/// The variables networked `git` calls get from the captured environment, so
 /// the operator's own configuration, credential helpers, ssh agent and
-/// proxies apply to the one networked command; every other `git` call is
-/// sealed. Nothing else of the environment reaches it (STD-05).
+/// proxies apply to `fetch` and `sync`'s publication check; every other
+/// `git` call is sealed. Nothing else of the environment reaches those calls
+/// (STD-05).
 const FETCH_VARS: [&str; 18] = [
     "PATH",
     "HOME",
@@ -93,8 +94,8 @@ impl State {
         }
     }
 
-    /// The same state, with canon mirrors under `canons` and a fetch's
-    /// `git` given `vars`.
+    /// The same state, with canon mirrors under `canons` and networked `git`
+    /// calls given `vars`.
     #[must_use]
     pub fn with_mirrors(self, canons: PathBuf, vars: Vec<(OsString, OsString)>) -> Self {
         Self {
@@ -136,7 +137,7 @@ impl State {
         self.canons.as_ref()
     }
 
-    /// The variables a fetch's `git` gets.
+    /// The variables a networked `git` call gets.
     pub(crate) fn fetch_vars(&self) -> &[(OsString, OsString)] {
         &self.fetch_vars
     }
