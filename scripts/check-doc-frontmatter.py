@@ -36,6 +36,7 @@ Prints one line per breach and exits 1 when there is one.
 """
 
 from pathlib import Path
+import ctypes
 import re
 import os
 import shutil
@@ -366,34 +367,54 @@ def _signal_git_group(process, sig):
         pass
 
 
+def _git_exited(pid):
+    """Observe exit without releasing the child's process-group ID."""
+    if hasattr(os, "waitid"):
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    if sys.platform != "darwin":
+        raise OSError("waitid is unavailable")
+    # Python before 3.13 omits os.waitid on macOS, though Darwin provides it.
+    # The first four siginfo_t fields are int, int, int, pid_t; reserve more
+    # than the entire structure and use Darwin's sys/wait.h constants.
+    info = (ctypes.c_long * 32)()
+    waitid = ctypes.CDLL(None, use_errno=True).waitid
+    if waitid(1, pid, ctypes.byref(info), 0x04 | 0x01 | 0x20) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return ctypes.cast(info, ctypes.POINTER(ctypes.c_int))[3] != 0
+
+
 def _git_run(*args, env=None):
     """Run git in the root with a bounded lifetime for its process group."""
     command = " ".join(["git", *args])
     try:
-        process = subprocess.Popen(
-            ["git", "-C", str(ROOT), *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            start_new_session=True,
-        )
-        try:
-            stdout, stderr = process.communicate(timeout=GIT_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            _signal_git_group(process, signal.SIGTERM)
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline:
-                try:
-                    os.killpg(process.pid, 0)
-                except ProcessLookupError:
-                    break
-                time.sleep(0.01)
-            raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
-        finally:
-            _signal_git_group(process, signal.SIGKILL)
-            process.communicate()
-        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+        # Files avoid a full pipe blocking Git while we observe its exit without
+        # reaping it. The unreaped leader reserves the process group ID until
+        # the final sweep has stopped any inherited helpers.
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            process = subprocess.Popen(
+                ["git", "-C", str(ROOT), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                env=env,
+                start_new_session=True,
+            )
+            try:
+                deadline = time.monotonic() + GIT_TIMEOUT
+                while not _git_exited(process.pid):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        _signal_git_group(process, signal.SIGTERM)
+                        time.sleep(0.5)
+                        raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
+                    time.sleep(min(0.01, remaining))
+            finally:
+                _signal_git_group(process, signal.SIGKILL)
+                process.wait()
+            stdout.seek(0)
+            stderr.seek(0)
+            return subprocess.CompletedProcess(process.args, process.returncode, stdout.read(), stderr.read())
     except OSError as err:
         raise GitError(f"could not run `{command}`: {err}")
 

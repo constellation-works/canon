@@ -599,3 +599,50 @@ fn check_doc_frontmatter_treats_an_absent_base_path_as_a_new_document() {
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
 }
+
+#[test]
+fn check_doc_frontmatter_sweeps_git_before_reaping_on_success_and_failure() {
+    let (temp, script) = base_repo();
+    let recorder = r#"
+import os, runpy, subprocess, sys
+real_killpg = os.killpg
+real_popen = subprocess.Popen
+children = {}
+def spawn(*args, **kwargs):
+    process = real_popen(*args, **kwargs)
+    children[process.pid] = process
+    return process
+subprocess.Popen = spawn
+signals = []
+def record(pid, sig):
+    assert children[pid].returncode is None, 'signal after reaping'
+    signals.append(sig)
+    return real_killpg(pid, sig)
+os.killpg = record
+try:
+    runpy.run_path(sys.argv[1], run_name='__main__')
+finally:
+    assert signals, 'expected at least one group sweep'
+"#;
+    for (action, expected) in [(":", 0), ("echo 'fatal: broken' >&2; exit 128", 1)] {
+        let (_wrapper, path) = git_that(&temp, "merge-base", action);
+        let out = temp
+            .command("python3")
+            .args(["-c", recorder])
+            .arg(&script)
+            .env("PATH", path)
+            .output_with_deadline()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(expected), "{stdout}{stderr}");
+        if expected == 0 {
+            assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
+        } else {
+            assert!(
+                stderr.contains("exited 128") && stderr.contains("fatal: broken"),
+                "{stderr}"
+            );
+        }
+    }
+}
