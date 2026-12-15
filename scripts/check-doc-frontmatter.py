@@ -590,13 +590,11 @@ def _ref_exists(full_ref):
         raise GitError(
             f"`git for-each-ref {full_ref}` exited {listed.returncode}: {detail}"
         )
-    if listed.stderr:
-        detail = listed.stderr.decode("utf-8", "replace").strip()
-        raise GitError(f"`git for-each-ref {full_ref}` reported: {detail}")
     if full_ref not in listed.stdout.decode("utf-8", "replace").splitlines():
-        # for-each-ref omits dangling symbolic refs; distinguish one from absence.
+        # Also detects malformed exact refs; descendant warnings and trace output
+        # from for-each-ref do not describe the requested ref.
         symbolic = _git_run("symbolic-ref", "--quiet", "--no-recurse", full_ref)
-        if symbolic.returncode == 1 and not symbolic.stderr:
+        if symbolic.returncode == 1:
             return False
         if symbolic.returncode != 0:
             detail = symbolic.stderr.decode("utf-8", "replace").strip() or "no error output"
