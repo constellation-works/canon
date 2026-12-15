@@ -111,7 +111,7 @@ function installFrom(options) {
   return install({ publicKey: SIGNER.publicPem, ...options });
 }
 
-test('the installed release tag is v plus the package version', () => {
+test('the requested release tag is v plus the package version', () => {
   assert.equal(BINARY_VERSION, `v${pkg.version}`);
 });
 

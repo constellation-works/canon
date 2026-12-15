@@ -20,7 +20,7 @@ npm install -g @orbit-tools/canon
 canon --version
 ```
 
-The package carries no native binary: its postinstall downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from the matching `v<version>` GitHub Release, verifies the signature against the release signing key embedded in the package (the same key as `install.sh`, with Node's `crypto`; no `openssl` needed), and only then reads the binary's SHA-256 from that list, downloads `canon-<target>`, verifies its digest and installs it. Under npm 12 or `--ignore-scripts`, the first `canon` command downloads and verifies the binary the same way, or approve postinstall with `npm install -g --allow-scripts=@orbit-tools/canon @orbit-tools/canon`. See [npm/README.md](../../npm/README.md) for `CANON_BINARY` and `CANON_SKIP_DOWNLOAD`.
+The package carries no native binary: its postinstall uses the npm package version to select GitHub Release tag `v<version>`, downloads `canon-checksums.txt` and `canon-checksums.txt.sig` from that URL, verifies the signature against the release signing key embedded in the package (the same key as `install.sh`, with Node's `crypto`; no `openssl` needed), and only then reads the binary's SHA-256 from that signed list, downloads `canon-<target>`, checks its digest and installs it. This authenticates the checksum-list contents and verifies the binary bytes against the signed entry. The requested tag/package version is not included in the signed data, so these checks do not authenticate that the assets belong to that specific release. A checksum list and matching binary signed for another release with the same key could pass if served at the requested URL. Under npm 12 or `--ignore-scripts`, the first `canon` command downloads and verifies the binary the same way, or approve postinstall with `npm install -g --allow-scripts=@orbit-tools/canon @orbit-tools/canon`. See [npm/README.md](../../npm/README.md) for `CANON_BINARY` and `CANON_SKIP_DOWNLOAD`.
 
 ## Install from a release
 
@@ -32,7 +32,7 @@ sh install.sh vX.Y.Z
 
 Run `sh install.sh --help` to see its usage line.
 
-The installer downloads the release's `canon-checksums.txt` and `canon-checksums.txt.sig` over HTTPS and verifies the signature (RSA over SHA-256, with `openssl`) against the release signing key built into `install.sh`, the one committed as [`release-signing.pub`](../../release-signing.pub). Only then does it read the binary's SHA-256 from that list, download `canon-<target>`, verify its digest, and install `canon` into `$CANON_INSTALL_DIR` (default `~/.local/bin`). Put that directory on your `PATH`.
+The installer downloads the release's `canon-checksums.txt` and `canon-checksums.txt.sig` over HTTPS and verifies the signature (RSA over SHA-256, with `openssl`) against the release signing key built into `install.sh`, the one committed as [`release-signing.pub`](../../release-signing.pub). Only then does it read the binary's SHA-256 from that signed list, download `canon-<target>`, check its digest, and install `canon` into `$CANON_INSTALL_DIR` (default `~/.local/bin`). Put that directory on your `PATH`. The tag selects the download URL, but the signed list does not include the requested tag, so its signature does not authenticate that the assets belong to that specific release.
 
 It supports macOS and Linux with glibc on `arm64` (`aarch64`) and `x86_64` (`amd64`). The Linux binaries are GNU builds and do not run on musl systems such as Alpine; build from source there.
 
