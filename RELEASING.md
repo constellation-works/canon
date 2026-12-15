@@ -162,7 +162,7 @@ Do not move an existing tag; resolve a tag collision with Daniel. Fix a broken r
 
 ## A dry run
 
-Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and smoke-tests all four targets exactly as a tag does, and publishes and signs nothing.
+Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `install.sh`, `scripts/test-install.sh`, `scripts/release-publish.sh`, or `release-signing.pub` for an automatic dry run. For any other change, start Actions -> `release binaries` -> **Run workflow** to request one by hand. Either way it builds and runs installer smoke tests on all four targets, as a tag does. Those tests sign fixture checksums with a throwaway key; the dry run does not use the release signing key or publish a release.
 
 ## Install
 
