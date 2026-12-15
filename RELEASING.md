@@ -4,7 +4,7 @@ summary: Operator procedure for validating and tagging a canon release, which CI
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 ---
 
 # Releasing canon
@@ -16,7 +16,7 @@ Pushing the tag is the operator action that publishes; preparation, pull request
 ## Validate the candidate
 
 1. Fetch `agent-main`, check out the exact reviewed commit, and verify `git status --short` is empty and `git rev-parse HEAD` matches the approved SHA.
-2. Confirm hosted [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) passed for that SHA. If a newer commit replaced a waiting macOS run, start one with Actions -> `ci macos` -> **Run workflow** on a branch or tag at that SHA.
+2. Confirm hosted [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-macos.yml) completed with full native checks for that SHA. A prose-only Linux run can skip compilation, tests, and MSRV, while a prose-only or portable-diff macOS run can skip its native job. If either workflow lacks a full native run for the candidate SHA, dispatch that workflow with Actions -> `ci` or `ci macos` -> **Run workflow**, selecting a branch or tag at that exact SHA. Both workflows support manual dispatch.
 3. Confirm every version-bearing file agrees with the proposed version (see the table below), resolving any discrepancy before release.
 4. Run `CI=true STANDARDS_STRICT=1 make ci` and `cargo build --locked --release --bin canon`. Check `target/release/canon --version`, `--help`, and `init` then `lint` of a new canon in an isolated `CANON_ROOT` and directory. Record any live check not run.
 5. Compile the version's section of [CHANGELOG.md](CHANGELOG.md) (`## X.Y.Z - <date>`) from work merged since the last release, with any `### Breaking` migrations, and review it and the compatibility disposition with Daniel. It is the release notes. Land it, with the version bump, in a preparation pull request into `agent-main`, and tag only its merged commit once the required checks above passed on that commit.
