@@ -196,6 +196,28 @@ fn skips_when_no_base_ref_resolves() {
 }
 
 #[test]
+fn comparison_ignores_git_trace_and_unrelated_broken_refs() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    let plain = guard(&fixture, &root);
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    let traced = guard_with(&fixture, &root, "python3", None, &[("GIT_TRACE", "1")]);
+    assert_eq!(
+        traced.status.code(),
+        plain.status.code(),
+        "{}",
+        text(&traced.stderr)
+    );
+    assert_eq!(traced.stdout, plain.stdout);
+
+    let descendant = root.join(".git/refs/remotes/origin/agent-main/topic");
+    std::fs::create_dir_all(descendant.parent().unwrap()).unwrap();
+    std::fs::write(descendant, "not an object id\n").unwrap();
+    write(&root, UNIT, "//! Rule tests.\nfn t() {}\n");
+    assert!(rejected(&guard(&fixture, &root)).contains(UNIT));
+}
+
+#[test]
 fn fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
     for relative_ref in ["heads/agent-main", "remotes/origin/agent-main"] {
         let fixture = Fixture::new();
@@ -211,7 +233,7 @@ fn fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
             std::fs::write(&ref_path, contents).unwrap();
             let errors = failed_on_git(&guard(&fixture, &root));
             assert!(
-                errors.contains("for-each-ref") || errors.contains("rev-parse --verify"),
+                errors.contains("symbolic-ref") || errors.contains("rev-parse --verify"),
                 "{errors}"
             );
         }

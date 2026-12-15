@@ -376,6 +376,40 @@ fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
 }
 
 #[test]
+fn check_doc_frontmatter_ignores_git_trace_and_unrelated_broken_refs() {
+    let (temp, script) = base_repo();
+    let plain = run_check(&temp, &script);
+    assert_eq!(plain.0, 0, "{}", plain.2);
+    let traced = temp
+        .command("python3")
+        .arg(&script)
+        .env("GIT_TRACE", "1")
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(
+        traced.status.code(),
+        Some(plain.0),
+        "{}",
+        String::from_utf8_lossy(&traced.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&traced.stdout), plain.1);
+
+    let descendant = temp
+        .path()
+        .join(".git/refs/remotes/origin/agent-main/topic");
+    fs::create_dir_all(descendant.parent().unwrap()).unwrap();
+    fs::write(descendant, "not an object id\n").unwrap();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("updated_date unchanged"), "{stderr}");
+}
+
+#[test]
 fn check_doc_frontmatter_fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
     for relative_ref in ["heads/agent-main", "remotes/origin/agent-main"] {
         let (temp, script) = base_repo();
@@ -395,7 +429,7 @@ fn check_doc_frontmatter_fails_when_base_ref_is_malformed_or_points_to_a_missing
             assert_eq!(code, 1, "{stdout}{stderr}");
             assert!(
                 stderr.contains("content-edit check: git failed")
-                    && (stderr.contains("for-each-ref") || stderr.contains("rev-parse --verify")),
+                    && (stderr.contains("symbolic-ref") || stderr.contains("rev-parse --verify")),
                 "{stderr}"
             );
             assert!(
