@@ -27,7 +27,9 @@ neither ref resolves, or the script's root is not a git work tree root, one
 `skip` line is printed and this check passes. Any other Git failure (a missing
 executable, a command past `CHECK_DOC_FRONTMATTER_GIT_TIMEOUT` seconds, default
 60, or a nonzero exit) is a breach, so an unreadable base never passes as a
-new document. A frontmatter-only change, a
+new document. SIGTERM, SIGHUP or SIGINT while Git runs stops Git's isolated
+process group (SIGTERM, a short grace, then SIGKILL, then reap) and exits
+128 plus the signal number without a verdict. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
 Limit: the check requires a different date, not the correct one, and cannot
 see an edit made on the same calendar day after an earlier bump.
@@ -36,6 +38,7 @@ Prints one line per breach and exits 1 when there is one.
 """
 
 from pathlib import Path
+import contextlib
 import ctypes
 import re
 import os
@@ -53,6 +56,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 GIT_TIMEOUT = int(os.environ.get("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "60"))
+GIT_GRACE = 0.5  # seconds between SIGTERM and SIGKILL for the Git group
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 NUMBERED_FIELDS = (
@@ -384,6 +388,48 @@ def _git_exited(pid):
     return ctypes.cast(info, ctypes.POINTER(ctypes.c_int))[3] != 0
 
 
+class Cancelled(BaseException):
+    """The checker was told to stop (SIGTERM, SIGHUP or SIGINT) while Git ran.
+
+    A `BaseException` so no `except GitError` or `except Exception` turns a
+    cancellation into a breach report or, worse, a clean comparison.
+    """
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+CANCEL_SIGNALS = tuple(
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)
+)
+
+
+@contextlib.contextmanager
+def _cancellation():
+    """Record a cancellation signal in `pending` instead of dying on the spot.
+
+    Git runs in its own session, so the checker's foreground group no longer
+    reaches it; the run loop must see the request, stop the Git group and only
+    then give up. A signal that was ignored on entry stays ignored, and
+    handlers cannot be installed off the main thread.
+    """
+    pending = []
+    saved = {}
+    for sig in CANCEL_SIGNALS:
+        try:
+            if signal.getsignal(sig) == signal.SIG_IGN:
+                continue
+            saved[sig] = signal.signal(sig, lambda signum, frame: pending.append(signum))
+        except ValueError:
+            break
+    try:
+        yield pending
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
 def _git_run(*args, env=None):
     """Run git in the root with a bounded lifetime for its process group."""
     command = " ".join(["git", *args])
@@ -391,7 +437,7 @@ def _git_run(*args, env=None):
         # Files avoid a full pipe blocking Git while we observe its exit without
         # reaping it. The unreaped leader reserves the process group ID until
         # the final sweep has stopped any inherited helpers.
-        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        with _cancellation() as pending, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             process = subprocess.Popen(
                 ["git", "-C", str(ROOT), *args],
                 stdin=subprocess.DEVNULL,
@@ -402,16 +448,23 @@ def _git_run(*args, env=None):
             )
             try:
                 deadline = time.monotonic() + GIT_TIMEOUT
-                while not _git_exited(process.pid):
+                while not pending and not _git_exited(process.pid):
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         _signal_git_group(process, signal.SIGTERM)
-                        time.sleep(0.5)
+                        time.sleep(GIT_GRACE)
                         raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
                     time.sleep(min(0.01, remaining))
+                if pending:
+                    # Ask politely, give the group a moment, then the sweep
+                    # below kills the survivors and reaps the leader.
+                    _signal_git_group(process, signal.SIGTERM)
+                    time.sleep(GIT_GRACE)
             finally:
                 _signal_git_group(process, signal.SIGKILL)
                 process.wait()
+            if pending:
+                raise Cancelled(pending[0])
             stdout.seek(0)
             stderr.seek(0)
             return subprocess.CompletedProcess(process.args, process.returncode, stdout.read(), stderr.read())
@@ -681,4 +734,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Cancelled as cancelled:
+        print(f"doc-frontmatter: cancelled by signal {cancelled.signum}; no comparison was made", file=sys.stderr)
+        sys.exit(128 + cancelled.signum)

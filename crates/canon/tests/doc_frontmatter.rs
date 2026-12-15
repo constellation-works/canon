@@ -736,3 +736,135 @@ finally:
         }
     }
 }
+
+#[test]
+fn check_doc_frontmatter_stops_and_reaps_git_when_cancelled() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    // The Git leader exits politely on SIGTERM and records it. Its helper
+    // ignores SIGTERM, so only the SIGKILL escalation stops it. Alarms bound
+    // both if the checker never cleans up.
+    let helper = temp.path().join("cancel-helper.py");
+    fs::write(
+        &helper,
+        r#"import os, pathlib, signal, sys, time
+ready, marker, survivor = map(pathlib.Path, sys.argv[1:4])
+if os.fork() == 0:
+    for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
+    signal.alarm(8)
+    survivor.write_text(str(os.getpid()))
+    while True:
+        signal.pause()
+def finish(signum, frame):
+    marker.write_text(str(signum))
+    os._exit(0)
+signal.signal(signal.SIGTERM, finish)
+signal.alarm(8)
+while not survivor.exists():
+    time.sleep(0.01)
+ready.write_text('1')
+while True:
+    signal.pause()
+"#,
+    )
+    .unwrap();
+    // Runs in the checker's own process: the group must get SIGTERM, then
+    // SIGKILL, both before the leader is reaped, and the leader must be reaped.
+    let recorder = r#"
+import os, runpy, subprocess, sys
+real_killpg = os.killpg
+real_popen = subprocess.Popen
+children = {}
+signals = []
+def spawn(*args, **kwargs):
+    process = real_popen(*args, **kwargs)
+    children[process.pid] = process
+    return process
+subprocess.Popen = spawn
+def record(pid, sig):
+    assert children[pid].returncode is None, 'signal after reaping'
+    signals.append(sig)
+    return real_killpg(pid, sig)
+os.killpg = record
+try:
+    runpy.run_path(sys.argv[1], run_name='__main__')
+finally:
+    import signal
+    assert signals[-2:] == [signal.SIGTERM, signal.SIGKILL], signals
+    leader = next(child for child in children.values() if 'show' in child.args)
+    assert leader.returncode is not None, 'leader was not reaped'
+    try:
+        os.waitpid(leader.pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    else:
+        raise AssertionError('leader remains waitable')
+"#;
+    let driver = r#"
+import os, pathlib, signal, subprocess, sys, time
+recorder, script, signame, ready, marker, survivor = sys.argv[1:7]
+ready, marker, survivor = map(pathlib.Path, (ready, marker, survivor))
+checker = subprocess.Popen(
+    [sys.executable, '-c', recorder, script],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+)
+def alive(pid):
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith('Z')
+try:
+    deadline = time.monotonic() + 8
+    while not ready.exists():
+        assert checker.poll() is None and time.monotonic() < deadline, 'git never started'
+        time.sleep(0.01)
+    started = time.monotonic()
+    os.kill(checker.pid, getattr(signal, signame))
+    out, err = checker.communicate(timeout=10)
+    elapsed = time.monotonic() - started
+finally:
+    if checker.poll() is None:
+        os.killpg(checker.pid, signal.SIGKILL)
+        checker.wait()
+pid = int(survivor.read_text())
+settle = time.monotonic() + 2
+while alive(pid) and time.monotonic() < settle:
+    time.sleep(0.02)
+try:
+    assert not alive(pid), 'a SIGTERM-ignoring survivor outlived the checker'
+    assert marker.read_text() == str(signal.SIGTERM.value), 'the leader never got SIGTERM'
+    assert checker.returncode == 128 + getattr(signal, signame).value, (checker.returncode, err)
+    assert 'ok (' not in out, out
+    assert 'cancelled' in err and 'AssertionError' not in err, err
+    assert elapsed < 6, elapsed
+finally:
+    if alive(pid):
+        os.kill(pid, signal.SIGKILL)
+print('driver-ok')
+"#;
+    for signame in ["SIGTERM", "SIGINT", "SIGHUP"] {
+        let ready = temp.path().join(format!("ready-{signame}"));
+        let marker = temp.path().join(format!("marker-{signame}"));
+        let survivor = temp.path().join(format!("survivor-{signame}"));
+        let action = format!("exec python3 {helper:?} {ready:?} {marker:?} {survivor:?}");
+        let (_wrapper, path) = git_that(&temp, "show", &action);
+        let out = temp
+            .command("python3")
+            .args(["-c", driver, recorder])
+            .arg(&script)
+            .args([signame])
+            .args([&ready, &marker, &survivor])
+            .env("PATH", &path)
+            .output_with_deadline()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.contains("driver-ok"),
+            "{signame}: {stdout}{stderr}"
+        );
+    }
+}
