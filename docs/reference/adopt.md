@@ -52,7 +52,7 @@ All requested ids change or none do. Only the bytes inside `[adopt] standards` c
 
 Comments, key order and layout everywhere else stay untouched, including comments inside the `standards` array. `adopt` parses the new text back before replacing `canon.toml` whole by staging and renaming it, preserving its file mode.
 
-`adopt` checks only each id's form (`STD-nn`). Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
+`adopt` checks each id's form (`STD-nn`), that no id is repeated or already declared, and that an existing `canon.toml` parses. It reads no canon, so it does not check an id against one. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
 
 `canon sync` resolves each id against the canon commit it vendors and refuses an unknown id (`standard_unknown`) or a retired format 1 id (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
 
@@ -144,7 +144,7 @@ With `--json`, `fetch` returns one object:
 | `--canon <DIR>` | None (uses the mirror from `canon fetch`) | Local clone of the canon to read instead of the mirror |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-`sync` never fetches a mirror; without one (and without `--canon`), it fails with `canon_not_fetched`.
+`sync` never updates a mirror's refs; only `canon fetch` does. Its publication check may add objects to a mirror (see above). Without a mirror (and without `--canon`), it fails with `canon_not_fetched`.
 
 It writes the files listed in [format.md §7](../format.md#7-an-adopters-vendored-copy) and rewrites the managed block in `[adopt] instruction_file` (default `AGENTS.md`; a symlink is followed and kept). It removes only files and directories it owns and no longer vendors, before writing new files, so a path changing between file and directory is replaced cleanly.
 
