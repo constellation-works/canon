@@ -26,8 +26,12 @@ compared, so committed, staged, unstaged and untracked edits all count. When
 neither ref resolves, or the script's root is not a git work tree root, one
 `skip` line is printed and this check passes. Any other Git failure (a missing
 executable, a command past `CHECK_DOC_FRONTMATTER_GIT_TIMEOUT` seconds, default
-60, or a nonzero exit) is a breach, so an unreadable base never passes as a
-new document. SIGTERM, SIGHUP or SIGINT while Git runs stops Git's isolated
+60, a command whose stdout passes `CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT`
+bytes, default 16 MiB, one whose stderr passes 8 KiB, or a nonzero exit) is a
+breach, so an unreadable base never passes as a new document and a partial
+base blob is never compared. Output past a limit stops Git's process group
+like a timeout (STD-03 R15); the diagnostic carries the first stderr bytes
+and says it is truncated. SIGTERM, SIGHUP or SIGINT while Git runs stops Git's isolated
 process group (SIGTERM, a short grace, then SIGKILL, then reap) and exits
 128 plus the signal number without a verdict. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
@@ -59,29 +63,28 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _git_timeout():
-    """Validate CHECK_DOC_FRONTMATTER_GIT_TIMEOUT at load (STD-02 R28)."""
-    raw = os.environ.get("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "60")
+def _positive_int_env(name, default, unit):
+    """Validate the positive integer environment variable `name` at load (STD-02 R28)."""
+    raw = os.environ.get(name, str(default))
     try:
         value = int(raw)
     except (TypeError, ValueError):
-        print(
-            "doc-frontmatter: CHECK_DOC_FRONTMATTER_GIT_TIMEOUT must be a positive integer number of seconds, "
-            f"got {raw!r}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        value = 0
     if value <= 0:
         print(
-            "doc-frontmatter: CHECK_DOC_FRONTMATTER_GIT_TIMEOUT must be a positive integer number of seconds, "
-            f"got {raw!r}",
+            f"doc-frontmatter: {name} must be a positive integer number of {unit}, got {raw!r}",
             file=sys.stderr,
         )
         sys.exit(1)
     return value
 
 
-GIT_TIMEOUT = _git_timeout()
+GIT_TIMEOUT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "seconds")
+# Captured Git output is bounded (STD-03 R15): a stdout past the limit fails
+# closed rather than yielding a partial blob; stderr, which only feeds
+# diagnostics, has a small fixed limit.
+GIT_STDOUT_LIMIT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", 16 * 1024 * 1024, "bytes")
+GIT_STDERR_LIMIT = 8 * 1024
 GIT_GRACE = 0.5  # seconds between SIGTERM and SIGKILL for the Git group
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
@@ -485,6 +488,25 @@ def _cancellation():
             signal.signal(sig, handler)
 
 
+def _check_output_limits(command, process, stdout, stderr):
+    """Stop the Git group and raise GitError when either captured output passed its limit.
+
+    Git writes to files, so the sizes are observed, not read; the caller's
+    final sweep reaps the group. The partial output is never returned.
+    """
+    if os.fstat(stdout.fileno()).st_size > GIT_STDOUT_LIMIT:
+        _signal_git_group(process, signal.SIGKILL)
+        raise GitError(f"`{command}` wrote more than {GIT_STDOUT_LIMIT} bytes to stdout")
+    if os.fstat(stderr.fileno()).st_size > GIT_STDERR_LIMIT:
+        _signal_git_group(process, signal.SIGKILL)
+        stderr.seek(0)
+        excerpt = stderr.read(GIT_STDERR_LIMIT).decode("utf-8", "replace").strip()
+        raise GitError(
+            f"`{command}` wrote more than {GIT_STDERR_LIMIT} bytes to stderr; "
+            f"first {GIT_STDERR_LIMIT} bytes (truncated): {excerpt}"
+        )
+
+
 def _git_run(*args, env=None):
     """Run git in the root with a bounded lifetime for its process group."""
     command = " ".join(["git", *args])
@@ -504,6 +526,7 @@ def _git_run(*args, env=None):
             try:
                 deadline = time.monotonic() + GIT_TIMEOUT
                 while not pending and not _git_exited(process.pid):
+                    _check_output_limits(command, process, stdout, stderr)
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         _signal_git_group(process, signal.SIGTERM)
@@ -515,6 +538,8 @@ def _git_run(*args, env=None):
                     # below kills the survivors and reaps the leader.
                     _signal_git_group(process, signal.SIGTERM)
                     time.sleep(GIT_GRACE)
+                else:
+                    _check_output_limits(command, process, stdout, stderr)
             finally:
                 try:
                     _signal_git_group(process, signal.SIGKILL)
@@ -529,7 +554,9 @@ def _git_run(*args, env=None):
                 raise Cancelled(pending[0])
             stdout.seek(0)
             stderr.seek(0)
-            return subprocess.CompletedProcess(process.args, process.returncode, stdout.read(), stderr.read())
+            return subprocess.CompletedProcess(
+                process.args, process.returncode, stdout.read(GIT_STDOUT_LIMIT), stderr.read(GIT_STDERR_LIMIT)
+            )
     except OSError as err:
         raise GitError(f"could not run `{command}`: {err}")
 

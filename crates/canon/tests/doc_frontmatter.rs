@@ -590,6 +590,84 @@ fn check_doc_frontmatter_fails_when_git_times_out() {
 }
 
 #[test]
+fn check_doc_frontmatter_fails_closed_when_git_stdout_passes_the_limit() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    // A prefix of the real blob, with the dates a comparison would pass on, so
+    // using the partial output would hide the breach.
+    let action = "printf -- '---\\ntype: guide\\nsummary: A guide.\\ncreated_date: 2026-01-01\\n\
+                  updated_date: 2026-01-01\\n---\\n\\nOld body.\\n'; \\
+                  head -c 20000 /dev/zero | tr '\\0' x; exit 0";
+    let (_wrapper, path) = git_that(&temp, "show", action);
+    let env = [("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", "4096")];
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &env);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: git cannot read the base version")
+            && stderr.contains("more than 4096 bytes to stdout"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("ok ("), "{stdout}");
+}
+
+#[test]
+fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
+    let (temp, script) = base_repo();
+    let helper = temp.path().join("helper.py");
+    let marker = temp.path().join("helper-exit");
+    fs::write(
+        &helper,
+        "import pathlib, signal, sys\n\
+         marker = pathlib.Path(sys.argv[1])\n\
+         def finish(signum, frame):\n    marker.write_text(str(signum))\n    sys.exit(0)\n\
+         signal.signal(signal.SIGTERM, finish)\n\
+         signal.signal(signal.SIGALRM, finish)\n\
+         signal.alarm(2)\n\
+         signal.pause()\n",
+    )
+    .unwrap();
+    // Flood stderr, then leave a helper running in the group.
+    let action = format!(
+        "head -c 200000 /dev/zero | tr '\\0' e >&2; \\
+         python3 {helper:?} {marker:?} </dev/null >/dev/null 2>&1"
+    );
+    let (_wrapper, path) = git_that(&temp, "show", &action);
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while !marker.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: git cannot read the base version")
+            && stderr.contains("more than 8192 bytes to stderr")
+            && stderr.contains("(truncated)"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.len() < 20_000,
+        "diagnostic must stay bounded: {} bytes",
+        stderr.len()
+    );
+    // SIGKILL leaves no handler to run: the marker proves the helper did not
+    // outlive the group, never that it was TERMed, so it must be absent and
+    // the helper process gone.
+    assert!(
+        !marker.exists(),
+        "helper must be killed, not left to finish its alarm"
+    );
+}
+
+#[test]
 fn check_doc_frontmatter_stops_git_helpers_on_timeout() {
     let (temp, script) = base_repo();
     let helper = temp.path().join("helper.py");
