@@ -190,6 +190,35 @@ def local_module():\n    import subprocess as sp\n    sp.run(['true'], timeout=5
 }
 
 #[test]
+fn python_global_imports_resolve_in_declaring_and_other_functions() {
+    let fixture = Fixture::new();
+    let root = fixture.elsewhere("tree");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    write(&root, "scripts/test-children.baseline", "");
+    let python = "plugin/.orbit-plugin/tests/zz_plant.py";
+    write(
+        &root,
+        python,
+        r#"def setup():
+    global run
+    from subprocess import run
+    run(['a'])
+def test():
+    run(['b'])
+"#,
+    );
+    let result = guard(&fixture, &root);
+    assert_eq!(result.status.code(), Some(1));
+    let errors = text(&result.stderr);
+    assert_eq!(errors.lines().count(), 2, "{errors}");
+    for expected in ["zz_plant.py:4:run", "zz_plant.py:6:run"] {
+        assert!(errors.contains(expected), "{errors}");
+    }
+}
+
+#[test]
 fn baseline_tracks_call_content_not_line_number() {
     let fixture = Fixture::new();
     let root = fixture.elsewhere("tree");

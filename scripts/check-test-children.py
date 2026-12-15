@@ -160,6 +160,10 @@ class PythonCalls(ast.NodeVisitor):
 
     def binding(self, scope, name):
         while scope:
+            if scope == self.root:
+                imported = self.imports.get((scope, name))
+                if imported:
+                    return imported
             try:
                 symbol = scope.lookup(name)
             except KeyError:
