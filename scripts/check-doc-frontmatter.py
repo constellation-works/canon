@@ -30,8 +30,11 @@ executable, a command past `CHECK_DOC_FRONTMATTER_GIT_TIMEOUT` seconds, default
 bytes, default 16 MiB, one whose stderr passes 8 KiB, or a nonzero exit) is a
 breach, so an unreadable base never passes as a new document and a partial
 base blob is never compared. Output past a limit stops Git's process group
-like a timeout (STD-03 R15); the diagnostic carries the first stderr bytes
-and says it is truncated. SIGTERM, SIGHUP or SIGINT while Git runs stops Git's isolated
+with SIGKILL directly, unlike a timeout (SIGTERM, a GIT_GRACE wait, then
+SIGKILL in the final sweep) (STD-03 R15); an oversized stderr diagnostic
+carries the first stderr bytes and says it is truncated, while oversized
+stdout fails closed with a byte-limit message. SIGTERM, SIGHUP or SIGINT
+while Git runs stops Git's isolated
 process group (SIGTERM, a short grace, then SIGKILL, then reap) and exits
 128 plus the signal number without a verdict. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
