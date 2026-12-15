@@ -26,9 +26,9 @@ Both [Linux CI](.github/workflows/ci.yml) and [macOS CI](.github/workflows/ci-ma
 
 Pull requests target `agent-main`. [Linux CI](.github/workflows/ci.yml) runs `make ci` and `make msrv`. [macOS CI](.github/workflows/ci-macos.yml) runs `make ci` unless every changed file in a pull request meets the portable-diff rules below. A skipped macOS job is intentional; Linux CI remains required.
 
-The portable exception covers ordinary text additions, modifications, and deletions consisting only of Markdown files at the repository root, under `docs/`, or directly under `npm/`, plus eligible Rust paths. Rust files qualify under `*-core/src/app/`, `*-core/src/format/`, `cw-base/src/`, or crate test directories. Their paths and old or new contents must contain no portability-risk markers, such as platform APIs or filesystem and process behavior.
+The portable exception covers ordinary text additions, modifications, and deletions (old and new contents contain no NUL byte) consisting only of Markdown files at the repository root, under `docs/`, or directly under `npm/`, plus eligible Rust paths. Rust files qualify under `*-core/src/app/`, `*-core/src/format/`, `cw-base/src/`, or crate test directories. Rust paths and their old or new contents must also contain no portability-risk markers, such as platform APIs or filesystem and process behavior.
 
-The workflow checks diffs on Ubuntu and runs macOS CI if detection fails or cannot establish that every changed file is portable. Other paths, binary or symlink changes, and Rust changes with risk markers keep native coverage enabled. To request native coverage for an otherwise portable pull request, ask a maintainer to dispatch the `ci macos` workflow on the pull request's head ref.
+The workflow checks diffs on Ubuntu and runs macOS CI if detection fails or cannot establish that every changed file is portable. Other paths, binary (NUL-containing) Markdown or Rust changes, symlink changes, and Rust changes with risk markers keep native coverage enabled. To request native coverage for an otherwise portable pull request, ask a maintainer to dispatch the `ci macos` workflow on the pull request's head ref.
 
 Before handing a change over, run the relevant gates:
 
