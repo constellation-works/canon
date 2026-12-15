@@ -410,16 +410,39 @@ def _git(*args, env=None):
 def _ref_exists(ref):
     """True when `ref` names a commit, False when it is absent.
 
-    `rev-parse --verify --quiet` exits 1 only for a ref that does not resolve;
-    every other failure is git's, not the ref's, and raises GitError.
+    Enumerating the full ref name distinguishes an absent ref from one that
+    exists but has malformed contents. Once present, it must also resolve to
+    a commit; a missing or invalid target is a Git failure, not absence.
     """
+    full_ref = {
+        "origin/agent-main": "refs/remotes/origin/agent-main",
+        "agent-main": "refs/heads/agent-main",
+    }.get(ref)
+    if full_ref is None:
+        raise GitError(f"unsupported base ref `{ref}`")
+
+    listed = _git_run("for-each-ref", "--format=%(refname)", full_ref)
+    if listed.returncode != 0:
+        detail = listed.stderr.decode("utf-8", "replace").strip() or "no error output"
+        raise GitError(
+            f"`git for-each-ref {full_ref}` exited {listed.returncode}: {detail}"
+        )
+    if listed.stderr:
+        detail = listed.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"`git for-each-ref {full_ref}` reported: {detail}")
+    if full_ref not in listed.stdout.decode("utf-8", "replace").splitlines():
+        return False
+
     done = _git_run("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     if done.returncode == 0:
         return True
-    if done.returncode == 1:
-        return False
-    detail = done.stderr.decode("utf-8", "replace").strip() or "no error output"
-    raise GitError(f"`git rev-parse --verify {ref}` exited {done.returncode}: {detail}")
+    detail = (
+        done.stderr.decode("utf-8", "replace").strip()
+        or "the ref does not resolve to a commit"
+    )
+    raise GitError(
+        f"`git rev-parse --verify {ref}^{{commit}}` exited {done.returncode}: {detail}"
+    )
 
 
 def _in_work_tree_root():

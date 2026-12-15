@@ -375,6 +375,38 @@ fn check_doc_frontmatter_skips_the_content_check_without_a_base_ref() {
     assert_eq!(stdout.matches("skip").count(), 1, "{stdout}");
 }
 
+#[test]
+fn check_doc_frontmatter_fails_when_base_ref_is_malformed_or_points_to_a_missing_object() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+
+    for relative_ref in ["heads/agent-main", "remotes/origin/agent-main"] {
+        let ref_path = temp.path().join(".git/refs").join(relative_ref);
+        fs::create_dir_all(ref_path.parent().unwrap()).unwrap();
+        for contents in [
+            "not an object id\n".to_owned(),
+            format!("{}\n", "a".repeat(40)),
+        ] {
+            fs::write(&ref_path, contents).unwrap();
+            let (code, stdout, stderr) = run_check(&temp, &script);
+            assert_eq!(code, 1, "{stdout}{stderr}");
+            assert!(
+                stderr.contains("content-edit check: git failed")
+                    && (stderr.contains("for-each-ref") || stderr.contains("rev-parse --verify")),
+                "{stderr}"
+            );
+            assert!(
+                !stdout.contains("skip") && !stdout.contains("ok ("),
+                "{stdout}"
+            );
+        }
+    }
+}
+
 /// The fixture's `PATH` with a `git` wrapper first. The wrapper runs `action`
 /// (shell) when `subcommand` is among its arguments and is the real git
 /// otherwise. The returned root owns the wrapper and must outlive the run.
