@@ -369,6 +369,12 @@ def _signal_git_group(process, sig):
         os.killpg(process.pid, sig)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        # Darwin refuses to signal a group whose only members are zombies,
+        # such as the exited leader this module keeps unreaped. Anything else
+        # is a real refusal.
+        if not (sys.platform == "darwin" and _git_exited(process.pid)):
+            raise
 
 
 def _git_exited(pid):
