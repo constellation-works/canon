@@ -945,19 +945,34 @@ fn check_doc_frontmatter_treats_an_absent_base_path_as_a_new_document() {
 fn check_doc_frontmatter_sweeps_git_before_reaping_on_success_and_failure() {
     let (temp, script) = base_repo();
     let recorder = r#"
-import ctypes, os, runpy, signal, subprocess, sys
+import ctypes, errno, os, runpy, signal, subprocess, sys
+scenario = sys.argv[2] if len(sys.argv) > 2 else 'normal'
 real_killpg = os.killpg
 real_popen = subprocess.Popen
-merge_base = []
+merge_base = {}
 setup_sweeps = []
 sweeps = []
+waits = []
 def spawn(*args, **kwargs):
     process = real_popen(*args, **kwargs)
     if args[0][3] == 'merge-base':
-        merge_base.append(process.pid)
+        merge_base[process.pid] = process
+        real_wait = process.wait
+        def wait(*wait_args, **wait_kwargs):
+            waits.append(process.pid)
+            return real_wait(*wait_args, **wait_kwargs)
+        process.wait = wait
     return process
 subprocess.Popen = spawn
+if scenario == 'refused':
+    def process_table(args, **kwargs):
+        pid = next(iter(merge_base))
+        # Keep Darwin's zombie-only exception from swallowing the injected refusal.
+        return subprocess.CompletedProcess(args, 0, f'{pid} {pid} Z\n{pid + 1} {pid} S\n', '')
+    subprocess.run = process_table
 def record(pid, sig):
+    if pid in merge_base:
+        assert pid not in waits, 'signal after reaping'
     if pid in merge_base and sig == signal.SIGKILL:
         # WNOWAIT observes the kernel's child state without reaping it.
         if hasattr(os, 'waitid'):
@@ -969,6 +984,8 @@ def record(pid, sig):
             assert waitid(1, pid, ctypes.byref(info), 0x04 | 0x01 | 0x20) == 0, 'leader already reaped'
             assert ctypes.cast(info, ctypes.POINTER(ctypes.c_int))[3] == pid, 'leader not exited'
         sweeps.append(pid)
+        if scenario == 'refused':
+            raise PermissionError(errno.EPERM, 'synthetic final sweep denial')
     elif pid not in merge_base and sig == signal.SIGKILL:
         setup_sweeps.append(pid)
     return real_killpg(pid, sig)
@@ -977,7 +994,17 @@ try:
     runpy.run_path(sys.argv[1], run_name='__main__')
 finally:
     assert setup_sweeps, 'expected setup sweeps'
-    assert len(merge_base) == 1 and sweeps == merge_base, 'missing merge-base sweep despite setup sweeps'
+    assert len(merge_base) == 1 and sweeps == list(merge_base), 'missing merge-base sweep despite setup sweeps'
+    if scenario == 'refused':
+        pid, process = next(iter(merge_base.items()))
+        assert waits == [pid], f'leader was not waited after the refused sweep: {waits}'
+        assert process.returncode is not None, 'leader was not reaped before the cleanup error escaped'
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
+        else:
+            raise AssertionError('leader remains waitable after the cleanup error escaped')
 "#;
     let original = fs::read_to_string(&script).unwrap();
     let sweep = concat!(
@@ -989,14 +1016,24 @@ finally:
         sweep,
         "                    if args[0] != 'merge-base':\n                        _signal_git_group(process, signal.SIGKILL)\n                except OSError:",
     );
-    for (action, expected) in [(":", 0), ("echo 'fatal: broken' >&2; exit 128", 1)] {
+    for (action, expected, scenario) in [
+        (":", 0, "normal"),
+        ("echo 'fatal: broken' >&2; exit 128", 1, "normal"),
+        (":", 1, "refused"),
+    ] {
         let (_wrapper, path) = git_that(&temp, "merge-base", action);
-        for mutated in [false, true] {
+        let mutations = if scenario == "refused" {
+            vec![false]
+        } else {
+            vec![false, true]
+        };
+        for mutated in mutations {
             fs::write(&script, if mutated { &mutant } else { &original }).unwrap();
             let out = temp
                 .command("python3")
                 .args(["-c", recorder])
                 .arg(&script)
+                .arg(scenario)
                 .env("PATH", &path)
                 .output_with_deadline()
                 .unwrap();
@@ -1011,6 +1048,13 @@ finally:
                 continue;
             }
             assert_eq!(out.status.code(), Some(expected), "{stdout}{stderr}");
+            if scenario == "refused" {
+                assert!(
+                    stderr.contains("synthetic final sweep denial"),
+                    "cleanup error did not propagate after reaping: {stderr}"
+                );
+                continue;
+            }
             if expected == 0 {
                 assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
             } else {
