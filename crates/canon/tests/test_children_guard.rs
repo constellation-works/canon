@@ -16,6 +16,7 @@ mod support;
 
 use std::path::Path;
 use std::process::Output;
+
 use support::{CommandDeadline, Fixture, text};
 
 fn write(root: &Path, name: &str, contents: &str) {

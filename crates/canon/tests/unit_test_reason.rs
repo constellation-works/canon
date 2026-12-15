@@ -17,6 +17,7 @@ mod support;
 
 use std::path::Path;
 use std::process::Output;
+
 use support::{CommandDeadline, Fixture, text};
 
 const UNIT: &str = "crates/canon-core/src/app/x/tests/rule.rs";
