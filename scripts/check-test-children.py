@@ -9,6 +9,8 @@ aliases and names imported from subprocess; a missing or None timeout is
 unbounded. This is not a process lifecycle verifier.
 """
 import ast
+from collections import Counter
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -64,6 +66,30 @@ def has_effective_timeout(call):
                for keyword in call.keywords)
 
 
+def identity(relative, name, content):
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    return f"{relative}:{name}:{digest}"
+
+
+def rust_statement(source, masked, match):
+    # Delimiters in comments and literals were masked, so they cannot split a
+    # statement. Preserve literal bytes and token boundaries in the identity.
+    start = max(masked.rfind(char, 0, match.start()) for char in ";{}") + 1
+    end = masked.find(";", match.end())
+    if end < 0:
+        end = match.end()
+    statement = source[start:end]
+    tokens = []
+    position = 0
+    for token in RUST_TOKEN.finditer(statement):
+        tokens.extend(re.findall(r"\w+|[^\s]", statement[position:token.start()]))
+        if not token.group().startswith(("//", "/*")):
+            tokens.append(token.group())
+        position = token.end()
+    tokens.extend(re.findall(r"\w+|[^\s]", statement[position:]))
+    return repr(tokens)
+
+
 def sites():
     found = []
     rust_paths = {path for pattern in RUST_TEST_GLOBS
@@ -72,10 +98,13 @@ def sites():
         relative = path.relative_to(ROOT)
         if relative.parts[:4] == ("crates", "canon", "tests", "support"):
             continue
-        source = mask_rust(path.read_text())
-        for match in RUST_CALL.finditer(source):
-            line = source.count('\n', 0, match.start()) + 1
-            found.append(f"{relative}:{line}:{match.group(1)}")
+        source = path.read_text()
+        masked = mask_rust(source)
+        for match in RUST_CALL.finditer(masked):
+            line = masked.count('\n', 0, match.start()) + 1
+            name = match.group(1)
+            found.append((identity(relative, name, rust_statement(source, masked, match)),
+                          f"{relative}:{line}:{name}"))
     for path in sorted((ROOT / "plugin/.orbit-plugin/tests").glob("*.py")):
         relative = path.relative_to(ROOT)
         tree = ast.parse(path.read_text(), filename=str(relative))
@@ -93,7 +122,8 @@ def sites():
                 continue
             name = subprocess_call(node.func, modules, functions)
             if name and not has_effective_timeout(node):
-                found.append(f"{relative}:{node.lineno}:{name}")
+                found.append((identity(relative, name, ast.dump(node, include_attributes=False)),
+                              f"{relative}:{node.lineno}:{name}"))
     return found
 
 
@@ -101,13 +131,17 @@ def main():
     found = sites()
     baseline = [line.strip() for line in BASELINE.read_text().splitlines()
                 if line.strip() and not line.startswith('#')]
-    if len(found) != len(set(found)) or len(baseline) != len(set(baseline)):
-        print("duplicate test-child site or baseline entry", file=sys.stderr)
-        return 1
-    new = set(found) - set(baseline)
-    stale = set(baseline) - set(found)
-    for entry in sorted(new):
-        print(f"{entry}: unbounded test child call (not in baseline)", file=sys.stderr)
+    remaining = Counter(baseline)
+    new = []
+    for key, location in found:
+        if remaining[key]:
+            remaining[key] -= 1
+        else:
+            new.append((key, location))
+    for key, location in sorted(new, key=lambda site: site[1]):
+        print(f"{location}: unbounded test child call (not in baseline) [identity: {key}]",
+              file=sys.stderr)
+    stale = list(remaining.elements())
     for entry in sorted(stale):
         print(f"{entry}: stale test-child baseline entry", file=sys.stderr)
     return int(bool(new or stale))

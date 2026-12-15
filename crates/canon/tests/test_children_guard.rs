@@ -16,6 +16,7 @@ mod support;
 
 use std::path::Path;
 use std::process::Output;
+
 use support::{CommandDeadline, Fixture, text};
 
 fn write(root: &Path, name: &str, contents: &str) {
@@ -145,4 +146,58 @@ fn rejects_python_children_without_an_effective_timeout() {
     );
     let result = guard(&fixture, &root);
     assert!(result.status.success(), "{}", text(&result.stderr));
+}
+
+#[test]
+fn baseline_tracks_call_content_not_line_number() {
+    let fixture = Fixture::new();
+    let root = fixture.elsewhere("tree");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-test-children.py");
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::copy(script, root.join("scripts/check-test-children.py")).unwrap();
+    let baseline = "scripts/test-children.baseline";
+    for (path, original, moved, replaced) in [
+        (
+            "crates/canon/tests/zz_plant.rs",
+            "fn plant() {\nCommand::new(\"one\").output();\n}\n",
+            "fn plant() {\n// moved\nCommand::new(\"one\").output();\n}\n",
+            "fn plant() {\n// moved\nCommand::new(\"two\").output();\n}\n",
+        ),
+        (
+            "plugin/.orbit-plugin/tests/zz_plant.py",
+            "import subprocess\nsubprocess.run(['one'])\n",
+            "import subprocess\n# moved\nsubprocess.run(['one'])\n",
+            "import subprocess\n# moved\nsubprocess.run(['two'])\n",
+        ),
+    ] {
+        write(&root, baseline, "");
+        write(&root, path, original);
+        let initial = guard(&fixture, &root);
+        let errors = text(&initial.stderr);
+        let identity = errors
+            .lines()
+            .next()
+            .unwrap()
+            .split(" [identity: ")
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(']');
+        write(&root, baseline, &format!("{identity}\n"));
+        write(&root, path, moved);
+        let result = guard(&fixture, &root);
+        assert!(result.status.success(), "{}", text(&result.stderr));
+        write(&root, path, replaced);
+        let result = guard(&fixture, &root);
+        let errors = text(&result.stderr);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(errors.contains(&format!("{path}:3:")), "{errors}");
+        assert!(
+            errors.contains("stale test-child baseline entry"),
+            "{errors}"
+        );
+        write(&root, path, "");
+        let result = guard(&fixture, &root);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(text(&result.stderr).contains("stale test-child baseline entry"));
+    }
 }
