@@ -55,7 +55,31 @@ except ImportError:
     yaml = None
 
 ROOT = Path(__file__).resolve().parent.parent
-GIT_TIMEOUT = int(os.environ.get("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "60"))
+
+
+def _git_timeout():
+    """Validate CHECK_DOC_FRONTMATTER_GIT_TIMEOUT at load (STD-02 R28)."""
+    raw = os.environ.get("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", "60")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        print(
+            "doc-frontmatter: CHECK_DOC_FRONTMATTER_GIT_TIMEOUT must be a positive integer number of seconds, "
+            f"got {raw!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    if value <= 0:
+        print(
+            "doc-frontmatter: CHECK_DOC_FRONTMATTER_GIT_TIMEOUT must be a positive integer number of seconds, "
+            f"got {raw!r}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    return value
+
+
+GIT_TIMEOUT = _git_timeout()
 GIT_GRACE = 0.5  # seconds between SIGTERM and SIGKILL for the Git group
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
