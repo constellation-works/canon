@@ -504,19 +504,16 @@ def _cancellation():
             signal.signal(sig, handler)
 
 
-def _check_output_limits(command, process, stdout, stderr):
-    """Stop the Git group and raise GitError when either captured output passed its limit.
+def _check_output_limits(command, stdout, stderr):
+    """Raise on oversized output and let the caller kill the group once in finally.
 
-    Git writes to files, so the sizes are observed, not read; the caller's
-    final sweep reaps the group. The partial output is never returned.
+    A second SIGKILL can race group exit on Darwin and obscure the limit
+    error with EPERM. Read the excerpt without moving the writer's offset.
     """
     if os.fstat(stdout.fileno()).st_size > GIT_STDOUT_LIMIT:
-        _signal_git_group(process, signal.SIGKILL)
         raise GitError(f"`{command}` wrote more than {GIT_STDOUT_LIMIT} bytes to stdout")
     if os.fstat(stderr.fileno()).st_size > GIT_STDERR_LIMIT:
-        _signal_git_group(process, signal.SIGKILL)
-        stderr.seek(0)
-        excerpt = stderr.read(GIT_STDERR_LIMIT).decode("utf-8", "replace").strip()
+        excerpt = os.pread(stderr.fileno(), GIT_STDERR_LIMIT, 0).decode("utf-8", "replace").strip()
         raise GitError(
             f"`{command}` wrote more than {GIT_STDERR_LIMIT} bytes to stderr; "
             f"first {GIT_STDERR_LIMIT} bytes (truncated): {excerpt}"
@@ -542,7 +539,7 @@ def _git_run(*args, env=None):
             try:
                 deadline = time.monotonic() + GIT_TIMEOUT
                 while not pending and not _git_exited(process.pid):
-                    _check_output_limits(command, process, stdout, stderr)
+                    _check_output_limits(command, stdout, stderr)
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         _signal_git_group(process, signal.SIGTERM)
@@ -555,7 +552,7 @@ def _git_run(*args, env=None):
                     _signal_git_group(process, signal.SIGTERM)
                     time.sleep(GIT_GRACE)
                 else:
-                    _check_output_limits(command, process, stdout, stderr)
+                    _check_output_limits(command, stdout, stderr)
             finally:
                 try:
                     _signal_git_group(process, signal.SIGKILL)
