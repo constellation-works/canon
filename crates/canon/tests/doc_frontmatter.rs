@@ -741,7 +741,30 @@ fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
         DOC_OLD.replace("Old body.", "New body."),
     )
     .unwrap();
-    let (code, stdout, stderr) = run_check_with(&temp, &script, &path, &[]);
+    // A second SIGKILL can hit a dying group on Darwin and mask the limit
+    // error with EPERM. Count real sweeps before the kernel can race us.
+    let recorder = r#"
+import os, runpy, signal, sys
+killpg = os.killpg
+swept = set()
+def record(pid, sig):
+    if sig == signal.SIGKILL:
+        assert pid not in swept, 'duplicate Git group sweep'
+        swept.add(pid)
+    return killpg(pid, sig)
+os.killpg = record
+runpy.run_path(sys.argv[1], run_name='__main__')
+"#;
+    let out = temp
+        .command("python3")
+        .args(["-c", recorder])
+        .arg(&script)
+        .env("PATH", &path)
+        .output_with_deadline()
+        .unwrap();
+    let code = out.status.code().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     while !marker.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -996,7 +1019,7 @@ sweeps = []
 waits = []
 def spawn(*args, **kwargs):
     process = real_popen(*args, **kwargs)
-    if args[0][3] == 'merge-base':
+    if args[0][0] == 'git' and args[0][3] == 'merge-base':
         merge_base[process.pid] = process
         real_wait = process.wait
         def wait(*wait_args, **wait_kwargs):
@@ -1006,7 +1029,10 @@ def spawn(*args, **kwargs):
     return process
 subprocess.Popen = spawn
 if scenario == 'refused':
+    real_run = subprocess.run
     def process_table(args, **kwargs):
+        if not merge_base:
+            return real_run(args, **kwargs)
         pid = next(iter(merge_base))
         # Keep Darwin's zombie-only exception from swallowing the injected refusal.
         return subprocess.CompletedProcess(args, 0, f'{pid} {pid} Z\n{pid + 1} {pid} S\n', '')
