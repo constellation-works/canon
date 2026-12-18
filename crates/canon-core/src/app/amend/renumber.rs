@@ -55,108 +55,67 @@ struct Plan {
     unread: Vec<String>,
 }
 
-/// The last version the retired standard `id` held, read from its last
-/// text under `retired/`.
-fn last_version(draft: &Draft, id: &str) -> Option<u32> {
-    let prefix = format!("{RETIRED}/{id}-");
-    let main = format!("/{id}.md");
-    draft
-        .tree
-        .files
-        .keys()
-        .find(|path| path.starts_with(&prefix) && path.ends_with(&main))
-        .and_then(|path| draft.text(path))
-        .and_then(|text| version(&text))
-}
-
-/// The clone of the adopter `declared` under `clones`, the commit at its
-/// `origin/<branch>` (`origin/HEAD` with no branch) and its vendored path
-/// there, as `status` finds an adopter; `None` for one that cannot be read.
-fn clone_of(
-    clones: Option<&Path>,
-    search_path: Option<OsString>,
-    declared: &config::Adopter,
-) -> Option<(Repository, String, String)> {
-    let plain = config::beneath(&declared.name) && !declared.name.contains(['/', '\\', ':']);
-    let path = clones.filter(|_| plain)?.join(&declared.name);
-    if !Worktree::new(path.clone()).holds_git() {
-        return None;
-    }
-    let reference = declared.branch.as_ref().map_or_else(
-        || "origin/HEAD".to_owned(),
-        |branch| format!("origin/{branch}"),
-    );
-    let repository = Repository::new(path, search_path);
-    let commit = repository.commit(&reference).ok()?;
-    let text = String::from_utf8(repository.read(&commit, config::FILE).ok()?).ok()?;
-    let adopt = config::parse_up_to(&text, config::LATEST).ok()?.adopt?;
-    Some((repository, commit, adopt.path))
-}
-
-/// Each adopter of the canon that still cites, without a version, a
-/// number of `given`: the first such file of each, as one line. The second
-/// list names each adopter that could not be read.
-fn citing(
+/// `renumber`: write `change` into the canon in `dir`.
+pub(super) fn renumber(
     ctx: &Ctx<'_>,
-    draft: &Draft,
-    clones: Option<&Path>,
-    given: &BTreeSet<String>,
-) -> Result<(Vec<String>, Vec<String>), Error> {
-    let mut blocking = Vec::new();
-    let mut unread = Vec::new();
-    for adopter in &draft.canon.declaration.adopter {
-        let Some((repository, commit, path)) =
-            clone_of(clones, ctx.state().search_path().cloned(), adopter)
-        else {
-            unread.push(adopter.name.clone());
-            continue;
-        };
-        let vendored = format!("{}/", path.trim_end_matches('/'));
-        let mut found: Vec<(String, String)> = Vec::new();
-        for cited in repository.cited_lines(&commit)? {
-            if cited.path.starts_with(&vendored) {
-                continue;
-            }
-            for id in cite::unversioned(&cited.line, given) {
-                if !found.iter().any(|(_, held)| *held == id) {
-                    found.push((cited.path.clone(), id));
-                }
-            }
-        }
-        for (path, id) in found {
-            blocking.push(format!("{} cites {id} in {path}", adopter.name));
-        }
+    dir: PathBuf,
+    change: &Change,
+    expected: Option<&str>,
+) -> Result<Amended, Error> {
+    let mut draft = Draft::open(ctx, dir, expected, Op::Renumber)?;
+    let map = change.map.clone().unwrap_or_default();
+    let planned = plan(ctx, &draft, change, &map)?;
+    rewrite(&mut draft, change, &map, &planned)?;
+    let mut affected: Vec<&str> = vec![CANON];
+    affected.extend(planned.moves.iter().map(|moved| moved.new.as_str()));
+    let files = draft.publish(&[], &affected)?;
+    let pairs: Vec<String> = planned
+        .moves
+        .iter()
+        .map(|moved| format!("{} is now {}", moved.old, moved.new))
+        .collect();
+    let today = &draft.today;
+    let mut follow_up = vec![
+        format!(
+            "Show the diff to the owner, then commit the renumbering whole ({}); amend commits nothing and the renumbering cannot be run again.",
+            pairs.join(", ")
+        ),
+        format!(
+            "A citation written before {today} keeps its meaning: one with a version at or below a retired standard's last still names it, and canon resolve --as-of <date> reads one without a version as written on that date."
+        ),
+        "Each adopter rewrites its citations of a moved number that name no version when it \
+         takes the renumbering."
+            .to_owned(),
+    ];
+    if !planned.unread.is_empty() {
+        follow_up.push(format!(
+            "Not read, so not checked for a citation without a version of a number given out: {}; give clones, the directory holding their clones, to check them.",
+            planned.unread.join(", ")
+        ));
     }
-    Ok((blocking, unread))
-}
-
-/// Rewrite citations in `text`, pinning retired numbers in `pins` before
-/// remapping moved numbers in `map`.
-fn rewrite_citations(
-    text: &str,
-    pins: &BTreeMap<String, String>,
-    map: &BTreeMap<String, String>,
-) -> String {
-    cite::renumbered(&cite::renumbered(text, pins), map)
-}
-
-/// The targets of `facts` rewritten by `pins` and `map`; whether any changed.
-fn retarget(
-    facts: &mut Facts,
-    pins: &BTreeMap<String, String>,
-    map: &BTreeMap<String, String>,
-) -> bool {
-    let mut changed = false;
-    for reach in facts.reach.values_mut() {
-        for target in reach.moved_to.iter_mut().chain(&mut reach.moved_from) {
-            let new = rewrite_citations(target, pins, map);
-            if new != *target {
-                *target = new;
-                changed = true;
-            }
-        }
-    }
-    changed
+    Ok(Amended {
+        dir: draft.dir.clone(),
+        standard: CANON.to_owned(),
+        op: Op::Renumber,
+        rules: Vec::new(),
+        directory: draft.canon.path.clone(),
+        from_version: 0,
+        to_version: 0,
+        pending: false,
+        files,
+        warnings: Vec::new(),
+        follow_up,
+        others: planned
+            .moves
+            .iter()
+            .map(|moved| Other {
+                standard: moved.new.clone(),
+                directory: draft.canon.at(&moved.to),
+                from_version: moved.held,
+                to_version: moved.version,
+            })
+            .collect(),
+    })
 }
 
 /// Validate renumbering assignments, retired version floors, and readable adopters.
@@ -251,6 +210,103 @@ fn plan(
     })
 }
 
+/// The last version the retired standard `id` held, read from its last
+/// text under `retired/`.
+fn last_version(draft: &Draft, id: &str) -> Option<u32> {
+    let prefix = format!("{RETIRED}/{id}-");
+    let main = format!("/{id}.md");
+    draft
+        .tree
+        .files
+        .keys()
+        .find(|path| path.starts_with(&prefix) && path.ends_with(&main))
+        .and_then(|path| draft.text(path))
+        .and_then(|text| version(&text))
+}
+
+/// Each adopter of the canon that still cites, without a version, a
+/// number of `given`: the first such file of each, as one line. The second
+/// list names each adopter that could not be read.
+fn citing(
+    ctx: &Ctx<'_>,
+    draft: &Draft,
+    clones: Option<&Path>,
+    given: &BTreeSet<String>,
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    let mut blocking = Vec::new();
+    let mut unread = Vec::new();
+    for adopter in &draft.canon.declaration.adopter {
+        let Some((repository, commit, path)) =
+            clone_of(clones, ctx.state().search_path().cloned(), adopter)
+        else {
+            unread.push(adopter.name.clone());
+            continue;
+        };
+        let vendored = format!("{}/", path.trim_end_matches('/'));
+        let mut found: Vec<(String, String)> = Vec::new();
+        for cited in repository.cited_lines(&commit)? {
+            if cited.path.starts_with(&vendored) {
+                continue;
+            }
+            for id in cite::unversioned(&cited.line, given) {
+                if !found.iter().any(|(_, held)| *held == id) {
+                    found.push((cited.path.clone(), id));
+                }
+            }
+        }
+        for (path, id) in found {
+            blocking.push(format!("{} cites {id} in {path}", adopter.name));
+        }
+    }
+    Ok((blocking, unread))
+}
+
+/// The clone of the adopter `declared` under `clones`, the commit at its
+/// `origin/<branch>` (`origin/HEAD` with no branch) and its vendored path
+/// there, as `status` finds an adopter; `None` for one that cannot be read.
+fn clone_of(
+    clones: Option<&Path>,
+    search_path: Option<OsString>,
+    declared: &config::Adopter,
+) -> Option<(Repository, String, String)> {
+    let plain = config::beneath(&declared.name) && !declared.name.contains(['/', '\\', ':']);
+    let path = clones.filter(|_| plain)?.join(&declared.name);
+    if !Worktree::new(path.clone()).holds_git() {
+        return None;
+    }
+    let reference = declared.branch.as_ref().map_or_else(
+        || "origin/HEAD".to_owned(),
+        |branch| format!("origin/{branch}"),
+    );
+    let repository = Repository::new(path, search_path);
+    let commit = repository.commit(&reference).ok()?;
+    let text = String::from_utf8(repository.read(&commit, config::FILE).ok()?).ok()?;
+    let adopt = config::parse_up_to(&text, config::LATEST).ok()?.adopt?;
+    Some((repository, commit, adopt.path))
+}
+
+/// Apply all renumbering edits to `draft` in memory before publishing.
+fn rewrite(
+    draft: &mut Draft,
+    change: &Change,
+    map: &BTreeMap<String, String>,
+    planned: &Plan,
+) -> Result<(), Error> {
+    // Citations inside the canon: a retired standard whose number is given
+    // out is pinned first, then each moved standard takes its new number.
+    let pins: BTreeMap<String, String> = planned
+        .until
+        .iter()
+        .map(|(id, last)| (id.clone(), format!("{id}@{last}")))
+        .collect();
+    rewrite_prose(draft, &pins, map);
+    move_directories(draft, &planned.moves);
+    rewrite_frontmatter(draft, &planned.moves, map);
+    stamp_moved_standards(draft, change, &planned.moves)?;
+    retarget_listings(draft, &pins, map);
+    rewrite_config(draft, &planned.until, &pins, map)
+}
+
 /// Rewrite unversioned citations across eligible Markdown and foresight files.
 fn rewrite_prose(
     draft: &mut Draft,
@@ -279,6 +335,16 @@ fn rewrite_prose(
             }
         }
     }
+}
+
+/// Rewrite citations in `text`, pinning retired numbers in `pins` before
+/// remapping moved numbers in `map`.
+fn rewrite_citations(
+    text: &str,
+    pins: &BTreeMap<String, String>,
+    map: &BTreeMap<String, String>,
+) -> String {
+    cite::renumbered(&cite::renumbered(text, pins), map)
 }
 
 /// Move each renumbered standard's directory and main file in `draft`.
@@ -410,6 +476,25 @@ fn retarget_listings(
     }
 }
 
+/// The targets of `facts` rewritten by `pins` and `map`; whether any changed.
+fn retarget(
+    facts: &mut Facts,
+    pins: &BTreeMap<String, String>,
+    map: &BTreeMap<String, String>,
+) -> bool {
+    let mut changed = false;
+    for reach in facts.reach.values_mut() {
+        for target in reach.moved_to.iter_mut().chain(&mut reach.moved_from) {
+            let new = rewrite_citations(target, pins, map);
+            if new != *target {
+                *target = new;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Update `[canon] retired` entries and write `[canon.renumbering]` in `canon.toml`.
 fn rewrite_config(
     draft: &mut Draft,
@@ -442,89 +527,4 @@ fn rewrite_config(
     draft.config = retire::renumber(&config, &draft.today, map)
         .map_err(|reason| invalid("canon.toml", &reason))?;
     Ok(())
-}
-
-/// Apply all renumbering edits to `draft` in memory before publishing.
-fn rewrite(
-    draft: &mut Draft,
-    change: &Change,
-    map: &BTreeMap<String, String>,
-    planned: &Plan,
-) -> Result<(), Error> {
-    // Citations inside the canon: a retired standard whose number is given
-    // out is pinned first, then each moved standard takes its new number.
-    let pins: BTreeMap<String, String> = planned
-        .until
-        .iter()
-        .map(|(id, last)| (id.clone(), format!("{id}@{last}")))
-        .collect();
-    rewrite_prose(draft, &pins, map);
-    move_directories(draft, &planned.moves);
-    rewrite_frontmatter(draft, &planned.moves, map);
-    stamp_moved_standards(draft, change, &planned.moves)?;
-    retarget_listings(draft, &pins, map);
-    rewrite_config(draft, &planned.until, &pins, map)
-}
-
-/// `renumber`: write `change` into the canon in `dir`.
-pub(super) fn renumber(
-    ctx: &Ctx<'_>,
-    dir: PathBuf,
-    change: &Change,
-    expected: Option<&str>,
-) -> Result<Amended, Error> {
-    let mut draft = Draft::open(ctx, dir, expected, Op::Renumber)?;
-    let map = change.map.clone().unwrap_or_default();
-    let planned = plan(ctx, &draft, change, &map)?;
-    rewrite(&mut draft, change, &map, &planned)?;
-    let mut affected: Vec<&str> = vec![CANON];
-    affected.extend(planned.moves.iter().map(|moved| moved.new.as_str()));
-    let files = draft.publish(&[], &affected)?;
-    let pairs: Vec<String> = planned
-        .moves
-        .iter()
-        .map(|moved| format!("{} is now {}", moved.old, moved.new))
-        .collect();
-    let today = &draft.today;
-    let mut follow_up = vec![
-        format!(
-            "Show the diff to the owner, then commit the renumbering whole ({}); amend commits nothing and the renumbering cannot be run again.",
-            pairs.join(", ")
-        ),
-        format!(
-            "A citation written before {today} keeps its meaning: one with a version at or below a retired standard's last still names it, and canon resolve --as-of <date> reads one without a version as written on that date."
-        ),
-        "Each adopter rewrites its citations of a moved number that name no version when it \
-         takes the renumbering."
-            .to_owned(),
-    ];
-    if !planned.unread.is_empty() {
-        follow_up.push(format!(
-            "Not read, so not checked for a citation without a version of a number given out: {}; give clones, the directory holding their clones, to check them.",
-            planned.unread.join(", ")
-        ));
-    }
-    Ok(Amended {
-        dir: draft.dir.clone(),
-        standard: CANON.to_owned(),
-        op: Op::Renumber,
-        rules: Vec::new(),
-        directory: draft.canon.path.clone(),
-        from_version: 0,
-        to_version: 0,
-        pending: false,
-        files,
-        warnings: Vec::new(),
-        follow_up,
-        others: planned
-            .moves
-            .iter()
-            .map(|moved| Other {
-                standard: moved.new.clone(),
-                directory: draft.canon.at(&moved.to),
-                from_version: moved.held,
-                to_version: moved.version,
-            })
-            .collect(),
-    })
 }
