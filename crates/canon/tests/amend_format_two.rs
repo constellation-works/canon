@@ -530,6 +530,37 @@ fn renumber_moves_a_standard_once_and_old_citations_keep_their_meaning() {
         .unwrap();
     let bad: Value = serde_json::from_slice(&bad.stderr).unwrap();
     assert_eq!(bad["code"], "as_of_invalid", "{bad}");
+
+    for date in [
+        "2026-02-30",
+        "2026-04-31",
+        "2026-13-01",
+        "2026-99-99",
+        "0000-00-00",
+        "2025-02-29",
+    ] {
+        let bad = canon
+            .fx
+            .cmd(&["resolve", "--as-of", date, "--text", "STD-11 §R3", "--json"])
+            .current_dir(&adopter)
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(bad.status.code(), Some(2), "{date}: {}", text(&bad.stderr));
+        let error: Value = serde_json::from_slice(&bad.stderr).unwrap();
+        assert_eq!(error["code"], "as_of_invalid", "{date}: {error}");
+    }
+
+    for date in ["2024-02-29", "2026-05-01", "2026-06-01", "2026-12-31"] {
+        let answer = resolve(&canon, &adopter, &["--as-of", date, "--text", "STD-11 §R3"]);
+        assert!(
+            answer["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|error| error["code"] != "as_of_invalid"),
+            "{date}: {answer}"
+        );
+    }
 }
 
 #[test]
