@@ -643,7 +643,19 @@ standards directory. `files` lists the paths written, relative to the root.
 ### How `reindex` writes
 
 Before writing, `reindex` lints the canon as it would then be. It takes the lock `amend`
-takes, and a failed write puts back what this run wrote.
+takes.
+
+A refusal (the codes under [Why `reindex` refuses](#why-reindex-refuses)) happens before
+anything is written, so each writes nothing.
+
+A failure while writing puts back each file it had written that still holds what it wrote,
+the failed one included when its rename landed before the failure, so the tree is as it
+was. The failure keeps its own code, such as `io_failed`, or `concurrent_edit` when a file
+changed while the indexes were prepared.
+
+Only when putting back also fails does `reindex` exit with `rollback_failed`, naming the
+paths that may hold some of the run. Those paths are relative to the root; every other
+failure leaves the tree as it was.
 
 `reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the directory it is given,
 relative to the server's working directory, with the access of the user running it.
@@ -659,6 +671,12 @@ Each refusal writes nothing.
 | `layout_invalid` | An `INDEX.md` is not a regular file |
 | `unknown_standard` | `--standard` names a standard the canon lacks |
 | `concurrent_edit` | A second `amend` or `reindex` of the same canon is running, or a file changed while the indexes were prepared |
+
+#### While writing
+
+| Code | Cause |
+|---|---|
+| `rollback_failed` | A write failed, and putting back the files failed too; the error names the paths that may differ |
 
 ## The audit log
 
