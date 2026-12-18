@@ -10,8 +10,10 @@ use super::probe::{
     undo_cleanup_failure,
 };
 use super::{Error, Mode, Worktree};
+use sha2::{Digest as _, Sha256};
 #[cfg(test)]
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,7 +61,131 @@ impl Worktree {
     /// link, names something other than a regular file, or the removal or
     /// the restore fails.
     pub fn remove_unchanged(&self, path: &str, expected: &[u8]) -> Result<(), Error> {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".canon-{}-{counter}.del", std::process::id());
+        let aside = path
+            .rsplit_once('/')
+            .map_or(name.clone(), |(parent, _)| format!("{parent}/{name}"));
+        self.remove_unchanged_aside(path, expected, &aside)
+    }
+
+    /// Recover a file moved aside by [`Worktree::remove_unchanged_aside`].
+    /// The caller's durable decision supplies `aside`, so an interruption
+    /// between rename and unlink can finish the same removal after restart.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the aside is unsafe, cannot be restored, or conflicts
+    /// with a different file at `path`.
+    pub(crate) fn recover_remove_aside(
+        &self,
+        path: &str,
+        expected_digest: &str,
+        aside: &str,
+    ) -> Result<(), Error> {
         let full = self.contained(path)?;
+        let aside_full = self.contained(aside)?;
+        let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
+            path: path.to_owned(),
+        })?;
+        if aside_full.parent() != Some(parent) {
+            return Err(Error::OutsideRoot {
+                path: aside.to_owned(),
+            });
+        }
+        let meta = match std::fs::symlink_metadata(&aside_full) {
+            Ok(meta) => meta,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => {
+                return Err(Error::Io {
+                    path: aside.to_owned(),
+                    source,
+                });
+            }
+        };
+        if !meta.file_type().is_file() {
+            return Err(Error::NotRegular {
+                path: aside.to_owned(),
+            });
+        }
+        let aside_bytes = std::fs::read(&aside_full).map_err(|source| Error::Io {
+            path: aside.to_owned(),
+            source,
+        })?;
+        let actual_digest = Sha256::digest(&aside_bytes).iter().fold(
+            String::with_capacity(64),
+            |mut text, byte| {
+                let _infallible = write!(text, "{byte:02x}");
+                text
+            },
+        );
+        if actual_digest == expected_digest {
+            std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
+                path: aside.to_owned(),
+                source,
+            })?;
+            return sync_dir(parent).map_err(|source| Error::Io {
+                path: aside.to_owned(),
+                source,
+            });
+        }
+
+        match std::fs::symlink_metadata(&full) {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::hard_link(&aside_full, &full).map_err(|source| Error::Io {
+                    path: path.to_owned(),
+                    source,
+                })?;
+                std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
+                    path: aside.to_owned(),
+                    source,
+                })?;
+                sync_dir(parent).map_err(|source| Error::Io {
+                    path: path.to_owned(),
+                    source,
+                })
+            }
+            Ok(current) if same_file(&meta, &current) => {
+                std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
+                    path: aside.to_owned(),
+                    source,
+                })?;
+                sync_dir(parent).map_err(|source| Error::Io {
+                    path: aside.to_owned(),
+                    source,
+                })
+            }
+            Ok(_) => Err(Error::Exists {
+                path: aside.to_owned(),
+            }),
+            Err(source) => Err(Error::Io {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    /// [`Worktree::remove_unchanged`] with a stable aside path supplied by
+    /// the durable setup decision.
+    pub(crate) fn remove_unchanged_recoverable(
+        &self,
+        path: &str,
+        expected: &[u8],
+        aside: &str,
+    ) -> Result<(), Error> {
+        self.remove_unchanged_aside(path, expected, aside)
+    }
+
+    /// Remove `path` only while it holds `expected`, using `aside` as the
+    /// same-directory temporary name.
+    pub(crate) fn remove_unchanged_aside(
+        &self,
+        path: &str,
+        expected: &[u8],
+        aside: &str,
+    ) -> Result<(), Error> {
+        let full = self.contained(path)?;
+        let aside_full = self.contained(aside)?;
         let changed = || Error::Changed {
             path: path.to_owned(),
         };
@@ -82,29 +208,42 @@ impl Worktree {
         let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
             path: path.to_owned(),
         })?;
-        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let aside = parent.join(format!(".canon-{}-{counter}.del", std::process::id()));
-        match std::fs::rename(&full, &aside) {
+        if aside_full.parent() != Some(parent) {
+            return Err(Error::OutsideRoot {
+                path: aside.to_owned(),
+            });
+        }
+        match std::fs::symlink_metadata(&aside_full) {
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => {
+                return Err(Error::Exists {
+                    path: aside.to_owned(),
+                });
+            }
+            Err(source) => return Err(classify(aside, source)),
+        }
+        match std::fs::rename(&full, &aside_full) {
             Ok(()) => {}
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
                 return Err(changed());
             }
             Err(source) => return Err(classify(path, source)),
         }
-        before_compare(&aside);
-        let regular = std::fs::symlink_metadata(&aside).is_ok_and(|now| now.file_type().is_file());
-        let matches = regular && std::fs::read(&aside).is_ok_and(|now| now == expected);
+        before_compare(&aside_full);
+        let regular =
+            std::fs::symlink_metadata(&aside_full).is_ok_and(|now| now.file_type().is_file());
+        let matches = regular && std::fs::read(&aside_full).is_ok_and(|now| now == expected);
         if matches {
-            std::fs::remove_file(&aside).map_err(io)?;
+            std::fs::remove_file(&aside_full).map_err(io)?;
             return sync_dir(parent).map_err(io);
         }
         // Put it back without replacing anything written at `path` since.
         let restored =
-            std::fs::hard_link(&aside, &full).and_then(|()| std::fs::remove_file(&aside));
+            std::fs::hard_link(&aside_full, &full).and_then(|()| std::fs::remove_file(&aside_full));
         match restored {
             Ok(()) => Err(changed()),
             Err(source) => Err(Error::Io {
-                path: format!("{path} (kept as {})", aside.display()),
+                path: format!("{path} (kept as {})", aside_full.display()),
                 source,
             }),
         }
@@ -262,6 +401,20 @@ struct FileIdentity {
     device: u64,
     #[cfg(unix)]
     inode: u64,
+}
+
+/// Whether two names still refer to the same file after a recovery link.
+fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        left.dev() == right.dev() && left.ino() == right.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (left, right);
+        false
+    }
 }
 
 /// A synced temporary file beside `full` holding `bytes`, with

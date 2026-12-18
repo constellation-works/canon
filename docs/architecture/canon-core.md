@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-14
+updated_date: 2026-12-18
 ---
 
 # canon-core
@@ -188,7 +188,9 @@ app/                 Defines one app per subject; imports composition, format, g
     rule.rs          pure: whether a row holds (the four conditions), the skips, the coldest-first order grouped by directory, the batch within its bounds, a line count
   setup/
     mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
-    flow.rs          install and remove: under the setup lock, the receipt read, each file decided and written, each provider's receipt stored in one write as it finishes
+    file.rs          conditional file writes, removal, pruning and directory guards
+    flow.rs          install and remove under the setup lock, recovering before reading receipts
+    recovery.rs      persist and replay a provider decision before publishing its receipt
     provider.rs      pure but for one read: each provider's directories from the captured environment, and whether its own plugin holds canon
     payload.rs       the plugin/ files embedded with include_bytes!, SKILL.md last
     rule.rs          pure: a file's step from what is there, what ships and what the receipt recorded; the SHA-256 digest

@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 status: Accepted
 feature: 0-canon
 type: design
@@ -363,11 +363,17 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     marked trusted.
   - The receipt is the store's `setup` table, one row per file with its SHA-256, held under
     the `setup.lock` in the data directory: the store already keeps the data directory
-    owner-only, which a loose JSON file would not. Each provider's rows are written in one
-    transaction once its files are handled, so a provider that fails part way leaves the
-    others recorded, and its own rows say what it did write; it is reported skipped with
-    its error code, and the command fails only when every provider did. A store from
-    before the table reads as an empty receipt until the write adds the table.
+    owner-only, which a loose JSON file would not. Before changing files we commit one
+    checksummed decision per provider in `setup_pending` (schema step 3). It holds the
+    root and its Unix device and inode, prior rows, operation, version and install
+    bytes. Under the same lock a restart replays the original conditional file rules
+    before using the receipt, even across upgrades. A transaction publishes the rows
+    and clears the decision together. Pending providers have no visible receipt.
+    A missing or changed target, unsafe root, corrupt decision or failed replay keeps
+    the obligation pending. Other providers can finish. A failed provider is reported
+    skipped with its error code and the command fails only when every provider failed.
+    Step 2 receipts remain valid and earlier stores start with an empty receipt.
+    A legacy orphan differing from the shipped bytes supplies no ownership evidence.
   - A rerun writes a missing file, leaves one that holds what ships, replaces one that still
     holds what it wrote, and preserves anything else, as formation's `init` does; a file it
     no longer ships is removed when unedited. `--remove` undoes an install the same way and

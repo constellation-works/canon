@@ -15,7 +15,7 @@ pub use inbox::{
     Cite, Draft, InboxError, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, StdId,
     Text,
 };
-pub use setup::Installed;
+pub use setup::{Installed, PendingSetup};
 pub use wire::WireItem;
 
 #[cfg(test)]

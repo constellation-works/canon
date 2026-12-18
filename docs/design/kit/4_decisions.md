@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-17
+updated_date: 2026-12-18
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -314,16 +314,15 @@ STD-02@14:
     A file it cannot read or put back is reported in `Error::Rollback`'s
     `remaining`, never guessed at.
   - `setup`'s rerun (`rule::install`, `Step::Keep`, handled at
-    `app/setup/flow.rs:256`) accepts the half-applied state of an interrupted
+    `app/setup/file.rs`) accepts the half-applied state of an interrupted
     run of the same release. A file whose bytes already match what the release
     ships is kept and recorded, so the rerun completes the receipt.
   - The refusal side of the rule holds: a file that matches nothing the receipt
     recorded is preserved as "not written by setup" and an edited one as "edited
     since setup wrote it", both reported and never overwritten. That is §R33's
-    "cannot identify with certainty" clause. The one half-applied state it
-    leaves unrecovered, files an interrupted run of an earlier release wrote,
-    is the §R8, §R9 gap in [Open points](#open-points), not a separate gap
-    here. This read covers `amend` and `setup` only; the recovery behaviour of
+    "cannot identify with certainty" clause. The journal now handles upgrades too, as described in
+    [Open points](#open-points). Legacy orphans still lack provenance.
+    This read covers `amend` and `setup` only; the recovery behaviour of
     `sync` and the other commands was not traced.
 
 STD-03@3:
@@ -416,7 +415,7 @@ STD-03@3:
   (`.github/workflows/ci.yml:26`, :55).
 - **§R25 (SHOULD): met.** `setup` records the digest of what it wrote, and it
   updates or removes a file only while its bytes still match
-  (`app/setup/rule.rs:51`, :65; recorded at `app/setup/flow.rs:267`).
+  (`app/setup/rule.rs:51`, :65; recorded at `app/setup/file.rs`).
 - **§R26 (SHOULD): recorded deviation.** `canon.toml` carries
   `[[adopt.deviation]]` for `STD-03@3 §R26`, decided in
   [A running canon MCP server is not marked as superseded](../0-canon/4_decisions.md#a-running-canon-mcp-server-is-not-marked-as-superseded).
@@ -502,17 +501,17 @@ under the FR id it names. File a further gap the same way:
 `canon gap` from this checkout writes to the local store or files friction
 instead, so it is not the route.
 
-- **STD-03@3 §R8, §R9: gap, FR-0371.** `setup` writes a provider's files,
-  then commits that provider's receipt (`app/setup/flow.rs:119–120`, files in
-  `install_files`, receipt in `commit`). An interruption between them leaves
-  files with no receipt. A rerun of the same release keeps files whose bytes
-  match what it ships and records them (`rule::install`, `Step::Keep`). After an
-  upgrade, a file written by the earlier release matches nothing, is preserved as
-  "not written by setup", and is never updated or removed. Whether §R8 reaches
-  files written outside a store is not settled by the standard, so the item asks
-  for that reading as well as for canon's fix.
+- **STD-03@3 §R8, §R9, FR-0371.** Apply the recovery rules locally to setup
+  even though the provider files live outside the store. Under `setup.lock` a
+  provider commits its original payload or removal and ownership evidence in
+  SQLite before file changes. A restart rechecks the target and replays those
+  conditional operations before publishing the receipt and retiring the decision
+  atomically. If recovery fails the provider stays pending and its receipt stays
+  hidden. Independent providers can proceed. This cannot recover differing
+  unrecorded files from releases that had no journal. The broader question of
+  the standard's scope remains with the canon.
 - **STD-03@3 §R1 for store locks: gap, FR-0372.** `setup`
-  (`app/setup/flow.rs:71`, :152) holds its store lock across provider file
+  (`app/setup/flow.rs`) holds its store lock across provider file
   writes. `amend` (`app/amend/canon.rs:378`) holds its lock across the `git`
   reads of HEAD and the canon tree (`Repository::commit`, `Repository::tree`)
   and a scan of the canon directory (`Worktree::tree`). The holds are taken

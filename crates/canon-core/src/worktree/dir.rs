@@ -52,6 +52,24 @@ impl Worktree {
         }
     }
 
+    /// Bind a pending operation to the directory it inspected.
+    pub(crate) fn root_identity(&self) -> Result<Option<(u64, u64)>, Error> {
+        if self.root_private()?.is_none() {
+            return Ok(None);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let meta = std::fs::symlink_metadata(&self.root).map_err(|source| Error::Io {
+                path: self.root.display().to_string(),
+                source,
+            })?;
+            Ok(Some((meta.dev(), meta.ino())))
+        }
+        #[cfg(not(unix))]
+        Ok(Some((0, 0)))
+    }
+
     /// Remove the root and everything beneath it. Only for a root this run
     /// created with [`Worktree::make_root`], to undo it.
     ///

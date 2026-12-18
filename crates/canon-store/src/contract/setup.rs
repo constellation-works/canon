@@ -16,3 +16,14 @@ pub struct Installed {
     /// The version of canon that wrote it.
     pub version: String,
 }
+
+/// One provider's unpublished setup operation.
+#[derive(Clone, Debug)]
+pub struct PendingSetup {
+    /// Provider whose receipts are hidden until publication.
+    pub provider: String,
+    /// Complete serialized decision, including its provider.
+    pub decision: String,
+    /// SHA-256 of the serialized decision.
+    pub digest: String,
+}

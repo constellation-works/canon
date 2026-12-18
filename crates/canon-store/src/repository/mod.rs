@@ -61,7 +61,7 @@ impl Snapshot {
     pub fn setup(&self) -> Setup<'_> {
         let current = self.format().is_some_and(|format| format >= setup::SINCE);
         let reader = self.reader.as_deref().filter(|_| current);
-        Setup::new(reader, &self.path)
+        Setup::new(reader, &self.path, self.format().unwrap_or_default())
     }
 }
 
