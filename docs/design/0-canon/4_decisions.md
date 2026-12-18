@@ -389,11 +389,11 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     directory, or writable by others; for a Codex install that covers `CODEX_HOME`,
     `HOME`, `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the current
     target's full chain only while the current target root still matches the recorded
-    root; for any other recorded root it rebuilds the chain from the recorded root alone:
-    the recorded user's home, `.agents`, and `skills` when the root reads as
-    `<home>/.agents/skills`, else just the root. The historical `CODEX_HOME` is not in
-    the receipt and is never rebuilt, so it is not part of a historical guard. Fresh
-    removal and journal replay use this same current-versus-historical check before
+    root. For a historical root, it rebuilds the guard by provider: Claude checks the
+    root and `<root>/skills`; Codex checks `<home>`, `<home>/.agents` and
+    `<home>/.agents/skills` when the root has that form, otherwise only the root;
+    Antigravity checks the root, `<root>/config` and `<root>/config/plugins`. Fresh
+    removal and journal replay both use this same current-versus-historical check before
     touching files. `--remove` leaves the receipt of a root it skips; when it skips or
     fails every provider it fails, as an install does. The directories setup creates are never
     writable by group or other users, whatever the umask (`0755` at most), so a
@@ -407,11 +407,16 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
 - **Limits.**
   - That Antigravity loads a plugin directory written without `agy plugin install` is
     unverified, as formation records for its own.
-  - Receipt rows are keyed by the provider's directory as an absolute path, so moving
-    `HOME` or `CLAUDE_CONFIG_DIR` orphans the old rows: they are kept, and
-    `--remove` still reaches them. The Codex receipt root derives from `HOME` alone
-    (`~/.agents/skills`), so moving `HOME` orphans Codex rows while changing `CODEX_HOME`
-    alone leaves the root, and its rows, where they were.
+  - Receipt rows are keyed by the provider's install root as an absolute path. When a
+    provider's effective root changes, its old rows are kept as historical rows and
+    `--remove` still reaches that recorded root. Claude uses `CLAUDE_CONFIG_DIR` when
+    set and otherwise `$HOME/.claude`: changing `HOME` moves the root only when no
+    unchanged explicit `CLAUDE_CONFIG_DIR` fixes it, while changing
+    `CLAUDE_CONFIG_DIR` moves it regardless of `HOME`. Codex always installs under
+    `$HOME/.agents/skills`; `CODEX_HOME` names its provider home and affects the current
+    guard, but does not determine the receipt root, so changing `CODEX_HOME` alone leaves
+    rows in place while changing `HOME` orphans them. Antigravity uses `$HOME/.gemini`,
+    so changing `HOME` orphans its rows.
   - A plugin installed after setup leaves two copies of the skill; setup skips the provider
     from then on but does not remove its earlier files until `--remove`.
 
