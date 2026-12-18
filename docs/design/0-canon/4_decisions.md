@@ -386,10 +386,16 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     pruned up to the plugin's own directory (`skills/canon`, `canon` under
     `~/.agents/skills`, `config/plugins/canon`), never a directory above it.
   - A provider is skipped when its home, its root or a directory between is a link, not a
-    directory, or writable by others; for Codex that covers `CODEX_HOME`, `HOME`,
-    `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the same before it
-    deletes, and leaves the receipt of a root it skips; when it skips or fails every
-    provider it fails, as an install does. The directories setup creates are never
+    directory, or writable by others; for a Codex install that covers `CODEX_HOME`,
+    `HOME`, `~/.agents` and `~/.agents/skills`, its root. `--remove` checks the current
+    target's full chain only while the current target root still matches the recorded
+    root; for any other recorded root it rebuilds the chain from the recorded root alone:
+    the recorded user's home, `.agents`, and `skills` when the root reads as
+    `<home>/.agents/skills`, else just the root. The historical `CODEX_HOME` is not in
+    the receipt and is never rebuilt, so it is not part of a historical guard. Fresh
+    removal and journal replay use this same current-versus-historical check before
+    touching files. `--remove` leaves the receipt of a root it skips; when it skips or
+    fails every provider it fails, as an install does. The directories setup creates are never
     writable by group or other users, whatever the umask (`0755` at most), so a
     group-writable umask such as `002` never leaves a group- or other-writable
     directory. A store write that fails is that provider's failure,
@@ -402,8 +408,10 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
   - That Antigravity loads a plugin directory written without `agy plugin install` is
     unverified, as formation records for its own.
   - Receipt rows are keyed by the provider's directory as an absolute path, so moving
-    `HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` orphans the old rows: they are kept, and
-    `--remove` still reaches them.
+    `HOME` or `CLAUDE_CONFIG_DIR` orphans the old rows: they are kept, and
+    `--remove` still reaches them. The Codex receipt root derives from `HOME` alone
+    (`~/.agents/skills`), so moving `HOME` orphans Codex rows while changing `CODEX_HOME`
+    alone leaves the root, and its rows, where they were.
   - A plugin installed after setup leaves two copies of the skill; setup skips the provider
     from then on but does not remove its earlier files until `--remove`.
 
