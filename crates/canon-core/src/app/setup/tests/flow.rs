@@ -83,6 +83,15 @@ impl Fixture {
     fn sql(&self, sql: &str) {
         canon_store::test_support::execute(self.runtime.state().store(), sql).unwrap();
     }
+
+    fn use_claude_config(&mut self, dir: &Path) {
+        let data = self._temp.path().join("data");
+        let env = Env::from_vars([
+            ("HOME", self.home.to_str().unwrap()),
+            ("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()),
+        ]);
+        self.runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
+    }
 }
 
 /// The status of `path` in `provider`'s report.
@@ -256,6 +265,109 @@ fn set_mode(dir: &Path, mode: u32) {
 
 fn interrupt_after_remove_rename(_aside: &Path) {
     panic!("interrupt removal after its rename");
+}
+
+fn interrupt_historical_removal(fx: &mut Fixture) -> PathBuf {
+    fx.install();
+    let active = fx.home.join("active-claude");
+    std::fs::create_dir(&active).unwrap();
+    set_mode(&active, 0o755);
+    std::fs::write(active.join("unrelated"), "leave me").unwrap();
+    fx.use_claude_config(&active);
+    crate::worktree::install_before_compare(Some(interrupt_after_remove_rename));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.remove()));
+    crate::worktree::install_before_compare(None);
+    assert!(interrupted.is_err());
+    assert_eq!(
+        fx.runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .pending()
+            .unwrap()
+            .len(),
+        1
+    );
+    active
+}
+
+#[test]
+fn interrupted_historical_removal_resumes_with_the_same_active_config() {
+    let mut fx = Fixture::new();
+    let active = interrupt_historical_removal(&mut fx);
+    let outcome = fx.remove();
+    assert_eq!(outcome.providers.len(), 1);
+    assert_eq!(outcome.providers[0].root, fx.claude());
+    assert_eq!(outcome.providers[0].state, ProviderState::Removed);
+    assert!(!fx.claude().join("skills/canon").exists());
+    assert_eq!(
+        std::fs::read(active.join("unrelated")).unwrap(),
+        b"leave me"
+    );
+    let store = fx.runtime.state().store().read().unwrap();
+    assert!(store.setup().pending().unwrap().is_empty());
+    assert!(store.setup().all().unwrap().is_empty());
+}
+
+#[test]
+fn historical_removal_refuses_unsafe_or_replaced_root() {
+    let mut fx = Fixture::new();
+    let active = interrupt_historical_removal(&mut fx);
+    let original = fx.home.join("saved-claude");
+    let refuse = || {
+        assert_eq!(
+            fx.run(Command::Remove { providers: vec![] }).unwrap_err(),
+            "setup_conflict"
+        );
+        assert_eq!(
+            fx.runtime
+                .state()
+                .store()
+                .read()
+                .unwrap()
+                .setup()
+                .pending()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            std::fs::read(active.join("unrelated")).unwrap(),
+            b"leave me"
+        );
+    };
+    set_mode(&fx.claude(), 0o777);
+    refuse();
+    set_mode(&fx.claude(), 0o755);
+    std::fs::rename(fx.claude(), &original).unwrap();
+    std::os::unix::fs::symlink(&original, fx.claude()).unwrap();
+    refuse();
+    std::fs::remove_file(fx.claude()).unwrap();
+    std::fs::create_dir(fx.claude()).unwrap();
+    std::fs::write(fx.claude().join("unrelated"), "replacement").unwrap();
+    refuse();
+    assert_eq!(
+        std::fs::read(fx.claude().join("unrelated")).unwrap(),
+        b"replacement"
+    );
+    std::fs::remove_file(fx.claude().join("unrelated")).unwrap();
+    std::fs::remove_dir(fx.claude()).unwrap();
+    std::fs::rename(original, fx.claude()).unwrap();
+    fx.remove();
+    assert!(!fx.claude().join("skills/canon").exists());
+    assert!(
+        fx.runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .pending()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

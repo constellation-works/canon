@@ -95,6 +95,13 @@ pub(super) fn target(env: &Env, provider: Provider) -> Option<Target> {
     })
 }
 
+/// Guard the current target's full chain, or the recorded historical root.
+pub(super) fn removal_guarded(env: &Env, provider: Provider, root: &Path) -> Vec<PathBuf> {
+    target(env, provider)
+        .filter(|target| target.root == root)
+        .map_or_else(|| vec![root.to_path_buf()], |target| target.guarded)
+}
+
 /// The directory under a provider's root that holds only what setup
 /// installs: removal prunes empty directories up to it, never above.
 pub(super) fn own_dir(provider: Provider) -> &'static str {

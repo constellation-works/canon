@@ -186,12 +186,7 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
     let any = !roots.is_empty() || !failed.is_empty();
     for (provider, root) in roots {
         let root_path = PathBuf::from(&root);
-        let mut checked = vec![root_path.clone()];
-        if let Some(target) = provider::target(ctx.state().env(), provider)
-            && root_text(&target.root) == root
-        {
-            checked = target.guarded;
-        }
+        let checked = provider::removal_guarded(ctx.state().env(), provider, &root_path);
         if let Some(reason) = guarded(&checked) {
             refusals.push(format!("{}: {reason}", provider.title()));
             tally.reports.push(skipped(provider, root_path, reason));
