@@ -2283,6 +2283,12 @@ fn check_doc_frontmatter_leaves_existing_empty_blob_unmodified() {
         "alternate object directory changed after rename check"
     );
 
+    // Make the empty blob reachable before repacking; hash-object above only
+    // created a loose object that repack would otherwise leave loose.
+    fs::write(root.join("empty-blob-fixture"), b"").unwrap();
+    git(&temp, &["add", "empty-blob-fixture"]);
+    git(&temp, &["commit", "-q", "-m", "include empty blob fixture"]);
+
     // Packed empty blob in the real object store is not refreshed either.
     git(&temp, &["repack", "-adq"]);
     let mut pack_dirs = Vec::new();
@@ -2293,6 +2299,30 @@ fn check_doc_frontmatter_leaves_existing_empty_blob_unmodified() {
         &mut pack_files,
     );
     assert!(!pack_files.is_empty(), "expected pack files after repack");
+    assert!(
+        !loose_empty.exists(),
+        "expected repack to remove the packed empty blob's loose primary copy"
+    );
+    let pack_indexes = pack_files
+        .iter()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "idx"))
+        .collect::<Vec<_>>();
+    assert!(!pack_indexes.is_empty(), "expected pack index after repack");
+    let empty_blob_is_packed = pack_indexes.iter().any(|index| {
+        let index = index.to_str().unwrap();
+        let output = git_in_with_env(&temp, root, &["verify-pack", "-v", index], &[]);
+        assert!(
+            output.status.success(),
+            "git verify-pack failed for {index}: {output:?}"
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line.starts_with(&format!("{EMPTY_BLOB_OID} blob ")))
+    });
+    assert!(
+        empty_blob_is_packed,
+        "expected verify-pack to list empty blob {EMPTY_BLOB_OID}"
+    );
     for path in &pack_files {
         set_old_mtime(path);
     }
