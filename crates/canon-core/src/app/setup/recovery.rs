@@ -11,7 +11,7 @@ use super::{Error, FileReport, Provider};
 use crate::composition::Ctx;
 use crate::contract::{Installed, PendingSetup};
 use crate::format::is_plain_segment;
-use crate::worktree::Worktree;
+use crate::worktree::{Error as WorktreeError, Worktree};
 
 #[derive(Serialize, Deserialize)]
 enum Operation {
@@ -108,10 +108,18 @@ impl Decision {
         let worktree = Worktree::new(self.root.clone());
         for path in paths {
             let aside = removal_aside(provider, operation_id, path);
-            if worktree.exists(&aside)? {
-                return Err(Error::Conflict(format!(
-                    "setup recovery path {aside} is already occupied"
-                )));
+            match worktree.exists(&aside) {
+                Ok(false) => {}
+                Ok(true) => {
+                    return Err(Error::Conflict(format!(
+                        "setup recovery path {aside} is already occupied"
+                    )));
+                }
+                // A symlinked ancestor means no unlinked aside directory exists
+                // under the root; `remove_files` will preserve `path` without
+                // crossing the link.
+                Err(WorktreeError::Link { .. }) => {}
+                Err(other) => return Err(other.into()),
             }
         }
         Ok(())

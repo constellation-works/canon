@@ -490,3 +490,139 @@ fn replay_requires_the_original_closed_directory() {
         Some(FileStatus::Updated)
     );
 }
+
+#[test]
+fn pending_removal_recovers_when_recorded_file_and_subtree_are_symlinks() {
+    let fx = Fixture::new();
+    fx.install();
+    let receipt = fx
+        .runtime
+        .state()
+        .store()
+        .read()
+        .unwrap()
+        .setup()
+        .all()
+        .unwrap();
+    let recorded = receipt
+        .into_iter()
+        .filter(|row| row.provider == Provider::Claude.name())
+        .map(|row| (row.path.clone(), row))
+        .collect();
+    let pending = Decision::remove(Provider::Claude, fx.claude(), recorded)
+        .unwrap()
+        .pending()
+        .unwrap();
+    fx.runtime
+        .state()
+        .store()
+        .write(|tx| tx.setup().decide(&pending))
+        .unwrap();
+
+    let elsewhere = fx.home.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target_file = elsewhere.join("mine.md");
+    std::fs::write(&target_file, "mine\n").unwrap();
+    let target_sub = elsewhere.join("amend.md");
+    std::fs::write(&target_sub, "kept\n").unwrap();
+    let skill_md = fx.claude().join(SKILL);
+    std::fs::remove_file(&skill_md).unwrap();
+    std::os::unix::fs::symlink(&target_file, &skill_md).unwrap();
+    let references = fx.claude().join("skills/canon/references");
+    std::fs::remove_dir_all(&references).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &references).unwrap();
+
+    let outcome = fx.remove();
+    assert_eq!(
+        status(&outcome, Provider::Claude, SKILL),
+        Some(FileStatus::Preserved)
+    );
+    assert_eq!(
+        status(
+            &outcome,
+            Provider::Claude,
+            "skills/canon/references/amend.md"
+        ),
+        Some(FileStatus::Preserved)
+    );
+    assert_eq!(
+        status(&outcome, Provider::Claude, "skills/canon/evals/cases.md"),
+        None
+    );
+    assert!(skill_md.is_symlink());
+    assert!(references.is_symlink());
+    assert_eq!(std::fs::read_to_string(&target_file).unwrap(), "mine\n");
+    assert_eq!(std::fs::read_to_string(&target_sub).unwrap(), "kept\n");
+    assert!(!fx.claude().join("skills/canon/evals").exists());
+    let store = fx.runtime.state().store().read().unwrap();
+    assert!(store.setup().pending().unwrap().is_empty());
+    let remaining: Vec<_> = store
+        .setup()
+        .all()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.path)
+        .collect();
+    assert!(remaining.contains(&SKILL.to_owned()), "{remaining:?}");
+    assert!(
+        !remaining.contains(&"skills/canon/evals/cases.md".to_owned()),
+        "{remaining:?}"
+    );
+}
+
+#[test]
+fn interrupted_aside_recovery_handles_a_symlink_at_the_target_path() {
+    let fx = Fixture::new();
+    fx.install();
+    crate::worktree::install_before_compare(Some(interrupt_after_remove_rename));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.remove()));
+    crate::worktree::install_before_compare(None);
+    assert!(interrupted.is_err());
+
+    let elsewhere = fx.home.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target = elsewhere.join("mine.md");
+    std::fs::write(&target, "mine\n").unwrap();
+    let skill_md = fx.claude().join(SKILL);
+    std::os::unix::fs::symlink(&target, &skill_md).unwrap();
+
+    let outcome = fx.remove();
+    assert_eq!(
+        status(&outcome, Provider::Claude, SKILL),
+        Some(FileStatus::Preserved)
+    );
+    assert_eq!(
+        status(
+            &outcome,
+            Provider::Claude,
+            "skills/canon/references/amend.md"
+        ),
+        None
+    );
+    assert_eq!(
+        status(&outcome, Provider::Claude, "skills/canon/evals/cases.md"),
+        None
+    );
+    assert!(skill_md.is_symlink());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine\n");
+    assert!(!fx.claude().join("skills/canon/references").exists());
+    assert_eq!(
+        std::fs::read_dir(fx.claude().join("skills/canon"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".del"))
+            .count(),
+        0
+    );
+    assert!(
+        fx.runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .pending()
+            .unwrap()
+            .is_empty()
+    );
+}
