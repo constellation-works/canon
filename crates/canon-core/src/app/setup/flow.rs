@@ -252,8 +252,10 @@ fn recover(
             Ok(_) => {}
             Err(err) => {
                 failed.insert(provider);
-                let root = provider::target(ctx.state().env(), provider)
-                    .map(|target| target.root)
+                let root = recovery::reported_root(&entry)
+                    .or_else(|| {
+                        provider::target(ctx.state().env(), provider).map(|target| target.root)
+                    })
                     .unwrap_or_default();
                 tally.reports.push(skipped(provider, root, failure(&err)));
                 tally.first_failure.get_or_insert(err);
