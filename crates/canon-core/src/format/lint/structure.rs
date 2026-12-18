@@ -568,7 +568,7 @@ impl<'canon> Context<'canon> {
         };
         for subgroup in parts
             .iter()
-            .filter(|part| part.key.is_some() && !part.is_draft())
+            .filter(|part| part.key.is_some() && !part.is_draft() && !part.is_retired())
         {
             let live = subgroup
                 .rules

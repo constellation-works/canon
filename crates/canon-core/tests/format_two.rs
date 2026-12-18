@@ -531,6 +531,36 @@ fn a_subgroup_whose_key_the_vocabulary_lacks_is_refused() {
 }
 
 #[test]
+fn retired_subgroups_skip_subgroup_small_while_active_ones_warn() {
+    let (mut config, tree) = fixture();
+    config_edit(&mut config, "subgroup_min = 1", "subgroup_min = 2");
+    let report = lint::canon(&config, &tree);
+    let warned = with_code(&report.problems, "subgroup_small");
+    assert_eq!(warned.len(), 1, "{:#?}", report.problems);
+    assert_eq!(warned[0].severity, Severity::Warning);
+
+    let (config, mut tree) = fixture();
+    edit(
+        &mut tree,
+        &rust("rules.md"),
+        "status: active",
+        "status: retired",
+    );
+    edit(
+        &mut tree,
+        &rust("rules.md"),
+        "- **R3.**",
+        "- **R3.** *Retired in v3.* Merged into R1.",
+    );
+    let report = lint::canon(&config, &tree);
+    assert!(
+        with_code(&report.problems, "subgroup_small").is_empty(),
+        "{:#?}",
+        report.problems
+    );
+}
+
+#[test]
 fn each_canon_code_fires_on_its_break_and_not_on_a_near_miss() {
     for case in canon_cases() {
         let (mut config, mut tree) = fixture();
