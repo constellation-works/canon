@@ -188,8 +188,11 @@ and a friction stored without a key still reads. A draft or resolve compares the
 Orbit binds plugin callbacks to the calling workspace, including when `inbox_scope = "shared"`.
 Consequently `canon.status` and `canon.intake` in the canon workspace cannot see an adopter's
 frictions. To submit an adopter correction for intake, run `canon.gap` in the canon workspace,
-carrying the original quote, source, rule and context from the adopter. Confirm the resulting
-item with `canon.status` there, then run `canon.intake` there. Existing adopter-local items remain
+carrying the original quote, source, rule and context from the adopter. Identify the new
+correction by the `item` (its `id`) in that `canon.gap` response, even when an older
+unresolved item exists. `canon.status` there is only an aggregate check — unresolved counts
+by kind plus the oldest unresolved item's id, or an inbox error — so it cannot single out
+the new item. Then run `canon.intake` there. Existing adopter-local items remain
 in that workspace; copying their details creates a separate item, so avoid submitting twice.
 The `shared` value remains accepted for existing configuration but does not grant cross-workspace
 visibility in a plugin callback. A direct host CLI search may have a broader scope and is not the
