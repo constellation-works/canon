@@ -113,33 +113,13 @@ pub(super) fn edit(
                 .to_owned(),
         ));
     }
-    let expect = change.expect_version.unwrap_or_default();
-    if expect != read.head_version {
-        return Err(refused(
-            "version_conflict",
-            format!(
-                "{} is at version {} at HEAD, not {expect}; re-read the standard and retry with expect_version {}",
-                read.id, read.head_version, read.head_version
-            ),
-        ));
-    }
+    expect_head(
+        &read.id,
+        read.head_version,
+        change.expect_version.or(Some(0)),
+    )?;
     let main_before = read.before.get(&read.main).map_or("", String::as_str);
-    let tree_version = version(main_before);
-    let pending = if tree_version == Some(read.head_version) {
-        false
-    } else if tree_version == Some(read.head_version + 1) {
-        true
-    } else {
-        return Err(refused(
-            "pending_version_invalid",
-            format!(
-                "{}'s working tree is at version {} over {} at HEAD; a working tree holds the committed version or one uncommitted bump",
-                read.id,
-                tree_version.map_or_else(|| "none".to_owned(), |found| found.to_string()),
-                read.head_version
-            ),
-        ));
-    };
+    let pending = pending_version(&read.id, read.head_version, main_before)?;
     let bumped = op.normative() || pending;
     let to_version = if bumped {
         read.head_version + 1
@@ -540,6 +520,38 @@ fn standard(canon: &Canon, id: &str) -> Result<Standard, Error> {
 /// The frontmatter version of `STD-nn.md`, when it is a positive integer.
 pub(super) fn version(text: &str) -> Option<u32> {
     frontmatter::version(&frontmatter::fields(text))
+}
+
+/// Refuse when `expect` is `Some` and differs from `head_version`.
+pub(super) fn expect_head(id: &str, head_version: u32, expect: Option<u32>) -> Result<(), Error> {
+    if let Some(expect) = expect.filter(|expect| *expect != head_version) {
+        return Err(refused(
+            "version_conflict",
+            format!(
+                "{id} is at version {head_version} at HEAD, not {expect}; re-read the standard and retry with expect_version {head_version}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `main_text` holds an uncommitted bump over `head_version`,
+/// refusing any other working-tree version.
+pub(super) fn pending_version(id: &str, head_version: u32, main_text: &str) -> Result<bool, Error> {
+    let tree_version = version(main_text);
+    if tree_version == Some(head_version) {
+        Ok(false)
+    } else if tree_version == Some(head_version + 1) {
+        Ok(true)
+    } else {
+        Err(refused(
+            "pending_version_invalid",
+            format!(
+                "{id}'s working tree is at version {} over {head_version} at HEAD; a working tree holds the committed version or one uncommitted bump",
+                tree_version.map_or_else(|| "none".to_owned(), |found| found.to_string()),
+            ),
+        ))
+    }
 }
 
 /// The rule a change targets: for `add`, the number to take (the next free
