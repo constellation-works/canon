@@ -40,12 +40,13 @@ struct Read {
 
 /// Write a row for each file `claim` names into the ledger of its standard
 /// at `root`, replacing a row for the same path and dropping the rows of
-/// paths no longer tracked or bound. Every file is checked before anything
-/// is written. The reads and the `git` calls run without the worktree lock
-/// (STD-03@3 §R1): what they read is stamped first, and the lock `sync`
-/// takes is held only to compare the stamps again and write, so a change
-/// in between is refused as `concurrent_edit`, and the ledger is replaced
-/// only while it still holds what was read (§R6).
+/// paths in the vendored directory or no longer tracked or bound. Every
+/// file is checked before anything is written. The reads and the `git`
+/// calls run without the worktree lock (STD-03@3 §R1): what they read is
+/// stamped first, and the lock `sync` takes is held only to compare the
+/// stamps again and write, so a change in between is refused as
+/// `concurrent_edit`, and the ledger is replaced only while it still holds
+/// what was read (§R6).
 pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result<Outcome, Error> {
     let refused = |refusal| Error::Refused {
         root: root.clone(),
@@ -155,10 +156,12 @@ pub(super) fn certify(ctx: &Ctx<'_>, root: PathBuf, claim: &Claim<'_>) -> Result
         })
         .collect();
     let (rows, dropped) = rule::merge(rows, written, |path| {
-        matches!(
-            tracked.get(path),
-            Some(FileKind::Regular | FileKind::Executable)
-        ) && sets.of(path, &standard).is_some()
+        !sets.is_vendored(path)
+            && matches!(
+                tracked.get(path),
+                Some(FileKind::Regular | FileKind::Executable)
+            )
+            && sets.of(path, &standard).is_some()
     });
     let text = ledger::render(&standard, &rows);
     // Held until this function returns, and only for the comparison and
