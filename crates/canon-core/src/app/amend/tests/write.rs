@@ -1320,3 +1320,82 @@ fn multifile_reindex_failure_without_concurrent_edit_removes_created_index_and_r
     assert_no_temp_files(&dir.join("standards/STD-01-commit-messages"));
     assert_no_temp_files(&dir.join("standards/STD-02-todo-comments"));
 }
+
+#[test]
+fn deletion_after_rollback_byte_check_treats_new_index_as_rolled_back() {
+    let (_temp, dir, runtime, stale_std02) = with_multifile_reindex_fixture();
+
+    let _clear = ClearProbes;
+    let target_dir = dir.clone();
+    set_before_rollback_undo(move |path| {
+        if path == "standards/STD-01-commit-messages/INDEX.md" {
+            std::fs::remove_file(target_dir.join(path)).unwrap();
+        }
+    });
+    crate::worktree::fail_sync_at(Some(2));
+
+    let origin = Origin::new(Surface::CLI, None);
+    let command = reindex::Command::Write {
+        dir: dir.clone(),
+        standard: None,
+    };
+    let (outcome, _) = reindex::exec(&runtime, &origin, command).into_parts();
+    let err = outcome.unwrap_err();
+    assert_eq!(err.code(), "io_failed", "{err}");
+    assert!(
+        !dir.join("standards/STD-01-commit-messages/INDEX.md")
+            .exists()
+    );
+    assert_eq!(
+        std::fs::read(dir.join("standards/STD-02-todo-comments/INDEX.md")).unwrap(),
+        stale_std02
+    );
+    assert_no_temp_files(&dir.join("standards/STD-01-commit-messages"));
+    assert_no_temp_files(&dir.join("standards/STD-02-todo-comments"));
+}
+
+#[test]
+fn deletion_after_rollback_byte_check_treats_applied_new_file_as_rolled_back() {
+    with_canon(
+        |_| {},
+        |canon| {
+            let main_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/STD-02.md")
+                .unwrap();
+            let root = canon.worktree.root().to_path_buf();
+            set_before_rollback_undo(move |path| {
+                if path == "standards/created/sub/a.txt" {
+                    std::fs::remove_file(root.join(path)).unwrap();
+                }
+            });
+            crate::worktree::fail_sync_at(Some(2));
+
+            let err = canon
+                .apply(&[
+                    Step {
+                        path: "standards/created/sub/a.txt".to_owned(),
+                        before: None,
+                        after: Some(b"created\n".to_vec()),
+                        executable: false,
+                    },
+                    Step {
+                        path: "standards/STD-02-todo-comments/STD-02.md".to_owned(),
+                        before: Some(main_before.clone()),
+                        after: Some(b"main-2\n".to_vec()),
+                        executable: false,
+                    },
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "io_failed", "{err}");
+            assert!(!canon.worktree.exists("standards/created").unwrap());
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/STD-02.md")
+                    .unwrap(),
+                main_before
+            );
+        },
+    );
+}
