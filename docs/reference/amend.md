@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-17
+updated_date: 2026-12-18
 ---
 
 # Amend and reindex
@@ -343,7 +343,7 @@ the file.
 |---|---|
 | `version_conflict` | `expect_version` is not the version at `HEAD` |
 | `pending_version_invalid` | The working tree holds neither the committed version nor one uncommitted bump |
-| `version_exhausted` | The standard is at the maximum version and the change requires a bump |
+| `version_exhausted` | The standard or canon principles are at the maximum version and the change requires a bump |
 
 #### The canon
 

@@ -6,7 +6,7 @@
 use super::canon::Canon;
 use super::change::{Change, Op};
 use super::draft::Draft;
-use super::edit::{refused, version};
+use super::edit::{next_version, refused, version};
 use super::text::{self, changelog, standard};
 use super::{Amended, Error};
 use crate::composition::Ctx;
@@ -147,16 +147,19 @@ pub(super) fn amend(
     }
     let mut lines = draft.lines(FILE);
     let held = version(&text::join(&lines)).unwrap_or(0);
-    let pending = held == head + 1 && head > 0;
-    if held != head && !pending {
+    let pending = if held == head {
+        false
+    } else if head > 0 && head.checked_add(1) == Some(held) {
+        true
+    } else {
         return Err(refused(
             "pending_version_invalid",
             format!(
                 "{FILE} is at version {held} in the working tree over {head} at HEAD; a working tree holds the committed version or one uncommitted bump"
             ),
         ));
-    }
-    let to_version = head + 1;
+    };
+    let to_version = next_version(NAME, head)?;
     let found = bullets(&lines);
     let named = change.principle.as_deref();
     let live = |id: &str| {
