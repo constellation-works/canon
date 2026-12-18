@@ -643,7 +643,7 @@ def _in_work_tree_root():
         if "not a git repository" in stderr:
             return False
         raise GitError(f"`git rev-parse --show-toplevel` exited {done.returncode}: {stderr or 'no error output'}")
-    return Path(done.stdout.decode("utf-8", "replace").strip()).resolve() == ROOT
+    return Path(os.fsdecode(done.stdout).rstrip("\r\n")).resolve() == ROOT
 
 
 def base_commit():
@@ -697,8 +697,8 @@ def renamed_from(base, rels):
     """
     if not rels:
         return {}
-    index = _git("rev-parse", "--path-format=absolute", "--git-path", "index").decode("utf-8", "replace").rstrip("\r\n")
-    objects = _git("rev-parse", "--path-format=absolute", "--git-path", "objects").decode("utf-8", "replace").rstrip("\r\n")
+    index = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "index")).rstrip("\r\n")
+    objects = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\r\n")
     if not objects:
         raise GitError("git did not report an objects directory")
     scratch = tempfile.mkdtemp(prefix="doc-frontmatter-")
@@ -729,7 +729,7 @@ def renamed_from(base, rels):
         out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    fields = out.decode("utf-8", "replace").split("\0")
+    fields = os.fsdecode(out).split("\0")
     moved = {}
     idx = 0
     while idx < len(fields) and fields[idx]:
