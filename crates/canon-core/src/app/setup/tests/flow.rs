@@ -267,6 +267,20 @@ fn interrupt_after_remove_rename(_aside: &Path) {
     panic!("interrupt removal after its rename");
 }
 
+fn interrupt_after_last_remove_rename(aside: &Path) {
+    let Some(parent) = aside.parent() else {
+        return;
+    };
+    if parent.ends_with("references")
+        && std::fs::read_dir(parent)
+            .map(|entries| entries.count())
+            .unwrap_or_default()
+            == 1
+    {
+        panic!("interrupt removal after the last rename");
+    }
+}
+
 fn interrupt_historical_removal(fx: &mut Fixture) -> PathBuf {
     fx.install();
     let active = fx.home.join("active-claude");
@@ -871,4 +885,98 @@ fn interrupted_aside_recovery_handles_a_symlink_at_the_target_path() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn interrupted_last_removal_aside_replays_to_pruned_tree() {
+    let fx = Fixture::new();
+    fx.install();
+    crate::worktree::install_before_compare(Some(interrupt_after_last_remove_rename));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.remove()));
+    crate::worktree::install_before_compare(None);
+    assert!(interrupted.is_err());
+
+    let references = fx.claude().join("skills/canon/references");
+    assert!(references.is_dir());
+    assert_eq!(
+        std::fs::read_dir(&references)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".del"))
+            .count(),
+        1
+    );
+    assert!(!fx.claude().join(SKILL).exists());
+    assert!(!fx.claude().join("skills/canon/evals").exists());
+
+    let recovered = fx.remove();
+    assert_eq!(recovered.providers.len(), 1);
+    assert_eq!(recovered.providers[0].provider, Provider::Claude);
+    assert_eq!(recovered.providers[0].state, ProviderState::Removed);
+    assert!(!fx.claude().join("skills/canon").exists());
+    assert!(fx.claude().join("skills").is_dir());
+    let store = fx.runtime.state().store().read().unwrap();
+    assert!(store.setup().pending().unwrap().is_empty());
+    assert!(store.setup().all().unwrap().is_empty());
+}
+
+#[test]
+fn retry_after_last_unlink_before_prune_finishes_bounded_cleanup() {
+    for with_unowned_inside in [false, true] {
+        let fx = Fixture::new();
+        fx.install();
+        let outside = fx.claude().join("skills/outside.md");
+        std::fs::write(&outside, "outside\n").unwrap();
+        let inside = fx.claude().join("skills/canon/notes.md");
+        if with_unowned_inside {
+            std::fs::write(&inside, "mine\n").unwrap();
+        }
+        let file_count = u32::try_from(
+            provider::target(fx.runtime.state().env(), Provider::Claude)
+                .unwrap()
+                .files
+                .len(),
+        )
+        .unwrap();
+        crate::worktree::fail_sync_at(Some(file_count));
+        let err = fx
+            .run(Command::Remove {
+                providers: Vec::new(),
+            })
+            .unwrap_err();
+        crate::worktree::fail_sync_at(None);
+        assert_eq!(err, "io_failed");
+
+        let references = fx.claude().join("skills/canon/references");
+        assert!(references.is_dir());
+        assert_eq!(std::fs::read_dir(&references).unwrap().count(), 0);
+        assert_eq!(
+            fx.runtime
+                .state()
+                .store()
+                .read()
+                .unwrap()
+                .setup()
+                .pending()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let recovered = fx.remove();
+        assert_eq!(recovered.providers.len(), 1);
+        assert_eq!(recovered.providers[0].state, ProviderState::Removed);
+        assert!(!references.exists());
+        if with_unowned_inside {
+            assert!(fx.claude().join("skills/canon").is_dir());
+            assert_eq!(std::fs::read_to_string(&inside).unwrap(), "mine\n");
+        } else {
+            assert!(!fx.claude().join("skills/canon").exists());
+        }
+        assert!(fx.claude().join("skills").is_dir());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+        let store = fx.runtime.state().store().read().unwrap();
+        assert!(store.setup().pending().unwrap().is_empty());
+        assert!(store.setup().all().unwrap().is_empty());
+    }
 }

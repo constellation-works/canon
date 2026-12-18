@@ -553,3 +553,42 @@ fn a_recorded_subtree_replaced_by_a_symlink_is_preserved_and_unrelated_files_are
         "preserved"
     );
 }
+
+#[test]
+fn remove_prunes_empty_subdirectories_when_owned_files_are_already_absent() {
+    for with_unowned_inside in [false, true] {
+        let fx = Fixture::new();
+        let claude = home(&fx, ".claude");
+        assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+        let outside = claude.join("skills/outside.md");
+        std::fs::write(&outside, "outside\n").unwrap();
+        let skill_dir = claude.join("skills/canon");
+        let inside = skill_dir.join("notes.md");
+        if with_unowned_inside {
+            std::fs::write(&inside, "mine\n").unwrap();
+        }
+        for path in files(&skill_dir).keys() {
+            if path != "notes.md" {
+                std::fs::remove_file(skill_dir.join(path)).unwrap();
+            }
+        }
+        assert!(skill_dir.join("references").is_dir());
+
+        let (code, removed) = setup(&fx, &["--provider", "claude", "--remove"]);
+        assert_eq!(code, Some(0), "{removed}");
+        assert_eq!(
+            statuses(&removed, "claude")["skills/canon/SKILL.md"],
+            "absent"
+        );
+        assert!(!skill_dir.join("references").exists());
+        assert!(!skill_dir.join("evals").exists());
+        if with_unowned_inside {
+            assert!(skill_dir.is_dir());
+            assert_eq!(std::fs::read_to_string(&inside).unwrap(), "mine\n");
+        } else {
+            assert!(!skill_dir.exists());
+        }
+        assert!(claude.join("skills").is_dir());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+    }
+}

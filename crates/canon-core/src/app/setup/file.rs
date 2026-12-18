@@ -114,7 +114,10 @@ pub(super) fn remove_files(
                     Err(other) => return Err(other.into()),
                 }
             }
-            (Step::Gone, _) => (FileStatus::Absent, None),
+            (Step::Gone, _) => {
+                prune(worktree, path, own)?;
+                (FileStatus::Absent, None)
+            }
             (Step::Preserve(why), _) => (FileStatus::Preserved, Some(why)),
             (Step::Remove | Step::Create | Step::Keep | Step::Update, _) => {
                 (FileStatus::Unchanged, None)
@@ -147,7 +150,12 @@ fn prune(worktree: &Worktree, path: &str, own: &str) -> Result<(), Error> {
     let mut dir = path;
     while let Some((parent, _)) = dir.rsplit_once('/') {
         let inside = parent == own || parent.starts_with(&format!("{own}/"));
-        if !inside || !worktree.prune_dir(parent)? {
+        if !inside {
+            break;
+        }
+        // Keep walking up if a nested directory is already gone so an empty
+        // ancestor up to `own` is still pruned.
+        if !worktree.prune_dir(parent)? && worktree.exists_unlinked(parent)? {
             break;
         }
         dir = parent;
