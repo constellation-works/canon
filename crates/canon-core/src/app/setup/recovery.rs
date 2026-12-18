@@ -204,6 +204,14 @@ impl Decision {
     }
 }
 
+/// Recover the saved root for a failure report even when validation failed.
+/// This is diagnostic only; replay still validates the whole decision.
+pub(super) fn reported_root(pending: &PendingSetup) -> Option<PathBuf> {
+    serde_json::from_str::<Decision>(&pending.decision)
+        .ok()
+        .map(|decision| decision.root)
+}
+
 pub(super) fn recover(
     ctx: &Ctx<'_>,
     provider: Provider,

@@ -627,6 +627,72 @@ fn interrupt_install(fx: &Fixture) {
 }
 
 #[test]
+fn failed_recovery_reports_the_pending_root_beside_a_successful_provider() {
+    for case in ["moved", "missing_home", "bad_digest", "unparseable"] {
+        let mut fx = Fixture::new();
+        interrupt_install(&fx);
+        std::fs::create_dir(fx.home.join(".codex")).unwrap();
+        std::fs::create_dir_all(fx.home.join(".agents/skills")).unwrap();
+        for dir in [".codex", ".agents", ".agents/skills"] {
+            set_mode(&fx.home.join(dir), 0o755);
+        }
+        fx.run(Command::Install {
+            providers: vec![Provider::Codex],
+        })
+        .unwrap();
+        let active = fx.home.join("other-claude");
+        std::fs::create_dir(&active).unwrap();
+        fx.use_claude_config(&active);
+        match case {
+            "missing_home" => {
+                let data = fx._temp.path().join("data");
+                fx.runtime = Runtime::new(
+                    &data,
+                    State::new(Store::open(&data))
+                        .with_env(Env::from_vars([] as [(&str, &str); 0])),
+                );
+            }
+            "bad_digest" => fx.sql("UPDATE setup_pending SET digest = 'wrong'"),
+            "unparseable" => fx.sql("UPDATE setup_pending SET decision = '{}'"),
+            "moved" => {}
+            _ => unreachable!(),
+        }
+
+        let outcome = fx.remove();
+        let claude = outcome
+            .providers
+            .iter()
+            .find(|report| report.provider == Provider::Claude)
+            .unwrap();
+        assert_eq!(claude.state, ProviderState::Skipped, "{case}");
+        assert_eq!(
+            claude.root,
+            if case == "unparseable" {
+                active
+            } else {
+                fx.claude()
+            },
+            "{case}"
+        );
+        assert!(
+            claude
+                .reason
+                .as_deref()
+                .unwrap()
+                .starts_with("setup_conflict:")
+        );
+        assert!(
+            outcome
+                .providers
+                .iter()
+                .any(|report| report.provider == Provider::Codex
+                    && report.state == ProviderState::Removed),
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn changed_payload_recovers_before_first_file_after_one_and_after_all() {
     for count in 0..=2 {
         let fx = Fixture::new();
