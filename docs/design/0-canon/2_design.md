@@ -225,8 +225,12 @@ Today's refusal codes are kept (`version_conflict`, `rule_exists`, `rule_retired
 `origin_required`, `check_required`, `merge_invalid`, `format_unsupported`, `rule_number_used`
 (an explicit number on `add` at or below the highest used), `source_not_found` (a `from`
 that cannot be read) and `rollback_failed` (a write failed
-and putting back failed too, so the tree may hold part of the change; every other failure leaves
-it byte-identical).
+and putting back failed too, so the tree may hold part of the change). A refusal before the
+first write — validation, a version or lock check, or the recheck that no file changed while
+the change was prepared — writes nothing, so every other such failure leaves the tree
+byte-identical. A conflict or I/O failure during a multi-file write rolls back newest first,
+restoring only files that still hold this run's bytes and leaving intervening foreign bytes in
+place; the failure keeps its own code.
 
 **The change.** One JSON object; an unknown field is `invalid_input`.
 
