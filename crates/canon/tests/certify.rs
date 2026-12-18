@@ -321,3 +321,89 @@ fn certify_refuses_a_vendored_copy_rewritten_while_git_runs() {
     assert_eq!(error["code"], "concurrent_edit", "{error}");
     assert!(!dir.join("canon.certified").exists());
 }
+
+#[test]
+fn certify_drops_earlier_ledger_rows_inside_vendored_directory() {
+    let fx = Fixture::new();
+    let canon = fx.canon("canon");
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    let url = "https://example.invalid/canon";
+    fx.serve(url, &canon);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\ncanon = \"{url}\"\npath = \"src/vendored\"\nstandards = [\"STD-01\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fx.git(&dir, &["init", "-q", "-b", "main"]);
+    let synced = run_in(&fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    std::fs::write(dir.join("src/vendored/helper.rs"), "pub fn helper() {}\n").unwrap();
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopt"]);
+
+    let vendored = run_in(
+        &fx,
+        &dir,
+        &[
+            "certify",
+            "--standard",
+            "STD-01",
+            "--by",
+            "a-reader",
+            "src/vendored/helper.rs",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        vendored.status.code(),
+        Some(1),
+        "{}",
+        text(&vendored.stderr)
+    );
+    let vendored_error: Value = serde_json::from_slice(&vendored.stderr).unwrap();
+    assert_eq!(vendored_error["code"], "path_vendored", "{vendored_error}");
+
+    std::fs::create_dir_all(dir.join("canon.certified")).unwrap();
+    let earlier = concat!(
+        "src/vendored/helper.rs\t",
+        "0123456789abcdef0123456789abcdef01234567\t1\tclean\t2026-11-01\tearlier\n",
+    );
+    std::fs::write(
+        dir.join("canon.certified/STD-01.tsv"),
+        format!("# canon certified 1 STD-01\n{earlier}"),
+    )
+    .unwrap();
+
+    let out = run_in(
+        &fx,
+        &dir,
+        &[
+            "certify",
+            "--standard",
+            "STD-01",
+            "--by",
+            "a-reader",
+            "src/main.rs",
+            "--json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        payload["dropped"],
+        json!(["src/vendored/helper.rs"]),
+        "{payload}"
+    );
+    let rows = payload["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{payload}");
+    assert_eq!(rows[0]["path"], "src/main.rs", "{payload}");
+
+    let ledger = std::fs::read_to_string(dir.join("canon.certified/STD-01.tsv")).unwrap();
+    assert!(!ledger.contains("src/vendored/helper.rs"), "{ledger}");
+    assert!(ledger.contains("src/main.rs\t"), "{ledger}");
+}
