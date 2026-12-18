@@ -254,6 +254,10 @@ fn set_mode(dir: &Path, mode: u32) {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
+fn interrupt_after_remove_rename(_aside: &Path) {
+    panic!("interrupt removal after its rename");
+}
+
 #[test]
 fn failed_receipt_commit_is_recovered_before_remove() {
     let fx = Fixture::new();
@@ -270,6 +274,86 @@ fn failed_receipt_commit_is_recovered_before_remove() {
     fx.sql("DROP TRIGGER interrupt;");
     fx.remove();
     assert!(!fx.claude().join(SKILL).exists());
+}
+
+#[test]
+fn interrupted_file_removal_recovers_its_decided_aside() {
+    let fx = Fixture::new();
+    fx.install();
+    crate::worktree::install_before_compare(Some(interrupt_after_remove_rename));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fx.remove()));
+    crate::worktree::install_before_compare(None);
+    assert!(interrupted.is_err());
+    assert!(!fx.claude().join(SKILL).exists());
+    assert_eq!(
+        std::fs::read_dir(fx.claude().join("skills/canon"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".del"))
+            .count(),
+        1
+    );
+
+    let recovered = fx.remove();
+    assert!(recovered.providers.is_empty());
+    assert!(!fx.claude().join("skills/canon").exists());
+    assert!(
+        fx.runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .all()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn removal_does_not_claim_a_preexisting_recovery_name() {
+    let fx = Fixture::new();
+    fx.install();
+    let receipt = fx
+        .runtime
+        .state()
+        .store()
+        .read()
+        .unwrap()
+        .setup()
+        .all()
+        .unwrap();
+    let recorded = receipt
+        .into_iter()
+        .filter(|row| row.provider == Provider::Claude.name())
+        .map(|row| (row.path.clone(), row))
+        .collect();
+    let decision = Decision::remove(Provider::Claude, fx.claude(), recorded).unwrap();
+    let pending = decision.pending().unwrap();
+    let aside = crate::app::setup::file::removal_aside(Provider::Claude, &pending.digest, SKILL);
+    let expected = std::fs::read(fx.claude().join(SKILL)).unwrap();
+    std::fs::write(fx.claude().join(&aside), &expected).unwrap();
+
+    assert_eq!(
+        fx.run(Command::Remove {
+            providers: Vec::new()
+        })
+        .unwrap_err(),
+        "setup_conflict"
+    );
+    assert_eq!(std::fs::read(fx.claude().join(SKILL)).unwrap(), expected);
+    assert_eq!(std::fs::read(fx.claude().join(aside)).unwrap(), expected);
+    assert!(
+        fx.runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .pending()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 fn interrupt_install(fx: &Fixture) {

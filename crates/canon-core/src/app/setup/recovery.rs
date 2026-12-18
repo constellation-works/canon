@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use super::file::{guarded, install_files, remove_files};
+use super::file::{Replay, guarded, install_files, removal_aside, remove_files};
 use super::provider::{self, Target};
 use super::rule::digest;
 use super::{Error, FileReport, Provider};
@@ -88,10 +88,33 @@ impl Decision {
     ) -> Result<(), Error> {
         self.validate(provider)?;
         let pending = self.pending()?;
+        self.ensure_asides_absent(provider, &pending.digest)?;
         ctx.state()
             .store()
             .write(|tx| tx.setup().decide(&pending))?;
-        self.apply(ctx, provider, files)
+        self.apply(ctx, provider, &pending.digest, files)
+    }
+
+    fn ensure_asides_absent(&self, provider: Provider, operation_id: &str) -> Result<(), Error> {
+        let paths = match &self.operation {
+            Operation::Install(payload) => self
+                .recorded
+                .keys()
+                .filter(|path| !payload.iter().any(|(shipped, _)| shipped == *path))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            Operation::Remove => self.recorded.keys().map(String::as_str).collect(),
+        };
+        let worktree = Worktree::new(self.root.clone());
+        for path in paths {
+            let aside = removal_aside(provider, operation_id, path);
+            if worktree.exists(&aside)? {
+                return Err(Error::Conflict(format!(
+                    "setup recovery path {aside} is already occupied"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn validate(&self, provider: Provider) -> Result<(), Error> {
@@ -134,6 +157,7 @@ impl Decision {
         &self,
         ctx: &Ctx<'_>,
         provider: Provider,
+        operation_id: &str,
         files: &mut Vec<FileReport>,
     ) -> Result<(), Error> {
         let tree = Worktree::new(self.root.clone());
@@ -147,11 +171,21 @@ impl Decision {
                 provider,
                 payload,
                 &self.recorded,
-                &self.version,
+                &Replay {
+                    version: &self.version,
+                    operation_id,
+                },
                 files,
                 &mut rows,
             )?,
-            Operation::Remove => remove_files(&tree, provider, &self.recorded, files, &mut rows)?,
+            Operation::Remove => remove_files(
+                &tree,
+                provider,
+                &self.recorded,
+                operation_id,
+                files,
+                &mut rows,
+            )?,
         }
         let root = self.root.to_str().ok_or_else(invalid)?;
         let rows: Vec<_> = rows.into_values().collect();
@@ -192,7 +226,7 @@ pub(super) fn recover(
             return Err(Error::Conflict(reason));
         }
     }
-    decision.apply(ctx, provider, &mut Vec::new())
+    decision.apply(ctx, provider, &pending.digest, &mut Vec::new())
 }
 
 fn invalid() -> Error {

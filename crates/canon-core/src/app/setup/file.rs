@@ -9,13 +9,21 @@ use super::{Error, FileReport, FileStatus, Provider};
 use crate::contract::Installed;
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
+/// Inputs saved by one journal entry and reused while replaying it.
+pub(super) struct Replay<'a> {
+    /// The version whose files this operation installs.
+    pub(super) version: &'a str,
+    /// The stable digest used to name recoverable removal asides.
+    pub(super) operation_id: &'a str,
+}
+
 /// Apply a saved payload and retire files it no longer ships.
 pub(super) fn install_files(
     worktree: &Worktree,
     provider: Provider,
     payload: &[(String, Vec<u8>)],
     recorded: &BTreeMap<String, Installed>,
-    version: &str,
+    replay: &Replay<'_>,
     files: &mut Vec<FileReport>,
     rows: &mut BTreeMap<String, Installed>,
 ) -> Result<(), Error> {
@@ -24,7 +32,7 @@ pub(super) fn install_files(
         root: worktree.root().display().to_string(),
         path: path.to_owned(),
         digest,
-        version: version.to_owned(),
+        version: replay.version.to_owned(),
     };
     for (path, shipped) in payload {
         let before = recorded.get(path);
@@ -73,7 +81,7 @@ pub(super) fn install_files(
         .filter(|(path, _)| !payload.iter().any(|(shipped, _)| shipped == *path))
         .map(|(path, old)| (path.clone(), old.clone()))
         .collect();
-    remove_files(worktree, provider, &gone, files, rows)
+    remove_files(worktree, provider, &gone, replay.operation_id, files, rows)
 }
 
 /// Remove each recorded file that still holds what setup wrote, pruning
@@ -83,24 +91,29 @@ pub(super) fn remove_files(
     worktree: &Worktree,
     provider: Provider,
     recorded: &BTreeMap<String, Installed>,
+    operation_id: &str,
     files: &mut Vec<FileReport>,
     rows: &mut BTreeMap<String, Installed>,
 ) -> Result<(), Error> {
     let own = provider::own_dir(provider);
     for (path, old) in recorded {
+        let aside = removal_aside(provider, operation_id, path);
+        worktree.recover_remove_aside(path, &old.digest, &aside)?;
         let now = found(worktree, path)?;
         let (status, reason) = match (rule::remove(&now, &old.digest), &now) {
-            (Step::Remove, Found::File(bytes)) => match worktree.remove_unchanged(path, bytes) {
-                Ok(()) => {
-                    prune(worktree, path, own)?;
-                    (FileStatus::Removed, None)
+            (Step::Remove, Found::File(bytes)) => {
+                match worktree.remove_unchanged_recoverable(path, bytes, &aside) {
+                    Ok(()) => {
+                        prune(worktree, path, own)?;
+                        (FileStatus::Removed, None)
+                    }
+                    Err(WorktreeError::Changed { .. }) => (
+                        FileStatus::Preserved,
+                        Some("it changed while setup removed it".to_owned()),
+                    ),
+                    Err(other) => return Err(other.into()),
                 }
-                Err(WorktreeError::Changed { .. }) => (
-                    FileStatus::Preserved,
-                    Some("it changed while setup removed it".to_owned()),
-                ),
-                Err(other) => return Err(other.into()),
-            },
+            }
             (Step::Gone, _) => (FileStatus::Absent, None),
             (Step::Preserve(why), _) => (FileStatus::Preserved, Some(why)),
             (Step::Remove | Step::Create | Step::Keep | Step::Update, _) => {
@@ -117,6 +130,15 @@ pub(super) fn remove_files(
         });
     }
     Ok(())
+}
+
+/// A stable sibling name for this decided removal. It is derived from the
+/// journal digest so recovery can find a file moved aside before interruption.
+pub(super) fn removal_aside(provider: Provider, operation_id: &str, path: &str) -> String {
+    let key = format!("{}\0{operation_id}\0{path}", provider.name());
+    let name = format!(".canon-setup-{}.del", rule::digest(key.as_bytes()));
+    path.rsplit_once('/')
+        .map_or(name.clone(), |(parent, _)| format!("{parent}/{name}"))
 }
 
 /// Remove the directories above `path` that are left empty, up to and
