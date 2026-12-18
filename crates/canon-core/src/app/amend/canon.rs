@@ -126,18 +126,20 @@ impl Canon {
             steps,
             |step| (&step.path, step.before.as_deref(), step.after.as_deref()),
             |step| self.forward(step),
-            |step| {
-                let back = Step {
-                    path: step.path.clone(),
-                    before: step.after.clone(),
-                    after: step.before.clone(),
-                    executable: step.executable,
-                };
-                self.forward(&back)?;
-                if back.after.is_none() {
-                    self.prune(&back.path)?;
+            |step| match (&step.before, &step.after) {
+                (None, Some(after)) => {
+                    self.remove_created(&step.path, after)?;
+                    self.prune(&step.path)
                 }
-                Ok(())
+                _ => {
+                    let back = Step {
+                        path: step.path.clone(),
+                        before: step.after.clone(),
+                        after: step.before.clone(),
+                        executable: step.executable,
+                    };
+                    self.forward(&back)
+                }
             },
         )?;
         for step in steps.iter().filter(|step| step.after.is_none()) {
@@ -206,7 +208,7 @@ impl Canon {
                 Some(bytes) => self
                     .worktree
                     .replace_unchanged(&entry.path, entry.after, bytes),
-                None => self.worktree.remove_unchanged(&entry.path, entry.after),
+                None => self.remove_created(&entry.path, entry.after),
             },
         )
     }
@@ -296,6 +298,16 @@ impl Canon {
             write,
             cleanup,
             remaining,
+        }
+    }
+
+    /// Remove a file this change created only while it still holds
+    /// `expected`; an already-absent file is already in its original state.
+    fn remove_created(&self, path: &str, expected: &[u8]) -> Result<(), WorktreeError> {
+        match self.worktree.remove_unchanged(path, expected) {
+            Ok(()) => Ok(()),
+            Err(WorktreeError::Changed { .. }) if !self.worktree.exists_unlinked(path)? => Ok(()),
+            Err(other) => Err(other),
         }
     }
 
