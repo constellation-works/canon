@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 status: Accepted
 feature: 0-canon
 type: design
@@ -173,7 +173,13 @@ standards. Today's `task-implement.md`, `task-review.md` and `task-pilot.md` mov
 
 Unchanged from today. A standard has one positive integer `version`. A normative change (a
 rule added, removed or changed in meaning) bumps it, once per commit. An editorial change does
-not. A rule number is never reused or renumbered. A retired standard's id is never reused.
+not. A rule number is never reused or renumbered. A retired standard's id is never
+reused, except by the canon's one `renumber` (section 9.6 of the format reference):
+once per canon, a retired number may be given out again to a moved standard. The
+retired entry records `until`, the last version the retired holder carried under that
+number, and the moved standard's version starts above it, so a citation at or below
+`until` still names the retired holder while a later or unversioned citation names the
+moved standard. A moved standard's old number is never given to another standard.
 
 ### 3.7 The format and the tool
 
