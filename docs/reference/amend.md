@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Amend and reindex
@@ -661,8 +661,8 @@ standards directory. `files` lists the paths written, relative to the root.
 
 ### How `reindex` writes
 
-Before writing, `reindex` lints the canon as it would then be. It takes the lock `amend`
-takes.
+Before writing, `reindex` lints the canon as it would then be. It takes the same per-canon
+lock as `amend`, which serializes those writers but not independent edits to index files.
 
 Validation refusals and pre-write contention listed under [Why `reindex` refuses](#why-reindex-refuses)
 happen before publication, so they write no indexes. There, `concurrent_edit` means
@@ -670,23 +670,29 @@ another `amend` or `reindex` holds the canon, or the pre-write check finds a fil
 while the indexes were prepared.
 
 Publication has separate race failures. For an existing index, the guarded replacement
-rechecks the file just before publishing; if its bytes changed while it remains a
-regular file, the replacement fails with `concurrent_edit`. For an index that was
-missing at preflight, a peer can create the path before `reindex` links its new file;
-that collision fails with `path_exists`. Either failure can follow earlier published
-indexes, which `reindex` then tries to roll back.
+stages the new bytes and compares the current bytes with the version it read just before
+renaming; if that comparison finds changed bytes while the path is still a regular file,
+the replacement fails with `concurrent_edit`. The comparison and rename are separate
+calls, so an edit after the last comparison can still be overwritten. For an index that
+was missing at preflight, another process can create the path before `reindex` links its
+new file; that collision fails with `path_exists`. Either failure can follow earlier
+published indexes, which `reindex` then tries to roll back.
 
-A failure while writing rolls back this run's writes, newest first, restoring each file
-only while it still holds what this run wrote; a file holding intervening edits is left
-alone, so those edits survive. The failed file is part of the rollback when its publish
-landed before the failure: a rename for a replaced index, a hard link for a created one.
-When this batch rollback succeeds, the original failure code is retained: for example,
-`path_exists` for a new-index collision, `concurrent_edit` for a replacement conflict,
-or `io_failed`. A post-link cleanup failure inside creation can instead produce
-`create_undo_failed`; its nested cleanup may leave a staged file containing this run's
-bytes even when the batch rollback succeeds. `rollback_failed` is the outer error used
-when restoring the batch also fails; it carries the original write error, cleanup
-failures, and root-relative paths that may still hold this run's bytes.
+A failure while writing makes `reindex` try to roll back this run's writes, newest first.
+For a replaced index, rollback restores the prior bytes only when its checks still find
+the bytes this run wrote; if a check observes a missing path or different bytes, it does
+not write the prior bytes over that state. For a newly created index, it removes the file
+only while it still holds this run's bytes. Edits observed by these checks are therefore
+preserved, but the compare and rename are not atomic: an edit after the last comparison
+can still be overwritten, including during restoration. The failed file is part of the
+rollback when its publish landed before the failure: a rename for a replaced index, a
+hard link for a created one. When this batch rollback succeeds, the original failure code
+is retained: for example, `path_exists` for a new-index collision, `concurrent_edit` for
+a replacement conflict, or `io_failed`. A post-link cleanup failure inside creation can
+instead produce `create_undo_failed`; its nested cleanup may leave a staged file containing
+this run's bytes even when the batch rollback succeeds. `rollback_failed` is the outer
+error used when restoring the batch also fails; it carries the original write error,
+cleanup failures, and root-relative paths that may still hold this run's bytes.
 
 `reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the directory it is given,
 relative to the server's working directory, with the access of the user running it.
