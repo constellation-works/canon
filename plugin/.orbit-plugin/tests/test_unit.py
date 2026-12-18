@@ -323,7 +323,7 @@ class Inbox(unittest.TestCase):
 
     def test_the_friction_body_round_trips(self):
         text = inbox_backend.body(self.ITEM)
-        self.assertEqual(inbox_backend.parse(text), self.ITEM)
+        self.assertEqual(inbox_backend.parse_keyed(text), (self.ITEM, None))
         self.assertTrue(inbox_backend.title(dict(self.ITEM, text="x" * 500)).endswith("…"))
 
     def test_an_add_key_is_read_only_before_the_final_block(self):

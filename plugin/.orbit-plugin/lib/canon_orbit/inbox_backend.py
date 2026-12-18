@@ -273,11 +273,6 @@ def body(item, key=None):
     return "\n".join(lines) + "\n"
 
 
-def parse(text):
-    """The item in a friction body's final block, or None when that block does not read."""
-    return parse_keyed(text)[0]
-
-
 def parse_keyed(text):
     """(item, add key) of a friction body's final block; (None, None) when it does not read.
 
