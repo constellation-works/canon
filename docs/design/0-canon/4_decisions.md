@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 status: Accepted
 feature: 0-canon
 type: design
