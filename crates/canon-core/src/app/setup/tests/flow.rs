@@ -1,3 +1,4 @@
+//! STD-04 R23: interruption and migration require private store fixtures unavailable through CLI.
 //! The setup flows against a store and a home in a temp root: a store from
 //! before setup's table, an update of a file setup wrote, the removal of a
 //! file that no longer ships, a provider that fails beside one that
@@ -11,6 +12,8 @@
 )]
 
 use crate::app::inbox::{self, Filter, NewItem};
+use crate::app::setup::provider;
+use crate::app::setup::recovery::Decision;
 use crate::app::setup::rule::digest;
 use crate::app::setup::{self, Command, FileStatus, Outcome, Provider, ProviderState};
 use crate::{Env, Origin, Runtime, State, Surface};
@@ -22,6 +25,8 @@ use std::path::{Path, PathBuf};
 
 /// The skill's entry file under Claude Code's directory.
 const SKILL: &str = "skills/canon/SKILL.md";
+
+const RETIRED: &str = "skills/canon/retired.md";
 
 /// A runtime whose `HOME` is a private directory holding `.claude`.
 struct Fixture {
@@ -130,7 +135,7 @@ fn inbox_count(fx: &Fixture) -> usize {
 fn a_store_from_before_setup_installs_and_removes_and_keeps_its_inbox() {
     let fx = Fixture::new();
     file_gap(&fx);
-    fx.sql("DROP TABLE setup; PRAGMA user_version = 1;");
+    fx.sql("DROP TABLE setup_pending; DROP TABLE setup; PRAGMA user_version = 1;");
     let installed = fx.install();
     assert_eq!(
         status(&installed, Provider::Claude, SKILL),
@@ -148,6 +153,7 @@ fn a_store_from_before_setup_installs_and_removes_and_keeps_its_inbox() {
 #[test]
 fn a_file_setup_wrote_is_updated_when_another_version_ships() {
     let fx = Fixture::new();
+    file_gap(&fx);
     fx.install();
     let skill = fx.claude().join(SKILL);
     let shipped = std::fs::read(&skill).unwrap();
@@ -156,7 +162,9 @@ fn a_file_setup_wrote_is_updated_when_another_version_ships() {
         "UPDATE setup SET digest = '{}' WHERE path = '{SKILL}';",
         digest(b"an older skill\n")
     ));
+    fx.sql("DROP TABLE setup_pending; PRAGMA user_version = 2;");
     let again = fx.install();
+    assert_eq!(inbox_count(&fx), 1);
     assert_eq!(
         status(&again, Provider::Claude, SKILL),
         Some(FileStatus::Updated)
@@ -244,4 +252,157 @@ fn a_removal_leaves_a_root_others_can_write_to() {
 
 fn set_mode(dir: &Path, mode: u32) {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn failed_receipt_commit_is_recovered_before_remove() {
+    let fx = Fixture::new();
+    fx.sql(
+        "CREATE TRIGGER interrupt BEFORE INSERT ON setup BEGIN SELECT RAISE(ABORT, 'stop'); END;",
+    );
+    assert!(fx.run(Command::Install { providers: vec![] }).is_err());
+    assert!(fx.claude().join(SKILL).exists());
+    let bytes = std::fs::read(fx.claude().join(SKILL)).unwrap();
+    for _ in 0..2 {
+        assert!(fx.run(Command::Remove { providers: vec![] }).is_err());
+        assert_eq!(std::fs::read(fx.claude().join(SKILL)).unwrap(), bytes);
+    }
+    fx.sql("DROP TRIGGER interrupt;");
+    fx.remove();
+    assert!(!fx.claude().join(SKILL).exists());
+}
+
+fn interrupt_install(fx: &Fixture) {
+    let mut target = provider::target(fx.runtime.state().env(), Provider::Claude).unwrap();
+    target.files = vec![(SKILL.into(), b"old"), (RETIRED.into(), b"retired")];
+    let pending = Decision::install(&target, Default::default())
+        .unwrap()
+        .pending()
+        .unwrap();
+    fx.runtime
+        .state()
+        .store()
+        .write(|tx| tx.setup().decide(&pending))
+        .unwrap();
+}
+
+#[test]
+fn changed_payload_recovers_before_first_file_after_one_and_after_all() {
+    for count in 0..=2 {
+        let fx = Fixture::new();
+        interrupt_install(&fx);
+        std::fs::create_dir_all(fx.claude().join("skills/canon")).unwrap();
+        set_mode(&fx.claude().join("skills"), 0o755);
+        for (path, bytes) in [(SKILL, "old"), (RETIRED, "retired")]
+            .into_iter()
+            .take(count)
+        {
+            std::fs::write(fx.claude().join(path), bytes).unwrap();
+        }
+        let outcome = fx.install();
+        assert_eq!(
+            status(&outcome, Provider::Claude, SKILL),
+            Some(FileStatus::Updated)
+        );
+        assert_eq!(
+            status(&outcome, Provider::Claude, RETIRED),
+            Some(FileStatus::Removed)
+        );
+        assert!(!fx.claude().join(RETIRED).exists());
+        assert_eq!(
+            status(&fx.install(), Provider::Claude, SKILL),
+            Some(FileStatus::Unchanged)
+        );
+        fx.remove();
+        assert!(fx.remove().providers.is_empty());
+    }
+}
+
+#[test]
+fn interrupted_removal_replays_only_matching_files_before_install() {
+    let fx = Fixture::new();
+    interrupt_install(&fx);
+    fx.sql("CREATE TRIGGER stop BEFORE DELETE ON setup BEGIN SELECT RAISE(ABORT, 'stop'); END;");
+    assert!(fx.run(Command::Remove { providers: vec![] }).is_err());
+    fx.sql("DROP TRIGGER stop;");
+    // Restore one pre-removal file and put an edit at the other path.
+    std::fs::create_dir_all(fx.claude().join("skills/canon")).unwrap();
+    set_mode(&fx.claude().join("skills"), 0o755);
+    std::fs::write(fx.claude().join(RETIRED), "retired").unwrap();
+    std::fs::write(fx.claude().join(SKILL), "my edit").unwrap();
+    assert!(
+        fx.runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .all()
+            .unwrap()
+            .is_empty()
+    );
+    let outcome = fx.install();
+    assert_eq!(status(&outcome, Provider::Claude, RETIRED), None);
+    assert!(!fx.claude().join(RETIRED).exists());
+    assert_eq!(std::fs::read(fx.claude().join(SKILL)).unwrap(), b"my edit");
+}
+
+#[test]
+fn corrupt_or_incomplete_decisions_stay_pending() {
+    for change in [
+        "digest = 'wrong'".to_owned(),
+        format!("decision = '{{}}', digest = '{}'", digest(b"{}")),
+    ] {
+        let fx = Fixture::new();
+        interrupt_install(&fx);
+        fx.sql(&format!("UPDATE setup_pending SET {change}"));
+        for command in [
+            Command::Install { providers: vec![] },
+            Command::Remove { providers: vec![] },
+        ] {
+            assert_eq!(fx.run(command).unwrap_err(), "setup_conflict");
+            assert!(!fx.claude().join("skills").exists());
+            assert_eq!(
+                fx.runtime
+                    .state()
+                    .store()
+                    .read()
+                    .unwrap()
+                    .setup()
+                    .pending()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_requires_the_original_closed_directory() {
+    let fx = Fixture::new();
+    interrupt_install(&fx);
+    let original = fx.home.join("saved");
+    let refuse = || {
+        assert_eq!(
+            fx.run(Command::Install { providers: vec![] }).unwrap_err(),
+            "setup_conflict"
+        );
+        assert!(!fx.claude().join("skills").exists());
+    };
+    set_mode(&fx.claude(), 0o777);
+    refuse();
+    set_mode(&fx.claude(), 0o755);
+    std::fs::rename(fx.claude(), &original).unwrap();
+    std::os::unix::fs::symlink(&original, fx.claude()).unwrap();
+    refuse();
+    std::fs::remove_file(fx.claude()).unwrap();
+    std::fs::create_dir(fx.claude()).unwrap();
+    refuse();
+    std::fs::remove_dir(fx.claude()).unwrap();
+    std::fs::rename(original, fx.claude()).unwrap();
+    assert_eq!(
+        status(&fx.install(), Provider::Claude, SKILL),
+        Some(FileStatus::Updated)
+    );
 }

@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 ---
 
 # canon-store
@@ -13,7 +13,7 @@ The `canon-store` library owns the SQLite database, its append-only schema migra
 
 The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-store-library). For design intent, see the [feature board](../design/FEATURES.md).
 
-The store holds two records: the inbox item (schema step 1) and the row of `canon setup`'s installation receipt (schema step 2). The template's example `note` record was removed before release.
+The store holds two records: the inbox item (schema step 1) and the row of `canon setup`'s installation receipt (schema step 2) with pending decisions (step 3). The template's example `note` record was removed before release.
 
 ## What it owns
 
@@ -65,15 +65,16 @@ driver/              Sets up each storage mechanism; imports no sibling modules.
     mod.rs           MIGRATIONS: the one append-only ordered list of every table's steps, each named
     inbox.rs         CREATE_INBOX (step 1): the inbox table
     setup.rs         CREATE_SETUP (step 2): the setup receipt, one row per installed file
+    pending.rs       CREATE_PENDING (step 3): unpublished provider decisions
 repository/          Holds record queries and row mappings; imports contract and error.
   mod.rs             Snapshot (one reader; path(), format(), inbox(), setup()), Tx (one write transaction; inbox(), setup())
   inbox.rs           Inbox (all, get), InboxMut (get, last_row, put): each row an Item or the BadRecord it is isolated as
-  setup.rs           Setup (all), SetupMut (replace one provider's rows under one root)
+  setup.rs           Setup (pending and published rows), SetupMut (decide and publish)
   tests/             mod.rs and inbox.rs: round trip, an empty store, a bad row beside valid ones
 contract/            Defines persisted record shapes; imports no sibling modules.
   mod.rs             re-exports the inbox and setup shapes
   inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, StateName, StdId, Said, Draft, Text, Line, InboxError
-  setup.rs           Installed: one file setup wrote, with its provider, root, digest and version
+  setup.rs           Installed and PendingSetup: receipt rows and unpublished decisions
   wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks
   tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
 error.rs             Defines store errors and bad-record reports; imports contract.

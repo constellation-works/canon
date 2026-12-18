@@ -235,6 +235,9 @@ fn a_file_setup_did_not_write_is_preserved() {
         statuses(&payload, "claude")["skills/canon/SKILL.md"],
         "preserved"
     );
+    let (code, removed) = setup(&fx, &["--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    assert!(!statuses(&removed, "claude").contains_key("skills/canon/SKILL.md"));
     assert_eq!(
         std::fs::read_to_string(&theirs).unwrap(),
         "someone else's\n"
@@ -393,4 +396,24 @@ fn directories_setup_creates_stay_closed_under_a_group_writable_umask() {
         .collect();
     assert_eq!(states, vec!["removed"; 3], "{payload}");
     assert!(!fx.home().join(".agents/skills/canon").exists());
+}
+
+#[test]
+fn held_setup_lock_refuses_install_and_remove_without_changing_files() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    std::fs::remove_file(claude.join("skills/canon/SKILL.md")).unwrap();
+    let before = files(&claude);
+    let lock = std::fs::File::open(fx.root().join("setup.lock")).unwrap();
+    lock.try_lock().unwrap();
+    for args in [&[][..], &["--remove"][..]] {
+        let (code, error) = setup(&fx, args);
+        assert_ne!(code, Some(0));
+        assert_eq!(error["code"], "concurrent_edit");
+        assert_eq!(files(&claude), before);
+    }
+    drop(lock);
+    assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
+    assert!(files(&claude).is_empty());
 }

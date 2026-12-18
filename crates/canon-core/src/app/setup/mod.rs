@@ -9,9 +9,11 @@
 //! tool: a client would choose what its own harness loads (4_decisions.md,
 //! "The MCP surface").
 
+mod file;
 mod flow;
 mod payload;
 mod provider;
+mod recovery;
 mod rule;
 
 pub use provider::VARS;
