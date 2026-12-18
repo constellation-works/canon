@@ -83,16 +83,24 @@ impl Worktree {
         expected_digest: &str,
         aside: &str,
     ) -> Result<(), Error> {
-        let full = self.contained(path)?;
-        let aside_full = self.contained(aside)?;
+        let full = self.plain_path(path)?;
+        let aside_plain = self.plain_path(aside)?;
         let parent = full.parent().ok_or_else(|| Error::OutsideRoot {
             path: path.to_owned(),
         })?;
-        if aside_full.parent() != Some(parent) {
+        if aside_plain.parent() != Some(parent) {
             return Err(Error::OutsideRoot {
                 path: aside.to_owned(),
             });
         }
+        if let Some(parent_rel) = path.rsplit_once('/').map(|(dir, _)| dir) {
+            match self.contained(parent_rel) {
+                Ok(_) => {}
+                Err(Error::Link { .. }) => return Ok(()),
+                Err(err) => return Err(err),
+            }
+        }
+        let aside_full = self.contained(aside)?;
         let meta = match std::fs::symlink_metadata(&aside_full) {
             Ok(meta) => meta,
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(()),

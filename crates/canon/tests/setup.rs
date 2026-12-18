@@ -485,3 +485,71 @@ fn held_setup_lock_refuses_install_and_remove_without_changing_files() {
     assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
     assert!(files(&claude).is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_recorded_file_replaced_by_a_symlink_is_preserved_and_other_files_are_removed() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+    let elsewhere = fx.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target = elsewhere.join("mine.md");
+    std::fs::write(&target, "mine\n").unwrap();
+    let skill_md = claude.join("skills/canon/SKILL.md");
+    std::fs::remove_file(&skill_md).unwrap();
+    std::os::unix::fs::symlink(&target, &skill_md).unwrap();
+
+    let (code, removed) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    let status = statuses(&removed, "claude");
+    assert_eq!(status["skills/canon/SKILL.md"], "preserved");
+    assert_eq!(status["skills/canon/references/amend.md"], "removed");
+    assert_eq!(status["skills/canon/evals/cases.md"], "removed");
+    assert!(skill_md.is_symlink());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine\n");
+    assert!(!claude.join("skills/canon/references").exists());
+    assert!(!claude.join("skills/canon/evals").exists());
+
+    let (again_code, twice) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(again_code, Some(0), "{twice}");
+    let again_status = statuses(&twice, "claude");
+    assert_eq!(again_status.len(), 1, "{twice}");
+    assert_eq!(again_status["skills/canon/SKILL.md"], "preserved");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recorded_subtree_replaced_by_a_symlink_is_preserved_and_unrelated_files_are_removed() {
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+    let elsewhere = fx.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let target_file = elsewhere.join("amend.md");
+    std::fs::write(&target_file, "elsewhere amend\n").unwrap();
+    let references = claude.join("skills/canon/references");
+    std::fs::remove_dir_all(&references).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &references).unwrap();
+
+    let (code, removed) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(code, Some(0), "{removed}");
+    let status = statuses(&removed, "claude");
+    assert_eq!(status["skills/canon/references/amend.md"], "preserved");
+    assert_eq!(status["skills/canon/SKILL.md"], "removed");
+    assert_eq!(status["skills/canon/evals/cases.md"], "removed");
+    assert!(references.is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(&target_file).unwrap(),
+        "elsewhere amend\n"
+    );
+    assert!(!claude.join("skills/canon/SKILL.md").exists());
+    assert!(!claude.join("skills/canon/evals").exists());
+
+    let (again_code, twice) = setup(&fx, &["--provider", "claude", "--remove"]);
+    assert_eq!(again_code, Some(0), "{twice}");
+    assert_eq!(
+        statuses(&twice, "claude")["skills/canon/references/amend.md"],
+        "preserved"
+    );
+}

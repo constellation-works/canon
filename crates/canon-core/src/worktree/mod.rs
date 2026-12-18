@@ -181,6 +181,16 @@ impl Worktree {
         (followed, trail)
     }
 
+    /// Validate that `path` holds only plain components beneath the root and
+    /// return the joined path without checking the filesystem for links.
+    pub(super) fn plain_path(&self, path: &str) -> Result<PathBuf, Error> {
+        let mut full = self.root.clone();
+        for part in plain_parts(path)? {
+            full.push(part);
+        }
+        Ok(full)
+    }
+
     fn follow_noting(
         &self,
         path: &str,
@@ -266,27 +276,9 @@ impl Worktree {
     /// The absolute path of `path`, once it is checked to be plain
     /// components beneath the root with no link among them.
     fn contained(&self, path: &str) -> Result<PathBuf, Error> {
-        let outside = || Error::OutsideRoot {
-            path: path.to_owned(),
-        };
-        if path.is_empty() || path.contains('\\') || path.chars().any(char::is_control) {
-            return Err(outside());
-        }
-        let mut parts = Vec::new();
-        for part in path.split('/') {
-            if !is_plain_segment(part) {
-                return Err(outside());
-            }
-            let mut components = Path::new(part).components();
-            let (Some(Component::Normal(normal)), None) = (components.next(), components.next())
-            else {
-                return Err(outside());
-            };
-            parts.push(normal);
-        }
         let mut full = self.root.clone();
         let mut exists = true;
-        for part in parts {
+        for part in plain_parts(path)? {
             full.push(part);
             if !exists {
                 continue;
@@ -325,6 +317,28 @@ fn join(base: &str, name: &str) -> String {
         (false, true) => base.to_owned(),
         (false, false) => format!("{base}/{name}"),
     }
+}
+
+/// Split `path` into plain single-segment components beneath a root.
+fn plain_parts(path: &str) -> Result<Vec<&std::ffi::OsStr>, Error> {
+    let outside = || Error::OutsideRoot {
+        path: path.to_owned(),
+    };
+    if path.is_empty() || path.contains('\\') || path.chars().any(char::is_control) {
+        return Err(outside());
+    }
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        if !is_plain_segment(part) {
+            return Err(outside());
+        }
+        let mut components = Path::new(part).components();
+        let (Some(Component::Normal(normal)), None) = (components.next(), components.next()) else {
+            return Err(outside());
+        };
+        parts.push(normal);
+    }
+    Ok(parts)
 }
 
 #[cfg(test)]
