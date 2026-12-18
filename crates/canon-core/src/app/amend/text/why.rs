@@ -49,7 +49,18 @@ pub(in crate::app::amend) fn write(
             if let Some(head) = new.first_mut() {
                 *head = format!("{lead} {head}");
             }
-            splice(lines, own.start..own.end, new);
+            // A paragraph entry spans its reason and its blank-separated
+            // addenda; a rewording replaces only the first block so a
+            // change-recorded addendum (such as `#123 …`) stays with the rule.
+            // A bullet entry already ends at its first block.
+            let mut end = own.end;
+            if !own.bullet {
+                end = own.start + 1;
+                while end < own.end && lines.get(end).is_some_and(|line| !line.trim().is_empty()) {
+                    end += 1;
+                }
+            }
+            splice(lines, own.start..end, new);
             return;
         }
         let end = addenda_end(lines, own);

@@ -1582,3 +1582,51 @@ fn convert_moves_change_appended_why_addendum_with_its_rule() {
         "{rust_why}"
     );
 }
+
+#[test]
+fn editorial_reword_keeps_paragraph_issue_addendum_with_its_rule() {
+    let canon = Canon::new(|dir| {
+        let why = dir.join("standards/STD-01-commit-messages/why.md");
+        std::fs::write(
+            &why,
+            "# Why: commit messages\n\n\
+             **R1.** Longer subjects are cut off by the tools that list history (incident `task-a`).\n\n\
+             **R2.** Retired: R4 states it together with the mood.\n\n\
+             **R3.** The diff shows what changed; only the message can say why.\n\n\
+             **R4.** One form makes history read as a list of instructions (direction `note-b`).\n",
+        )
+        .unwrap();
+    });
+
+    canon.amend(&json!({
+        "op": "change",
+        "standard": "STD-01",
+        "expect_version": 3,
+        "rule": "R3",
+        "text": "A commit body MUST wrap at 72 columns and explain why.",
+        "why": "#123 exposed this problem.",
+        "changelog": "clarifies R3."
+    }));
+    canon.commit();
+
+    let reworded = "The message carries the reason the diff cannot show.";
+    canon.amend(&json!({
+        "op": "editorial",
+        "standard": "STD-01",
+        "expect_version": 4,
+        "rule": "R3",
+        "why": reworded,
+        "changelog": "rewords R3."
+    }));
+    let why = canon.read("STD-01-commit-messages/why.md");
+    assert!(why.contains(reworded), "{why}");
+    assert!(
+        !why.contains("The diff shows what changed; only the message can say why."),
+        "{why}"
+    );
+    assert_eq!(why.matches("#123 exposed this problem").count(), 1, "{why}");
+    assert!(why.contains("\n\n#123 exposed this problem."), "{why}");
+    assert!(why.contains("**R1.**"), "{why}");
+    assert!(why.contains("**R2.**"), "{why}");
+    assert!(why.contains("**R4.**"), "{why}");
+}
