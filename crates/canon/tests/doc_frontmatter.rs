@@ -840,7 +840,8 @@ fn check_doc_frontmatter_timeout_does_not_wait_for_detached_writers() {
     detached_writers_do_not_delay_the_timeout(&temp, temp.path(), &script);
 }
 
-/// A socket path is limited to 108 bytes on Linux, so the handoff must not
+/// Linux's `sockaddr_un.sun_path` field holds 108 bytes, of which Python's
+/// pathname `AF_UNIX` API leaves 107 usable bytes, so the handoff must not
 /// depend on the length of the fixture's absolute path.
 #[test]
 fn check_doc_frontmatter_timeout_does_not_wait_for_detached_writers_under_a_long_root() {
