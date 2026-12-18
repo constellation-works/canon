@@ -617,6 +617,55 @@ fn renumber_is_refused_while_an_adopter_cites_the_number_without_a_version() {
 }
 
 #[test]
+fn renumber_refuses_a_number_held_by_a_live_standard() {
+    let canon = Canon::new(before_the_renumbering);
+    let error = canon.refused(
+        "renumber_taken",
+        &json!({
+            "op": "renumber",
+            "map": {"STD-11": "STD-01"},
+            "changelog": "taken number."
+        }),
+    );
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("STD-01 is a live standard"),
+        "{error}"
+    );
+}
+
+#[test]
+fn renumber_pins_retired_citations_before_remapping_prose_and_rules_targets() {
+    let canon = Canon::new(|dir| {
+        before_the_renumbering(dir);
+        let std01 = dir.join("standards/STD-01-commit-messages");
+        edit(
+            &std01.join("why.md"),
+            "- **R1.** Longer subjects",
+            "- **R1.** Replaces STD-08 §R1, keeps STD-08@2 §R1, and follows STD-11 §R1; longer subjects",
+        );
+        edit(
+            &std01.join("rules.toml"),
+            "check = \"local\"\n",
+            "check = \"local\"\nmoved_from = [\"STD-08 §R1\", \"STD-11 §R2\"]\n",
+        );
+    });
+    canon.amend(&renumber(None));
+    let why = canon.read("STD-01-commit-messages/why.md");
+    assert!(
+        why.contains("Replaces STD-08@4 §R1, keeps STD-08@2 §R1, and follows STD-08 §R1"),
+        "{why}"
+    );
+    let facts = canon.read("STD-01-commit-messages/rules.toml");
+    assert!(
+        facts.contains("moved_from = [\"STD-08@4 §R1\", \"STD-08 §R2\"]"),
+        "{facts}"
+    );
+}
+
+#[test]
 fn sync_preserves_adopter_intent_when_a_reissued_number_is_pinned_to_its_former_holder() {
     let canon = Canon::new(|_| {});
 
