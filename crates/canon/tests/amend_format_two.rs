@@ -1926,3 +1926,83 @@ fn book_version_limit_refuses_bumps_but_allows_reclassifying() {
     );
     assert_eq!(out["to_version"], u32::MAX);
 }
+
+#[test]
+fn exhausted_principles_rejects_mismatched_working_version() {
+    let canon = Canon::new(|dir| {
+        edit(
+            &dir.join("standards/principles/principles.md"),
+            "version: 2",
+            &format!("version: {}", u32::MAX),
+        );
+    });
+    let file = canon.dir.join("standards/principles/principles.md");
+    edit(&file, &format!("version: {}", u32::MAX), "version: 2");
+    let change = json!({
+        "op": "principle",
+        "action": "add",
+        "expect_version": u32::MAX,
+        "title": "Say less",
+        "text": "Keep rules short.",
+        "changelog": "adds CP-5."
+    });
+    canon.refused("pending_version_invalid", &change);
+    edit(&file, "version: 2", "version: 0");
+    canon.refused("pending_version_invalid", &change);
+}
+
+#[test]
+fn principles_version_limit_joins_pending_and_refuses_when_exhausted() {
+    let canon = Canon::new(|dir| {
+        edit(
+            &dir.join("standards/principles/principles.md"),
+            "version: 2",
+            &format!("version: {}", u32::MAX - 1),
+        );
+    });
+    let out = canon.amend(&json!({
+        "op": "principle",
+        "action": "add",
+        "expect_version": u32::MAX - 1,
+        "title": "Say less",
+        "text": "Keep rules short.",
+        "changelog": "adds CP-5."
+    }));
+    assert_eq!(out["to_version"], u32::MAX);
+    assert_eq!(out["pending"], false);
+
+    let joined = canon.amend(&json!({
+        "op": "principle",
+        "action": "reword",
+        "expect_version": u32::MAX - 1,
+        "principle": "CP-5",
+        "text": "Keep rules concise.",
+        "changelog": "rewords CP-5."
+    }));
+    assert_eq!(joined["to_version"], u32::MAX);
+    assert_eq!(joined["pending"], true);
+
+    canon.commit();
+    canon.refused(
+        "version_exhausted",
+        &json!({
+            "op": "principle",
+            "action": "add",
+            "expect_version": u32::MAX,
+            "title": "Be clear",
+            "text": "Write plainly.",
+            "changelog": "adds CP-6."
+        }),
+    );
+    canon.refused(
+        "version_exhausted",
+        &json!({
+            "op": "principle",
+            "action": "reword",
+            "expect_version": u32::MAX,
+            "principle": "CP-5",
+            "text": "Keep rules brief.",
+            "changelog": "rewords CP-5 again."
+        }),
+    );
+}
