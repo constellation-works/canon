@@ -218,20 +218,30 @@ pub(super) fn recover(
         return Err(invalid());
     }
     decision.validate(provider)?;
-    let target = provider::target(ctx.state().env(), provider)
-        .filter(|target| target.root == decision.root)
-        .ok_or_else(|| Error::Conflict("restore the original setup directory to recover".into()))?;
-    if let Some(reason) = guarded(&target.guarded) {
-        return Err(Error::Conflict(reason));
-    }
-    if matches!(decision.operation, Operation::Install(_)) {
-        if Worktree::new(target.home.clone()).root_private()? != Some(true) {
-            return Err(Error::Conflict(
-                "restore the original provider home to recover".into(),
-            ));
+    match &decision.operation {
+        Operation::Install(_) => {
+            let target = provider::target(ctx.state().env(), provider)
+                .filter(|target| target.root == decision.root)
+                .ok_or_else(|| {
+                    Error::Conflict("restore the original setup directory to recover".into())
+                })?;
+            if let Some(reason) = guarded(&target.guarded) {
+                return Err(Error::Conflict(reason));
+            }
+            if Worktree::new(target.home.clone()).root_private()? != Some(true) {
+                return Err(Error::Conflict(
+                    "restore the original provider home to recover".into(),
+                ));
+            }
+            if let Some(reason) = provider::plugin_installed(&target, true) {
+                return Err(Error::Conflict(reason));
+            }
         }
-        if let Some(reason) = provider::plugin_installed(&target, true) {
-            return Err(Error::Conflict(reason));
+        Operation::Remove => {
+            let checked = provider::removal_guarded(ctx.state().env(), provider, &decision.root);
+            if let Some(reason) = guarded(&checked) {
+                return Err(Error::Conflict(reason));
+            }
         }
     }
     let action = match &decision.operation {
