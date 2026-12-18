@@ -84,13 +84,18 @@ impl Fixture {
         canon_store::test_support::execute(self.runtime.state().store(), sql).unwrap();
     }
 
-    fn use_claude_config(&mut self, dir: &Path) {
+    fn set_env(&mut self, vars: &[(&str, &str)]) {
         let data = self._temp.path().join("data");
-        let env = Env::from_vars([
-            ("HOME", self.home.to_str().unwrap()),
+        let env = Env::from_vars(vars.iter().copied());
+        self.runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
+    }
+
+    fn use_claude_config(&mut self, dir: &Path) {
+        let home = self.home.to_str().unwrap().to_owned();
+        self.set_env(&[
+            ("HOME", &home),
             ("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()),
         ]);
-        self.runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
     }
 }
 
@@ -1045,4 +1050,179 @@ fn retry_after_last_unlink_before_prune_finishes_bounded_cleanup() {
         assert!(store.setup().pending().unwrap().is_empty());
         assert!(store.setup().all().unwrap().is_empty());
     }
+}
+
+#[test]
+fn historical_claude_removal_and_replay_refuse_writable_or_linked_skills_dir() {
+    // Fresh removal when CLAUDE_CONFIG_DIR moved and `<historical-root>/skills` is 0o777.
+    let mut fx = Fixture::new();
+    fx.install();
+    let active = fx.home.join("active-claude");
+    std::fs::create_dir(&active).unwrap();
+    set_mode(&active, 0o755);
+    fx.use_claude_config(&active);
+    let historical_skills = fx.claude().join("skills");
+    set_mode(&historical_skills, 0o777);
+    assert_eq!(
+        fx.run(Command::Remove {
+            providers: Vec::new(),
+        })
+        .unwrap_err(),
+        "setup_conflict"
+    );
+    assert!(fx.claude().join(SKILL).is_file());
+    set_mode(&historical_skills, 0o755);
+
+    // Replayed removal when CLAUDE_CONFIG_DIR moved and `<historical-root>/skills`
+    // is 0o777 or a symlink.
+    let mut replay_fx = Fixture::new();
+    let replay_active = interrupt_historical_removal(&mut replay_fx);
+    let replay_skills = replay_fx.claude().join("skills");
+    set_mode(&replay_skills, 0o777);
+    assert_eq!(
+        replay_fx
+            .run(Command::Remove {
+                providers: Vec::new(),
+            })
+            .unwrap_err(),
+        "setup_conflict"
+    );
+    assert_eq!(
+        replay_fx
+            .runtime
+            .state()
+            .store()
+            .read()
+            .unwrap()
+            .setup()
+            .pending()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(replay_active.is_dir());
+
+    set_mode(&replay_skills, 0o755);
+    let saved_skills = replay_fx.home.join("saved-skills");
+    std::fs::rename(&replay_skills, &saved_skills).unwrap();
+    std::os::unix::fs::symlink(&saved_skills, &replay_skills).unwrap();
+    assert_eq!(
+        replay_fx
+            .run(Command::Remove {
+                providers: Vec::new(),
+            })
+            .unwrap_err(),
+        "setup_conflict"
+    );
+    std::fs::remove_file(&replay_skills).unwrap();
+    std::fs::rename(&saved_skills, &replay_skills).unwrap();
+    let outcome = replay_fx.remove();
+    assert_eq!(outcome.providers[0].state, ProviderState::Removed);
+    assert!(!replay_fx.claude().join("skills/canon").exists());
+}
+
+#[test]
+fn historical_antigravity_and_codex_removals_guard_full_chains() {
+    // Antigravity: historical root `~/.gemini` with `HOME` moved/unset checks
+    // `root`, `config`, `config/plugins`.
+    let mut fx = Fixture::new();
+    let gemini = fx.home.join(".gemini");
+    std::fs::create_dir(&gemini).unwrap();
+    set_mode(&gemini, 0o755);
+    fx.run(Command::Install {
+        providers: vec![Provider::Antigravity],
+    })
+    .unwrap();
+    fx.set_env(&[]);
+    let config = gemini.join("config");
+    let plugins = config.join("plugins");
+    for guarded_dir in [&config, &plugins] {
+        set_mode(guarded_dir, 0o777);
+        assert_eq!(
+            fx.run(Command::Remove {
+                providers: vec![Provider::Antigravity],
+            })
+            .unwrap_err(),
+            "setup_conflict"
+        );
+        assert!(plugins.join("canon/plugin.json").is_file());
+        set_mode(guarded_dir, 0o755);
+    }
+    let removed = fx
+        .run(Command::Remove {
+            providers: vec![Provider::Antigravity],
+        })
+        .unwrap();
+    assert_eq!(removed.providers[0].state, ProviderState::Removed);
+    assert!(!plugins.join("canon").exists());
+
+    // Codex: historical root `<home>/.agents/skills` with `HOME` moved/unset
+    // checks `HOME`, `.agents`, `.agents/skills`.
+    let mut codex_fx = Fixture::new();
+    let codex_home = codex_fx.home.join(".codex");
+    std::fs::create_dir(&codex_home).unwrap();
+    set_mode(&codex_home, 0o755);
+    codex_fx
+        .run(Command::Install {
+            providers: vec![Provider::Codex],
+        })
+        .unwrap();
+    let other_home = codex_fx._temp.path().join("other-home");
+    std::fs::create_dir(&other_home).unwrap();
+    set_mode(&other_home, 0o755);
+    codex_fx.set_env(&[("HOME", other_home.to_str().unwrap())]);
+    let agents = codex_fx.home.join(".agents");
+    let skills = agents.join("skills");
+    for guarded_dir in [&codex_fx.home, &agents, &skills] {
+        set_mode(guarded_dir, 0o777);
+        assert_eq!(
+            codex_fx
+                .run(Command::Remove {
+                    providers: vec![Provider::Codex],
+                })
+                .unwrap_err(),
+            "setup_conflict"
+        );
+        assert!(skills.join("canon/SKILL.md").is_file());
+        set_mode(guarded_dir, 0o755);
+    }
+
+    // Replayed Codex removal with unset `HOME` also checks `.agents`.
+    codex_fx.set_env(&[]);
+    crate::worktree::install_before_compare(Some(interrupt_after_remove_rename));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        codex_fx.run(Command::Remove {
+            providers: vec![Provider::Codex],
+        })
+    }));
+    crate::worktree::install_before_compare(None);
+    assert!(interrupted.is_err());
+    set_mode(&agents, 0o777);
+    assert_eq!(
+        codex_fx
+            .run(Command::Remove {
+                providers: vec![Provider::Codex],
+            })
+            .unwrap_err(),
+        "setup_conflict"
+    );
+    set_mode(&agents, 0o755);
+    let codex_removed = codex_fx
+        .run(Command::Remove {
+            providers: vec![Provider::Codex],
+        })
+        .unwrap();
+    assert_eq!(codex_removed.providers[0].state, ProviderState::Removed);
+    assert!(!skills.join("canon").exists());
+
+    // Codex historical root not structured under `.agents/skills` falls back to checking `[root]`.
+    let custom_root = PathBuf::from("/tmp/custom-codex-root");
+    assert_eq!(
+        provider::removal_guarded(
+            &Env::from_vars([] as [(&str, &str); 0]),
+            Provider::Codex,
+            &custom_root,
+        ),
+        vec![custom_root]
+    );
 }
