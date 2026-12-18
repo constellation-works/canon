@@ -145,7 +145,11 @@ def main(argv):
     with open(argv[argv.index("--input-file") + 1], encoding="utf-8") as handle:
         request = json.load(handle)
     with open(os.path.join(HERE, "calls.jsonl"), "a", encoding="utf-8") as log:
-        log.write(json.dumps({"tool": tool, "input": request}) + "\n")
+        log.write(json.dumps({
+            "tool": tool,
+            "input": request,
+            "orbit_root": os.environ.get("ORBIT_ROOT"),
+        }) + "\n")
     if tool not in TOOLS:
         fail("tool %s is not granted" % tool)
     db = load()

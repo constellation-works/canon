@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 import support
-from canon_orbit import cli, context, inbox_backend, orbit_cli, process, schema
+from canon_orbit import canon_cli, cli, context, inbox_backend, orbit_cli, process, schema
 from canon_orbit.errors import ToolError
 from canon_orbit.tools import bind, drift, misses, resolve, sync
 
@@ -440,6 +440,19 @@ class Inbox(unittest.TestCase):
         items, bad = backend.list()
         self.assertEqual(([item["id"] for item in items], [entry["id"] for entry in bad]),
                          (["FR-1"], ["FR-2"]))
+
+    def test_inbox_config_forwards_orbit_root_to_inbox_backend(self):
+        self.assertIn("ORBIT_ROOT", canon_cli.INBOX_ENV)
+        config = canon_cli.inbox_config()
+        env_line = next(line for line in config.splitlines() if line.startswith("env = "))
+        self.assertIn("ORBIT_ROOT", json.loads(env_line.split("= ", 1)[1]))
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "config.toml")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("[inbox]\nenv = []\n")
+            canon_cli.prepare_data_root(root)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), config)
 
 class SyncWriteBack(unittest.TestCase):
 
