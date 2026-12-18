@@ -1630,3 +1630,196 @@ fn editorial_reword_keeps_paragraph_issue_addendum_with_its_rule() {
     assert!(why.contains("**R2.**"), "{why}");
     assert!(why.contains("**R4.**"), "{why}");
 }
+
+#[test]
+fn format_two_books_share_expectation_and_pending_version_checks() {
+    let canon = Canon::new(|_| {});
+
+    // HEAD and one pending bump on a format 2 book (`place` twice after creating subgroup).
+    canon.amend(&json!({
+        "op": "subgroup",
+        "standard": "STD-01",
+        "expect_version": 3,
+        "subgroup": "rust",
+        "action": "create",
+        "tags": ["rust"],
+        "changelog": "creates rust subgroup."
+    }));
+
+    let first = canon.amend(&json!({
+        "op": "place",
+        "standard": "STD-01",
+        "expect_version": 3,
+        "rule": "R3",
+        "subgroup": "rust",
+        "cluster": "Body",
+        "changelog": "places R3 into rust."
+    }));
+    assert_eq!(first["from_version"], 3);
+    assert_eq!(first["to_version"], 4);
+    assert_eq!(first["pending"], false);
+
+    let second = canon.amend(&json!({
+        "op": "place",
+        "standard": "STD-01",
+        "expect_version": 3,
+        "rule": "R1",
+        "subgroup": "rust",
+        "cluster": "Subject",
+        "changelog": "places R1 into rust."
+    }));
+    assert_eq!(second["from_version"], 3);
+    assert_eq!(second["to_version"], 4);
+    assert_eq!(second["pending"], true);
+
+    // Secondary book skips expectation comparison (`None`) while still
+    // joining its uncommitted pending bump.
+    let transferred = canon.amend(&json!({
+        "op": "transfer",
+        "standard": "STD-02",
+        "expect_version": 2,
+        "rule": "R2",
+        "to": "STD-01",
+        "cluster": "Subject",
+        "changelog": "transfers R2 to STD-01."
+    }));
+    assert_eq!(transferred["from_version"], 2);
+    assert_eq!(transferred["to_version"], 3);
+    assert_eq!(transferred["pending"], false);
+    assert_eq!(transferred["others"][0]["standard"], "STD-01");
+    assert_eq!(transferred["others"][0]["from_version"], 3);
+    assert_eq!(transferred["others"][0]["to_version"], 4);
+    canon.commit();
+
+    // After commit, STD-02 is at HEAD 3 and STD-01 is at HEAD 4.
+    let std02_path = canon.dir.join("standards/STD-02-todo-comments/STD-02.md");
+    let std02_head = std::fs::read_to_string(&std02_path).unwrap();
+
+    // Stale expectation is refused with `version_conflict`.
+    let stale = canon.refused(
+        "version_conflict",
+        &json!({
+            "op": "place",
+            "standard": "STD-02",
+            "expect_version": 2,
+            "rule": "R1",
+            "subgroup": "rust",
+            "cluster": "Comments",
+            "changelog": "stale."
+        }),
+    );
+    assert!(
+        stale["error"]
+            .as_str()
+            .unwrap()
+            .contains("STD-02 is at version 3 at HEAD, not 2"),
+        "{stale}"
+    );
+
+    // Invalid working versions (`head + 2` and `none`) are refused intact.
+    std::fs::write(
+        &std02_path,
+        std02_head.replacen("version: 3", "version: 5", 1),
+    )
+    .unwrap();
+    let ahead_err = canon.refused(
+        "pending_version_invalid",
+        &json!({
+            "op": "place",
+            "standard": "STD-02",
+            "expect_version": 3,
+            "rule": "R1",
+            "subgroup": "rust",
+            "cluster": "Comments",
+            "changelog": "two ahead."
+        }),
+    );
+    assert!(
+        ahead_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("at version 5 over 3 at HEAD"),
+        "{ahead_err}"
+    );
+
+    // `version_conflict` precedes working-version validation.
+    canon.refused(
+        "version_conflict",
+        &json!({
+            "op": "place",
+            "standard": "STD-02",
+            "expect_version": 2,
+            "rule": "R1",
+            "subgroup": "rust",
+            "cluster": "Comments",
+            "changelog": "stale beats ahead."
+        }),
+    );
+
+    // Secondary book still checks pending working version when expectation is skipped.
+    canon.refused(
+        "pending_version_invalid",
+        &json!({
+            "op": "transfer",
+            "standard": "STD-01",
+            "expect_version": 4,
+            "rule": "R1",
+            "to": "STD-02",
+            "cluster": "Comments",
+            "changelog": "secondary invalid working version."
+        }),
+    );
+
+    // Working version `none` is reported with exact spelling.
+    std::fs::write(
+        &std02_path,
+        std02_head.replacen("version: 3", "version: 0", 1),
+    )
+    .unwrap();
+    let none_err = canon.refused(
+        "pending_version_invalid",
+        &json!({
+            "op": "place",
+            "standard": "STD-02",
+            "expect_version": 3,
+            "rule": "R1",
+            "subgroup": "rust",
+            "cluster": "Comments",
+            "changelog": "none version."
+        }),
+    );
+    assert!(
+        none_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("at version none over 3 at HEAD"),
+        "{none_err}"
+    );
+
+    // Missing working-tree file is refused after expectation check.
+    std::fs::remove_file(&std02_path).unwrap();
+    canon.refused(
+        "version_conflict",
+        &json!({
+            "op": "place",
+            "standard": "STD-02",
+            "expect_version": 2,
+            "rule": "R1",
+            "subgroup": "rust",
+            "cluster": "Comments",
+            "changelog": "stale beats missing file."
+        }),
+    );
+    canon.refused(
+        "canon_invalid",
+        &json!({
+            "op": "place",
+            "standard": "STD-02",
+            "expect_version": 3,
+            "rule": "R1",
+            "subgroup": "rust",
+            "cluster": "Comments",
+            "changelog": "missing file after expectation."
+        }),
+    );
+}

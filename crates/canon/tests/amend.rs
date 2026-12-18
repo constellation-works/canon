@@ -562,6 +562,29 @@ fn a_working_tree_two_versions_ahead_is_refused() {
         json!({"op": "change", "standard": "STD-08",
         "rule": "R1", "text": "X.", "changelog": "x."}),
     );
+
+    // A stale expectation is refused before checking the working tree's
+    // version, and an invalid/missing version reports "none".
+    canon.refused(
+        "version_conflict",
+        json!({"op": "change", "standard": "STD-08", "expect_version": head - 1,
+        "rule": "R1", "text": "X.", "changelog": "x."}),
+    );
+
+    let missing_version = main.replacen(&format!("version: {head}"), "version: 0", 1);
+    canon.write("STD-08", "STD-08.md", &missing_version);
+    let none_err = canon.refused(
+        "pending_version_invalid",
+        json!({"op": "change", "standard": "STD-08",
+        "rule": "R1", "text": "X.", "changelog": "x."}),
+    );
+    assert!(
+        none_err["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("at version none over {head} at HEAD")),
+        "{none_err}"
+    );
 }
 
 #[test]

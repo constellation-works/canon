@@ -9,7 +9,7 @@
 
 use super::canon::{self, Canon, Step};
 use super::change::Op;
-use super::edit::{budget, invalid, refused, version};
+use super::edit::{budget, expect_head, invalid, pending_version, refused, version};
 use super::text::{self, changelog, standard};
 use super::{Amended, Error, Other};
 use crate::composition::Ctx;
@@ -133,14 +133,7 @@ impl Draft {
             }
             None => 0,
         };
-        if let Some(expect) = expect.filter(|expect| *expect != head_version) {
-            return Err(refused(
-                "version_conflict",
-                format!(
-                    "{id} is at version {head_version} at HEAD, not {expect}; re-read the standard and retry with expect_version {head_version}"
-                ),
-            ));
-        }
+        expect_head(id, head_version, expect)?;
         let text = self.text(&format!("{directory}/{main}")).ok_or_else(|| {
             invalid(
                 id,
@@ -150,20 +143,7 @@ impl Draft {
                 ),
             )
         })?;
-        let tree_version = version(&text);
-        let pending = if tree_version == Some(head_version) {
-            false
-        } else if tree_version == Some(head_version + 1) {
-            true
-        } else {
-            return Err(refused(
-                "pending_version_invalid",
-                format!(
-                    "{id}'s working tree is at version {} over {head_version} at HEAD; a working tree holds the committed version or one uncommitted bump",
-                    tree_version.map_or_else(|| "none".to_owned(), |found| found.to_string()),
-                ),
-            ));
-        };
+        let pending = pending_version(id, head_version, &text)?;
         Ok(Book {
             id: id.to_owned(),
             directory,
