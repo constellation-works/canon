@@ -4,7 +4,7 @@ summary: Command reference for canon status, reporting adopter pins, integrity, 
 reader: "Someone maintaining a canon who audits adopter pins, integrity, upkeep cadence, inbox backlog or status reports"
 question: "How does canon status report adopter pins, offline integrity, upkeep cadence, inbox counts and Markdown reports?"
 created_date: 2026-12-10
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 ---
 
 # Status
@@ -41,7 +41,7 @@ canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 
 `status` reads the canon at `--rev` and each `[[canon.adopter]]` from `<clones>/<name>` using git objects, at `origin/<branch>` or `origin/HEAD` when no branch is set. Where clones sit belongs to the machine, not the canon, so `--clones` is a flag rather than a `canon.toml` key; without it, no adopter is read.
 
-`status` fetches nothing, runs nothing and — without `--report` — writes nothing and is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
+`status` fetches nothing and runs no adopter checks; without `--report` it writes nothing and is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
 
 It exits 0 whatever it finds, including unread adopters and canon lint errors; use `--json` and `jq` to choose what to act on.
 
@@ -91,7 +91,7 @@ Each adopter with `published: false` prints a stderr warning naming the commit a
 
 ## Check scripts and baselines
 
-For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running anything:
+For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running the adopter's scripts:
 
 - `scripts` lists each file under `checks/` of a standard the adopter pins that differs between its vendored copy and the canon at `--rev`, as `{"path", "change"}`: `added` (the canon has it, the copy does not), `changed` (other bytes) or `removed` (the copy has it, the canon does not). A script can change with no version change, so a pin that reads `current` can still list one. A standard the canon does not hold is not compared.
 - `baseline` lists the total its `canon.baseline` at the ref records for each rule, as `{"rule", "count"}`, sorted by standard ID (shorter IDs first, then lexicographically) and numeric rule number, summed over every path. This order is independent of line order in a valid baseline. An adopter with no `canon.baseline` has an empty list. A file that cannot be read leaves the list empty and gives `baseline_error` the reader's code; the field is absent otherwise.
