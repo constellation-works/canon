@@ -255,18 +255,41 @@ fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result
         ));
     }
     if let Some(bytes) = source.read(baseline::FILE)? {
-        report
-            .problems
-            .extend(adopter::baseline(&adopt, &String::from_utf8_lossy(&bytes)));
+        match std::str::from_utf8(&bytes) {
+            Ok(text) => {
+                report.problems.extend(adopter::baseline(&adopt, text));
+            }
+            Err(err) => report.problems.push(Problem {
+                standard: "adopt".to_owned(),
+                code: "baseline_malformed",
+                severity: Severity::Error,
+                message: format!(
+                    "{}: is not valid UTF-8 (invalid byte at offset {})",
+                    baseline::FILE,
+                    err.valid_up_to()
+                ),
+            }),
+        }
     }
     for (path, bytes) in source.ledgers()? {
         let standard = path.rsplit('/').next().and_then(ledger::standard_of);
         if let Some(standard) = standard {
-            report.problems.extend(adopter::ledger(
-                &path,
-                standard,
-                &String::from_utf8_lossy(&bytes),
-            ));
+            match std::str::from_utf8(&bytes) {
+                Ok(text) => {
+                    report
+                        .problems
+                        .extend(adopter::ledger(&path, standard, text));
+                }
+                Err(err) => report.problems.push(Problem {
+                    standard: "adopt".to_owned(),
+                    code: "ledger_malformed",
+                    severity: Severity::Error,
+                    message: format!(
+                        "{path}: is not valid UTF-8 (invalid byte at offset {})",
+                        err.valid_up_to()
+                    ),
+                }),
+            }
         }
     }
     Ok(report)

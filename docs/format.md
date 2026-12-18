@@ -643,7 +643,7 @@ file, from the working tree or the commit `--rev` names. It reports under the st
 
 | Code | Reported for |
 |---|---|
-| `baseline_malformed` | A line that is not as above |
+| `baseline_malformed` | A line that is not as above, or a file that is not valid UTF-8 |
 | `baseline_duplicate` | A rule and path that appear twice |
 | `baseline_no_deviation` | A rule with entries and no deviation in the record, once per rule, at its first entry |
 
@@ -698,7 +698,7 @@ under the standard `adopt`, naming the file and the line:
 | Code | Reported for |
 |---|---|
 | `ledger_header` | A first line that is not the format line, or that names another standard than the file; an empty file included |
-| `ledger_malformed` | A line that is not six fields as above |
+| `ledger_malformed` | A line that is not six fields as above, or a file that is not valid UTF-8 |
 | `ledger_unordered` | A row whose path sorts before the path of the row above it |
 | `ledger_duplicate` | A path that appears in an earlier row; reported in place of `ledger_unordered` |
 
@@ -1067,8 +1067,8 @@ names.
 | `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
 | `deviation_invalid` | error | `lint` | In format 2, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
 | `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
-| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
-| `ledger_header`, `ledger_malformed`, `ledger_unordered`, `ledger_duplicate` | error | `lint` | A `canon.certified/STD-nn.tsv` first line is not `# canon certified 1 STD-nn` for its own standard; a row is not six tab-separated well-formed fields; a row's path sorts before the path above it; a path appears twice (section 7.2) |
+| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated, or the file is not valid UTF-8; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
+| `ledger_header`, `ledger_malformed`, `ledger_unordered`, `ledger_duplicate` | error | `lint` | A `canon.certified/STD-nn.tsv` first line is not `# canon certified 1 STD-nn` for its own standard; a row is not six tab-separated well-formed fields, or the file is not valid UTF-8; a row's path sorts before the path above it; a path appears twice (section 7.2) |
 | `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
 | `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |
