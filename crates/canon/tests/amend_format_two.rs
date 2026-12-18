@@ -409,6 +409,62 @@ fn renumber(clones: Option<&Path>) -> Value {
     change
 }
 
+#[test]
+fn renumber_checks_version_limits_for_moving_and_retired_standards() {
+    for (source, version, pending, supplied_floor, succeeds) in [
+        ("moving", u32::MAX, false, false, false),
+        ("moving", u32::MAX, true, false, false),
+        ("retired", u32::MAX, false, false, false),
+        ("retired", u32::MAX, false, true, false),
+        ("moving", u32::MAX - 1, false, false, true),
+        ("retired", u32::MAX - 1, false, false, true),
+        ("retired", u32::MAX - 1, false, true, true),
+    ] {
+        let canon = Canon::new(|dir| {
+            before_the_renumbering(dir);
+            if source == "moving" {
+                let committed = if pending { version - 1 } else { version };
+                edit(
+                    &dir.join("standards/STD-11-todo-comments/STD-11.md"),
+                    "version: 2",
+                    &format!("version: {committed}"),
+                );
+            } else if supplied_floor {
+                std::fs::remove_file(dir.join("standards/retired/STD-08-old-rules/STD-08.md"))
+                    .unwrap();
+            } else {
+                edit(
+                    &dir.join("standards/retired/STD-08-old-rules/STD-08.md"),
+                    "version: 4",
+                    &format!("version: {version}"),
+                );
+            }
+        });
+        if pending {
+            edit(
+                &canon.dir.join("standards/STD-11-todo-comments/STD-11.md"),
+                &format!("version: {}", version - 1),
+                &format!("version: {version}"),
+            );
+        }
+        let mut change = renumber(None);
+        if supplied_floor {
+            change["until"] = json!({"STD-08": version});
+        }
+        if succeeds {
+            let out = canon.amend(&change);
+            assert_eq!(out["others"][0]["to_version"], u32::MAX);
+            assert!(
+                canon
+                    .read("STD-08-todo-comments/STD-08.md")
+                    .contains(&format!("version: {}\n", u32::MAX))
+            );
+        } else {
+            canon.refused("version_exhausted", &change);
+        }
+    }
+}
+
 /// An adopter of the canon at `clones/example-app`, holding `notes`.
 fn adopter(canon: &Canon, standards: &str, notes: &str) -> PathBuf {
     let dir = canon.fx.elsewhere("clones/example-app");
