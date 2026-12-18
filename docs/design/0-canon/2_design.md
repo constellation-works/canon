@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-17
+updated_date: 2026-12-18
 status: Accepted
 feature: 0-canon
 type: design
@@ -517,8 +517,10 @@ or no `check.sh`) is `check_cannot_run`, exit 2. When the script runs, each is r
 the payload is printed; refusals before it runs (no `check.sh`, a declaration lint rejects,
 an explicit canon selection cannot be read, or `concurrent_edit`, before or after the
 script) print none. A missing
-`check.sh` exits 2, as does an explicit `--to` with no `--canon` whose canon URL names no
-mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). The
+`check.sh` exits 2, as does an explicit `--to` or `--canon` whose canon URL names no
+mirror (`canon_url_unsupported`, `canon_url_invalid`: a usage error, `Kind::Usage`). With
+`--canon` the declared URL is validated before the clone is read, so an invalid URL
+refuses (exit 2, no payload) even when the clone is readable. The
 other refusals exit 1, the code findings use. Without `--to` or `--canon`, an unreadable
 canon only produces a notice; check continues toward the script
 unless the later lock, pin or stamp recheck refuses with `concurrent_edit`. The payload is

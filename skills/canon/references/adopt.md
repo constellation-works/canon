@@ -32,6 +32,6 @@ To drop a standard, run `canon adopt --remove STD-nn`, then `canon sync`; the sy
 - `adopt_not_declared`: no `[adopt]` table yet; pass `--canon-url`.
 - `canon_not_fetched`: run `canon fetch` first.
 - `standard_unknown`: the canon at that commit has no such standard; check the id against the canon.
-- `mirror_mismatch`: the mirror was cloned from another URL; the declared `canon` URL changed.
+- `mirror_mismatch`: the mirror has no single `remote.origin.url` matching the declared `canon` URL (missing, multiple entries, or cloned from another URL).
 - `block_malformed`: the instruction file's managed block markers were edited by hand; restore them.
 - `concurrent_edit`: another `adopt`, `sync` or `check` holds the repository; run again when it finishes.
