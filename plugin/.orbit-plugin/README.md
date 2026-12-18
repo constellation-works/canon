@@ -49,7 +49,7 @@ Under `[plugins.canon]`:
 | `scribe_source` | `cli` | `cli` runs local scribe. `relay` reads the local scribe relay spool |
 | `scribe_root` | `/var/tmp` (unset) | Absolute path of the scribe store in `cli` mode or the spool in `relay` mode. An unset root in `cli` mode processes existing inbox corrections only |
 | `scribe_program` | `scribe` | The executable canon runs in `cli` mode |
-| `inbox_scope` | `shared` | Where the inbox's frictions are searched: `shared` or `workspace` |
+| `inbox_scope` | `shared` | Both `shared` (legacy default) and `workspace` search only the calling workspace through plugin callbacks |
 
 `/var/tmp` stands for unset because a grant must name an existing directory.
 
@@ -185,6 +185,16 @@ with the lowest-numbered one instead of filing another. A request without a key 
 and a friction stored without a key still reads. A draft or resolve compares the item's state and
 `updated` before it writes, under a lock on this host.
 
+Orbit binds plugin callbacks to the calling workspace, including when `inbox_scope = "shared"`.
+Consequently `canon.status` and `canon.intake` in the canon workspace cannot see an adopter's
+frictions. To submit an adopter correction for intake, run `canon.gap` in the canon workspace,
+carrying the original quote, source, rule and context from the adopter. Confirm the resulting
+item with `canon.status` there, then run `canon.intake` there. Existing adopter-local items remain
+in that workspace; copying their details creates a separate item, so avoid submitting twice.
+The `shared` value remains accepted for existing configuration but does not grant cross-workspace
+visibility in a plugin callback. A direct host CLI search may have a broader scope and is not the
+plugin's inbox view.
+
 ## Routines
 
 The plugin ships the jobs `canon_drift`, `canon_bind` (bind, then misses) and `canon_intake`.
@@ -209,7 +219,7 @@ it imports or files anything.
 - The inbox's compare-and-write is atomic on one host only. Two hosts drafting the same item at
   once can both write, and the later write wins. The same holds for a keyed `add`: two hosts
   filing one key at once can both file, and the lookup reads the same search results as `list`
-  (at most 1000 frictions, in the workspace or the shared scope).
+  (at most 1000 frictions in the calling workspace).
 - The tests run the inbox command through canon with a fake `orbit`. Whether Orbit's callback
   descriptor reaches the inbox command through canon is first exercised by an installed adapter.
 - The umbrella owns the scribe relay job and its other intakes, including `work-intake`.

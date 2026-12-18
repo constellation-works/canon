@@ -76,8 +76,8 @@ spec:
       # The store or spool canon.intake imports from. /var/tmp means unset.
       scribe_root: /var/tmp
       scribe_program: scribe
-      # Where the inbox's frictions are searched: `shared` (every workspace on the host) or
-      # `workspace` (only the calling one).
+      # Plugin callbacks search the calling workspace for either value. `shared` is retained
+      # for compatibility; see README.md for submitting adopter corrections to intake.
       inbox_scope: shared
 
   tools:
