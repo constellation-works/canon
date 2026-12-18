@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use support::{Fixture, text};
+use support::{CommandDeadline as _, Fixture, text};
 
 /// An editorial change of the fixture's STD-01 §R2.
 const CHANGE: &str = concat!(
@@ -729,6 +729,57 @@ fn a_corrections_quote_never_reaches_a_draft() {
         (1, &"item_not_drafted".into()),
         "{value}"
     );
+}
+
+#[test]
+fn import_preserves_unambiguous_scribe_session_provenance() {
+    for (cite, related, expected) in [
+        (
+            serde_json::Value::Null,
+            serde_json::json!(["session:5d1c0b7e-2f4a-4c39-8e61-0a9b8c7d6e5f"]),
+            Some("session:5d1c0b7e-2f4a-4c39-8e61-0a9b8c7d6e5f"),
+        ),
+        (
+            serde_json::json!({"session": "direct"}),
+            serde_json::json!(["session:other"]),
+            Some("session:direct"),
+        ),
+        (serde_json::Value::Null, serde_json::json!([]), None),
+        (
+            serde_json::Value::Null,
+            serde_json::json!(["session:first", "session:second"]),
+            None,
+        ),
+        (
+            serde_json::Value::Null,
+            serde_json::json!(["session:", "entry:other"]),
+            None,
+        ),
+    ] {
+        let fx = Fixture::new();
+        let dir = canon(&fx);
+        let path = fx.fake_scribe(&serde_json::json!({
+            "entries": [{"id": "standard-1", "content": "Annotate sizes with units.",
+                "quote": "Put the unit after each size value.", "project": "global",
+                "cite": cite, "related": related, "author": {"kind": "agent", "name": "inbox-qa"},
+                "action": {"picked_up": false, "past_cancel_window": true}}], "truncated": false
+        }));
+        let output = fx
+            .cmd(&["inbox", "import", "--from", "scribe", "--json"])
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output_with_deadline()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let imported: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let item = &imported["filed"][0]["item"];
+        assert_eq!(item["at"].as_str(), expected, "{imported}");
+        assert_eq!(item["quote"], "Put the unit after each size value.");
+        let id = item["id"].as_str().unwrap().to_owned();
+        let (code, shown) = json(&fx, &dir, &["inbox", "show", &id]);
+        assert_eq!(code, 0, "{shown}");
+        assert_eq!(shown["at"].as_str(), expected, "{shown}");
+    }
 }
 
 #[test]
