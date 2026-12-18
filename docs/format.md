@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 ---
 
 # The canon format, versions 1 and 2
@@ -960,7 +960,7 @@ older generator and leaves one from a newer generator as it is.
 | `retired[].rules` | table of `"Rn"` or `"Pn"` to a list of `"STD-mm §Rk"` or `"CP-n"` | Every number the retired standard defined, each with its successors; an empty list when it has none |
 | `retired[].relocated` | table of `"Rn"` to a string | For a number in `rules`, one line naming where its text went outside the canon |
 | `retired[].until` | integer | The last version the retired standard held under its number, when the number was given out again |
-| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns; `subgroup_min` warns on every below-threshold subgroup except draft and retired ones: one whose `status` is active or deprecated, and one whose `status` is missing or unknown (which reports its status error as well) |
+| `[canon.charter]` | `standard_min`, `subgroup_min` | The live-rule counts below which `lint` warns; `subgroup_min` warns for every discovered below-threshold subgroup except draft and retired ones. An active or deprecated status qualifies, as do a missing or unrecognized status in present `rules.md` frontmatter; those frontmatter errors are reported separately |
 | `[canon.renumbering]` | `date`, `map` | The one renumbering of standards: its date and a table of old id to new |
 
 ```toml
@@ -1063,7 +1063,7 @@ names.
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
 | `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
 | `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |
-| `subgroup_small`, `standard_small` | warning | `lint` | A standard has fewer live rules than `[canon.charter]` asks; a below-threshold subgroup warns too when its `status` is active or deprecated, and also when its `status` is missing or unknown (alongside its status error), while draft and retired subgroups are exempt |
+| `subgroup_small`, `standard_small` | warning | `lint` | A standard has fewer live rules than `[canon.charter]` asks; every discovered subgroup below `subgroup_min` warns unless its status is draft or retired. A missing or unrecognized status in present `rules.md` frontmatter still qualifies and is diagnosed separately |
 | `profile_unknown` | error | `lint` | The record names a profile key, in `profile`, a decline or a bind, that is not a key or alias of the vendored vocabulary, or names one twice |
 | `declined_invalid` | error | `lint` | A decline lacks a field, its standard is also adopted, or it is listed twice |
 | `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
