@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-17
 ---
 
 # Amend and reindex
@@ -110,6 +110,9 @@ A second normative change before the first is committed joins the uncommitted ve
 adds to that version's one changelog entry, and the output's `pending` is `true`. The working
 tree may hold the committed version or one uncommitted bump; any other version there is
 refused as `pending_version_invalid`.
+
+Versions are positive 32-bit unsigned integers. A change requiring a bump at the maximum
+version, 4294967295, is refused as `version_exhausted`; changes that need no bump can still run.
 
 `editorial` bumps no version and adds an editorial changelog bullet. On a standard that holds
 an uncommitted bump, it keeps that uncommitted version, and `pending` is `true`.
@@ -340,6 +343,7 @@ the file.
 |---|---|
 | `version_conflict` | `expect_version` is not the version at `HEAD` |
 | `pending_version_invalid` | The working tree holds neither the committed version nor one uncommitted bump |
+| `version_exhausted` | The standard is at the maximum version and the change requires a bump |
 
 #### The canon
 

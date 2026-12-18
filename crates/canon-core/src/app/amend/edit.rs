@@ -122,7 +122,7 @@ pub(super) fn edit(
     let pending = pending_version(&read.id, read.head_version, main_before)?;
     let bumped = op.normative() || pending;
     let to_version = if bumped {
-        read.head_version + 1
+        next_version(&read.id, read.head_version)?
     } else {
         read.head_version
     };
@@ -535,13 +535,23 @@ pub(super) fn expect_head(id: &str, head_version: u32, expect: Option<u32>) -> R
     Ok(())
 }
 
+/// The next standard version, or a refusal when the version space is exhausted.
+pub(super) fn next_version(id: &str, head_version: u32) -> Result<u32, Error> {
+    head_version.checked_add(1).ok_or_else(|| {
+        refused(
+            "version_exhausted",
+            format!("{id} is at the maximum version {head_version}; it cannot be bumped"),
+        )
+    })
+}
+
 /// Whether `main_text` holds an uncommitted bump over `head_version`,
 /// refusing any other working-tree version.
 pub(super) fn pending_version(id: &str, head_version: u32, main_text: &str) -> Result<bool, Error> {
     let tree_version = version(main_text);
     if tree_version == Some(head_version) {
         Ok(false)
-    } else if tree_version == Some(head_version + 1) {
+    } else if tree_version.is_some() && tree_version == head_version.checked_add(1) {
         Ok(true)
     } else {
         Err(refused(

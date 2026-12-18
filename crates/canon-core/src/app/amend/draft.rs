@@ -9,7 +9,7 @@
 
 use super::canon::{self, Canon, Step};
 use super::change::Op;
-use super::edit::{budget, expect_head, invalid, pending_version, refused, version};
+use super::edit::{budget, expect_head, invalid, next_version, pending_version, refused, version};
 use super::text::{self, changelog, standard};
 use super::{Amended, Error, Other};
 use crate::composition::Ctx;
@@ -149,7 +149,11 @@ impl Draft {
             directory,
             main,
             head_version,
-            to_version: head_version + u32::from(pending),
+            to_version: if pending {
+                next_version(id, head_version)?
+            } else {
+                head_version
+            },
             pending,
             bumped: false,
         })
@@ -364,7 +368,7 @@ impl Draft {
     /// changelog: the version's own entry, or a line under the entry the
     /// working tree already holds uncommitted.
     pub(super) fn bump(&mut self, book: &mut Book, entry: &str) -> Result<(), Error> {
-        let version = book.head_version + 1;
+        let version = next_version(&book.id, book.head_version)?;
         let kind = if book.pending || book.bumped {
             changelog::Entry::Pending(version)
         } else {
