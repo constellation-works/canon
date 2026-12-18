@@ -3,7 +3,7 @@ title: "Overview: canon, a public tool for the rules agents follow"
 id: DS-00
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-17
 status: Accepted
 feature: 0-canon
 type: design
@@ -105,7 +105,7 @@ Six principles shape every part of the design:
 | Moving the constellation canon and plugin | [14. Migration](2_design.md#14-migration-of-the-constellation-setup) | New |
 
 This folder is the design for canon as a whole (`DS-00`) and holds its mechanisms. Three
-other designs stand beside it. [kit](../kit/1_scope.md) records the decisions the copy
+other designs stand beside it. [kit](../kit/1_overview.md) records the decisions the copy
 of the Rust CLI template keeps and each standard deviation it carries.
 [check script](../check-script/1_overview.md) is approved and not built: the canon ships the
 script that checks each mechanical rule, with an audit and a baseline.
