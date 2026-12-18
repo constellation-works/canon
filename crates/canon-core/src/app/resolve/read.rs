@@ -429,7 +429,7 @@ fn answer(
     } else {
         None
     };
-    let cited_principles = reading
+    let mut cited_principles: Vec<crate::format::principle::Principle> = reading
         .principles
         .iter()
         .filter_map(|cited| {
@@ -444,7 +444,7 @@ fn answer(
         })
         .collect();
     let mut cited = cite::rules(&reading);
-    let forwarded = forwarding(&reading, lock.as_ref(), &vendored, &mut cited);
+    let mut forwarded = forwarding(&reading, lock.as_ref(), &vendored, &mut cited);
     for (id, standard) in &mut vendored {
         let extra = adopt.binds.get(id).map_or(&[][..], Vec::as_slice);
         let mut found = bind_reasons(&standard.binds, extra, &tags, &selectors);
@@ -547,6 +547,12 @@ fn answer(
     if let Some(wanted) = wanted {
         reasons.retain(|id, _| id == wanted);
         citations.retain(|citation| citation.standard == wanted);
+        cited_principles.clear();
+        if vendored.contains_key(wanted) {
+            forwarded.retain(|entry| forwarded_for(entry, wanted));
+        } else {
+            forwarded.clear();
+        }
         problems.retain(|problem| {
             problem
                 .standard
@@ -692,6 +698,19 @@ fn forwarding(
         }
     }
     forwarded
+}
+
+/// Whether `entry` originates in `wanted` or forwards to one of its rules.
+fn forwarded_for(entry: &super::Forwarded, wanted: &str) -> bool {
+    cite::read(&entry.id)
+        .cited
+        .iter()
+        .any(|cited| cited.standard == wanted && cited.version.is_none())
+        || entry.destination.successors.iter().any(|target| {
+            cite::citations(target)
+                .iter()
+                .any(|(standard, _)| standard == wanted)
+        })
 }
 
 /// The vendored copy of `id` in `tree`, with what is wrong with it but
