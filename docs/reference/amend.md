@@ -655,27 +655,29 @@ standards directory. `files` lists the paths written, relative to the root.
 Before writing, `reindex` lints the canon as it would then be. It takes the lock `amend`
 takes.
 
-A refusal (the codes under [Why `reindex` refuses](#why-reindex-refuses)) happens before
-anything is written, so each writes nothing. `concurrent_edit` takes this path when
-another `amend` or `reindex` holds the canon, or when the pre-write check finds a file
-changed while the indexes were prepared.
+Validation refusals and pre-write contention listed under [Why `reindex` refuses](#why-reindex-refuses)
+happen before publication, so they write no indexes. There, `concurrent_edit` means
+another `amend` or `reindex` holds the canon, or the pre-write check finds a file changed
+while the indexes were prepared.
 
-`concurrent_edit` can also surface after earlier indexes were published: each guarded
-write rechecks its file just before publishing it, so an edit landing in that window
-fails that file with `concurrent_edit`, rolls back the indexes this run already wrote,
-and keeps the `concurrent_edit` code when the rollback succeeds.
+Publication has separate race failures. For an existing index, the guarded replacement
+rechecks the file just before publishing; if its bytes changed while it remains a
+regular file, the replacement fails with `concurrent_edit`. For an index that was
+missing at preflight, a peer can create the path before `reindex` links its new file;
+that collision fails with `path_exists`. Either failure can follow earlier published
+indexes, which `reindex` then tries to roll back.
 
 A failure while writing rolls back this run's writes, newest first, restoring each file
 only while it still holds what this run wrote; a file holding intervening edits is left
 alone, so those edits survive. The failed file is part of the rollback when its publish
 landed before the failure: a rename for a replaced index, a hard link for a created one.
-When the rollback succeeds the failure keeps its own code, such as `io_failed` or the
-mid-write `concurrent_edit`, and the tree holds none of this run's bytes.
-
-Only when putting back also fails does `reindex` exit with `rollback_failed`, carrying
-the original write failure and the cleanup failures and naming the root-relative paths
-that may hold some of this run's bytes. Every other failure restores this run's writes
-as above.
+When this batch rollback succeeds, the original failure code is retained: for example,
+`path_exists` for a new-index collision, `concurrent_edit` for a replacement conflict,
+or `io_failed`. A post-link cleanup failure inside creation can instead produce
+`create_undo_failed`; its nested cleanup may leave a staged file containing this run's
+bytes even when the batch rollback succeeds. `rollback_failed` is the outer error used
+when restoring the batch also fails; it carries the original write error, cleanup
+failures, and root-relative paths that may still hold this run's bytes.
 
 `reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the directory it is given,
 relative to the server's working directory, with the access of the user running it.
@@ -690,7 +692,7 @@ Each refusal writes nothing.
 | `index_invalid` | A standard's `rules.toml` is missing or invalid |
 | `layout_invalid` | An `INDEX.md` is not a regular file |
 | `unknown_standard` | `--standard` names a standard the canon lacks |
-| `concurrent_edit` | A second `amend` or `reindex` of the same canon is running, or a file changed while the indexes were prepared |
+| `concurrent_edit` | Before publication: a second `amend` or `reindex` of the same canon is running, or the pre-write check found a file changed while the indexes were prepared; publication can also use this code for a replacement conflict |
 
 #### While writing
 
