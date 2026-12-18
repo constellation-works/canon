@@ -2113,6 +2113,40 @@ fn check_doc_frontmatter_preserves_newline_terminated_git_storage_paths() {
     }
 }
 
+#[test]
+fn check_doc_frontmatter_preserves_cr_lf_git_common_dir() {
+    for suffix in ["\n", "\r"] {
+        let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let script = base_repo_in(&temp, &repo);
+        let git_dir = temp.path().join(format!("gitdir{suffix}"));
+        fs::rename(repo.join(".git"), &git_dir).unwrap();
+        let env = [(OsStr::new("GIT_DIR"), git_dir.as_os_str())];
+        let index_before = fs::read(git_dir.join("index")).unwrap();
+        let objects_before = snapshot_tree_with_metadata(&git_dir.join("objects"));
+        let (code, stdout, stderr) = run_check_os_env(&temp, &script, &env);
+        assert_eq!(code, 0, "{stdout}{stderr} suffix={suffix:?}");
+        assert!(stdout.contains("ok (1 document(s))"), "{stdout}");
+        assert!(!stderr.contains("git failed"), "{stderr}");
+        let renamed = repo.join("docs/renamed.md");
+        fs::rename(repo.join("docs/guide.md"), &renamed).unwrap();
+        fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+        let (code, _, stderr) = run_check_os_env(&temp, &script, &env);
+        assert_eq!(code, 1, "{stderr} suffix={suffix:?}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("git failed"), "{stderr}");
+        assert_eq!(fs::read(git_dir.join("index")).unwrap(), index_before);
+        assert_eq!(
+            snapshot_tree_with_metadata(&git_dir.join("objects")),
+            objects_before
+        );
+    }
+}
+
 fn snapshot_tree_with_metadata(root: &Path) -> Vec<FileSnapshot> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();

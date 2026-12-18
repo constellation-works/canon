@@ -718,8 +718,16 @@ def renamed_from(base, rels):
         except OSError as err:
             raise GitError(f"could not copy git HEAD `{git_dir}`: {err}") from err
         try:
+            # Git strips one trailing CR/LF from the commondir record, which
+            # would eat a significant trailing CR or LF in the common-dir path
+            # itself. A trailing slash keeps the record's final byte a
+            # separator so the significant byte survives; it names the same
+            # directory.
+            commondir = os.fsencode(common_dir)
+            if not commondir.endswith(b"/"):
+                commondir += b"/"
             with open(os.path.join(scratch_git, "commondir"), "wb") as handle:
-                handle.write(os.fsencode(common_dir) + b"\n")
+                handle.write(commondir + b"\n")
             try:
                 shutil.copyfile(
                     os.path.join(git_dir, "config.worktree"),
