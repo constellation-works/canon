@@ -707,10 +707,9 @@ pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
             // In user:password@host:path the first colon looks like an
             // scp path separator. Inspect the login before splitting there.
             let first = url.split('/').next().unwrap_or_default();
-            if first.contains("%40")
-                || first
-                    .split_once('@')
-                    .is_some_and(|(login, _)| login.contains(':'))
+            if first
+                .split_once('@')
+                .is_some_and(|(login, _)| login.contains(':'))
             {
                 return Err(invalid_url());
             }

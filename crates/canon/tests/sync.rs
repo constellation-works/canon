@@ -1698,6 +1698,8 @@ fn credentials_never_reach_git_or_reports() {
         "ssh://git:canary@[::1]/repo",
         "ssh://git%3acanary@host/repo",
         "git:canary@host:repo",
+        "git%40canary@host:repo",
+        "git@canary%40host:repo",
     ];
     let refuse = || {
         for unsafe_url in unsafe_urls {
@@ -1805,7 +1807,12 @@ fn an_ipv6_literal_canon_url_that_git_reads_fetches_and_syncs_and_a_helper_is_st
     // form; each `insteadOf` makes the URL a local clone, so no network is reached.
     let ssh = "ssh://git@[::1]/canon.git";
     let scp = "git@[::1]:canon.git";
-    for (name, url) in [("ssh", ssh), ("scp", scp), ("native", "git://host/canon")] {
+    for (name, url) in [
+        ("ssh", ssh),
+        ("scp", scp),
+        ("scp-path-escape", "git@host:repo%40name.git"),
+        ("native", "git://host/canon"),
+    ] {
         serve_as(&fx, url, &canon);
         let dir = adopter_of(&fx, name, url, &["STD-01"]);
         let fetched = run_in(&fx, &dir, &["fetch", "--json"]);
@@ -1814,6 +1821,17 @@ fn an_ipv6_literal_canon_url_that_git_reads_fetches_and_syncs_and_a_helper_is_st
         assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
         let synced: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
         assert_eq!(synced["commit"], first.as_str(), "{synced}");
+        let explicit = run_in(
+            &fx,
+            &dir,
+            &["sync", "--canon", canon.to_str().unwrap(), "--json"],
+        );
+        assert_eq!(
+            explicit.status.code(),
+            Some(0),
+            "{}",
+            text(&explicit.stderr)
+        );
         // A second sync runs with the lock the first one wrote.
         let pinned = run_in(&fx, &dir, &["sync", "--json"]);
         assert_eq!(pinned.status.code(), Some(0), "{}", text(&pinned.stderr));
