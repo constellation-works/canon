@@ -57,6 +57,12 @@ impl Part {
     pub fn is_draft(&self) -> bool {
         self.status.as_deref() == Some("draft")
     }
+
+    /// Whether the part is retired, which the charter minimums skip.
+    #[must_use]
+    pub fn is_retired(&self) -> bool {
+        self.status.as_deref() == Some("retired")
+    }
 }
 
 /// Whether this part can bind in a repository with this effective profile.
