@@ -178,7 +178,7 @@ pub(super) fn amend(
     let id = match action {
         "add" => {
             let committed = draft.canon.head.text(FILE).unwrap_or_default();
-            let next = found
+            let highest = found
                 .iter()
                 .map(|bullet| bullet.number)
                 .chain(
@@ -187,8 +187,15 @@ pub(super) fn amend(
                         .map(|bullet| bullet.number),
                 )
                 .max()
-                .unwrap_or(0)
-                + 1;
+                .unwrap_or(0);
+            let Some(next) = highest.checked_add(1) else {
+                return Err(refused(
+                    "principle_ids_exhausted",
+                    format!(
+                        "no principle id is left: CP-{highest} is used or retired; a new principle cannot be added"
+                    ),
+                ));
+            };
             let id = format!("CP-{next}");
             if named.is_some_and(|given| given != id) {
                 return Err(refused(
