@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 ---
 
 # Amend and reindex
@@ -544,11 +544,15 @@ Every action also takes `why`, the reason written to `principles/why.md`.
 with none, whose first `add` creates the files.
 
 The result's `standard` is `principles`, and its `rules` the id written. A new principle takes
-the id after the highest ever used.
+the id after the highest ever used or retired.
+
+An `add` is refused as `principle_ids_exhausted`, and writes nothing, when the highest
+used or retired id is `CP-4294967295`. This holds even when the request names an explicit id.
 
 | Code | Cause |
 |---|---|
 | `principle_number_used` | An `add` names an id other than the next one |
+| `principle_ids_exhausted` | An `add` finds `CP-4294967295` used or retired, even when it names an explicit id |
 | `unknown_principle` | The principle, `before` or a `replaced_by` entry is not there |
 | `principle_retired` | The principle, or a `replaced_by` entry, is retired |
 
