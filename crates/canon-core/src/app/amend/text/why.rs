@@ -61,7 +61,7 @@ pub(in crate::app::amend) fn write(
             new.insert(0, String::new());
         }
         if lines.get(end).is_some_and(|line| {
-            !line.trim().is_empty() && !line.starts_with('#') && !line.starts_with("- ")
+            !line.trim().is_empty() && !is_heading(line) && !line.starts_with("- ")
         }) {
             new.push(String::new());
         }
@@ -285,12 +285,26 @@ fn starts_with_rule(span: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(|character: char| character.is_ascii_digit()))
 }
 
+/// Whether `line` opens a Markdown ATX heading: one to six `#` followed by
+/// a space, a tab or the end of the line. A hash immediately followed by
+/// digits (such as `#123`) is an issue reference, not a heading.
+fn is_heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
+    if hashes == 0 || hashes > 6 {
+        return false;
+    }
+    match line.as_bytes().get(hashes) {
+        None | Some(b' ' | b'\t' | b'\r') => true,
+        Some(_) => false,
+    }
+}
+
 /// The end of a paragraph entry: the next entry lead or heading, less the
 /// blank lines before it. It may hold several paragraphs and lists.
 fn paragraph_end(lines: &[String], start: usize) -> usize {
     let mut at = start + 1;
     while let Some(line) = lines.get(at) {
-        if line.starts_with('#') || rule_lead(line).is_some() {
+        if is_heading(line) || rule_lead(line).is_some() {
             break;
         }
         at += 1;
@@ -314,7 +328,7 @@ fn addenda_end(lines: &[String], entry: &Entry) -> usize {
         let Some(line) = lines.get(marker) else {
             break;
         };
-        if line.starts_with('#') || rule_lead(line).is_some() {
+        if is_heading(line) || rule_lead(line).is_some() {
             break;
         }
         end = block_end(lines, marker);
