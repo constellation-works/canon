@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-19
+updated_date: 2026-12-22
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -347,14 +347,15 @@ STD-03@3:
   `concurrent_edit`. None of these worktree holds spans a subprocess, a directory scan
   of the repository or network I/O. A scan of the vendored directory for the
   stamp, as in `sync`, is metadata only.
-  `setup` (`app/setup/flow.rs:67`, `:151`) holds `<root>/setup.lock` and `amend`
+  `setup` (`app/setup/flow.rs:85` in `flow::install`, `:169` in `flow::remove`) holds `<root>/setup.lock` and `amend`
   (`app/amend/canon.rs:378`, shared with `inbox::write`, `reindex::write`,
   `upkeep::keep` and `upkeep::close`) holds `<root>/amend-<16-hex>.lock` via
   `Store::try_hold` (`canon-store/src/store.rs:169–177`) with `Duration::ZERO`.
   Nothing waits on either gate (contenders on the same key fail at once with
   `concurrent_edit`), each uses its own lock file disjoint from `store.db` and
   other keys, and no SQLite transaction spans provider I/O (`setup` uses brief
-  `Store::write` transactions in `recovery.rs:92–94`, `:192–194` around file I/O;
+  `Store::write` transactions in `recovery.rs:92–94` (pending decision in
+  `Decision::start`), `:198–202` (receipt publication in `Decision::apply`) around file I/O;
   `amend` opens no `Store` transaction).
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
   child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
