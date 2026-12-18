@@ -14,7 +14,7 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use support::Fixture;
+use support::{CommandDeadline as _, Fixture};
 
 const STD: &str = "standards/STD-02-todo-comments";
 
@@ -340,4 +340,117 @@ until = "TEAM-12"
     assert_eq!(resolved["standards"][0]["parts"], json!(["common"]));
     repos.check();
     assert!(!repos.adopter.join("ran-rust").exists());
+}
+
+#[test]
+fn standard_selection_filters_forwarded_entries_and_principles() {
+    let repos = Repos::new(None);
+    edit(
+        &repos.adopter.join("canon.toml"),
+        "standards = [\"STD-02\", \"STD-04\"]",
+        "standards = [\"STD-01\", \"STD-02\", \"STD-04\"]",
+    );
+    repos.sync();
+
+    let words = "STD-01 §R2, STD-03 §R1, STD-04 §R2, CP-1 and CP-2";
+
+    for (flag, expected_code, text_override) in [
+        ("bogus", "standard_id_invalid", None),
+        ("STD-99", "standard_not_adopted", None),
+        (
+            "STD-03",
+            "standard_not_adopted",
+            Some("STD-03 §R1 and CP-1"),
+        ),
+    ] {
+        let input = text_override.unwrap_or(words);
+        let json_out = repos.json(&["resolve", "--standard", flag, "--text", input]);
+        assert_eq!(json_out["standards"], json!([]), "{flag}: {json_out}");
+        assert_eq!(json_out["citations"], json!([]), "{flag}: {json_out}");
+        assert!(
+            json_out.get("forwarded").is_none(),
+            "{flag}: leaked forwarded in {json_out}"
+        );
+        assert!(
+            json_out.get("principles").is_none(),
+            "{flag}: leaked principles in {json_out}"
+        );
+        assert_eq!(json_out["bound"]["rules"], 0, "{flag}: {json_out}");
+        assert_eq!(
+            json_out["errors"][0]["code"], expected_code,
+            "{flag}: {json_out}"
+        );
+
+        let plain = repos
+            .fx
+            .cmd(&["resolve", "--standard", flag, "--text", input])
+            .current_dir(&repos.adopter)
+            .output_with_deadline()
+            .unwrap();
+        assert!(plain.status.success(), "{flag}");
+        let stdout = String::from_utf8_lossy(&plain.stdout);
+        let stderr = String::from_utf8_lossy(&plain.stderr);
+        assert!(
+            stdout.trim().is_empty(),
+            "{flag}: expected empty stdout, got {stdout:?}"
+        );
+        assert!(stderr.contains(expected_code), "{flag}: {stderr}");
+        assert!(
+            stderr.contains("no adopted standard binds"),
+            "{flag}: {stderr}"
+        );
+    }
+
+    let unrelated = repos.json(&["resolve", "--standard", "STD-02", "--text", words]);
+    assert_eq!(unrelated["errors"], json!([]), "{unrelated}");
+    assert_eq!(unrelated["standards"].as_array().unwrap().len(), 1);
+    assert_eq!(unrelated["standards"][0]["id"], "STD-02");
+    assert_eq!(unrelated["citations"], json!([]), "{unrelated}");
+    assert!(
+        unrelated.get("forwarded").is_none(),
+        "STD-02 leaked forwarded: {unrelated}"
+    );
+    assert!(
+        unrelated.get("principles").is_none(),
+        "STD-02 leaked principles: {unrelated}"
+    );
+
+    let unrelated_plain = repos
+        .fx
+        .cmd(&["resolve", "--standard", "STD-02", "--text", words])
+        .current_dir(&repos.adopter)
+        .output_with_deadline()
+        .unwrap();
+    assert!(unrelated_plain.status.success());
+    let unrelated_stdout = String::from_utf8_lossy(&unrelated_plain.stdout);
+    assert!(unrelated_stdout.contains("STD-02@"), "{unrelated_stdout}");
+    for leaked in ["CP-1", "CP-2", "STD-01", "STD-03", "STD-04", "runbook.md"] {
+        assert!(
+            !unrelated_stdout.contains(leaked),
+            "STD-02 plain output leaked {leaked}: {unrelated_stdout}"
+        );
+    }
+
+    let scoped = repos.json(&["resolve", "--standard", "STD-01", "--text", words]);
+    assert_eq!(scoped["errors"], json!([]), "{scoped}");
+    assert_eq!(scoped["standards"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["standards"][0]["id"], "STD-01");
+    assert!(
+        scoped.get("principles").is_none(),
+        "STD-01 leaked principles: {scoped}"
+    );
+    let forwarded_ids: Vec<&str> = scoped["forwarded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(forwarded_ids, ["STD-01 §R2", "STD-03 §R1"], "{scoped}");
+    let cited_rules: Vec<&str> = scoped["citations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(cited_rules, ["R4", "R1"], "{scoped}");
 }
