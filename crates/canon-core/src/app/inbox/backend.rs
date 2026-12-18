@@ -13,7 +13,8 @@
 use super::Error;
 use super::host::{self, Backend};
 use crate::composition::State;
-use crate::script::{CALL_VARS, Call, CallError, Why};
+use crate::redact::Redactor;
+use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
 use canon_store::contract::{Item, ItemId, StateName, WireItem};
 use canon_store::{BadRecord, BadRecordReason, RecordLocator, Store, Stored};
 use serde::Deserialize;
@@ -220,7 +221,12 @@ fn call(state: &State, backend: Backend) -> Option<Call> {
         .chain(backend.env.iter().map(String::as_str))
         .collect();
     let vars = state.vars(names);
-    Call::new(backend.command, deadline, vars)
+    let diagnostics = Diagnostics::new(
+        DiagnosticSource::InboxBackend,
+        state.store().clone(),
+        Redactor::from_env(state.env()),
+    );
+    Call::new(backend.command, deadline, vars, diagnostics)
 }
 
 /// `add`: store `item` under an id the command assigns. The item goes without

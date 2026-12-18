@@ -1,4 +1,4 @@
-//! Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
+//! Runs check.sh and configured programs under the kit's supervisor; imports redact.
 //!
 //! The one module that runs a child other than `git`: an adopter's
 //! `check.sh` (design §5.3), and [`Call`], a configured program spoken to
@@ -15,7 +15,7 @@
 
 mod call;
 
-pub(crate) use call::{CALL_VARS, Call};
+pub(crate) use call::{CALL_VARS, Call, DiagnosticSource, Diagnostics};
 pub use call::{CallError, Why};
 
 use cw_base::Kind;

@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -381,10 +381,24 @@ STD-03@3:
   group whose leader the kit spawned and has not reaped (`run/group.rs:106–113`).
   The bare-PID clause of §R14 for canon's own lock holder waits for the owner, see
   [Open points](#open-points).
-- **§R15: met for the byte limits; gap for the onward text.** Output is capped:
+- **§R15: met.** Output is drained concurrently and capped under `cw-supervise`:
   `Cap::truncate(OUTPUT_CAP)` (`script/mod.rs:112`), and `Cap::kill(ANSWER_CAP)`
-  and `Cap::truncate(STDERR_CAP)` (`script/call.rs:92–93`). The onward clause is a
-  gap in [Open points](#open-points).
+  (16 MiB stdout) and `Cap::truncate(STDERR_CAP)` (64 KiB stderr)
+  (`script/call.rs`). On non-zero exit or signal (`Why::Exited`,
+  `Why::Signaled`) for configured inbox backends and local Scribe calls,
+  captured stderr is lossily decoded as UTF-8 and redacted through
+  `crate::redact::Redactor` before onward shortening or persistence. Complete
+  short single-line stderr (at most 256 characters, no overflow, complete pipe)
+  passes unadorned without writing a file. On multiline stderr, a line past 256
+  characters, 64 KiB capture overflow, or incomplete capture, `script/call.rs`
+  persists the full redacted capture with capture metadata via
+  `canon_store::Store::save_diagnostic` to owner-only (`0600`) files in
+  verified `0700` `<root>/diagnostics/` (retaining the 20 newest canon-written
+  `.log` files under `<root>/.diagnostics.lock`, refusing symlinks and unsafe
+  destinations), and returns a bounded error that distinguishes capture
+  overflow from display shortening, names the saved path without implying bytes
+  beyond 64 KiB were saved, or reports any persistence failure without claiming
+  a saved copy or hiding the original failure (closing FR-0374).
 - **§R17 to §R20: met for the test fixtures.** The spawn has no deadline:
   `CommandDeadline::output_with_deadline` (`crates/canon/tests/support/mod.rs:203–207`)
   makes one `spawn` and returns its error at once, so a launch error such as
@@ -480,21 +494,29 @@ STD-05@1:
   `sync::locate` also checks the declaration with `--canon`, before sync or
   check can report it. Origin mismatches disclose neither URL. The recording
   Git fixture in `tests/sync.rs` checks arguments, output, audit and origin.
-- **§R13, §R14: met for the inbox, the one store that holds free text.** Every
-  inbox writer passes its free text through one redactor before it is stored or
-  sent to a command backend: `file` (and the scribe import, which files through
-  it), `draft` and `resolve` (`app/inbox/redact.rs`, called from `file.rs`,
-  `transition` in `app/inbox/mod.rs` and `write.rs`). `write` also redacts a
-  stored draft before `amend` persists it, so an older row cannot reintroduce a
-  secret. The redactor
-  masks the live values of the variables in `SECRET_VARS` (read from the
-  captured `Env`, 8 characters or more, except common words such as
-  `credential`, and never inside a longer word), `Bearer` tokens and provider
-  key shapes (`sk-`, `ghp_`, `github_pat_`, `AKIA`, `xoxb-` and the like), in the
-  item's text, quote, source, canon, repository and place, a rejection's reason
-  and every string of a draft. The inventory is `inbox::tests::redact`: an
-  exhaustive `match` on `Command` names each writer, and a real-entry-point test
-  per writer checks its durable output. A secret under a variable name outside
+- **§R8, §R9: met for store state and saved diagnostics.** Data-directory state
+  (`store.db`, `config.toml`, locks, and `<root>/diagnostics/` captures) is
+  created owner-only (`0700` directories, `0600` files) and verified through
+  `cw-fs` (`private_root`, `inspect_dir`, `inspect_file`, `create_new`),
+  refusing symlinks, foreign owners, unsafe ancestors, and group/other mode
+  bits.
+- **§R13, §R14: met for inbox records and subprocess diagnostics.** Every
+  free-text writer passes its text through one shared redactor
+  (`crates/canon-core/src/redact.rs`): every inbox item writer (`file`, `import`,
+  `draft`, `resolve`, and `write` via `app/inbox/redact.rs`, which also redacts
+  a stored draft before `amend` persists it) and every configured subprocess
+  diagnostic writer (`inbox-backend` and `scribe` in `script/call.rs`, which
+  redacts captured stderr before formatting public errors or saving durable
+  captures through `Store::save_diagnostic`). The redactor masks the live
+  values of the variables in `SECRET_VARS` (read from the captured `Env`, 8
+  characters or more, except common words such as `credential`, and never
+  inside a longer word), `Bearer` tokens and provider key shapes (`sk-`,
+  `ghp_`, `github_pat_`, `AKIA`, `xoxb-` and the like), in the item's text,
+  quote, source, canon, repository and place, a rejection's reason, every
+  string of a draft, and captured backend or Scribe stderr. The inventory is
+  `inbox::tests::redact`: exhaustive `match`es over both `inbox::Command` and
+  `script::DiagnosticSource` name every writer, and real-entry-point tests
+  verify both public and durable output. A secret under a variable name outside
   `SECRET_VARS` is caught only when it has a known shape. The audit log and the
   logs are the kit's, and canon gives them no item text.
 - **§R15 met.** Git uses the operator's credential helpers and SSH agent
@@ -534,10 +556,6 @@ instead, so it is not the route.
   The leader is SIGKILLed first, so this path is reached only when it outlives
   SIGKILL past that wait. The fix belongs to the satellites owner, and canon does
   not fork the kit; the item is filed for the kit and the pin moves when it lands.
-- **STD-03@3 §R15, onward text: gap, FR-0374.** `first_line`
-  (`script/call.rs:180`) keeps the first stderr line of `Why::Exited`
-  (`script/call.rs:98`), which the error carries onward. It marks no
-  truncation, and the full text is kept nowhere durable.
 
 **Awaiting an owner deviation decision.** Neither point is recorded as a
 deviation, and no FR is filed for either.

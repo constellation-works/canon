@@ -19,6 +19,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 - The data directory's database file (`store.db`), its owner-only permission checks, and named advisory locks (`try_hold`).
 - The deployment's host configuration file (`<root>/config.toml`), read-only with owner-only checks.
+- Private truncated subprocess diagnostics (`<root>/diagnostics/`), created owner-only (`0700`/`0600`) with bounded retention (20 files) under `<root>/.diagnostics.lock`.
 - The schema: one module per table and the single append-only `MIGRATIONS` list.
 - One private repository per record holding its SQL queries and row mappings.
 - The record shapes (`contract`) and the invariants each type enforces on itself.
@@ -28,7 +29,8 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 | Module | Role |
 |---|---|
-| [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, and `host_config_path` |
+| [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, `host_config_path`, `diagnostics_dir`, and `save_diagnostic` |
+| [diagnostic.rs](../../crates/canon-store/src/diagnostic.rs) | Private owner-only durable storage for truncated subprocess diagnostics (`DIAGNOSTICS_DIR`, `DIAGNOSTIC_RETENTION`) |
 | [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/) | Database file name (`store.db`), `open()`, immutable damage probe (`damage.rs`), and `schema/` with `MIGRATIONS` |
 | [repository/](../../crates/canon-store/src/repository/) | Private module holding `Snapshot`, `Tx`, and one repository per record (`inbox`, `setup`), re-exported from the crate root |
 | [contract/](../../crates/canon-store/src/contract/) | Validated persisted record shapes (`inbox`, `setup`) and JSON wire shape (`wire`) |
@@ -49,14 +51,16 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 | `store.write(\|tx\| …)` | Creates the directory/database if needed, runs `IMMEDIATE` transaction `tx`, and commits or rolls back |
 | `store.try_hold(name)` | Acquires a non-blocking exclusive advisory lock (`<root>/<name>.lock`), released when `Hold` drops |
 | `store.host_config()` | Reads `<root>/config.toml` (up to 64 KiB, owner-only) without creating anything |
+| `store.save_diagnostic(source, bytes)` | Saves a redacted diagnostic capture as `0600` inside verified `0700` `<root>/diagnostics/` under `<root>/.diagnostics.lock` and prunes older canon-written `.log` files past 20 |
 | `snapshot.<record>()` / `tx.<record>()` | The only way callers reach a record's repository (`inbox()`, `setup()`) |
 | `test_support::{execute, checkpoint}` | Raw SQL and WAL checkpoint behind the `test-support` feature for tests |
 
 ## `canon-store` (library)
 
 ```
-lib.rs               Exports store types; imports contract, driver, error, repository and store.
-store.rs             Opens the store and coordinates reads and writes; imports driver, error and repository.
+lib.rs               Exports store types; imports contract, diagnostic, driver, error, repository and store.
+store.rs             Opens store and coordinates I/O; imports diagnostic, driver, error and repository.
+diagnostic.rs        Saves private diagnostic files with bounded retention; imports error.
 driver/              Sets up each storage mechanism; imports no sibling modules.
   mod.rs             one module per storage mechanism
   sqlite/mod.rs      the database: STORE_FILE (store.db), open() -> cw_sqlite::Db; no record query, no schema statement
