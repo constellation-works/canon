@@ -592,3 +592,26 @@ fn remove_prunes_empty_subdirectories_when_owned_files_are_already_absent() {
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn historical_claude_removal_refuses_writable_skills_dir() {
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    let claude = home(&fx, ".claude");
+    let active = home(&fx, "active-claude");
+    assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+    set_mode(&claude.join("skills"), 0o777);
+    let out = fx
+        .cmd(&["setup", "--remove", "--json"])
+        .env("CLAUDE_CONFIG_DIR", &active)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", support::text(&out.stdout));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "setup_conflict");
+    assert!(claude.join("skills/canon/SKILL.md").is_file());
+    set_mode(&claude.join("skills"), 0o755);
+    assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
+    assert!(!claude.join("skills/canon").exists());
+}

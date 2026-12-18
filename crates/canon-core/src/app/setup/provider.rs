@@ -6,6 +6,7 @@ use super::Provider;
 use super::payload::{ANTIGRAVITY, SKILL};
 use crate::worktree::Worktree;
 use cw_app::{Env, EnvVar};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// Claude Code's configuration directory, when not `~/.claude`.
@@ -49,29 +50,27 @@ pub(super) struct Target {
 pub(super) fn target(env: &Env, provider: Provider) -> Option<Target> {
     let home = env.home().map(Path::to_path_buf);
     let named = |var: &EnvVar| env.var(&var.name_for(crate::APP)).map(PathBuf::from);
-    let (provider_home, root, guarded, extra): (PathBuf, PathBuf, Vec<PathBuf>, Files) =
-        match provider {
-            Provider::Claude => {
-                let dir = named(&CLAUDE_CONFIG_DIR).or_else(|| Some(home?.join(".claude")))?;
-                let guarded = vec![dir.clone(), dir.join("skills")];
-                (dir.clone(), dir, guarded, &[])
-            }
-            Provider::Codex => {
-                let user = home?;
-                let dir = named(&CODEX_HOME).unwrap_or_else(|| user.join(".codex"));
-                let agents = user.join(".agents");
-                let skills = agents.join("skills");
-                let guarded = vec![dir.clone(), user, agents, skills.clone()];
-                (dir, skills, guarded, &[])
-            }
-            Provider::Antigravity => {
-                let dir = home?.join(".gemini");
-                let config = dir.join("config");
-                let plugins = config.join("plugins");
-                let guarded = vec![dir.clone(), config, plugins];
-                (dir.clone(), dir, guarded, &ANTIGRAVITY)
-            }
-        };
+    let (provider_home, root, extra): (PathBuf, PathBuf, Files) = match provider {
+        Provider::Claude => {
+            let dir = named(&CLAUDE_CONFIG_DIR).or_else(|| Some(home?.join(".claude")))?;
+            (dir.clone(), dir, &[])
+        }
+        Provider::Codex => {
+            let user = home?;
+            let dir = named(&CODEX_HOME).unwrap_or_else(|| user.join(".codex"));
+            let skills = user.join(".agents").join("skills");
+            (dir, skills, &[])
+        }
+        Provider::Antigravity => {
+            let dir = home?.join(".gemini");
+            (dir.clone(), dir, &ANTIGRAVITY)
+        }
+    };
+    let mut guarded = match provider {
+        Provider::Codex => vec![provider_home.clone()],
+        Provider::Claude | Provider::Antigravity => Vec::new(),
+    };
+    guarded.extend(guarded_chain(provider, &root));
     let prefix = own_dir(provider);
     let skill = match provider {
         Provider::Antigravity => format!("{prefix}/skills/canon"),
@@ -95,11 +94,37 @@ pub(super) fn target(env: &Env, provider: Provider) -> Option<Target> {
     })
 }
 
-/// Guard the current target's full chain, or the recorded historical root.
+/// Guard the current target's full chain, or the recorded historical root's
+/// provider directory chain.
 pub(super) fn removal_guarded(env: &Env, provider: Provider, root: &Path) -> Vec<PathBuf> {
     target(env, provider)
         .filter(|target| target.root == root)
-        .map_or_else(|| vec![root.to_path_buf()], |target| target.guarded)
+        .map_or_else(|| guarded_chain(provider, root), |target| target.guarded)
+}
+
+/// The directory chain that must stay private when installing or removing
+/// `provider` at `root`.
+fn guarded_chain(provider: Provider, root: &Path) -> Vec<PathBuf> {
+    match provider {
+        Provider::Claude => vec![root.to_path_buf(), root.join("skills")],
+        Provider::Codex => {
+            if root.file_name() == Some(OsStr::new("skills"))
+                && let Some(agents) = root.parent()
+                && agents.file_name() == Some(OsStr::new(".agents"))
+                && let Some(user) = agents.parent()
+                && !user.as_os_str().is_empty()
+            {
+                vec![user.to_path_buf(), agents.to_path_buf(), root.to_path_buf()]
+            } else {
+                vec![root.to_path_buf()]
+            }
+        }
+        Provider::Antigravity => {
+            let config = root.join("config");
+            let plugins = config.join("plugins");
+            vec![root.to_path_buf(), config, plugins]
+        }
+    }
 }
 
 /// The directory under a provider's root that holds only what setup
