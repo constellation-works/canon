@@ -12,7 +12,7 @@
 
 use super::change::{Change, Op};
 use super::draft::Draft;
-use super::edit::{invalid, refused, version};
+use super::edit::{invalid, next_version, refused, version};
 use super::retire::RETIRED;
 use super::text::{changelog, standard};
 use super::{Amended, Error, Other};
@@ -173,13 +173,18 @@ fn plan(
             .strip_prefix(&format!("{old}-"))
             .unwrap_or_default();
         let floor = until.get(new).copied().unwrap_or(0);
+        let (highest_id, highest_version) = if floor > book.to_version {
+            (new.as_str(), floor)
+        } else {
+            (old.as_str(), book.to_version)
+        };
         moves.push(Move {
             old: old.clone(),
             new: new.clone(),
             from: book.directory.clone(),
             to: format!("{new}-{slug}"),
             held: book.to_version,
-            version: book.to_version.max(floor) + 1,
+            version: next_version(highest_id, highest_version)?,
         });
     }
     let clones = change.clones.as_deref().map(|clones| {
