@@ -295,7 +295,10 @@ fn interrupted_file_removal_recovers_its_decided_aside() {
     );
 
     let recovered = fx.remove();
-    assert!(recovered.providers.is_empty());
+    assert_eq!(recovered.providers.len(), 1);
+    assert_eq!(recovered.providers[0].provider, Provider::Claude);
+    assert_eq!(recovered.providers[0].state, ProviderState::Removed);
+    assert_eq!(recovered.next, ["claude mcp remove --scope user canon"]);
     assert!(!fx.claude().join("skills/canon").exists());
     assert!(
         fx.runtime
@@ -308,6 +311,133 @@ fn interrupted_file_removal_recovers_its_decided_aside() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn recovered_removals_report_each_provider_and_cleanup_once() {
+    for (replayed, mixed) in [
+        (Provider::Claude, false),
+        (Provider::Codex, false),
+        (Provider::Claude, true),
+        (Provider::Codex, true),
+    ] {
+        let fx = Fixture::new();
+        std::fs::create_dir(fx.home.join(".codex")).unwrap();
+        std::fs::create_dir_all(fx.home.join(".agents/skills")).unwrap();
+        for dir in [".codex", ".agents", ".agents/skills"] {
+            set_mode(&fx.home.join(dir), 0o755);
+        }
+        let providers = if mixed {
+            vec![Provider::Claude, Provider::Codex]
+        } else {
+            vec![replayed]
+        };
+        fx.run(Command::Install { providers }).unwrap();
+        crate::worktree::install_before_compare(Some(interrupt_after_remove_rename));
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fx.run(Command::Remove {
+                providers: vec![replayed],
+            })
+        }));
+        crate::worktree::install_before_compare(None);
+        assert!(interrupted.is_err());
+
+        let outcome = fx.remove();
+        let expected = if mixed { 2 } else { 1 };
+        assert_eq!(outcome.providers.len(), expected, "{replayed:?}, {mixed}");
+        assert!(
+            outcome
+                .providers
+                .iter()
+                .any(|report| report.provider == replayed)
+        );
+        if mixed {
+            assert_eq!(outcome.providers[0].provider, Provider::Claude);
+            assert_eq!(outcome.providers[1].provider, Provider::Codex);
+        }
+        for report in &outcome.providers {
+            assert_eq!(report.state, ProviderState::Removed);
+            assert!(!report.files.is_empty());
+            let command = match report.provider {
+                Provider::Claude => "claude mcp remove --scope user canon",
+                Provider::Codex => "codex mcp remove canon",
+                Provider::Antigravity => panic!("unexpected provider"),
+            };
+            assert_eq!(
+                outcome.next.iter().filter(|step| *step == command).count(),
+                1
+            );
+        }
+        assert_eq!(outcome.next.len(), expected);
+    }
+}
+
+#[test]
+fn recovered_and_fresh_roots_share_one_cleanup_instruction() {
+    let fx = Fixture::new();
+    fx.install();
+    let receipt = fx
+        .runtime
+        .state()
+        .store()
+        .read()
+        .unwrap()
+        .setup()
+        .all()
+        .unwrap();
+    let recorded = receipt
+        .into_iter()
+        .map(|row| (row.path.clone(), row))
+        .collect();
+    let pending = Decision::remove(Provider::Claude, fx.claude(), recorded)
+        .unwrap()
+        .pending()
+        .unwrap();
+    fx.runtime
+        .state()
+        .store()
+        .write(|tx| tx.setup().decide(&pending))
+        .unwrap();
+
+    let other = fx.home.join("other");
+    std::fs::create_dir_all(other.join("skills/canon")).unwrap();
+    for dir in [&other, &other.join("skills"), &other.join("skills/canon")] {
+        set_mode(dir, 0o755);
+    }
+    std::fs::write(other.join(RETIRED), "retired\n").unwrap();
+    fx.sql(&format!(
+        "INSERT INTO setup VALUES ('claude', '{}', '{RETIRED}', '{}', '0.0.1');",
+        other.display(),
+        digest(b"retired\n")
+    ));
+
+    let outcome = fx.remove();
+    assert_eq!(outcome.providers.len(), 2);
+    let recovered = outcome
+        .providers
+        .iter()
+        .find(|report| report.root == fx.claude())
+        .unwrap();
+    let fresh = outcome
+        .providers
+        .iter()
+        .find(|report| report.root == other)
+        .unwrap();
+    assert_eq!(recovered.state, ProviderState::Removed);
+    assert_eq!(fresh.state, ProviderState::Removed);
+    assert!(
+        recovered
+            .files
+            .iter()
+            .any(|file| file.path == SKILL && file.status == FileStatus::Removed)
+    );
+    assert!(
+        fresh
+            .files
+            .iter()
+            .any(|file| file.path == RETIRED && file.status == FileStatus::Removed)
+    );
+    assert_eq!(outcome.next, ["claude mcp remove --scope user canon"]);
 }
 
 #[test]
@@ -533,6 +663,10 @@ fn pending_removal_recovers_when_recorded_file_and_subtree_are_symlinks() {
     std::os::unix::fs::symlink(&elsewhere, &references).unwrap();
 
     let outcome = fx.remove();
+    assert_eq!(outcome.providers.len(), 1);
+    assert_eq!(outcome.next, ["claude mcp remove --scope user canon"]);
+    let files = &outcome.providers[0].files;
+    assert_eq!(files.iter().filter(|file| file.path == SKILL).count(), 1);
     assert_eq!(
         status(&outcome, Provider::Claude, SKILL),
         Some(FileStatus::Preserved)
@@ -547,7 +681,7 @@ fn pending_removal_recovers_when_recorded_file_and_subtree_are_symlinks() {
     );
     assert_eq!(
         status(&outcome, Provider::Claude, "skills/canon/evals/cases.md"),
-        None
+        Some(FileStatus::Removed)
     );
     assert!(skill_md.is_symlink());
     assert!(references.is_symlink());
@@ -597,11 +731,11 @@ fn interrupted_aside_recovery_handles_a_symlink_at_the_target_path() {
             Provider::Claude,
             "skills/canon/references/amend.md"
         ),
-        None
+        Some(FileStatus::Removed)
     );
     assert_eq!(
         status(&outcome, Provider::Claude, "skills/canon/evals/cases.md"),
-        None
+        Some(FileStatus::Removed)
     );
     assert!(skill_md.is_symlink());
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine\n");

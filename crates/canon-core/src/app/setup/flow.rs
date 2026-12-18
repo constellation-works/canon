@@ -38,7 +38,25 @@ impl Tally {
         match result {
             Ok(()) => {
                 self.succeeded = true;
-                self.next.extend(steps(provider));
+                for step in steps(provider) {
+                    if !self.next.contains(&step) {
+                        self.next.push(step);
+                    }
+                }
+                if let Some(report) = self.reports.iter_mut().find(|report| {
+                    report.provider == provider && report.root == root && report.state == done
+                }) {
+                    for file in files {
+                        if let Some(previous) =
+                            report.files.iter_mut().find(|old| old.path == file.path)
+                        {
+                            *previous = file;
+                        } else {
+                            report.files.push(file);
+                        }
+                    }
+                    return;
+                }
                 self.reports.push(ProviderReport {
                     provider,
                     root,
@@ -66,7 +84,7 @@ pub(super) fn install(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Erro
     let store = ctx.state().store();
     let _hold = store.try_hold(LOCK)?.ok_or(Error::Busy)?;
     let mut tally = Tally::default();
-    let failed = recover(ctx, named, &mut tally)?;
+    let failed = recover(ctx, named, &mut tally, Action::Install)?;
     let receipt = store.read_before_write()?.setup().all()?;
     let chosen: Vec<Provider> = if named.is_empty() {
         Provider::ALL.to_vec()
@@ -150,7 +168,7 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
     let store = ctx.state().store();
     let _hold = store.try_hold(LOCK)?.ok_or(Error::Busy)?;
     let mut tally = Tally::default();
-    let failed = recover(ctx, named, &mut tally)?;
+    let failed = recover(ctx, named, &mut tally, Action::Remove)?;
     let receipt = store.read_before_write()?.setup().all()?;
     let mut roots: BTreeSet<(Provider, String)> = BTreeSet::new();
     for row in &receipt {
@@ -216,6 +234,7 @@ fn recover(
     ctx: &Ctx<'_>,
     named: &[Provider],
     tally: &mut Tally,
+    action: Action,
 ) -> Result<BTreeSet<Provider>, Error> {
     let pending = ctx.state().store().read_before_write()?.setup().pending()?;
     let mut failed = BTreeSet::new();
@@ -227,13 +246,23 @@ fn recover(
         if !named.is_empty() && !named.contains(&provider) {
             continue;
         }
-        if let Err(err) = recovery::recover(ctx, provider, &entry) {
-            failed.insert(provider);
-            let root = provider::target(ctx.state().env(), provider)
-                .map(|target| target.root)
-                .unwrap_or_default();
-            tally.reports.push(skipped(provider, root, failure(&err)));
-            tally.first_failure.get_or_insert(err);
+        match recovery::recover(ctx, provider, &entry) {
+            Ok((Action::Remove, root, files)) if action == Action::Remove => tally.record(
+                provider,
+                root,
+                Ok(()),
+                files,
+                (ProviderState::Removed, remove_steps),
+            ),
+            Ok(_) => {}
+            Err(err) => {
+                failed.insert(provider);
+                let root = provider::target(ctx.state().env(), provider)
+                    .map(|target| target.root)
+                    .unwrap_or_default();
+                tally.reports.push(skipped(provider, root, failure(&err)));
+                tally.first_failure.get_or_insert(err);
+            }
         }
     }
     Ok(failed)

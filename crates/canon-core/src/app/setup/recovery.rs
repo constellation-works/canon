@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use super::file::{Replay, guarded, install_files, removal_aside, remove_files};
 use super::provider::{self, Target};
 use super::rule::digest;
-use super::{Error, FileReport, Provider};
+use super::{Action, Error, FileReport, Provider};
 use crate::composition::Ctx;
 use crate::contract::{Installed, PendingSetup};
 use crate::format::is_plain_segment;
@@ -208,7 +208,7 @@ pub(super) fn recover(
     ctx: &Ctx<'_>,
     provider: Provider,
     pending: &PendingSetup,
-) -> Result<(), Error> {
+) -> Result<(Action, PathBuf, Vec<FileReport>), Error> {
     if digest(pending.decision.as_bytes()) != pending.digest {
         return Err(invalid());
     }
@@ -234,7 +234,13 @@ pub(super) fn recover(
             return Err(Error::Conflict(reason));
         }
     }
-    decision.apply(ctx, provider, &pending.digest, &mut Vec::new())
+    let action = match &decision.operation {
+        Operation::Install(_) => Action::Install,
+        Operation::Remove => Action::Remove,
+    };
+    let mut files = Vec::new();
+    decision.apply(ctx, provider, &pending.digest, &mut files)?;
+    Ok((action, decision.root, files))
 }
 
 fn invalid() -> Error {
