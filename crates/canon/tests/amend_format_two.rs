@@ -1289,3 +1289,90 @@ fn crlf_add_preserves_crlf_in_companion_files() {
             .contains("- **R4.** One spelling can be searched for.\n")
     );
 }
+
+#[test]
+fn provenance_survives_rule_lifecycle_transitions() {
+    for target in ["R3", "R5"] {
+        for op in ["retire", "merge", "transfer"] {
+            let canon = Canon::new(|_| {});
+            canon.amend(
+                &json!({"op":"split", "standard":"STD-01", "expect_version":3,
+                "rule":"R3", "text":"A commit body MUST wrap at 72 columns.",
+                "rules":[{"cluster":"Body", "text":"A commit body MUST explain why.",
+                    "why":"Readers need intent.", "check":"review-only", "kind":"review",
+                    "origin":"direction"}],
+                "changelog":"Splits R3."}),
+            );
+            canon.commit();
+            let change = match op {
+                "retire" => {
+                    json!({"op":op,
+                    "standard":"STD-01",
+                    "expect_version":4,
+                    "rule":target,
+                    "text":"No longer needed.",
+                    "changelog":"Retires a rule."})
+                }
+                "merge" => {
+                    json!({"op":op,
+                    "standard":"STD-01",
+                    "expect_version":4,
+                    "rule":if target == "R3" {"R5"} else {"R3"},
+                    "absorbs":[target],
+                    "text":"Combined.",
+                    "changelog":"Merges a rule."})
+                }
+                _ => {
+                    json!({"op":op,
+                    "standard":"STD-01",
+                    "expect_version":4,
+                    "rule":target,
+                    "to":"STD-02",
+                    "cluster":"Form",
+                    "changelog":"Transfers a rule."})
+                }
+            };
+            canon.amend(&change);
+        }
+    }
+    for op in ["retire", "merge", "transfer"] {
+        let canon = Canon::new(|_| {});
+        canon.amend(&json!({"op":"transfer",
+                    "standard":"STD-01",
+                    "expect_version":3,
+                    "rule":"R1",
+                    "to":"STD-02",
+                    "cluster":"Form",
+                    "changelog":"Transfers R1."}));
+        canon.commit();
+        let change = match op {
+            "retire" => {
+                json!({"op":op,
+                    "standard":"STD-02",
+                    "expect_version":3,
+                    "rule":"R4",
+                    "text":"No longer needed.",
+                    "changelog":"Retires R4."})
+            }
+            "merge" => {
+                json!({"op":op,
+                    "standard":"STD-02",
+                    "expect_version":3,
+                    "rule":"R1",
+                    "absorbs":["R4"],
+                    "text":"Combined.",
+                    "changelog":"Merges R4."})
+            }
+            _ => {
+                json!({"op":op,
+                    "standard":"STD-02",
+                    "expect_version":3,
+                    "rule":"R4",
+                    "to":"STD-01",
+                    "cluster":"Subject",
+                    "changelog":"Transfers R4."})
+            }
+        };
+        canon.amend(&change);
+    }
+}

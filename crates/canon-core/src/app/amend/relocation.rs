@@ -442,6 +442,7 @@ pub(super) fn transfer(
         version: source.to_version,
         date: today.clone(),
     });
+    super::edit::clear_retired_provenance(&mut left, number);
     left.reach.entry(number).or_default().moved_to = vec![format!("{to} §R{new}")];
     let words = change.text.clone().unwrap_or(found.words);
     enter(

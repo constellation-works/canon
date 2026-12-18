@@ -482,6 +482,10 @@ needs `why`, `check`, `kind` and `origin`, and records `split_from`.
 
 The original is marked `changed`, unless it was added in the version being written.
 
+When a rule is retired, absorbed or transferred, its live-only `split_from` and
+`moved_from` are cleared. Any live rules split from it also lose that `split_from`
+reference, since its source is no longer live.
+
 ### Subgroup
 
 `subgroup` takes `action`: `create`, `activate`, `deprecate` or `retire`. A subgroup moves
