@@ -230,6 +230,12 @@ pub(super) fn edit(
             )
             .map_err(|reason| invalid(&read.id, &reason))?;
         }
+        if op == Op::Retire {
+            clear_retired_provenance(&mut facts, number);
+        }
+        for retired in &absorbed {
+            clear_retired_provenance(&mut facts, *retired);
+        }
         if read.parts && op == Op::Add {
             let reach = facts.reach.entry(number).or_default();
             reach.subgroup.clone_from(&read.part.key);
@@ -839,6 +845,19 @@ fn absorb(
     entry.retired = Some(retired.clone());
     entry.merged_into = Some(format!("R{survivor}"));
     Ok(())
+}
+
+/// Remove live-only provenance when a rule leaves the live set.
+pub(super) fn clear_retired_provenance(facts: &mut Facts, number: u32) {
+    let retired = format!("R{number}");
+    for (rule, reach) in &mut facts.reach {
+        if *rule == number {
+            reach.split_from.clear();
+            reach.moved_from.clear();
+        } else {
+            reach.split_from.retain(|source| source != &retired);
+        }
+    }
 }
 
 /// The `merge_invalid` refusal.
