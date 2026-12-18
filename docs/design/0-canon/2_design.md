@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Accepted
 feature: 0-canon
 type: design
@@ -178,8 +178,10 @@ reused, except by the canon's one `renumber` (section 9.6 of the format referenc
 once per canon, a retired number may be given out again to a moved standard. The
 retired entry records `until`, the last version the retired holder carried under that
 number, and the moved standard's version starts above it, so a citation at or below
-`until` still names the retired holder while a later or unversioned citation names the
-moved standard. A moved standard's old number is never given to another standard.
+`until` still names the retired holder while a citation above it names the moved
+standard. An unversioned citation defaults to the moved standard; read with `--as-of`
+earlier than the renumbering date, it names the retired holder instead. A moved
+standard's old number is never given to another standard.
 
 ### 3.7 The format and the tool
 
