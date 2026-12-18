@@ -2062,3 +2062,50 @@ fn principles_version_limit_joins_pending_and_refuses_when_exhausted() {
         }),
     );
 }
+
+#[test]
+fn principle_add_refuses_when_the_largest_id_is_used() {
+    let add = || {
+        json!({"op": "principle", "action": "add", "expect_version": 2,
+            "title": "New principle", "text": "New text.",
+            "changelog": "Adds a principle."})
+    };
+    let live = Canon::new(|dir| {
+        edit(
+            &dir.join("standards/principles/principles.md"),
+            "- **CP-4.",
+            "- **CP-4294967295.",
+        );
+    });
+    let error = live.refused("principle_ids_exhausted", &add());
+    assert!(
+        error["error"].as_str().unwrap().contains("CP-4294967295"),
+        "{error}"
+    );
+    let mut named = add();
+    named["principle"] = json!("CP-5");
+    let error = live.refused("principle_ids_exhausted", &named);
+    assert!(
+        !error["error"].as_str().unwrap().contains("CP-0"),
+        "{error}"
+    );
+    let out = live.amend(&json!({"op": "principle", "action": "reword",
+        "expect_version": 2, "principle": "CP-1",
+        "text": "A change says why it is made, plainly.",
+        "changelog": "rewords CP-1."}));
+    assert_eq!(out["rules"], json!(["CP-1"]));
+    assert_eq!(out["to_version"], 3);
+
+    let retired = Canon::new(|dir| {
+        edit(
+            &dir.join("standards/principles/principles.md"),
+            "- **CP-2. Short subjects.**",
+            "- **CP-4294967295. Short subjects.**",
+        );
+    });
+    let error = retired.refused("principle_ids_exhausted", &add());
+    assert!(
+        error["error"].as_str().unwrap().contains("CP-4294967295"),
+        "{error}"
+    );
+}
