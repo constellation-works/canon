@@ -1,4 +1,4 @@
-//! Exports store types; imports contract, driver, error, repository and store.
+//! Exports store types; imports contract, diagnostic, driver, error, repository and store.
 //!
 //! The canon data directory as a library.
 //!
@@ -42,6 +42,7 @@
 )]
 
 pub mod contract;
+mod diagnostic;
 mod driver;
 mod error;
 mod repository;
@@ -49,6 +50,7 @@ mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use diagnostic::{DIAGNOSTIC_RETENTION, DIAGNOSTICS_DIR};
 pub use driver::sqlite::STORE_FILE;
 pub use error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
 pub use repository::{Inbox, InboxMut, Setup, SetupMut, Snapshot, Stored, Tx};

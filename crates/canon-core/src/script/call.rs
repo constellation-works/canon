@@ -4,11 +4,15 @@
 //! group, with no shell, a deadline, capped output and only the allowed
 //! variables of the captured environment (STD-03, STD-05).
 
+use canon_store::Store;
 use cw_supervise::env::Allow;
-use cw_supervise::{Cap, End, Run};
+use cw_supervise::{Cap, Captured, End, Run};
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::process::Command;
 use std::time::Duration;
+
+use crate::redact::Redactor;
 
 /// The variables every call gets, beside the ones its caller allows: the
 /// program is found on `PATH`, and `HOME` holds its own configuration.
@@ -18,17 +22,71 @@ pub(crate) const CALL_VARS: [&str; 2] = ["PATH", "HOME"];
 /// cut JSON document is not an answer.
 pub(crate) const ANSWER_CAP: usize = 16 << 20;
 
-/// The most bytes of a call's stderr kept, for the failure's one line.
+/// The most bytes of a call's stderr kept by the supervisor (64 KiB).
 const STDERR_CAP: usize = 64 << 10;
 
-/// One program, its fixed arguments, its deadline and the variables it
-/// gets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The most characters of redacted stderr shown inline in an error message
+/// before shortening for display and saving the captured diagnostic.
+const ONWARD_CHAR_CAP: usize = 256;
+
+/// The most characters of a persistence failure reason included inline.
+const SAVE_REASON_CHAR_CAP: usize = 256;
+
+/// Which configured program produced a captured diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DiagnosticSource {
+    /// A configured `[inbox]` command backend.
+    InboxBackend,
+    /// A configured local Scribe CLI invocation.
+    Scribe,
+}
+
+impl DiagnosticSource {
+    /// Every configured program source that persists truncated stderr, for
+    /// the redaction inventory test (STD-05 R13).
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 2] = [Self::InboxBackend, Self::Scribe];
+
+    /// Stable lowercase filename and header tag for this source.
+    pub(crate) const fn tag(self) -> &'static str {
+        match self {
+            Self::InboxBackend => "inbox-backend",
+            Self::Scribe => "scribe",
+        }
+    }
+}
+
+/// Where a call's truncated stderr is redacted and persisted (STD-03 R15;
+/// STD-05 R8, R13–R14).
+#[derive(Clone, Debug)]
+pub(crate) struct Diagnostics {
+    source: DiagnosticSource,
+    store: Store,
+    redactor: Redactor,
+}
+
+impl Diagnostics {
+    /// Redact diagnostics with `redactor` and store truncated captures in
+    /// `store` under `source`.
+    #[must_use]
+    pub(crate) fn new(source: DiagnosticSource, store: Store, redactor: Redactor) -> Self {
+        Self {
+            source,
+            store,
+            redactor,
+        }
+    }
+}
+
+/// One program, its fixed arguments, its deadline, the variables it gets, and
+/// where its truncated stderr diagnostics are redacted and stored.
+#[derive(Clone, Debug)]
 pub(crate) struct Call {
     program: String,
     args: Vec<OsString>,
     deadline: Duration,
     vars: Vec<(OsString, OsString)>,
+    diagnostics: Diagnostics,
 }
 
 impl Call {
@@ -41,6 +99,7 @@ impl Call {
         argv: Vec<String>,
         deadline: Duration,
         vars: Vec<(OsString, OsString)>,
+        diagnostics: Diagnostics,
     ) -> Option<Self> {
         let mut argv = argv.into_iter();
         let program = argv.next()?;
@@ -49,6 +108,7 @@ impl Call {
             args: argv.map(OsString::from).collect(),
             deadline,
             vars,
+            diagnostics,
         })
     }
 
@@ -96,7 +156,16 @@ impl Call {
         match outcome.end {
             End::Exited(status) if status.success() => Ok(outcome.stdout.bytes),
             End::Exited(status) => {
-                let stderr = first_line(&outcome.stderr.bytes);
+                let outcome_label = match status.code() {
+                    Some(code) => format!("exited with status {code}"),
+                    None => String::from("exited with a signal"),
+                };
+                let stderr = format_stderr(
+                    &outcome.stderr,
+                    self.program(),
+                    &outcome_label,
+                    &self.diagnostics,
+                );
                 match status.code() {
                     Some(code) => Err(failed(Why::Exited {
                         status: format!("status {code}"),
@@ -159,13 +228,15 @@ pub enum Why {
     Exited {
         /// The non-zero exit status.
         status: String,
-        /// The first line of its stderr.
+        /// The bounded diagnostic from its stderr, marked with its recovery
+        /// location when truncated.
         stderr: String,
     },
     /// A signal ended it, so it may have done its work before the reply was lost.
     #[error("exited with a signal{}", tail(stderr))]
     Signaled {
-        /// The first line of its stderr.
+        /// The bounded diagnostic from its stderr, marked with its recovery
+        /// location when truncated.
         stderr: String,
     },
     /// It ran past its deadline, in seconds.
@@ -182,6 +253,43 @@ pub enum Why {
     Malformed(String),
 }
 
+/// How captured stderr was cut or left incomplete.
+#[derive(Clone, Copy)]
+struct Truncation {
+    onward_shortened: bool,
+    capture_overflow: bool,
+    capture_incomplete: bool,
+}
+
+impl Truncation {
+    fn any(self) -> bool {
+        self.onward_shortened || self.capture_overflow || self.capture_incomplete
+    }
+
+    /// Describe why the inline diagnostic is not the complete stderr output,
+    /// distinguishing supervisor capture overflow from onward shortening.
+    fn omission_label(self) -> &'static str {
+        match (
+            self.capture_overflow,
+            self.capture_incomplete,
+            self.onward_shortened,
+        ) {
+            (false, false, true) => "stderr shortened for display",
+            (true, false, true) => {
+                "stderr exceeded 64 KiB capture cap and was shortened for display"
+            }
+            (true, false, false) => "stderr exceeded 64 KiB capture cap",
+            (false, true, true) => "stderr capture incomplete and shortened for display",
+            (false, true, false) => "stderr capture incomplete",
+            (true, true, true) => {
+                "stderr exceeded 64 KiB capture cap, capture incomplete, and shortened for display"
+            }
+            (true, true, false) => "stderr exceeded 64 KiB capture cap and capture incomplete",
+            (false, false, false) => "",
+        }
+    }
+}
+
 /// `": <stderr>"`, or nothing for an empty one.
 fn tail(stderr: &str) -> String {
     if stderr.is_empty() {
@@ -191,14 +299,150 @@ fn tail(stderr: &str) -> String {
     }
 }
 
-/// The first non-empty line of `bytes`, trimmed.
-fn first_line(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
+/// Redact `captured` stderr, shorten it for onward errors when needed, and
+/// persist the full redacted capture to private durable storage on any
+/// truncation or incomplete capture (STD-03 R15; STD-05 R8, R13–R14).
+fn format_stderr(
+    captured: &Captured,
+    program: &str,
+    outcome_label: &str,
+    diagnostics: &Diagnostics,
+) -> String {
+    let decoded = String::from_utf8_lossy(&captured.bytes);
+    let redacted = diagnostics.redactor.text(&decoded);
+    let mut non_empty = redacted
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned()
+        .filter(|line| !line.is_empty());
+    let first = non_empty.next();
+    let has_more_lines = non_empty.next().is_some();
+    let (preview, line_shortened) = match first {
+        None => (String::new(), false),
+        Some(line) => bounded_line(line, ONWARD_CHAR_CAP),
+    };
+    let flags = Truncation {
+        onward_shortened: has_more_lines || line_shortened,
+        capture_overflow: captured.truncated,
+        capture_incomplete: !captured.complete,
+    };
+    if !flags.any() {
+        return preview;
+    }
+
+    let document = build_durable_document(
+        diagnostics,
+        program,
+        outcome_label,
+        captured.bytes.len(),
+        flags,
+        &redacted,
+    );
+    let saved = diagnostics
+        .store
+        .save_diagnostic(diagnostics.source.tag(), document.as_bytes());
+    let recovery = match saved {
+        Ok(path) => saved_notice(&path, flags),
+        Err(err) => {
+            let redacted_reason = diagnostics.redactor.text(&err.to_string());
+            let reason = single_line_bounded(&redacted_reason, SAVE_REASON_CHAR_CAP);
+            unsaved_notice(&reason, flags)
+        }
+    };
+    let marker = format!("[{}; {recovery}]", flags.omission_label());
+    if preview.is_empty() {
+        marker
+    } else {
+        format!("{preview} {marker}")
+    }
+}
+
+/// Shorten `line` to at most `max_chars` characters, appending `…` when cut.
+fn bounded_line(line: &str, max_chars: usize) -> (String, bool) {
+    let mut chars = line.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        (format!("{head}…"), true)
+    } else {
+        (head, false)
+    }
+}
+
+/// Collapse whitespace/newlines into spaces and bound to `max_chars`.
+fn single_line_bounded(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    bounded_line(&collapsed, max_chars).0
+}
+
+/// Build the durable diagnostic file payload with explicit capture metadata
+/// followed by the entire redacted captured stderr.
+fn build_durable_document(
+    diagnostics: &Diagnostics,
+    program: &str,
+    outcome_label: &str,
+    captured_bytes: usize,
+    flags: Truncation,
+    redacted_stderr: &str,
+) -> String {
+    let safe_program = diagnostics.redactor.text(program);
+    let mut doc = String::with_capacity(redacted_stderr.len() + 256);
+    let _infallible = writeln!(doc, "source: {}", diagnostics.source.tag());
+    let _infallible = writeln!(doc, "program: {safe_program}");
+    let _infallible = writeln!(doc, "outcome: {outcome_label}");
+    let _infallible = writeln!(doc, "captured_bytes: {captured_bytes}");
+    let _infallible = writeln!(doc, "capture_cap_bytes: {STDERR_CAP}");
+    let _infallible = writeln!(doc, "capture_overflow: {}", flags.capture_overflow);
+    let _infallible = writeln!(doc, "capture_complete: {}", !flags.capture_incomplete);
+    if flags.capture_overflow {
+        let _infallible = writeln!(
+            doc,
+            "note: stderr exceeded the {STDERR_CAP}-byte capture cap; bytes beyond the cap were discarded and are not saved here"
+        );
+    }
+    if flags.capture_incomplete {
+        let _infallible = writeln!(
+            doc,
+            "note: stderr capture ended before EOF; later output was not captured"
+        );
+    }
+    doc.push('\n');
+    doc.push_str(redacted_stderr);
+    doc
+}
+
+/// Describe where the captured stderr was saved without implying bytes beyond
+/// the capture cap were retained.
+fn saved_notice(path: &std::path::Path, flags: Truncation) -> String {
+    match (flags.capture_overflow, flags.capture_incomplete) {
+        (true, true) => format!(
+            "captured prefix (up to 64 KiB) saved to {}; bytes beyond cap or after EOF timeout were not captured",
+            path.display()
+        ),
+        (true, false) => format!(
+            "captured 64 KiB prefix saved to {}; bytes beyond cap were discarded",
+            path.display()
+        ),
+        (false, true) => format!(
+            "partial captured stderr saved to {}; later output was not captured",
+            path.display()
+        ),
+        (false, false) => format!("full captured stderr saved to {}", path.display()),
+    }
+}
+
+/// Describe that saving the captured stderr failed without claiming a saved copy.
+fn unsaved_notice(reason: &str, flags: Truncation) -> String {
+    match (flags.capture_overflow, flags.capture_incomplete) {
+        (true, true) => format!(
+            "failed to save captured prefix ({reason}); bytes beyond cap or after EOF timeout were not captured"
+        ),
+        (true, false) => format!(
+            "failed to save captured 64 KiB prefix ({reason}); bytes beyond cap were discarded"
+        ),
+        (false, true) => format!(
+            "failed to save partial captured stderr ({reason}); later output was not captured"
+        ),
+        (false, false) => format!("failed to save captured stderr ({reason})"),
+    }
 }
 
 /// The supervisor's failure as one line.

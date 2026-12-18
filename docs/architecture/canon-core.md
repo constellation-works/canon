@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-14
+updated_date: 2026-12-18
 ---
 
 # canon-core
@@ -38,7 +38,8 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links, and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, index, blob ids, history walks) plus crate-private `mirror::Mirror` (operator-profile canon clones under the data dir) and `mirror::published` (operator-profile sync provenance check); outside the crate only `Repository::{new, commit, tree}` and `Error` are public |
-| [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (fixed-argv JSON stdin/stdout for inbox backends and scribe); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
+| [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (fixed-argv JSON stdin/stdout for inbox backends and scribe, redacting and persisting truncated stderr diagnostics); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
+| [redact.rs](../../crates/canon-core/src/redact.rs) | Pure single redactor (`Redactor`, `SECRET_VARS`) shared by inbox persistence and subprocess diagnostics |
 | [composition.rs](../../crates/canon-core/src/composition.rs) | `start`, `Runtime`, `State`, and data-directory resolution (`--root` > `CANON_ROOT` > `$HOME/.canon`) |
 | [environment.rs](../../crates/canon-core/src/environment.rs) | `capture_env`, the single process-environment snapshot |
 
@@ -101,7 +102,7 @@ It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sh
 
 ```
 lib.rs               Exports the apps, runtime, environment and contracts; imports app, composition and environment.
-app/                 Defines one app per subject; imports composition, format, git, script and worktree.
+app/                 Defines one app per subject; imports composition, format, git, redact, script and worktree.
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
     declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
@@ -235,8 +236,9 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory (clone and fetch) and `published` (is a commit on a canon's URL); the only networked git
   history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path
-script/              Runs check.sh and configured programs under the kit's supervisor; imports no sibling modules.
-  call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables
+redact.rs            Masks secret values, bearer tokens and key shapes in text; imports no sibling modules.
+script/              Runs check.sh and configured programs under the kit's supervisor; imports redact.
+  call.rs            Call: a fixed argv, one JSON request on stdin, a deadline, capped output, only the allowed variables, and redacted bounded diagnostics
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.
   mod.rs             Worktree: the root, containment of a path, following a link; Mode, FILE_CAP, TREE_CAP
   error.rs           Error: its codes and kinds, its translation into the kit's error, the classifying of an OS error

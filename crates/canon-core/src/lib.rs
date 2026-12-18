@@ -48,6 +48,7 @@ mod composition;
 mod environment;
 pub mod format;
 pub mod git;
+mod redact;
 pub mod script;
 pub mod worktree;
 
