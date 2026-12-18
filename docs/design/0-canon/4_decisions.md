@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 status: Accepted
 feature: 0-canon
 type: design
@@ -802,3 +802,130 @@ requiring a live Scribe process on a relay host.
 - Existing callers keep the same command and can retry outstanding pickups after an upgrade.
 - Cost: canon maintainers must track changes to both the Scribe entry schema and the relay
   protocol. An incompatible change can stall intake even when the inbox store is healthy.
+
+## Setup and amend take zero-wait single-flight gates outside store transactions
+
+**Recorded:** 2026-12-18 · closes FR-0372 from the STD-03@3 §R1 audit
+
+**Code anchors:** `crates/canon-store/src/store.rs` (`Store::try_hold`, `Hold`),
+`crates/canon-core/src/app/setup/flow.rs` (`LOCK`, `install`, `remove`, `recover`),
+`crates/canon-core/src/app/setup/recovery.rs` (`Decision::start`, `Decision::apply`, `recover`),
+`crates/canon-core/src/app/amend/canon.rs` (`open`, `open_for`, `lock_name`, `Canon`, `Canon::apply`, `Canon::write`),
+`crates/canon-core/src/app/amend/mod.rs` (`apply`, `lock_name`),
+`crates/canon-core/src/app/amend/draft.rs` (`Draft::open`),
+`crates/canon-core/src/app/inbox/write.rs` (`write`),
+`crates/canon-core/src/app/reindex/write.rs` (`write`),
+`crates/canon-core/src/app/upkeep/keep.rs` (`keep`),
+`crates/canon-core/src/app/upkeep/close.rs` (`close`),
+`crates/canon-core/src/worktree/lock.rs` (`Worktree::lock_key`)
+
+**Principles:** CP-1 and CP-4 over CP-2: serialize overlapping mutations with zero-wait,
+subject-scoped advisory locks outside SQLite transactions so contending callers fail immediately
+without corrupting provider directories or canon trees and unrelated operations never stall.
+
+### Context
+
+STD-03@3 §R1 forbids holding a lock or open database transaction across slow work (a subprocess,
+network I/O, or a scan of a large directory), with one explicit exception: a lock whose only job
+is to serialize that work, such as a per-key single-flight gate that nothing else waits on. The
+kit audit recorded `FR-0372` against `setup` and `amend` because both take a data-directory lock
+via `Store::try_hold` and keep it across provider file I/O (`setup`) or Git reads and a
+working-tree scan (`amend`). Neither path measured those spans or claimed the §R1 single-flight
+exception in a decision.
+
+### Decision
+
+Claim and substantiate the STD-03@3 §R1 single-flight exception for the dedicated `setup` and
+`amend` gates. Keep both gates nonblocking (`Duration::ZERO`) and separate from general store
+transactions (`Store::write` / `store.db`).
+
+- **Mechanism (`Store::try_hold`, `crates/canon-store/src/store.rs:169–177`, `:245–247`).**
+  `Store::try_hold(name)` checks or creates `<root>` as `0700` and acquires the kit's OS advisory
+  lock (`cw_fs::Lock::acquire`) on `<root>/<name>.lock` with `Duration::ZERO`. On contention
+  (`cw_fs::Error::Locked`), `try_hold` returns `Ok(None)` after a single nonblocking `try_lock()`
+  attempt without sleeping or polling. `Hold` owns only `_lock: cw_fs::Lock`; it opens no SQLite
+  connection and holds no database transaction. Dropping `Hold` (or process exit) releases the OS
+  advisory lock; the lock file itself is never deleted.
+- **Setup gate (`<root>/setup.lock`).**
+  - **Key, holders and contenders:** `LOCK = "setup"` (`setup/flow.rs:14`), mapping to
+    `<root>/setup.lock`. The sole holders and contenders are `setup::flow::install`
+    (`flow.rs:67`) and `setup::flow::remove` (`flow.rs:151`), both sharing the single key because
+    both mutate the shared `setup` / `setup_pending` tables and user-scope provider trees
+    (`~/.claude`, `~/.agents/skills/canon`, `~/.gemini/config/plugins/canon`).
+  - **Zero-wait contention path:** Both `install` (`flow.rs:67`) and `remove` (`flow.rs:151`)
+    call `store.try_hold(LOCK)?.ok_or(Error::Busy)?` before `recover`, before
+    `store.read_before_write()?.setup().all()?`, and before inspecting or touching any provider
+    directory. `Error::Busy` translates to `Kind::Refused` with code `concurrent_edit`
+    (`setup/mod.rs:207`, `:217`) and writes nothing to provider files, `setup`, or
+    `setup_pending`.
+  - **Protected work, transaction split and release boundary:** `_hold` stays in scope across
+    `recover` (`flow.rs:69`, `:153`, `:214–239`), reading published receipts via
+    `Store::read_before_write` (`flow.rs:70`, `:154`), checking `Worktree::root_private`,
+    `guarded`, and `plugin_installed`, and running each provider's `Decision::install` /
+    `Decision::remove` and `decision.start` (`flow.rs:118–119`, `:184–185`; `recovery.rs:83–96`,
+    `:156–196`). Inside `decision.start` and `recovery::recover`, SQLite writes run in two brief
+    `Store::write` (`IMMEDIATE`) transactions per provider — `tx.setup().decide(&pending)` before
+    provider file I/O (`recovery.rs:92–94`) and `tx.setup().replace(provider.name(), root, &rows)`
+    after `install_files` / `remove_files` (`recovery.rs:192–194`) — so no SQLite transaction or
+    `store.db` lock is ever open across provider filesystem I/O. `_hold` drops when `install` or
+    `remove` returns (on success or any error) or unwinds.
+- **Amend gate (`<root>/amend-<16-hex>.lock`).**
+  - **Key, holders and contenders:** `amend::canon::lock_name` (`amend/canon.rs:460–462`,
+    re-exported as `amend::lock_name` at `amend/mod.rs:356–358`) formats
+    `amend-<worktree.lock_key()>`, where `Worktree::lock_key` (`worktree/lock.rs:41–51`)
+    canonicalizes the canon root (`self.resolved()?`) and computes a 16-hex-digit 64-bit FNV-1a
+    hash of its bytes (`<root>/amend-<16-hex>.lock`). Every spelling or symlink of one canon root
+    maps to the same lock, while distinct canon roots map to independent lock keys. All holders
+    and contenders are the callers of `canon::open_for` (`amend/canon.rs:363`) and `canon::open`
+    (`amend/canon.rs:356`, which delegates to `open_for`):
+    1. `amend::apply` (`amend/mod.rs:301`: `create`, `seed`, `edit`, `own::principle`, and
+       format 2 flows via `Draft::open` at `amend/draft.rs:46`);
+    2. `inbox::write` (`canon amend --item`, `app/inbox/write.rs:47`, which reads the drafted
+       item first and releases its snapshot before calling `amend::apply`);
+    3. `reindex::write` (`app/reindex/write.rs:20`, calling `open_canon_for`);
+    4. `upkeep::keep` (`app/upkeep/keep.rs:34`, calling `open_canon`);
+    5. `upkeep::close` (`app/upkeep/close.rs:20`, calling `open_canon`).
+  - **Zero-wait contention path:** After checking `canon.toml` exists (`open_for`,
+    `canon.rs:371–373`), `open_for` calls `store.try_hold(&lock)` (`canon.rs:378`). `None`
+    immediately returns `Error::Refused { code: "concurrent_edit", .. }` (`Kind::Busy` at
+    `amend/mod.rs:233`) before re-reading `canon.toml`, running Git, scanning the canon tree, or
+    writing any file.
+  - **Protected work, transaction boundary and release boundary:** `hold` is stored in
+    `Canon._hold` (`canon.rs:53`) and protects re-reading `canon.toml` (`:386`), checking
+    `expected` (`:414–421`), reading `HEAD` and its tree via `Repository::commit("HEAD")` and
+    `repository.tree` (`:424–440`), scanning the canon working tree via `worktree.tree(&path)`
+    (`:441–445`), caller reads (`seed::source`, `renumber::citing`, `upkeep::close`'s history
+    queries), lint, `check_answers`, and the guarded working-tree writes and rollback
+    (`Canon::apply` at `:116`, `Canon::write` at `:188`). None of these callers opens a `Store`
+    write transaction while holding `Canon._hold`. `_hold` drops on any early `Err` inside
+    `open_for` / `open`, or when the owning `Canon` (or `Draft`, `draft.rs:27`) drops at the end
+    of the flow.
+- **Why unrelated operations never wait on these gates.**
+  1. Contenders on the same key pass `Duration::ZERO` and fail immediately with `concurrent_edit`
+     rather than blocking.
+  2. Each gate uses a dedicated advisory lock file (`setup.lock` or per-canon `amend-<key>.lock`)
+     that no other operation ever acquires: `amend` on another canon directory resolves a
+     different FNV-1a key; `store.db` operations (`Store::read`, `Store::read_before_write`,
+     `Store::write` for `inbox` / `gap` / receipts) use SQLite's own locking on `<root>/store.db`;
+     the kit's `audit.jsonl` uses `cw_app`'s log lock; and `adopt`, `sync`, `check`, `certify` and
+     `baseline` use `Worktree::hold_root` / `hold_root_shared` on the target repository directory
+     inode. Unrelated commands never inspect or wait on `setup.lock` or `amend-<key>.lock`.
+- **Rejected alternative:** Splitting `setup` or `amend` into lock-free pre-reads plus a final
+  stamp-and-write critical section (like `check` / `sync` / `certify` in
+  [Check and sync hold the worktree lock only around reads and writes, never slow work](#check-and-sync-hold-the-worktree-lock-only-around-reads-and-writes-never-slow-work)),
+  or replacing `Duration::ZERO` with a blocking wait. Rejecting early on a single-flight gate
+  prevents wasted provider staging/recovery or canon Git/lint work that a concurrent writer
+  would invalidate, and keeps contention fail-fast (`concurrent_edit`) rather than stalling
+  callers.
+
+### Consequences
+
+- `setup` (`install` and `remove`) and `amend` (plus `reindex`, `upkeep keep`, `upkeep close`,
+  and `inbox amend --item`) satisfy STD-03@3 §R1 under its single-flight exception without
+  blocking unrelated store or canon operations; `FR-0372` is closed.
+- Cost: a concurrent `canon setup` against another `canon setup` (even targeting a different
+  provider, since both share `<root>/setup.lock`) or a concurrent `amend` / `reindex` /
+  `upkeep keep` / `upkeep close` against the same resolved canon root fails immediately with
+  `concurrent_edit` until the active run completes, and must be retried. Any future caller that
+  uses `Store::try_hold` must keep `Duration::ZERO`, separate from `store.db` transactions, and
+  name its lock key and holders here.

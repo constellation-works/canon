@@ -413,7 +413,25 @@ fn held_setup_lock_refuses_install_and_remove_without_changing_files() {
         assert_eq!(error["code"], "concurrent_edit");
         assert_eq!(files(&claude), before);
     }
+    // Unrelated store work proceeds while setup.lock is held.
+    let filed = fx.ok(&[
+        "gap",
+        "--canon",
+        "house",
+        "--rule",
+        "STD-02@1 §R1",
+        "--text",
+        "setup lock does not block store writes",
+        "--json",
+    ]);
+    let item: Value = serde_json::from_slice(&filed.stdout).unwrap();
+    let listed = fx.ok(&["inbox", "list", "--canon", "house", "--json"]);
+    let list: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["items"][0]["id"], item["id"], "{list}");
     drop(lock);
+    assert_eq!(setup(&fx, &[]).0, Some(0));
+    assert!(claude.join("skills/canon/SKILL.md").is_file());
     assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
     assert!(files(&claude).is_empty());
 }
