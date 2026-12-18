@@ -677,28 +677,54 @@ def base_blob(base, rel):
     return _git("show", f"{base}:{rel}")
 
 
+def _quote_alt_dir(path):
+    """Quote an object directory for `GIT_ALTERNATE_OBJECT_DIRECTORIES` when needed."""
+    if os.pathsep in path or path.startswith('"') or '"' in path:
+        escaped = path.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return path
+
+
 def renamed_from(base, rels):
     """Map each of `rels` that git detects as renamed since `base` to its path in `base`.
 
     Compares the working tree with `base`, so staged, unstaged and committed
-    renames all count. A scratch copy of the index records the untracked
-    documents as intent-to-add, so a rename not yet staged is detected too.
+    renames all count. A scratch copy of the index and a scratch object
+    directory isolate `add --intent-to-add` (which writes the empty blob) from
+    the real index and object database, while `GIT_ALTERNATE_OBJECT_DIRECTORIES`
+    preserves reads from the effective repository and its existing alternates.
     Ignored documents are recorded as well. Raises GitError when git fails.
     """
     if not rels:
         return {}
-    index = _git("rev-parse", "--path-format=absolute", "--git-path", "index")
+    index = _git("rev-parse", "--path-format=absolute", "--git-path", "index").decode("utf-8", "replace").rstrip("\r\n")
+    objects = _git("rev-parse", "--path-format=absolute", "--git-path", "objects").decode("utf-8", "replace").rstrip("\r\n")
+    if not objects:
+        raise GitError("git did not report an objects directory")
     scratch = tempfile.mkdtemp(prefix="doc-frontmatter-")
     try:
         copy = os.path.join(scratch, "index")
         try:
-            shutil.copyfile(index.decode("utf-8", "replace").strip(), copy)
-        except OSError:
+            shutil.copyfile(index, copy)
+        except FileNotFoundError:
             pass  # an empty index still lets git compare the tracked files
-        env = {**os.environ, "GIT_INDEX_FILE": copy}
+        except OSError as err:
+            raise GitError(f"could not copy git index `{index}`: {err}") from err
+        scratch_objects = os.path.join(scratch, "objects")
+        os.makedirs(scratch_objects)
+        existing_alts = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        alternates = os.pathsep.join(
+            part for part in (_quote_alt_dir(objects), existing_alts) if part
+        )
+        env = {
+            **os.environ,
+            "GIT_INDEX_FILE": copy,
+            "GIT_OBJECT_DIRECTORY": scratch_objects,
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": alternates,
+        }
         # -f: git refuses the whole `add` when one path is ignored, which would
-        # fail the check for every tracked edit. The copy is discarded, so the
-        # real index is never touched.
+        # fail the check for every tracked edit. Scratch index and objects are
+        # discarded, so the real index and object store are never touched.
         _git("add", "--intent-to-add", "-f", "--", *rels, env=env)
         out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
     finally:

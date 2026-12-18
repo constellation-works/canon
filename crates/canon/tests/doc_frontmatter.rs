@@ -10,18 +10,61 @@
 #![cfg(unix)]
 #![expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
 mod support;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::path::PathBuf;
 
 use support::CommandDeadline;
 use support::script::copy_script;
 
 const DOC_OLD: &str = "---\ntype: guide\nsummary: A guide.\ncreated_date: 2026-01-01\n\
                        updated_date: 2026-02-01\n---\n\n# Guide\n\nOld body.\n";
+
+const DOC_OTHER: &str = "---\ntype: note\nsummary: An unrelated note.\ncreated_date: 2026-01-01\n\
+                         updated_date: 2026-02-01\n---\n\n# Scratch\n\nCompletely unrelated \
+                         scratch notes on another topic.\n";
+
+const EMPTY_BLOB_OID: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+
+struct ReadOnlyDirGuard {
+    saved: Vec<(PathBuf, fs::Permissions)>,
+}
+
+impl ReadOnlyDirGuard {
+    fn lock(root: &Path) -> Self {
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        collect_paths(root, &mut dirs, &mut files);
+        let mut saved = Vec::with_capacity(dirs.len() + files.len());
+        for path in &files {
+            let perms = fs::metadata(path).unwrap().permissions();
+            saved.push((path.clone(), perms));
+            fs::set_permissions(path, fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        for path in dirs.iter().rev() {
+            let perms = fs::metadata(path).unwrap().permissions();
+            saved.push((path.clone(), perms));
+            fs::set_permissions(path, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        Self { saved }
+    }
+}
+
+impl Drop for ReadOnlyDirGuard {
+    fn drop(&mut self) {
+        // Restore directories before files so nested paths stay accessible.
+        for (path, perms) in self.saved.iter().rev() {
+            let _ = fs::set_permissions(path, perms.clone());
+        }
+    }
+}
 
 #[test]
 fn design_templates_leave_last_validated_as_a_placeholder() {
@@ -1391,4 +1434,504 @@ fn check_doc_frontmatter_prefers_the_remote_tracking_ref_over_a_same_named_local
         stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
         "{stderr}"
     );
+}
+
+fn collect_paths(dir: &Path, dirs: &mut Vec<PathBuf>, files: &mut Vec<PathBuf>) {
+    dirs.push(dir.to_path_buf());
+    let mut entries = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    entries.sort();
+    for path in entries {
+        let meta = fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            collect_paths(&path, dirs, files);
+        } else {
+            files.push(path);
+        }
+    }
+}
+
+fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    collect_paths(root, &mut dirs, &mut files);
+    files
+        .into_iter()
+        .map(|path| {
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            let bytes = fs::read(&path).unwrap();
+            (rel, bytes)
+        })
+        .collect()
+}
+
+fn git_in_with_env(
+    temp: &cw_testkit::TempRoot,
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> std::process::Output {
+    temp.command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .envs(env.iter().copied())
+        .output_with_deadline()
+        .unwrap()
+}
+
+fn assert_lacks_empty_blob(temp: &cw_testkit::TempRoot, dir: &Path, env: &[(&str, &str)]) {
+    let out = git_in_with_env(temp, dir, &["cat-file", "-e", EMPTY_BLOB_OID], env);
+    assert!(
+        !out.status.success(),
+        "fixture must lack the empty blob {EMPTY_BLOB_OID}"
+    );
+}
+
+fn run_check_env(
+    temp: &cw_testkit::TempRoot,
+    script: &Path,
+    env: &[(&str, &str)],
+) -> (i32, String, String) {
+    let out = temp
+        .command("python3")
+        .arg(script)
+        .envs(env.iter().copied())
+        .output_with_deadline()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn check_doc_frontmatter_reads_only_from_the_real_index_and_object_store() {
+    let (temp, script) = base_repo();
+    let root = temp.path();
+    fs::write(root.join(".gitignore"), "docs/scratch.md\n").unwrap();
+    git(&temp, &["add", ".gitignore"]);
+    git(&temp, &["commit", "-q", "-m", "ignore scratch"]);
+    assert_lacks_empty_blob(&temp, root, &[]);
+
+    let scratch_doc = root.join("docs/scratch.md");
+    let fresh_doc = root.join("docs/fresh.md");
+    let guide = root.join("docs/guide.md");
+    let renamed = root.join("docs/renamed.md");
+    fs::write(&scratch_doc, DOC_OTHER).unwrap();
+    fs::write(&fresh_doc, DOC_OTHER).unwrap();
+
+    let index_before = fs::read(root.join(".git/index")).unwrap();
+    let objects_before = snapshot_tree(&root.join(".git/objects"));
+
+    // Writable .git: verify ignored + untracked docs never write the empty blob
+    // or mutate the real index.
+    fs::write(&guide, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index_before);
+    assert!(
+        snapshot_tree(&root.join(".git/objects")) == objects_before,
+        "real object store was modified"
+    );
+    assert_lacks_empty_blob(&temp, root, &[]);
+
+    // Read-only .git lacking the empty blob: tracked edit beside ignored +
+    // untracked docs.
+    let guard = ReadOnlyDirGuard::lock(&root.join(".git"));
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("git failed"), "{stderr}");
+
+    fs::write(
+        &guide,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-01-15"),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("precedes the base value"), "{stderr}");
+
+    fs::write(
+        &guide,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("ok (3 document(s))"), "{stdout}");
+
+    // Unstaged rename under the same read-only .git beside ignored + untracked docs.
+    fs::rename(&guide, &renamed).unwrap();
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("git failed"), "{stderr}");
+
+    fs::write(
+        &renamed,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-01-15"),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date 2026-01-15 precedes"),
+        "{stderr}"
+    );
+
+    fs::write(
+        &renamed,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("ok (3 document(s))"), "{stdout}");
+
+    drop(guard);
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index_before);
+    assert!(
+        snapshot_tree(&root.join(".git/objects")) == objects_before,
+        "real object store was modified"
+    );
+    assert_lacks_empty_blob(&temp, root, &[]);
+}
+
+#[test]
+fn check_doc_frontmatter_isolates_writes_in_linked_worktrees_and_alternates() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let main_repo = temp.path().join("main");
+    let wt_dir = temp.path().join("linked-wt");
+    fs::create_dir_all(&main_repo).unwrap();
+    base_repo_in(&temp, &main_repo);
+    assert_lacks_empty_blob(&temp, &main_repo, &[]);
+
+    git_in(
+        &temp,
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "topic",
+            wt_dir.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    let wt_script = copy_script("check-doc-frontmatter.py", &wt_dir);
+    let wt_gitdir_raw = git_in_with_env(
+        &temp,
+        &wt_dir,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+        &[],
+    );
+    assert!(wt_gitdir_raw.status.success());
+    let wt_gitdir = PathBuf::from(String::from_utf8_lossy(&wt_gitdir_raw.stdout).trim());
+    let wt_index_before = fs::read(wt_gitdir.join("index")).unwrap();
+    let main_objects_before = snapshot_tree(&main_repo.join(".git/objects"));
+
+    {
+        let _main_guard = ReadOnlyDirGuard::lock(&main_repo.join(".git"));
+        fs::write(wt_dir.join(".gitignore"), "docs/scratch.md\n").unwrap();
+        fs::write(wt_dir.join("docs/scratch.md"), DOC_OTHER).unwrap();
+        fs::write(wt_dir.join("docs/fresh.md"), DOC_OTHER).unwrap();
+        let wt_renamed = wt_dir.join("docs/renamed.md");
+        fs::rename(wt_dir.join("docs/guide.md"), &wt_renamed).unwrap();
+        fs::write(&wt_renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+
+        let (code, _, stderr) = run_check(&temp, &wt_script);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("git failed"), "{stderr}");
+
+        fs::write(
+            &wt_renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-03-01"),
+        )
+        .unwrap();
+        let (code, stdout, stderr) = run_check(&temp, &wt_script);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (3 document(s))"), "{stdout}");
+    }
+    assert_eq!(fs::read(wt_gitdir.join("index")).unwrap(), wt_index_before);
+    assert!(
+        snapshot_tree(&main_repo.join(".git/objects")) == main_objects_before,
+        "linked worktree real object store was modified"
+    );
+    assert_lacks_empty_blob(&temp, &main_repo, &[]);
+
+    // Existing alternate via relative objects/info/alternates path.
+    let head_sha_out = git_in_with_env(&temp, &main_repo, &["rev-parse", "HEAD"], &[]);
+    assert!(head_sha_out.status.success());
+    let head_sha = String::from_utf8_lossy(&head_sha_out.stdout)
+        .trim()
+        .to_owned();
+
+    let down_rel = temp.path().join("down-rel");
+    fs::create_dir_all(&down_rel).unwrap();
+    git_in(&temp, &down_rel, &["init", "-q", "-b", "agent-main"]);
+    fs::write(
+        down_rel.join(".git/objects/info/alternates"),
+        "../../../main/.git/objects\n",
+    )
+    .unwrap();
+    git_in(
+        &temp,
+        &down_rel,
+        &["update-ref", "refs/heads/agent-main", &head_sha],
+    );
+    git_in(&temp, &down_rel, &["checkout", "-q", "agent-main"]);
+    let down_rel_script = copy_script("check-doc-frontmatter.py", &down_rel);
+    assert_lacks_empty_blob(&temp, &down_rel, &[]);
+
+    {
+        let _alt_guard = ReadOnlyDirGuard::lock(&main_repo.join(".git"));
+        let _down_guard = ReadOnlyDirGuard::lock(&down_rel.join(".git"));
+        fs::write(down_rel.join("docs/fresh.md"), DOC_OTHER).unwrap();
+        let rel_renamed = down_rel.join("docs/renamed.md");
+        fs::rename(down_rel.join("docs/guide.md"), &rel_renamed).unwrap();
+        fs::write(&rel_renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+        let (code, _, stderr) = run_check(&temp, &down_rel_script);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        fs::write(
+            &rel_renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-03-01"),
+        )
+        .unwrap();
+        let (code, stdout, stderr) = run_check(&temp, &down_rel_script);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    }
+
+    // Inherited GIT_ALTERNATE_OBJECT_DIRECTORIES and GIT_OBJECT_DIRECTORY.
+    let down_env = temp.path().join("down-env");
+    fs::create_dir_all(&down_env).unwrap();
+    git_in(&temp, &down_env, &["init", "-q", "-b", "agent-main"]);
+    let alt_objects = main_repo.join(".git/objects");
+    let alt_env = [(
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        alt_objects.to_str().unwrap(),
+    )];
+    assert!(
+        git_in_with_env(
+            &temp,
+            &down_env,
+            &["update-ref", "refs/heads/agent-main", &head_sha],
+            &alt_env
+        )
+        .status
+        .success()
+    );
+    assert!(
+        git_in_with_env(
+            &temp,
+            &down_env,
+            &["checkout", "-q", "agent-main"],
+            &alt_env
+        )
+        .status
+        .success()
+    );
+    let down_env_script = copy_script("check-doc-frontmatter.py", &down_env);
+    assert_lacks_empty_blob(&temp, &down_env, &alt_env);
+
+    {
+        let _alt_guard = ReadOnlyDirGuard::lock(&main_repo.join(".git"));
+        let _down_guard = ReadOnlyDirGuard::lock(&down_env.join(".git"));
+        fs::write(down_env.join("docs/fresh.md"), DOC_OTHER).unwrap();
+        let env_renamed = down_env.join("docs/renamed.md");
+        fs::rename(down_env.join("docs/guide.md"), &env_renamed).unwrap();
+        fs::write(&env_renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+
+        let (code, _, stderr) = run_check_env(&temp, &down_env_script, &alt_env);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+
+        let obj_env = [("GIT_OBJECT_DIRECTORY", alt_objects.to_str().unwrap())];
+        let (code, _, stderr) = run_check_env(&temp, &down_env_script, &obj_env);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+
+        fs::write(
+            &env_renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-03-01"),
+        )
+        .unwrap();
+        let (code, stdout, stderr) = run_check_env(&temp, &down_env_script, &alt_env);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    }
+}
+
+#[test]
+fn check_doc_frontmatter_keeps_staged_and_committed_renames_under_read_only_git() {
+    // Staged rename beside an ignored document under read-only .git lacking empty blob.
+    let (temp, script) = base_repo();
+    let root = temp.path();
+    fs::write(root.join(".gitignore"), "docs/scratch.md\n").unwrap();
+    git(&temp, &["add", ".gitignore"]);
+    git(&temp, &["commit", "-q", "-m", "ignore scratch"]);
+    git(&temp, &["checkout", "-q", "-b", "topic"]);
+    git(&temp, &["mv", "docs/guide.md", "docs/renamed.md"]);
+    let renamed = root.join("docs/renamed.md");
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    fs::write(root.join("docs/scratch.md"), DOC_OTHER).unwrap();
+    assert_lacks_empty_blob(&temp, root, &[]);
+
+    {
+        let _guard = ReadOnlyDirGuard::lock(&root.join(".git"));
+        let (code, _, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        fs::write(
+            &renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-03-01"),
+        )
+        .unwrap();
+        let (code, stdout, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    }
+
+    // Committed rename beside an untracked document under read-only .git lacking empty blob.
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    git(&temp, &["commit", "-q", "-am", "committed rename edit"]);
+    assert_lacks_empty_blob(&temp, root, &[]);
+    {
+        let _guard = ReadOnlyDirGuard::lock(&root.join(".git"));
+        let (code, _, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+    }
+    fs::write(
+        &renamed,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    git(&temp, &["commit", "-q", "-am", "committed rename bump"]);
+    {
+        let _guard = ReadOnlyDirGuard::lock(&root.join(".git"));
+        let (code, stdout, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    }
+}
+
+#[test]
+fn check_doc_frontmatter_cleans_scratch_on_success_and_failure() {
+    let (temp, script) = base_repo();
+    let root = temp.path();
+    let scratch_parent = temp.elsewhere("tmpdir");
+    fs::create_dir_all(&scratch_parent).unwrap();
+    let tmp_env = [("TMPDIR", scratch_parent.to_str().unwrap())];
+    fs::write(root.join("docs/fresh.md"), DOC_OTHER).unwrap();
+
+    // Success path leaves no scratch directory behind.
+    let (code, stdout, stderr) = run_check_env(&temp, &script, &tmp_env);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
+
+    // Content-edit breach path leaves no scratch directory behind.
+    fs::write(
+        root.join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_check_env(&temp, &script, &tmp_env);
+    assert_eq!(code, 1, "{stderr}");
+    assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
+
+    // Staging failure path cleans scratch and fails visibly.
+    let (_add_wrap, add_path) = git_that(&temp, "add", "echo 'fatal: stage failed' >&2; exit 128");
+    let (code, _, stderr) = run_check_with(&temp, &script, &add_path, &tmp_env);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
+
+    // Diff failure path cleans scratch and fails visibly.
+    let (_diff_wrap, diff_path) =
+        git_that(&temp, "diff", "echo 'fatal: diff failed' >&2; exit 128");
+    let (code, _, stderr) = run_check_with(&temp, &script, &diff_path, &tmp_env);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
+
+    // Unreadable real index fails closed rather than silently comparing an empty index.
+    let index_path = root.join(".git/index");
+    let saved_perms = fs::metadata(&index_path).unwrap().permissions();
+    fs::set_permissions(&index_path, fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, stdout, stderr) = run_check_env(&temp, &script, &tmp_env);
+    fs::set_permissions(&index_path, saved_perms).unwrap();
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed")
+            && stderr.contains("could not copy git index"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
 }
