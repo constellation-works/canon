@@ -645,14 +645,94 @@ fn a_non_utf8_ledger_is_ledger_malformed_in_both_modes() {
     let mut row = Vec::new();
     row.extend_from_slice(b"# canon certified 1 STD-01\nsrc/main.rs\t");
     row.extend_from_slice(b"3b18e512dba79e4c8300dd08aeb37f8e728b8dad\t2\tclean\t2026-12-10\tqa-");
+    let invalid_offset = row.len();
     row.push(0xff);
     row.extend_from_slice(b"\n");
     std::fs::write(certified.join("STD-01.tsv"), row).unwrap();
     fx.git(&dir, &["init", "-q"]);
     fx.git(&dir, &["add", "-A"]);
     fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
-    let adopt = |code: &str| ("adopt".to_owned(), code.to_owned());
-    let expected = vec![adopt("ledger_malformed")];
-    assert_eq!(lint_codes(&fx, &dir, false), expected);
-    assert_eq!(lint_codes(&fx, &dir, true), expected);
+    for rev in [false, true] {
+        let args: Vec<&str> = if rev {
+            vec!["--rev", "HEAD", "--json"]
+        } else {
+            vec!["--json"]
+        };
+        let out = lint_in(&fx, &dir, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "rev={rev}: {}",
+            text(&out.stderr)
+        );
+        let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let problems = payload["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 1, "rev={rev}: {problems:?}");
+        assert_eq!(problems[0]["standard"], "adopt");
+        assert_eq!(problems[0]["code"], "ledger_malformed");
+        assert_eq!(
+            problems[0]["message"],
+            format!(
+                "canon.certified/STD-01.tsv: is not valid UTF-8 (invalid byte at offset {invalid_offset})"
+            ),
+            "rev={rev}"
+        );
+    }
+}
+
+#[test]
+fn a_malformed_ledger_row_reports_its_line_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]"),
+    )
+    .unwrap();
+    let certified = dir.join("canon.certified");
+    std::fs::create_dir_all(&certified).unwrap();
+    std::fs::write(
+        certified.join("STD-01.tsv"),
+        "# canon certified 1 STD-01\nsrc/main.rs\tnot-a-blob\n",
+    )
+    .unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+
+    for rev in [false, true] {
+        let args: Vec<&str> = if rev {
+            vec!["--rev", "HEAD", "--json"]
+        } else {
+            vec!["--json"]
+        };
+        let out = lint_in(&fx, &dir, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "rev={rev}: {}",
+            text(&out.stderr)
+        );
+        let payload: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let problems = payload["problems"].as_array().unwrap();
+        let malformed = problems
+            .iter()
+            .find(|problem| problem["code"] == "ledger_malformed")
+            .unwrap_or_else(|| panic!("rev={rev}: {problems:?}"));
+        assert_eq!(malformed["standard"], "adopt");
+        assert!(
+            malformed["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("canon.certified/STD-01.tsv: line 2:"),
+            "rev={rev}: {malformed:?}"
+        );
+    }
 }
