@@ -19,6 +19,14 @@ use std::path::PathBuf;
 /// held when read (`None` for a new file), and its new bytes.
 pub(crate) type Write = (String, Option<Vec<u8>>, Vec<u8>);
 
+#[cfg(test)]
+type UndoProbe = std::cell::Cell<Option<Box<dyn FnMut(&str)>>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_ROLLBACK_UNDO: UndoProbe = const { std::cell::Cell::new(None) };
+}
+
 /// One file a change leaves different, relative to the canon's root: the
 /// bytes it held when read and the bytes it holds after, `None` for a file
 /// that is not there.
@@ -198,7 +206,7 @@ impl Canon {
                 Some(bytes) => self
                     .worktree
                     .replace_unchanged(&entry.path, entry.after, bytes),
-                None => self.worktree.remove_file(&entry.path),
+                None => self.worktree.remove_unchanged(&entry.path, entry.after),
             },
         )
     }
@@ -268,6 +276,14 @@ impl Canon {
             if current.as_deref() != after {
                 continue;
             }
+            #[cfg(test)]
+            BEFORE_ROLLBACK_UNDO.with(|slot| {
+                if let Some(mut probe) = slot.take() {
+                    probe(path);
+                    let replacement = slot.take();
+                    slot.set(replacement.or(Some(probe)));
+                }
+            });
             if let Err(error) = undo(entry) {
                 remaining.push(path.to_owned());
                 cleanup.push(error);
