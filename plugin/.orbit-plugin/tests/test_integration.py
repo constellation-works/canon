@@ -800,6 +800,38 @@ class Adapter(support.Sandbox):
         self.assertIn("R2 becomes a MUST.", self.read(
             self.canon_dir, "standards/STD-01-todo-comments/CHANGELOG.md"))
 
+    def test_inbox_backend_receives_orbit_root_across_inbox_tools(self):
+        custom_root = os.path.join(self.tmp, "custom-orbit-root")
+        review_task = self.add_task(status="review", context_files=["file:src/main.rs"])
+        self.db["artifacts"]["%s/review-report.json" % review_task] = json.dumps({
+            "attempt_id": "a1", "findings": [
+                {"id": "f1", "summary": "STD-01 §R1 (not cited): missing reason",
+                 "paths": ["src/main.rs"]}]})
+        self.save_db()
+
+        base_env = self.env()
+        with mock.patch.object(self, "env", lambda: dict(base_env, ORBIT_ROOT=custom_root)):
+            gap_out = self.ok(self.app, "gap", {
+                "rule": "STD-01@1 §R1",
+                "text": "Ids may be URLs.",
+                "correction": {"quote": "a URL is fine", "source": "chat"},
+            })
+            self.assertTrue(gap_out["item"]["id"])
+            status_out = self.ok(self.app, "status")
+            self.assertIsNone(status_out["canon"]["inbox"]["error"])
+            self.assertEqual(status_out["canon"]["inbox"]["correction"], 1)
+            misses_out = self.ok(self.app, "misses", {"task_id": review_task})
+            self.assertEqual(len(misses_out["filed"]), 1)
+            intake_out = self.ok(self.canon_dir, "intake")
+            self.assertEqual(len(intake_out["filed"]), 1)
+
+        inbox_calls = [call for call in self.calls()
+                       if call["tool"] in ("orbit.friction", "orbit.search")]
+        self.assertTrue(any(call["tool"] == "orbit.friction" for call in inbox_calls))
+        self.assertTrue(any(call["tool"] == "orbit.search" for call in inbox_calls))
+        self.assertTrue(all(call["orbit_root"] == custom_root for call in inbox_calls),
+                        inbox_calls)
+
 
 if __name__ == "__main__":
     unittest.main()
