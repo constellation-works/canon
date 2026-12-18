@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-18
 ---
 
 # Inbox
@@ -113,7 +113,7 @@ Each imported item is mapped as follows:
 | `quote` | Entry's `quote` when kept apart from its statement; else `content` for an owner-written entry (never the `#scribe` line) |
 | `source` | `scribe:<entry id>` |
 | `repo` | Entry's `project` (unset for `global`) |
-| `at` | `session:<id>` |
+| `at` | `session:<id>` from the citation, or from the sole related session when the entry has an explicit quote; unset when absent or ambiguous |
 
 ### Skipped, deferred and retried entries
 
