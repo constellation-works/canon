@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-24
+updated_date: 2026-12-25
 status: Accepted
 feature: 0-canon
 type: design
@@ -409,10 +409,13 @@ The skill and the MCP entry ship as one plugin for three providers (section 11).
     unverified, as formation records for its own.
   - Receipt rows are keyed by the provider's install root as an absolute path. When a
     provider's effective root changes, its old rows are kept as historical rows and
-    `--remove` still reaches that recorded root. Claude uses `CLAUDE_CONFIG_DIR` when
-    set and otherwise `$HOME/.claude`: changing `HOME` moves the root only when no
-    unchanged explicit `CLAUDE_CONFIG_DIR` fixes it, while changing
-    `CLAUDE_CONFIG_DIR` moves it regardless of `HOME`. Codex always installs under
+    `--remove` still reaches that recorded root. Claude's effective root is
+    `CLAUDE_CONFIG_DIR` when set and otherwise `$HOME/.claude`: changing `HOME` moves
+    the root only when no unchanged explicit `CLAUDE_CONFIG_DIR` fixes it, while
+    changing `CLAUDE_CONFIG_DIR` moves it only when the computed root string changes.
+    Setting `CLAUDE_CONFIG_DIR` to the literal `$HOME/.claude` value, or clearing an
+    override that equals `$HOME/.claude`, leaves the effective root — and the receipt
+    selection in `setup/flow.rs` — unchanged, so no rows become historical. Codex always installs under
     `$HOME/.agents/skills`; `CODEX_HOME` names its provider home and affects the current
     guard, but does not determine the receipt root, so changing `CODEX_HOME` alone leaves
     rows in place while changing `HOME` orphans them. Antigravity uses `$HOME/.gemini`,
