@@ -42,7 +42,7 @@
         "shared",
         "workspace"
       ],
-      "description": "Where the inbox lists its frictions."
+      "description": "Plugin callbacks list frictions in the calling workspace for both values; shared is retained for compatibility."
     }
   }
 }

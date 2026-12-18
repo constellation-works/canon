@@ -7,8 +7,8 @@ in a fenced JSON block after a marker line. Its id is the friction's canonical i
 a token canon accepts. `draft` and `resolve` replace the block only while the stored item is
 still in `expect_state` with `updated` equal to `expect_updated`; otherwise `item_changed`.
 
-Frictions are listed through `orbit.search` in the workspace, or across the workspaces this host
-shares (`CANON_ORBIT_INBOX_SCOPE`), so items filed on one host are read on another. The
+Plugin callbacks bind `orbit.search` to the calling workspace even when the legacy
+`CANON_ORBIT_INBOX_SCOPE` is `shared`. The
 compare-and-write is guarded by a lock on this host only: two hosts writing one item in the same
 moment can both pass the compare, a limit the friction store sets.
 
