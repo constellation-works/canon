@@ -16,7 +16,9 @@
 
 mod support;
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -1467,11 +1469,11 @@ fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         .collect()
 }
 
-fn git_in_with_env(
+fn git_in_with_os_env(
     temp: &cw_testkit::TempRoot,
     dir: &Path,
     args: &[&str],
-    env: &[(&str, &str)],
+    env: &[(&OsStr, &OsStr)],
 ) -> std::process::Output {
     temp.command("git")
         .arg("-C")
@@ -1487,18 +1489,43 @@ fn git_in_with_env(
         .unwrap()
 }
 
-fn assert_lacks_empty_blob(temp: &cw_testkit::TempRoot, dir: &Path, env: &[(&str, &str)]) {
-    let out = git_in_with_env(temp, dir, &["cat-file", "-e", EMPTY_BLOB_OID], env);
+fn git_in_with_env(
+    temp: &cw_testkit::TempRoot,
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> std::process::Output {
+    let os_env: Vec<(&OsStr, &OsStr)> = env
+        .iter()
+        .map(|(key, val)| (OsStr::new(key), OsStr::new(val)))
+        .collect();
+    git_in_with_os_env(temp, dir, args, &os_env)
+}
+
+fn assert_lacks_empty_blob_os_env(
+    temp: &cw_testkit::TempRoot,
+    dir: &Path,
+    env: &[(&OsStr, &OsStr)],
+) {
+    let out = git_in_with_os_env(temp, dir, &["cat-file", "-e", EMPTY_BLOB_OID], env);
     assert!(
         !out.status.success(),
         "fixture must lack the empty blob {EMPTY_BLOB_OID}"
     );
 }
 
-fn run_check_env(
+fn assert_lacks_empty_blob(temp: &cw_testkit::TempRoot, dir: &Path, env: &[(&str, &str)]) {
+    let os_env: Vec<(&OsStr, &OsStr)> = env
+        .iter()
+        .map(|(key, val)| (OsStr::new(key), OsStr::new(val)))
+        .collect();
+    assert_lacks_empty_blob_os_env(temp, dir, &os_env);
+}
+
+fn run_check_os_env(
     temp: &cw_testkit::TempRoot,
     script: &Path,
-    env: &[(&str, &str)],
+    env: &[(&OsStr, &OsStr)],
 ) -> (i32, String, String) {
     let out = temp
         .command("python3")
@@ -1511,6 +1538,18 @@ fn run_check_env(
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+fn run_check_env(
+    temp: &cw_testkit::TempRoot,
+    script: &Path,
+    env: &[(&str, &str)],
+) -> (i32, String, String) {
+    let os_env: Vec<(&OsStr, &OsStr)> = env
+        .iter()
+        .map(|(key, val)| (OsStr::new(key), OsStr::new(val)))
+        .collect();
+    run_check_os_env(temp, script, &os_env)
 }
 
 #[test]
@@ -1934,4 +1973,98 @@ fn check_doc_frontmatter_cleans_scratch_on_success_and_failure() {
         "{stderr}"
     );
     assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
+}
+
+#[test]
+fn check_doc_frontmatter_round_trips_non_utf8_git_object_and_index_paths() {
+    let temp = cw_testkit::TempRoot::new("CANON").unwrap();
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let script = base_repo_in(&temp, &repo);
+
+    // Move the real objects directory and index file to paths containing byte
+    // 0xff (including `:` in the objects path to also exercise alternate quoting).
+    let objects_dir = temp.path().join(PathBuf::from(OsString::from_vec(
+        b"objects:\xffdir".to_vec(),
+    )));
+    let index_dir = temp
+        .path()
+        .join(PathBuf::from(OsString::from_vec(b"index\xffdir".to_vec())));
+    let index_file = index_dir.join(PathBuf::from(OsString::from_vec(b"index\xff".to_vec())));
+    fs::create_dir_all(&index_dir).unwrap();
+    fs::rename(repo.join(".git/objects"), &objects_dir).unwrap();
+    fs::rename(repo.join(".git/index"), &index_file).unwrap();
+
+    let git_env = [
+        (OsStr::new("GIT_OBJECT_DIRECTORY"), objects_dir.as_os_str()),
+        (OsStr::new("GIT_INDEX_FILE"), index_file.as_os_str()),
+    ];
+    assert_lacks_empty_blob_os_env(&temp, &repo, &git_env);
+    let objects_before = snapshot_tree(&objects_dir);
+    let index_before = fs::read(&index_file).unwrap();
+
+    let guide = repo.join("docs/guide.md");
+    let fresh = repo.join("docs/fresh.md");
+    let renamed = repo.join("docs/renamed.md");
+    fs::write(&fresh, DOC_OTHER).unwrap();
+
+    // Valid repository with two documents passes under read-only Git storage.
+    {
+        let _git_guard = ReadOnlyDirGuard::lock(&repo.join(".git"));
+        let _obj_guard = ReadOnlyDirGuard::lock(&objects_dir);
+        let (code, stdout, stderr) = run_check_os_env(&temp, &script, &git_env);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+
+        // Real body edit with unchanged updated_date is rejected, not masked or broken.
+        fs::write(&guide, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+        let (code, _, stderr) = run_check_os_env(&temp, &script, &git_env);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/guide.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("git failed"), "{stderr}");
+
+        // Unstaged rename with body edit and unchanged updated_date is rejected.
+        fs::rename(&guide, &renamed).unwrap();
+        let (code, _, stderr) = run_check_os_env(&temp, &script, &git_env);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("git failed"), "{stderr}");
+
+        // Bumping updated_date passes.
+        fs::write(
+            &renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-03-01"),
+        )
+        .unwrap();
+        let (code, stdout, stderr) = run_check_os_env(&temp, &script, &git_env);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    }
+
+    assert_eq!(fs::read(&index_file).unwrap(), index_before);
+    assert!(
+        snapshot_tree(&objects_dir) == objects_before,
+        "real non-UTF-8 object store was modified"
+    );
+    assert_lacks_empty_blob_os_env(&temp, &repo, &git_env);
+
+    // An unreadable non-UTF-8 index path fails closed rather than hitting FileNotFoundError.
+    let saved_perms = fs::metadata(&index_file).unwrap().permissions();
+    fs::set_permissions(&index_file, fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, stdout, stderr) = run_check_os_env(&temp, &script, &git_env);
+    fs::set_permissions(&index_file, saved_perms).unwrap();
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("content-edit check: git failed")
+            && stderr.contains("could not copy git index"),
+        "{stderr}"
+    );
 }
