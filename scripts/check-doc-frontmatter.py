@@ -643,7 +643,7 @@ def _in_work_tree_root():
         if "not a git repository" in stderr:
             return False
         raise GitError(f"`git rev-parse --show-toplevel` exited {done.returncode}: {stderr or 'no error output'}")
-    return Path(os.fsdecode(done.stdout).rstrip("\r\n")).resolve() == ROOT
+    return Path(os.fsdecode(done.stdout).removesuffix("\n")).resolve() == ROOT
 
 
 def base_commit():
@@ -699,10 +699,10 @@ def renamed_from(base, rels):
     """
     if not rels:
         return {}
-    git_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-dir")).rstrip("\r\n")
-    common_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-common-dir")).rstrip("\r\n")
-    index = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "index")).rstrip("\r\n")
-    objects = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\r\n")
+    git_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-dir")).removesuffix("\n")
+    common_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-common-dir")).removesuffix("\n")
+    index = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "index")).removesuffix("\n")
+    objects = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "objects")).removesuffix("\n")
     if not git_dir:
         raise GitError("git did not report a git directory")
     if not common_dir:
