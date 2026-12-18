@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Accepted
 feature: 0-canon
 type: design
@@ -863,11 +863,17 @@ transactions (`Store::write` / `store.db`).
     `Store::read_before_write` (`flow.rs:70`, `:154`), checking `Worktree::root_private`,
     `guarded`, and `plugin_installed`, and running each provider's `Decision::install` /
     `Decision::remove` and `decision.start` (`flow.rs:118–119`, `:184–185`; `recovery.rs:83–96`,
-    `:156–196`). Inside `decision.start` and `recovery::recover`, SQLite writes run in two brief
+    `:156–196`). Fresh work in `Decision::start` (`recovery.rs:83–96`) runs two brief
     `Store::write` (`IMMEDIATE`) transactions per provider — `tx.setup().decide(&pending)` before
     provider file I/O (`recovery.rs:92–94`) and `tx.setup().replace(provider.name(), root, &rows)`
-    after `install_files` / `remove_files` (`recovery.rs:192–194`) — so no SQLite transaction or
-    `store.db` lock is ever open across provider filesystem I/O. `_hold` drops when `install` or
+    after `install_files` / `remove_files` (`recovery.rs:192–194` via `apply`). A restart in
+    `recovery::recover` (`recovery.rs:199–229`) reuses the stored pending decision: it validates
+    the digest, round-trip, decision fields and target (`:204–228`) and then calls
+    `decision.apply` directly with no second `decide`, so a replay that fails validation stops
+    before any write. A successful replay publishes through the same `replace`, which writes the
+    receipt rows and clears the pending decision in one transaction (`:192–194` with
+    `setup.rs:115–118`) — so no SQLite transaction or `store.db` lock is ever open across
+    provider filesystem I/O. `_hold` drops when `install` or
     `remove` returns (on success or any error) or unwinds.
 - **Amend gate (`<root>/amend-<16-hex>.lock`).**
   - **Key, holders and contenders:** `amend::canon::lock_name` (`amend/canon.rs:460–462`,
