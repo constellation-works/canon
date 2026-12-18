@@ -3,19 +3,28 @@
 //! after the rename before it landed, and checks that every file is back
 //! (docs/design/0-canon/2_design.md §15). The sync failure is injected on this
 //! thread (STD-04 R23); each run builds its own repository (STD-03 R20).
+//! STD-04 R23: Canon::apply and Canon::write are crate-internal and require
+//! thread-local worktree probes to interleave concurrent edits and inject
+//! rollback failures.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "a test sets up a repository with files and git; production code may not"
 )]
 
-use crate::app::amend::{self, Command, Input};
-use crate::{Origin, Runtime, State, Surface};
 use canon_store::Store;
+use cw_app::{App, AuditMeta};
 use cw_testkit::TempRoot;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+
+use crate::app::amend::canon::{Canon, Step};
+use crate::app::amend::{self, Command, Error, Input, open_canon_for};
+use crate::worktree::{Mode, Worktree};
+use crate::{Origin, Runtime, State, Surface};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
@@ -36,6 +45,17 @@ const CREATE: &str = concat!(
     r#""why":"Seen in review.","check":"review-only","kind":"review","origin":"direction"}]}"#,
 );
 
+/// Per-test canon assertion callback stored across the `App` boundary.
+type CanonCheck = Cell<Option<Box<dyn FnOnce(&Canon)>>>;
+
+/// Per-test `before_compare` callback stored for thread-local dispatch.
+type CompareProbe = Cell<Option<Box<dyn FnMut(&Path)>>>;
+
+thread_local! {
+    static CANON_CHECK: CanonCheck = const { Cell::new(None) };
+    static COMPARE_PROBE: CompareProbe = const { Cell::new(None) };
+}
+
 /// Clears the injected failure, including when the test panics.
 struct ClearSync;
 
@@ -43,6 +63,92 @@ impl Drop for ClearSync {
     fn drop(&mut self) {
         crate::worktree::fail_sync_at(None);
     }
+}
+
+/// Clears all thread-local probes, including when a test panics.
+struct ClearProbes;
+
+impl Drop for ClearProbes {
+    fn drop(&mut self) {
+        crate::worktree::fail_sync_at(None);
+        crate::worktree::install_before_compare(None);
+        crate::worktree::install_after_compare(|| {});
+        crate::worktree::fail_undo_cleanup_when(None);
+        CANON_CHECK.with(|slot| slot.set(None));
+        COMPARE_PROBE.with(|slot| slot.set(None));
+    }
+}
+
+/// Minimal `App` wrapper for opening a locked [`Canon`] through `cw_app::exec`.
+#[derive(Debug)]
+struct CanonProbe;
+
+impl App for CanonProbe {
+    type State = State;
+    type Command = PathBuf;
+    type Outcome = ();
+    type Error = Error;
+
+    fn audit(_: &PathBuf) -> Option<AuditMeta> {
+        None
+    }
+
+    fn run(ctx: &crate::composition::Ctx<'_>, dir: PathBuf) -> Result<(), Error> {
+        let canon = open_canon_for(ctx, dir, None)?;
+        let check = CANON_CHECK
+            .with(Cell::take)
+            .expect("with_canon installs CANON_CHECK");
+        check(&canon);
+        Ok(())
+    }
+
+    fn target(_: &()) -> Option<String> {
+        None
+    }
+}
+
+/// Dispatch `before_compare` to the per-test closure stored in `COMPARE_PROBE`.
+fn dispatch_before_compare(full: &Path) {
+    COMPARE_PROBE.with(|slot| {
+        if let Some(mut probe) = slot.take() {
+            probe(full);
+            let replacement = slot.take();
+            slot.set(replacement.or(Some(probe)));
+        }
+    });
+}
+
+/// Install a closure-backed `before_compare` probe on this thread.
+fn set_before_compare(probe: impl FnMut(&Path) + 'static) {
+    COMPARE_PROBE.with(|slot| slot.set(Some(Box::new(probe))));
+    crate::worktree::install_before_compare(Some(dispatch_before_compare));
+}
+
+/// Copy and commit the fixture canon at `dir`, then run `check` with its opened [`Canon`].
+fn with_canon(setup: impl FnOnce(&Path), check: impl FnOnce(&Canon) + 'static) {
+    let temp = TempRoot::new("CANON").unwrap();
+    let dir = temp.path().join("canon");
+    copy(Path::new(CANON), &dir);
+    setup(&dir);
+    commit_fixture(&temp, &dir);
+    let data = temp.path().join("data");
+    let state = State::new(Store::open(&data)).with_search_path(Some(OsString::from(SEARCH_PATH)));
+    let runtime = Runtime::new(&data, state);
+    let origin = Origin::new(Surface::CLI, None);
+    let _clear = ClearProbes;
+    CANON_CHECK.with(|slot| slot.set(Some(Box::new(check))));
+    let (outcome, _) = cw_app::exec::<CanonProbe>(&runtime, &origin, dir).into_parts();
+    outcome.unwrap();
+}
+
+/// Whether `path` beneath `canon`'s root has any executable bit set.
+fn is_executable(canon: &Canon, path: &str) -> bool {
+    std::fs::metadata(canon.worktree.root().join(path))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o111
+        != 0
 }
 
 /// Copy `from` to `to`, recursively.
@@ -334,4 +440,771 @@ fn a_link_at_foresight_is_not_an_answers_file() {
     std::os::unix::fs::symlink("../elsewhere.toml", dir.join("standards/foresight.toml")).unwrap();
     commit_fixture(&temp, &dir);
     assert_eq!(amend_std_02(&temp, &dir), None);
+}
+
+#[test]
+fn apply_accepts_unchanged_inputs_and_preserves_create_exec_replace_delete_prune() {
+    with_canon(
+        |dir| {
+            std::fs::create_dir_all(dir.join("standards/gone/sub")).unwrap();
+            std::fs::write(dir.join("standards/gone/sub/leaf.txt"), b"bye\n").unwrap();
+        },
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let steps = vec![
+                Step {
+                    path: "standards/extra/nested/tool.sh".to_owned(),
+                    before: None,
+                    after: Some(b"#!/bin/sh\n".to_vec()),
+                    executable: true,
+                },
+                Step {
+                    path: "standards/extra/note.txt".to_owned(),
+                    before: None,
+                    after: Some(b"note\n".to_vec()),
+                    executable: false,
+                },
+                Step {
+                    path: "standards/STD-02-todo-comments/why.md".to_owned(),
+                    before: Some(why_before),
+                    after: Some(b"updated why\n".to_vec()),
+                    executable: false,
+                },
+                Step {
+                    path: "standards/gone/sub/leaf.txt".to_owned(),
+                    before: Some(b"bye\n".to_vec()),
+                    after: None,
+                    executable: false,
+                },
+            ];
+            canon.apply(&steps).unwrap();
+
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/extra/nested/tool.sh")
+                    .unwrap(),
+                b"#!/bin/sh\n"
+            );
+            assert!(is_executable(canon, "standards/extra/nested/tool.sh"));
+            assert_eq!(
+                canon.worktree.read("standards/extra/note.txt").unwrap(),
+                b"note\n"
+            );
+            assert!(!is_executable(canon, "standards/extra/note.txt"));
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                b"updated why\n"
+            );
+            assert!(
+                !canon
+                    .worktree
+                    .exists("standards/gone/sub/leaf.txt")
+                    .unwrap()
+            );
+            assert!(!canon.worktree.exists("standards/gone/sub").unwrap());
+            assert!(!canon.worktree.exists("standards/gone").unwrap());
+        },
+    );
+}
+
+#[test]
+fn write_accepts_unchanged_inputs_and_preserves_plain_create_and_replace() {
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let files = vec![
+                (
+                    "STD-02-todo-comments/NEW.md".to_owned(),
+                    None,
+                    b"new\n".to_vec(),
+                ),
+                (
+                    "STD-02-todo-comments/why.md".to_owned(),
+                    Some(why_before),
+                    b"updated why\n".to_vec(),
+                ),
+            ];
+            canon.write(&files).unwrap();
+
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/NEW.md")
+                    .unwrap(),
+                b"new\n"
+            );
+            assert!(!is_executable(
+                canon,
+                "standards/STD-02-todo-comments/NEW.md"
+            ));
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                b"updated why\n"
+            );
+
+            // Plain writes never create missing parent directories.
+            let missing_parent = canon
+                .write(&[("missing-dir/file.md".to_owned(), None, b"x".to_vec())])
+                .unwrap_err();
+            assert_eq!(missing_parent.code(), "file_not_found");
+        },
+    );
+}
+
+#[test]
+fn apply_and_write_refuse_preflight_drift_before_writing() {
+    // 1. Modified existing file on second entry: apply refuses without writing first entry.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let checks_path = canon
+                .worktree
+                .root()
+                .join("standards/STD-02-todo-comments/checks.md");
+            std::fs::write(&checks_path, b"drifted checks\n").unwrap();
+
+            let err = canon
+                .apply(&[
+                    Step {
+                        path: "standards/STD-02-todo-comments/why.md".to_owned(),
+                        before: Some(why_before.clone()),
+                        after: Some(b"new why\n".to_vec()),
+                        executable: false,
+                    },
+                    Step {
+                        path: "standards/STD-02-todo-comments/checks.md".to_owned(),
+                        before: Some(b"stale expected\n".to_vec()),
+                        after: Some(b"new checks\n".to_vec()),
+                        executable: false,
+                    },
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "concurrent_edit");
+            assert!(err.to_string().contains(
+                "standards/STD-02-todo-comments/checks.md changed while the change was prepared"
+            ));
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+        },
+    );
+
+    // 2. Unexpected file when before is None, and deleted file when before is Some: write refuses.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            std::fs::write(
+                canon
+                    .worktree
+                    .root()
+                    .join("standards/STD-02-todo-comments/NEW.md"),
+                b"unexpected\n",
+            )
+            .unwrap();
+
+            let err = canon
+                .write(&[
+                    (
+                        "STD-02-todo-comments/why.md".to_owned(),
+                        Some(why_before.clone()),
+                        b"new why\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/NEW.md".to_owned(),
+                        None,
+                        b"ours\n".to_vec(),
+                    ),
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "concurrent_edit");
+            assert!(err.to_string().contains(
+                "standards/STD-02-todo-comments/NEW.md changed while the change was prepared"
+            ));
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+
+            std::fs::remove_file(
+                canon
+                    .worktree
+                    .root()
+                    .join("standards/STD-02-todo-comments/checks.md"),
+            )
+            .unwrap();
+            let deleted_err = canon
+                .write(&[
+                    (
+                        "STD-02-todo-comments/why.md".to_owned(),
+                        Some(why_before.clone()),
+                        b"new why\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/checks.md".to_owned(),
+                        Some(b"expected\n".to_vec()),
+                        b"new checks\n".to_vec(),
+                    ),
+                ])
+                .unwrap_err();
+            assert_eq!(deleted_err.code(), "concurrent_edit");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+        },
+    );
+}
+
+#[test]
+fn apply_rolls_back_on_changed_excluding_current_and_on_sync_failure_including_current() {
+    // Changed excludes the failing step (preserving peer's edit) and undoes prior steps + prunes.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let checks_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/checks.md")
+                .unwrap();
+            let main_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/STD-02.md")
+                .unwrap();
+
+            set_before_compare(|full| {
+                if full.ends_with("STD-02.md") {
+                    std::fs::write(full, b"peer-main\n").unwrap();
+                }
+            });
+
+            let steps = vec![
+                Step {
+                    path: "standards/created/sub/a.sh".to_owned(),
+                    before: None,
+                    after: Some(b"#!/bin/sh\n".to_vec()),
+                    executable: true,
+                },
+                Step {
+                    path: "standards/STD-02-todo-comments/why.md".to_owned(),
+                    before: Some(why_before.clone()),
+                    after: Some(b"why-2\n".to_vec()),
+                    executable: false,
+                },
+                Step {
+                    path: "standards/STD-02-todo-comments/checks.md".to_owned(),
+                    before: Some(checks_before.clone()),
+                    after: None,
+                    executable: false,
+                },
+                Step {
+                    path: "standards/STD-02-todo-comments/STD-02.md".to_owned(),
+                    before: Some(main_before),
+                    after: Some(b"main-2\n".to_vec()),
+                    executable: false,
+                },
+            ];
+            let err = canon.apply(&steps).unwrap_err();
+            assert_eq!(err.code(), "concurrent_edit");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/STD-02.md")
+                    .unwrap(),
+                b"peer-main\n"
+            );
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/checks.md")
+                    .unwrap(),
+                checks_before
+            );
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+            assert!(!canon.worktree.exists("standards/created/sub/a.sh").unwrap());
+            assert!(!canon.worktree.exists("standards/created").unwrap());
+        },
+    );
+
+    // Non-Changed/Exists error includes the failing step, restores deleted executable, and prunes.
+    with_canon(
+        |dir| {
+            Worktree::new(dir.to_path_buf())
+                .write(
+                    "standards/exec.sh",
+                    b"#!/bin/sh\nexit 0\n",
+                    Mode::Executable,
+                )
+                .unwrap();
+        },
+        |canon| {
+            let main_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/STD-02.md")
+                .unwrap();
+            crate::worktree::fail_sync_at(Some(3));
+
+            let steps = vec![
+                Step {
+                    path: "standards/created/sub/a.txt".to_owned(),
+                    before: None,
+                    after: Some(b"created\n".to_vec()),
+                    executable: false,
+                },
+                Step {
+                    path: "standards/exec.sh".to_owned(),
+                    before: Some(b"#!/bin/sh\nexit 0\n".to_vec()),
+                    after: None,
+                    executable: true,
+                },
+                Step {
+                    path: "standards/STD-02-todo-comments/STD-02.md".to_owned(),
+                    before: Some(main_before.clone()),
+                    after: Some(b"main-2\n".to_vec()),
+                    executable: false,
+                },
+            ];
+            let err = canon.apply(&steps).unwrap_err();
+            assert_eq!(err.code(), "io_failed");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/STD-02.md")
+                    .unwrap(),
+                main_before
+            );
+            assert_eq!(
+                canon.worktree.read("standards/exec.sh").unwrap(),
+                b"#!/bin/sh\nexit 0\n"
+            );
+            assert!(is_executable(canon, "standards/exec.sh"));
+            assert!(!canon.worktree.exists("standards/created").unwrap());
+        },
+    );
+}
+
+#[test]
+fn write_rolls_back_on_exists_excluding_current_and_on_sync_failure_without_pruning() {
+    // Exists excludes current entry and rolls back earlier create
+    // (remove_file without prune) and replace.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let taken = canon
+                .worktree
+                .root()
+                .join("standards/STD-02-todo-comments/taken.md");
+            let taken_clone = taken.clone();
+            crate::worktree::install_after_compare(move || {
+                std::fs::write(&taken_clone, b"peer-taken\n").unwrap();
+            });
+
+            let err = canon
+                .write(&[
+                    (
+                        "STD-02-todo-comments/created.md".to_owned(),
+                        None,
+                        b"created\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/why.md".to_owned(),
+                        Some(why_before.clone()),
+                        b"why-2\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/taken.md".to_owned(),
+                        None,
+                        b"ours\n".to_vec(),
+                    ),
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "path_exists");
+            assert_eq!(std::fs::read(&taken).unwrap(), b"peer-taken\n");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+            assert!(
+                !canon
+                    .worktree
+                    .exists("standards/STD-02-todo-comments/created.md")
+                    .unwrap()
+            );
+            assert!(
+                canon
+                    .worktree
+                    .exists("standards/STD-02-todo-comments")
+                    .unwrap()
+            );
+        },
+    );
+
+    // Sync failure on write includes the current entry; empty parent of created file is NOT pruned.
+    with_canon(
+        |dir| {
+            std::fs::create_dir_all(dir.join("standards/empty-parent")).unwrap();
+        },
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            crate::worktree::fail_sync_at(Some(2));
+
+            let err = canon
+                .write(&[
+                    (
+                        "empty-parent/created.md".to_owned(),
+                        None,
+                        b"created\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/why.md".to_owned(),
+                        Some(why_before.clone()),
+                        b"why-2\n".to_vec(),
+                    ),
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "io_failed");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+            assert!(
+                !canon
+                    .worktree
+                    .exists("standards/empty-parent/created.md")
+                    .unwrap()
+            );
+            assert!(canon.worktree.is_dir("standards/empty-parent").unwrap());
+        },
+    );
+}
+
+#[test]
+fn apply_and_write_preserve_intervening_foreign_bytes_during_rollback() {
+    // apply: intervening foreign bytes on a created file and at a deleted path are preserved.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let checks_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/checks.md")
+                .unwrap();
+            let root = canon.worktree.root().to_path_buf();
+            crate::worktree::install_after_compare(move || {
+                std::fs::write(root.join("standards/created/a.txt"), b"foreign-a\n").unwrap();
+                std::fs::write(
+                    root.join("standards/STD-02-todo-comments/checks.md"),
+                    b"foreign-checks\n",
+                )
+                .unwrap();
+            });
+            crate::worktree::fail_sync_at(Some(3));
+
+            let err = canon
+                .apply(&[
+                    Step {
+                        path: "standards/created/a.txt".to_owned(),
+                        before: None,
+                        after: Some(b"ours-a\n".to_vec()),
+                        executable: false,
+                    },
+                    Step {
+                        path: "standards/STD-02-todo-comments/checks.md".to_owned(),
+                        before: Some(checks_before),
+                        after: None,
+                        executable: false,
+                    },
+                    Step {
+                        path: "standards/STD-02-todo-comments/why.md".to_owned(),
+                        before: Some(why_before.clone()),
+                        after: Some(b"ours-why\n".to_vec()),
+                        executable: false,
+                    },
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "io_failed");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                why_before
+            );
+            assert_eq!(
+                canon.worktree.read("standards/created/a.txt").unwrap(),
+                b"foreign-a\n"
+            );
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/checks.md")
+                    .unwrap(),
+                b"foreign-checks\n"
+            );
+        },
+    );
+
+    // write: intervening foreign bytes on both a created file and a replaced file are preserved.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let main_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/STD-02.md")
+                .unwrap();
+            let root = canon.worktree.root().to_path_buf();
+            set_before_compare(move |full| {
+                let why = root.join("standards/STD-02-todo-comments/why.md");
+                if full.ends_with("STD-02.md")
+                    && std::fs::read(&why).ok().as_deref() == Some(b"ours-why\n".as_slice())
+                {
+                    std::fs::write(&why, b"foreign-why\n").unwrap();
+                    std::fs::write(
+                        root.join("standards/STD-02-todo-comments/NEW.md"),
+                        b"foreign-new\n",
+                    )
+                    .unwrap();
+                }
+            });
+            crate::worktree::fail_sync_at(Some(3));
+
+            let err = canon
+                .write(&[
+                    (
+                        "STD-02-todo-comments/NEW.md".to_owned(),
+                        None,
+                        b"ours-new\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/why.md".to_owned(),
+                        Some(why_before),
+                        b"ours-why\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/STD-02.md".to_owned(),
+                        Some(main_before.clone()),
+                        b"ours-main\n".to_vec(),
+                    ),
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "io_failed");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/STD-02.md")
+                    .unwrap(),
+                main_before
+            );
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/why.md")
+                    .unwrap(),
+                b"foreign-why\n"
+            );
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/NEW.md")
+                    .unwrap(),
+                b"foreign-new\n"
+            );
+        },
+    );
+}
+
+#[test]
+fn apply_and_write_report_rollback_failures_and_remaining_paths_in_reverse_order() {
+    // Rollback read failures (Link and NotRegular) on apply report paths in reverse order.
+    with_canon(
+        |_| {},
+        |canon| {
+            let main_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/STD-02.md")
+                .unwrap();
+            let root = canon.worktree.root().to_path_buf();
+            crate::worktree::install_after_compare(move || {
+                let first = root.join("standards/created/first.txt");
+                let second = root.join("standards/created/second.txt");
+                std::fs::remove_file(&first).unwrap();
+                std::os::unix::fs::symlink("elsewhere", &first).unwrap();
+                std::fs::remove_file(&second).unwrap();
+                std::fs::create_dir(&second).unwrap();
+            });
+            crate::worktree::fail_sync_at(Some(3));
+
+            let err = canon
+                .apply(&[
+                    Step {
+                        path: "standards/created/first.txt".to_owned(),
+                        before: None,
+                        after: Some(b"first\n".to_vec()),
+                        executable: false,
+                    },
+                    Step {
+                        path: "standards/created/second.txt".to_owned(),
+                        before: None,
+                        after: Some(b"second\n".to_vec()),
+                        executable: false,
+                    },
+                    Step {
+                        path: "standards/STD-02-todo-comments/STD-02.md".to_owned(),
+                        before: Some(main_before.clone()),
+                        after: Some(b"main-2\n".to_vec()),
+                        executable: false,
+                    },
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "rollback_failed");
+            let Error::Rollback {
+                write,
+                cleanup,
+                remaining,
+            } = err
+            else {
+                panic!("expected Error::Rollback, got {err:?}");
+            };
+            assert_eq!(write.code(), "io_failed");
+            assert_eq!(
+                remaining,
+                vec![
+                    "standards/created/second.txt",
+                    "standards/created/first.txt",
+                ]
+            );
+            assert_eq!(cleanup.len(), 2);
+            assert_eq!(cleanup[0].code(), "path_not_regular");
+            assert_eq!(cleanup[1].code(), "path_link");
+            assert_eq!(
+                canon
+                    .worktree
+                    .read("standards/STD-02-todo-comments/STD-02.md")
+                    .unwrap(),
+                main_before
+            );
+        },
+    );
+
+    // Undo-write failures during write rollback report cleanup and remaining in reverse order.
+    with_canon(
+        |_| {},
+        |canon| {
+            let why_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/why.md")
+                .unwrap();
+            let main_before = canon
+                .worktree
+                .read("standards/STD-02-todo-comments/STD-02.md")
+                .unwrap();
+            set_before_compare(|full| {
+                if full.ends_with("STD-02.md")
+                    && std::fs::read(full).ok().as_deref() == Some(b"main-2\n".as_slice())
+                {
+                    std::fs::write(full, b"peer-main-undo\n").unwrap();
+                } else if full.ends_with("why.md")
+                    && std::fs::read(full).ok().as_deref() == Some(b"why-2\n".as_slice())
+                {
+                    std::fs::write(full, b"peer-why-undo\n").unwrap();
+                }
+            });
+            crate::worktree::fail_sync_at(Some(2));
+
+            let err = canon
+                .write(&[
+                    (
+                        "STD-02-todo-comments/why.md".to_owned(),
+                        Some(why_before),
+                        b"why-2\n".to_vec(),
+                    ),
+                    (
+                        "STD-02-todo-comments/STD-02.md".to_owned(),
+                        Some(main_before),
+                        b"main-2\n".to_vec(),
+                    ),
+                ])
+                .unwrap_err();
+            assert_eq!(err.code(), "rollback_failed");
+            let Error::Rollback {
+                write,
+                cleanup,
+                remaining,
+            } = err
+            else {
+                panic!("expected Error::Rollback, got {err:?}");
+            };
+            assert_eq!(write.code(), "io_failed");
+            assert_eq!(
+                remaining,
+                vec![
+                    "standards/STD-02-todo-comments/STD-02.md",
+                    "standards/STD-02-todo-comments/why.md",
+                ]
+            );
+            assert_eq!(cleanup.len(), 2);
+            assert_eq!(cleanup[0].code(), "concurrent_edit");
+            assert_eq!(cleanup[1].code(), "concurrent_edit");
+        },
+    );
 }
