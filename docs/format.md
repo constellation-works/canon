@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # The canon format, versions 1 and 2
@@ -693,12 +693,14 @@ malformed. A row has exactly six fields, and no blank line is allowed after the 
 
 For a format 2 record, `canon lint` reads each file directly in `canon.certified/` named
 `STD-nn.tsv` (two or more digits), from the working tree or the commit `--rev` names. It reports
-under the standard `adopt`, naming the file and the line:
+under the standard `adopt`, naming the file and its location. Parsed ledger
+problems use a line number; invalid UTF-8 uses the zero-based byte offset from
+the start of the file.
 
 | Code | Reported for |
 |---|---|
 | `ledger_header` | A first line that is not the format line, or that names another standard than the file; an empty file included |
-| `ledger_malformed` | A line that is not six fields as above, or a file that is not valid UTF-8 |
+| `ledger_malformed` | A line that is not six fields as above (reported by line), or a file that is not valid UTF-8 (reported by byte offset) |
 | `ledger_unordered` | A row whose path sorts before the path of the row above it |
 | `ledger_duplicate` | A path that appears in an earlier row; reported in place of `ledger_unordered` |
 
