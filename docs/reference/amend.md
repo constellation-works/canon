@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 ---
 
 # Amend and reindex
@@ -299,9 +299,16 @@ no file changed while the change was prepared — writes nothing.
 A failure during a multi-file write rolls back newest first, putting back each file it had
 written that still holds what it wrote. A file holding intervening bytes from another writer
 holds nothing of this run and is left alone, so the foreign edits survive; the failure keeps
-its own code, such as `io_failed`, or `concurrent_edit` when a file changed mid-write. Only
-when putting back also fails does `amend` exit with `rollback_failed`, naming the files that
-may hold some of the change.
+its own code, such as `io_failed`, `concurrent_edit` when a file it replaces changed
+mid-write, or `path_exists` when a peer created a newly added file after the pre-write
+check.
+
+A post-link cleanup failure inside file creation can instead produce `create_undo_failed`;
+its nested cleanup may leave the new file or a staged `.canon-*.tmp` file holding this
+run's bytes behind even when the batch rollback succeeds.
+
+Only when putting back also fails does `amend` exit with `rollback_failed`, naming the
+root-relative paths that may still hold this run's bytes.
 
 ### Why `amend` refuses
 
@@ -382,7 +389,9 @@ canon](#in-a-format-2-canon)). It also refuses a change that gives `subgroup`, `
 
 | Code | Cause |
 |---|---|
-| `concurrent_edit` | Another `amend` holds the canon, a file it writes changed while it ran, or a foresight answer it used changed |
+| `concurrent_edit` | Another `amend` holds the canon, a file it replaces changed while it ran, or a foresight answer it used changed |
+| `path_exists` | A peer created a newly added file after the pre-write check; earlier writes roll back and the code is kept |
+| `create_undo_failed` | Cleaning up a linked new file failed; the error names the new file and any staged `.canon-*.tmp` file that may remain |
 | `rollback_failed` | A write failed, and putting back the files failed too |
 
 ## In a format 2 canon
