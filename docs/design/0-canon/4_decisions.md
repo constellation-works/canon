@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 status: Accepted
 feature: 0-canon
 type: design
@@ -889,14 +889,14 @@ transactions (`Store::write` / `store.db`).
     is open across provider file changes. `_hold` drops when `install` or
     `remove` returns (on success or any error) or unwinds.
 - **Amend gate (`<root>/amend-<16-hex>.lock`).**
-  - **Key, holders and contenders:** `amend::canon::lock_name` (`amend/canon.rs:460–462`,
+  - **Key, holders and contenders:** `amend::canon::lock_name` (`amend/canon.rs:461–463`,
     re-exported as `amend::lock_name` at `amend/mod.rs:356–358`) formats
     `amend-<worktree.lock_key()>`, where `Worktree::lock_key` (`worktree/lock.rs:41–51`)
     canonicalizes the canon root (`self.resolved()?`) and computes a 16-hex-digit 64-bit FNV-1a
     hash of its bytes (`<root>/amend-<16-hex>.lock`). Every spelling or symlink of one canon root
     maps to the same lock, while distinct canon roots map to independent lock keys. All holders
-    and contenders are the callers of `canon::open_for` (`amend/canon.rs:363`) and `canon::open`
-    (`amend/canon.rs:356`, which delegates to `open_for`):
+    and contenders are the callers of `canon::open_for` (`amend/canon.rs:364`) and `canon::open`
+    (`amend/canon.rs:357`, which delegates to `open_for`):
     1. `amend::apply` (`amend/mod.rs:301`: `create`, `seed`, `edit`, `own::principle`, and
        format 2 flows via `Draft::open` at `amend/draft.rs:46`);
     2. `inbox::write` (`canon amend --item`, `app/inbox/write.rs:47`, which reads the drafted
@@ -905,17 +905,18 @@ transactions (`Store::write` / `store.db`).
     4. `upkeep::keep` (`app/upkeep/keep.rs:34`, calling `open_canon`);
     5. `upkeep::close` (`app/upkeep/close.rs:20`, calling `open_canon`).
   - **Zero-wait contention path:** After checking `canon.toml` exists (`open_for`,
-    `canon.rs:371–373`), `open_for` calls `store.try_hold(&lock)` (`canon.rs:378`). `None`
+    `canon.rs:372–374`), `open_for` calls `store.try_hold(&lock)` (`canon.rs:379`). `None`
     immediately returns `Error::Refused { code: "concurrent_edit", .. }` (`Kind::Busy` at
     `amend/mod.rs:233`) before re-reading `canon.toml`, running Git, scanning the canon tree, or
     writing any file.
   - **Protected work, transaction boundary and release boundary:** `hold` is stored in
-    `Canon._hold` (`canon.rs:53`) and protects re-reading `canon.toml` (`:386`), checking
-    `expected` (`:414–421`), reading `HEAD` and its tree via `Repository::commit("HEAD")` and
-    `repository.tree` (`:424–440`), scanning the canon working tree via `worktree.tree(&path)`
-    (`:441–445`), caller reads (`seed::source`, `renumber::citing`, `upkeep::close`'s history
+    `Canon._hold` (`canon.rs:61`) and protects re-reading `canon.toml` (`:387`), checking
+    `expected` (`:415–422`), reading `HEAD` and its tree via `Repository::commit("HEAD")` and
+    `repository.tree` (`:425–441`), scanning the canon working tree via `worktree.tree(&path)`
+    (`:442–446`), caller reads (`seed::source`, `renumber::citing`, `upkeep::close`'s history
     queries), lint, `check_answers`, and the guarded working-tree writes and rollback
-    (`Canon::apply` at `:116`, `Canon::write` at `:188`). None of these callers opens a `Store`
+    (`Canon::apply` at `:124`, `Canon::write` at `:186`, `write_guarded` at `:221`,
+    `Canon::rollback` at `:257`). None of these callers opens a `Store`
     write transaction while holding `Canon._hold`. `_hold` drops on any early `Err` inside
     `open_for` / `open`, or when the owning `Canon` (or `Draft`, `draft.rs:27`) drops at the end
     of the flow.
