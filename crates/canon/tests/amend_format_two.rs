@@ -1421,7 +1421,8 @@ fn place_moves_change_appended_why_addendum_with_its_rule() {
     }));
     canon.commit();
 
-    let first_addendum = "Addendum without Changed-in prefix: long lines wrap badly in git log.";
+    let first_addendum = "#123 exposed this problem.";
+    let first_cited = "#123 exposed this problem (qa-addendum-1).";
     canon.amend(&json!({
         "op": "change",
         "standard": "STD-01",
@@ -1445,16 +1446,30 @@ fn place_moves_change_appended_why_addendum_with_its_rule() {
     }));
     let common_why = canon.read("STD-01-commit-messages/why.md");
     assert!(!common_why.contains("**R3.**"), "{common_why}");
-    assert!(!common_why.contains(first_addendum), "{common_why}");
+    assert!(
+        !common_why.contains("#123 exposed this problem"),
+        "{common_why}"
+    );
     assert!(!common_why.contains("qa-addendum-1"), "{common_why}");
+    assert!(
+        common_why.contains("# Why: commit messages"),
+        "{common_why}"
+    );
+    assert!(common_why.contains("- **R1.**"), "{common_why}");
+    assert!(common_why.contains("- **R2.**"), "{common_why}");
+    assert!(common_why.contains("- **R4.**"), "{common_why}");
     let rust_why = canon.read("STD-01-commit-messages/rust/why.md");
     assert!(rust_why.contains("- **R3.**"), "{rust_why}");
-    assert!(
-        rust_why.contains(
-            "Addendum without Changed-in prefix: long lines wrap badly in git log (qa-addendum-1)."
-        ),
+    assert!(rust_why.contains(first_cited), "{rust_why}");
+    assert_eq!(
+        rust_why.matches("#123 exposed this problem").count(),
+        1,
         "{rust_why}"
     );
+    assert!(rust_why.contains("# Why:"), "{rust_why}");
+    assert!(!rust_why.contains("- **R1.**"), "{rust_why}");
+    assert!(!rust_why.contains("- **R2.**"), "{rust_why}");
+    assert!(!rust_why.contains("- **R4.**"), "{rust_why}");
     canon.commit();
 
     let second_addendum = "Second addendum added inside the subgroup.";
@@ -1481,19 +1496,32 @@ fn place_moves_change_appended_why_addendum_with_its_rule() {
     let rust_why = canon.read("STD-01-commit-messages/rust/why.md");
     assert!(!rust_why.contains("**R3.**"), "{rust_why}");
     assert!(
-        !rust_why.contains("Addendum without Changed-in prefix"),
+        !rust_why.contains("#123 exposed this problem"),
         "{rust_why}"
     );
     assert!(!rust_why.contains(second_addendum), "{rust_why}");
+    assert!(rust_why.contains("# Why:"), "{rust_why}");
     let common_why = canon.read("STD-01-commit-messages/why.md");
     assert!(common_why.contains("- **R3.**"), "{common_why}");
-    assert!(
-        common_why.contains(
-            "Addendum without Changed-in prefix: long lines wrap badly in git log (qa-addendum-1)."
-        ),
+    assert!(common_why.contains(first_cited), "{common_why}");
+    assert_eq!(
+        common_why.matches("#123 exposed this problem").count(),
+        1,
         "{common_why}"
     );
     assert!(common_why.contains(second_addendum), "{common_why}");
+    assert_eq!(
+        common_why.matches(second_addendum).count(),
+        1,
+        "{common_why}"
+    );
+    assert!(
+        common_why.contains("# Why: commit messages"),
+        "{common_why}"
+    );
+    assert!(common_why.contains("- **R1.**"), "{common_why}");
+    assert!(common_why.contains("- **R2.**"), "{common_why}");
+    assert!(common_why.contains("- **R4.**"), "{common_why}");
 }
 
 #[test]
