@@ -4,7 +4,7 @@ summary: "The canon binary crate as it is: the command line, each command's view
 reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
 question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
-updated_date: 2026-12-10
+updated_date: 2026-12-18
 ---
 
 # canon
@@ -88,7 +88,7 @@ A command handler maps parsed arguments to an app's `Command`, calls `canon_core
 
 The MCP surface is a second mapping onto the same commands, not a separate set. Each tool's input is its command's clap `Args` struct deriving `Deserialize` and `JsonSchema`, so the CLI parser, `--help`, and the tool's JSON schema share one declaration (STD-01 R25); its description is the command's clap summary.
 
-Each tool wraps its input in `Command` and calls `command::run`, reaching `app::<app>::exec` and `cw_app::exec` with no rules, store calls, or file access of its own. It returns `Payload::json` (the same value `--json` prints), attaches audit warnings under `warnings`, and reports command errors through `cw-mcp`.
+Each tool wraps its input in `Command` and calls `command::run`, reaching `app::<app>::exec` and `cw_app::exec` with no rules, store calls, or file access of its own. It serializes `Payload` (the same value `--json` prints), attaches audit warnings under `warnings`, and reports command errors through `cw-mcp`.
 
 The server runs against the `Runtime` that `run` started from the captured `Env`, reads no environment itself, and never writes outside `cw-mcp`'s stdio protocol. Each call sets `Origin` to the `mcp` surface and the client's name so the audit log distinguishes CLI and MCP invocations.
 

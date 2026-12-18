@@ -11,7 +11,7 @@
 //! [`Command`] and calls the same handler, [`command::run`], which runs the
 //! app through `app::<app>::exec` and the kit's `cw_app::exec`. So the tool
 //! holds no rule, store call or file access, and its result is the value
-//! `--json` prints ([`Payload::json`]). A failure is the command's own
+//! `--json` prints ([`Payload`]). A failure is the command's own
 //! error, with the template's code, which the kit answers as a tool error.
 //!
 //! The server runs against the runtime `run` started from the environment
@@ -183,5 +183,5 @@ fn attach_warnings(value: &mut Value, extra: Vec<Value>) {
 
 /// The payload as the tool's JSON: the same value `--json` prints.
 fn json(payload: &Payload) -> Result<Value, Error> {
-    serde_json::to_value(payload.json()).map_err(error::encode_error)
+    serde_json::to_value(payload).map_err(error::encode_error)
 }
