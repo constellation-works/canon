@@ -444,6 +444,8 @@ impl Repository {
     /// The git blob id of each file of `paths` in the working tree, hashed
     /// as [`Repository::blob_id`] hashes bytes, in one `git` run. Each path
     /// must name a regular file beneath the root and hold no line feed.
+    /// Paths reach `git hash-object --stdin-paths` prefixed with `./`, so
+    /// a leading `"` is hashed verbatim instead of C-unquoted by git.
     ///
     /// # Errors
     ///
@@ -457,6 +459,7 @@ impl Repository {
         let mut stdin = Vec::new();
         for path in paths {
             let path = plain(path)?;
+            stdin.extend_from_slice(b"./");
             stdin.extend_from_slice(path.as_bytes());
             stdin.push(b'\n');
         }

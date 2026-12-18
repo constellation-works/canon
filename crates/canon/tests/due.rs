@@ -390,3 +390,46 @@ fn a_rule_added_since_a_row_is_due_alone_beside_its_deviation() {
         json!({"kind": "debt", "scope": "src/legacy/**", "decision": "decision.md"})
     );
 }
+
+#[test]
+fn a_certified_root_path_starting_with_a_quote_stays_clean() {
+    let fx = Fixture::new();
+    let canon = fx.canon("canon");
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    let url = "https://example.invalid/canon";
+    fx.serve(url, &canon);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!(
+            "[adopt]\ncanon = \"{url}\"\nstandards = [\"STD-01\"]\n\n\
+             [adopt.binds]\n\"STD-01\" = [\"**/*.rs\"]\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("AGENTS.md"), "# Agents\n").unwrap();
+    let quoted = "\"rootquote\".rs";
+    std::fs::write(dir.join(quoted), "fn quoted() {}\n").unwrap();
+    fx.git(&dir, &["init", "-q", "-b", "main"]);
+    let synced = run_in(&fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    commit_at(&fx, &dir, "2026-01-05");
+    certify(&fx, &dir, None, &[quoted]);
+
+    let due = json_in(&fx, &dir, &["due", "--standard", "STD-01"]);
+
+    assert_eq!(due["standards"][0]["clean"], 1, "{due}");
+    assert_eq!(due["standards"][0]["due"], 0, "{due}");
+    assert!(!paths(&due).contains(&quoted.to_owned()), "{due}");
+
+    // A sibling matching the unquoted prefix must not change the hash.
+    std::fs::write(dir.join("rootquote"), "fn other() {}\n").unwrap();
+    let again = json_in(&fx, &dir, &["due", "--standard", "STD-01"]);
+
+    assert_eq!(again["standards"][0]["clean"], 1, "{again}");
+    assert_eq!(again["standards"][0]["due"], 0, "{again}");
+    assert!(!paths(&again).contains(&quoted.to_owned()), "{again}");
+}
