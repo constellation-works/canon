@@ -646,16 +646,26 @@ Before writing, `reindex` lints the canon as it would then be. It takes the lock
 takes.
 
 A refusal (the codes under [Why `reindex` refuses](#why-reindex-refuses)) happens before
-anything is written, so each writes nothing.
-
-A failure while writing puts back each file it had written that still holds what it wrote,
-the failed one included when its rename landed before the failure, so the tree is as it
-was. The failure keeps its own code, such as `io_failed`, or `concurrent_edit` when a file
+anything is written, so each writes nothing. `concurrent_edit` takes this path when
+another `amend` or `reindex` holds the canon, or when the pre-write check finds a file
 changed while the indexes were prepared.
 
-Only when putting back also fails does `reindex` exit with `rollback_failed`, naming the
-paths that may hold some of the run. Those paths are relative to the root; every other
-failure leaves the tree as it was.
+`concurrent_edit` can also surface after earlier indexes were published: each guarded
+write rechecks its file just before publishing it, so an edit landing in that window
+fails that file with `concurrent_edit`, rolls back the indexes this run already wrote,
+and keeps the `concurrent_edit` code when the rollback succeeds.
+
+A failure while writing rolls back this run's writes, newest first, restoring each file
+only while it still holds what this run wrote; a file holding intervening edits is left
+alone, so those edits survive. The failed file is part of the rollback when its publish
+landed before the failure: a rename for a replaced index, a hard link for a created one.
+When the rollback succeeds the failure keeps its own code, such as `io_failed` or the
+mid-write `concurrent_edit`, and the tree holds none of this run's bytes.
+
+Only when putting back also fails does `reindex` exit with `rollback_failed`, carrying
+the original write failure and the cleanup failures and naming the root-relative paths
+that may hold some of this run's bytes. Every other failure restores this run's writes
+as above.
 
 `reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the directory it is given,
 relative to the server's working directory, with the access of the user running it.
@@ -676,7 +686,7 @@ Each refusal writes nothing.
 
 | Code | Cause |
 |---|---|
-| `rollback_failed` | A write failed, and putting back the files failed too; the error names the paths that may differ |
+| `rollback_failed` | A write failed, and putting back the files failed too; the error carries the original write failure and names the root-relative paths that may differ |
 
 ## The audit log
 
