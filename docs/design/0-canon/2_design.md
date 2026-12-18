@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-13
+updated_date: 2026-12-17
 status: Accepted
 feature: 0-canon
 type: design
@@ -411,10 +411,12 @@ As built, settled by formation-0-capt:
   `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
   `--canon <dir>`, which `fetch` never touches; the provenance check below may still add objects
-  to that clone. With `--canon`, the declared URL's form is not checked: sync asks it with
-  `ls-remote` like any other, so a local path is read, and a URL that is empty, starts with `-`,
-  holds a control character, names a remote helper or cannot be read is
-  `canon_source_unreadable`.
+  to that clone. With `--canon`, publication also accepts local paths.
+  All declarations must omit passwords and HTTPS userinfo. Use Git credential
+  helpers for HTTPS. SSH permits a login name. Percent escapes in the authority
+  are refused. Invalid addresses, including remote helpers with `--canon`,
+  fail with `canon_url_invalid` before publication. An accepted source that
+  Git cannot read fails with `canon_source_unreadable`.
 - **Names.** A canon file name holding a control character is refused, as one that leaves the
   root is (`path_outside_root`), so no name can split a `SHA256SUMS` line.
 - **The canon side.** A sync reads `canon.toml` at the commit, refuses a `format` it does not
