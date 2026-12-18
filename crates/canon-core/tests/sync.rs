@@ -271,11 +271,6 @@ fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
     else {
         return;
     };
-    assert_ne!(
-        sync::lock_name(&one).unwrap(),
-        sync::lock_name(&other).unwrap(),
-    );
-
     let data = temp.path().join("data");
     let store = Store::open(&data);
     let state = State::new(store.clone()).with_search_path(Some(OsString::from(SEARCH_PATH)));
@@ -318,16 +313,6 @@ fn alternate_spellings_of_one_non_utf8_adopter_share_one_sync_scope() {
         temp.path().join(".").join(dir.file_name().unwrap()),
         link,
     ];
-    let name = sync::lock_name(&dir).unwrap();
-    for spelling in &spellings {
-        assert_eq!(
-            sync::lock_name(spelling).unwrap(),
-            name,
-            "{}",
-            spelling.display(),
-        );
-    }
-
     // A sync holding the lock under one spelling refuses a sync under each
     // other spelling, and writes nothing.
     let data = temp.path().join("data");

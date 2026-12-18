@@ -22,10 +22,9 @@ use crate::format::config;
 use crate::format::vendor::Refusal as VendorRefusal;
 use crate::format::vendor::lock::Unreadable;
 use crate::format::vendor::report::{Changed, Entry, Script};
-use crate::worktree::Worktree;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What the `sync` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,19 +342,6 @@ impl App for SyncApp {
     fn target(_outcome: &Outcome) -> Option<String> {
         None
     }
-}
-
-/// The legacy data-directory lock name for an adopter in `dir`.
-/// Sync now locks the adopter directory itself, independently of this name.
-///
-/// # Errors
-///
-/// The working tree's error when `dir` cannot be resolved.
-pub fn lock_name(dir: &Path) -> Result<String, crate::worktree::Error> {
-    Ok(format!(
-        "sync-{}",
-        Worktree::new(dir.to_path_buf()).lock_key()?
-    ))
 }
 
 /// Run one `sync` command through the kit's chokepoint, for the client
