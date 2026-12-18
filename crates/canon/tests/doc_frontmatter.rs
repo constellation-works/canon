@@ -19,9 +19,11 @@ mod support;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use support::CommandDeadline;
 use support::script::copy_script;
@@ -66,6 +68,15 @@ impl Drop for ReadOnlyDirGuard {
             let _ = fs::set_permissions(path, perms.clone());
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FileSnapshot {
+    rel: PathBuf,
+    bytes: Vec<u8>,
+    ino: u64,
+    mtime: i64,
+    mtime_nsec: i64,
 }
 
 #[test]
@@ -2066,5 +2077,386 @@ fn check_doc_frontmatter_round_trips_non_utf8_git_object_and_index_paths() {
         stderr.contains("content-edit check: git failed")
             && stderr.contains("could not copy git index"),
         "{stderr}"
+    );
+}
+
+fn snapshot_tree_with_metadata(root: &Path) -> Vec<FileSnapshot> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    collect_paths(root, &mut dirs, &mut files);
+    files
+        .into_iter()
+        .map(|path| {
+            let meta = fs::symlink_metadata(&path).unwrap();
+            FileSnapshot {
+                rel: path.strip_prefix(root).unwrap().to_path_buf(),
+                bytes: fs::read(&path).unwrap(),
+                ino: meta.ino(),
+                mtime: meta.mtime(),
+                mtime_nsec: meta.mtime_nsec(),
+            }
+        })
+        .collect()
+}
+
+fn snapshot_shared_indexes(git_dir: &Path) -> Vec<FileSnapshot> {
+    let mut entries = fs::read_dir(git_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("sharedindex."))
+        })
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|path| {
+            let meta = fs::symlink_metadata(&path).unwrap();
+            FileSnapshot {
+                rel: PathBuf::from(path.file_name().unwrap()),
+                bytes: fs::read(&path).unwrap(),
+                ino: meta.ino(),
+                mtime: meta.mtime(),
+                mtime_nsec: meta.mtime_nsec(),
+            }
+        })
+        .collect()
+}
+
+fn set_old_mtime(path: &Path) {
+    let saved_perms = fs::metadata(path).unwrap().permissions();
+    if saved_perms.readonly() {
+        let mut writable = saved_perms.clone();
+        writable.set_mode(saved_perms.mode() | 0o200);
+        fs::set_permissions(path, writable).unwrap();
+    }
+    let old_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(old_time).unwrap();
+    drop(file);
+    if saved_perms.readonly() {
+        fs::set_permissions(path, saved_perms).unwrap();
+    }
+}
+
+#[test]
+fn check_doc_frontmatter_leaves_existing_empty_blob_unmodified() {
+    let (temp, script) = base_repo();
+    let root = temp.path();
+
+    // Write the empty blob into the real object store and into an inherited
+    // alternate, then rewind their mtimes to an old timestamp.
+    let scratch = temp.elsewhere("empty-input");
+    fs::create_dir_all(&scratch).unwrap();
+    let empty_input = scratch.join("empty");
+    fs::write(&empty_input, b"").unwrap();
+    let empty_input_str = empty_input.to_str().unwrap();
+    git(&temp, &["hash-object", "-w", empty_input_str]);
+
+    let loose_empty = root
+        .join(".git/objects")
+        .join(&EMPTY_BLOB_OID[..2])
+        .join(&EMPTY_BLOB_OID[2..]);
+    assert!(loose_empty.is_file(), "expected loose empty blob");
+    set_old_mtime(&loose_empty);
+
+    let alt_objects = temp.elsewhere("alt-objects");
+    fs::create_dir_all(&alt_objects).unwrap();
+    let alt_env = [("GIT_OBJECT_DIRECTORY", alt_objects.to_str().unwrap())];
+    assert!(
+        git_in_with_env(
+            &temp,
+            root,
+            &["hash-object", "-w", empty_input_str],
+            &alt_env
+        )
+        .status
+        .success()
+    );
+    let alt_empty = alt_objects
+        .join(&EMPTY_BLOB_OID[..2])
+        .join(&EMPTY_BLOB_OID[2..]);
+    assert!(alt_empty.is_file(), "expected alternate loose empty blob");
+    set_old_mtime(&alt_empty);
+
+    let objects_before = snapshot_tree_with_metadata(&root.join(".git/objects"));
+    let alt_before = snapshot_tree_with_metadata(&alt_objects);
+
+    // Add a new document beside the tracked guide, then rename and edit the
+    // guide; neither the real object store nor the alternate may be refreshed.
+    fs::write(root.join("docs/fresh.md"), DOC_OTHER).unwrap();
+    let alt_env_run = [(
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        alt_objects.to_str().unwrap(),
+    )];
+    let (code, stdout, stderr) = run_check_env(&temp, &script, &alt_env_run);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    assert_eq!(
+        snapshot_tree_with_metadata(&root.join(".git/objects")),
+        objects_before,
+        "real object directory entries, contents, or mtime changed"
+    );
+    assert_eq!(
+        snapshot_tree_with_metadata(&alt_objects),
+        alt_before,
+        "alternate object directory entries, contents, or mtime changed"
+    );
+
+    // Rename with body edit and unchanged date is caught, then passes when bumped.
+    let renamed = root.join("docs/renamed.md");
+    fs::rename(root.join("docs/guide.md"), &renamed).unwrap();
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let (code, _, stderr) = run_check_env(
+        &temp,
+        &script,
+        &[(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            alt_objects.to_str().unwrap(),
+        )],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    fs::write(
+        &renamed,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-03-01"),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = run_check_env(
+        &temp,
+        &script,
+        &[(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            alt_objects.to_str().unwrap(),
+        )],
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    assert_eq!(
+        snapshot_tree_with_metadata(&root.join(".git/objects")),
+        objects_before,
+        "real object directory changed after rename check"
+    );
+    assert_eq!(
+        snapshot_tree_with_metadata(&alt_objects),
+        alt_before,
+        "alternate object directory changed after rename check"
+    );
+
+    // Packed empty blob in the real object store is not refreshed either.
+    git(&temp, &["repack", "-adq"]);
+    let mut pack_dirs = Vec::new();
+    let mut pack_files = Vec::new();
+    collect_paths(
+        &root.join(".git/objects/pack"),
+        &mut pack_dirs,
+        &mut pack_files,
+    );
+    assert!(!pack_files.is_empty(), "expected pack files after repack");
+    for path in &pack_files {
+        set_old_mtime(path);
+    }
+    let packed_objects_before = snapshot_tree_with_metadata(&root.join(".git/objects"));
+    let (code, stdout, stderr) = run_check_env(&temp, &script, &alt_env_run);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    assert_eq!(
+        snapshot_tree_with_metadata(&root.join(".git/objects")),
+        packed_objects_before,
+        "packed object store changed"
+    );
+    assert_eq!(
+        snapshot_tree_with_metadata(&alt_objects),
+        alt_before,
+        "alternate object directory changed with packed real store"
+    );
+}
+
+#[test]
+fn check_doc_frontmatter_preserves_split_index_and_rename_checks() {
+    let (temp, script) = base_repo();
+    let root = temp.path();
+
+    // Enable split index and prewrite the empty blob, rewinding mtimes of both.
+    git(&temp, &["config", "core.splitIndex", "true"]);
+    git(&temp, &["update-index", "--split-index"]);
+    let scratch = temp.elsewhere("empty-input");
+    fs::create_dir_all(&scratch).unwrap();
+    let empty_input = scratch.join("empty");
+    fs::write(&empty_input, b"").unwrap();
+    git(&temp, &["hash-object", "-w", empty_input.to_str().unwrap()]);
+    let loose_empty = root
+        .join(".git/objects")
+        .join(&EMPTY_BLOB_OID[..2])
+        .join(&EMPTY_BLOB_OID[2..]);
+    set_old_mtime(&loose_empty);
+
+    let git_dir = root.join(".git");
+    let initial_shared = snapshot_shared_indexes(&git_dir);
+    assert_eq!(
+        initial_shared.len(),
+        1,
+        "expected one shared index after --split-index"
+    );
+    for entry in &initial_shared {
+        set_old_mtime(&git_dir.join(&entry.rel));
+    }
+    let shared_before = snapshot_shared_indexes(&git_dir);
+    let objects_before = snapshot_tree_with_metadata(&root.join(".git/objects"));
+    let index_before = fs::read(git_dir.join("index")).unwrap();
+
+    // New document beside tracked guide under writable .git.
+    fs::write(root.join("docs/fresh.md"), DOC_OTHER).unwrap();
+    let (code, stdout, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    assert_eq!(
+        snapshot_shared_indexes(&git_dir),
+        shared_before,
+        "split index entries or metadata changed"
+    );
+    assert_eq!(
+        snapshot_tree_with_metadata(&root.join(".git/objects")),
+        objects_before,
+        "object store changed under split index"
+    );
+    assert_eq!(fs::read(git_dir.join("index")).unwrap(), index_before);
+
+    // Unstaged rename with body edit and unchanged date (then earlier, then bumped),
+    // also exercised under a read-only .git directory.
+    let renamed = root.join("docs/renamed.md");
+    fs::rename(root.join("docs/guide.md"), &renamed).unwrap();
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    {
+        let _guard = ReadOnlyDirGuard::lock(&git_dir);
+        let (code, _, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("git failed"), "{stderr}");
+
+        fs::write(
+            &renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-01-15"),
+        )
+        .unwrap();
+        let (code, _, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stderr.contains("precedes the base value"), "{stderr}");
+
+        fs::write(
+            &renamed,
+            DOC_OLD
+                .replace("Old body.", "New body.")
+                .replace("2026-02-01", "2026-03-01"),
+        )
+        .unwrap();
+        let (code, stdout, stderr) = run_check(&temp, &script);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(stdout.contains("ok (2 document(s))"), "{stdout}");
+    }
+    assert_eq!(snapshot_shared_indexes(&git_dir), shared_before);
+    assert_eq!(
+        snapshot_tree_with_metadata(&root.join(".git/objects")),
+        objects_before
+    );
+    assert_eq!(fs::read(git_dir.join("index")).unwrap(), index_before);
+
+    // Staged and committed renames with split index keep sharedindex.* untouched.
+    git(&temp, &["checkout", "-q", "-b", "topic"]);
+    git(&temp, &["add", "-A"]);
+    fs::write(&renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    let staged_shared_before = snapshot_shared_indexes(&git_dir);
+    for entry in &staged_shared_before {
+        set_old_mtime(&git_dir.join(&entry.rel));
+    }
+    let staged_shared_before = snapshot_shared_indexes(&git_dir);
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert_eq!(snapshot_shared_indexes(&git_dir), staged_shared_before);
+
+    git(&temp, &["commit", "-q", "-am", "committed rename edit"]);
+    let committed_shared_before = snapshot_shared_indexes(&git_dir);
+    for entry in &committed_shared_before {
+        set_old_mtime(&git_dir.join(&entry.rel));
+    }
+    let committed_shared_before = snapshot_shared_indexes(&git_dir);
+    let (code, _, stderr) = run_check(&temp, &script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert_eq!(snapshot_shared_indexes(&git_dir), committed_shared_before);
+
+    // Linked worktree with split index enabled leaves both worktree and main
+    // sharedindex.* files untouched.
+    let wt_dir = temp.elsewhere("linked-split-wt");
+    git(
+        &temp,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-topic",
+            wt_dir.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    let wt_script = copy_script("check-doc-frontmatter.py", &wt_dir);
+    assert!(
+        git_in_with_env(&temp, &wt_dir, &["update-index", "--split-index"], &[])
+            .status
+            .success()
+    );
+    let wt_gitdir_raw = git_in_with_env(
+        &temp,
+        &wt_dir,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+        &[],
+    );
+    assert!(wt_gitdir_raw.status.success());
+    let wt_gitdir = PathBuf::from(String::from_utf8_lossy(&wt_gitdir_raw.stdout).trim());
+    for entry in snapshot_shared_indexes(&wt_gitdir) {
+        set_old_mtime(&wt_gitdir.join(&entry.rel));
+    }
+    for entry in snapshot_shared_indexes(&git_dir) {
+        set_old_mtime(&git_dir.join(&entry.rel));
+    }
+    let wt_shared_before = snapshot_shared_indexes(&wt_gitdir);
+    let main_shared_before = snapshot_shared_indexes(&git_dir);
+    let main_objects_before = snapshot_tree_with_metadata(&root.join(".git/objects"));
+
+    let wt_renamed = wt_dir.join("docs/renamed.md");
+    fs::rename(wt_dir.join("docs/guide.md"), &wt_renamed).unwrap();
+    fs::write(&wt_renamed, DOC_OLD.replace("Old body.", "New body.")).unwrap();
+    fs::write(wt_dir.join("docs/fresh.md"), DOC_OTHER).unwrap();
+    let (code, _, stderr) = run_check(&temp, &wt_script);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("docs/renamed.md: content edited, updated_date unchanged (STD-09 R29)"),
+        "{stderr}"
+    );
+    assert_eq!(snapshot_shared_indexes(&wt_gitdir), wt_shared_before);
+    assert_eq!(snapshot_shared_indexes(&git_dir), main_shared_before);
+    assert_eq!(
+        snapshot_tree_with_metadata(&root.join(".git/objects")),
+        main_objects_before
     );
 }
