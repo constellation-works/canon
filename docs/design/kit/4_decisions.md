@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -306,14 +306,19 @@ STD-02@14:
   lock pins and the vendored bytes in code before it runs `check.sh`
   (`app/check/run.rs:112–141`), so the script's own checks are not the only
   guard.
-- **§R33: met for the paths traced here.** `amend`'s `undo` and `restore`, and
+- **§R33: met for the paths traced here.** `amend`'s shared `rollback` and
   `setup`'s rerun, accept the states they exist to fix.
-  - `amend`'s `undo` (`app/amend/canon.rs:267`) and `restore` (:314) run after a
-    failed write. Each puts back a file only while it still holds this run's
-    bytes (`current != step.after` at :280, `current.as_deref() != Some(*after)`
-    at :327), and leaves any other file alone, since it holds nothing of this run.
-    A file it cannot read or put back is reported in `Error::Rollback`'s
-    `remaining`, never guessed at.
+  - `amend`'s `Canon::rollback` (`app/amend/canon.rs:257`, reached from both
+    `Canon::apply` at :124 and `Canon::write` at :186 through `write_guarded`
+    at :221) runs after a failed write. It walks the applied entries newest
+    first (:266) and puts a file back only while it still holds this run's
+    bytes (`current.as_deref() != after` skips the file at :276–278), leaving
+    a file an outside editor changed alone. The guard is per file, not an
+    atomic guarantee against an outside editor. A file it cannot read or put
+    back is collected in order into `Error::Rollback`'s `cleanup`, with its
+    path in `remaining` (`app/amend/mod.rs:199–206`; collection at
+    `canon.rs:264–299`), never guessed at. Entries are also pre-checked before
+    anything is written (:230), so a stale read refuses with nothing written.
   - `setup`'s rerun (`rule::install`, `Step::Keep`, handled at
     `app/setup/file.rs`) accepts the half-applied state of an interrupted
     run of the same release. A file whose bytes already match what the release
@@ -348,7 +353,7 @@ STD-03@3:
   of the repository or network I/O. A scan of the vendored directory for the
   stamp, as in `sync`, is metadata only.
   `setup` (`app/setup/flow.rs:85` in `flow::install`, `:169` in `flow::remove`) holds `<root>/setup.lock` and `amend`
-  (`app/amend/canon.rs:378`, shared with `inbox::write`, `reindex::write`,
+  (`app/amend/canon.rs:375–380`, shared with `inbox::write`, `reindex::write`,
   `upkeep::keep` and `upkeep::close`) holds `<root>/amend-<16-hex>.lock` via
   `Store::try_hold` (`canon-store/src/store.rs:169–177`) with `Duration::ZERO`.
   Nothing waits on either gate (contenders on the same key fail at once with
