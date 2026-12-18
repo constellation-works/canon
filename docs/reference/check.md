@@ -4,7 +4,7 @@ summary: Command reference for canon check, canon audit and canon baseline, runn
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-15
+updated_date: 2026-12-18
 ---
 
 # Check
@@ -212,7 +212,7 @@ Every pin that is not `current` prints a warning, and an `ahead` pin warns that 
 
 Without `--to` or `--canon`, a missing mirror or an unreadable mirror or canon (such as an unsupported URL, no `origin/HEAD`, or an invalid canon `canon.toml`) skips pin distances, explains why in a notice, and continues toward `check.sh`. The later lock and pin recheck and post-script stamp can still refuse with `concurrent_edit`.
 
-With an explicit `--to` or `--canon`, the chosen revision or clone must be readable. Otherwise `check` refuses before running `check.sh` and prints no payload: exit 1 (including `canon_not_fetched` when `--to` is used without a mirror) or exit 2 when `--to` without `--canon` uses a URL that names no mirror (`canon_url_unsupported` or `canon_url_invalid`).
+With an explicit `--to` or `--canon`, the chosen revision or clone must be readable. Otherwise `check` refuses before running `check.sh` and prints no payload: exit 1 (including `canon_not_fetched` when `--to` is used without a mirror) or exit 2 when the declared URL names no mirror (`canon_url_unsupported` or `canon_url_invalid`). The declared URL is validated before an explicit `--canon` clone is read, so an invalid declared URL refuses with `canon_url_invalid` (exit 2, no payload) even when that clone is readable; without `--to` or `--canon` the same unreadable canon only produces a notice and the check continues toward `check.sh`.
 
 ### How canon.lock is read for pin distances
 
@@ -259,7 +259,7 @@ With `--json`, `check` returns one object:
 | 1 | `check_failed` | yes | Changed, added or removed file; mismatched `canon.lock`; missing or altered block; or rule findings |
 | 2 | `check_cannot_run` | yes | Script exited 2 (or another code besides 0 or 1), no SHA-256 tool, signal, 600 s deadline or interrupted |
 | 2 | `check_cannot_run` | no | Missing `<path>/check.sh` (run `canon sync`), or `sh` could not be started |
-| 2 | `canon_url_unsupported`, `canon_url_invalid` | no | Explicit `--to` without `--canon` whose declared URL names no mirror |
+| 2 | `canon_url_unsupported`, `canon_url_invalid` | no | Explicit `--to` or `--canon` whose declared URL names no mirror; with `--canon` the URL is validated before the clone is read |
 | 1 | `path_link` | no | `check.sh` (or a directory on its path) or `canon.lock` is a symbolic link |
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |

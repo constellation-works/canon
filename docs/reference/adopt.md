@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-17
+updated_date: 2026-12-18
 ---
 
 # Adopt, fetch and sync
@@ -231,7 +231,7 @@ Every refusal below leaves your repository unchanged (for publication-check fail
 | `canon_not_fetched` | 1 | No mirror exists for `[adopt] canon` and `--canon` was not passed |
 | `canon_url_unsupported` | 2 | Mirror URL is not `https://`, `ssh://`, `git://` or `[user@]host:path` |
 | `canon_url_invalid` | 2 | Invalid URL, embedded credentials, escaped authority, remote helper with `--canon` or missing mirror name |
-| `mirror_mismatch` | 1 | Existing mirror's `remote.origin.url` differs from `[adopt] canon` |
+| `mirror_mismatch` | 1 | Mirror has no single `remote.origin.url` matching `[adopt] canon` (missing, multiple entries, or a different URL) |
 | `canon_invalid` | 1 | Canon commit lacks `canon.toml` or `[canon]`, or holds an unreadable standard |
 | `format_unsupported` | 1 | Canon, adopter `[adopt] format`, or `canon.lock` uses a format this tool does not read |
 | `standard_unknown` | 1 | A declared standard id does not exist at the selected canon commit |
