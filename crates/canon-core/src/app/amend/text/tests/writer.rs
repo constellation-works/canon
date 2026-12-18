@@ -1,5 +1,8 @@
 //! The writers on the forms a canon's files take that the fixtures of the
 //! integration tests do not all hold.
+//! STD-04 R23: edge-case combinations of why.md addenda, headings and take
+//! are cheaper and easier to localize on the private writer than through
+//! subprocesses.
 
 use crate::app::amend::text::{Clusters, changelog, check, join, lines, standard, why};
 use std::collections::BTreeSet;
@@ -107,5 +110,101 @@ fn a_version_entry_follows_the_files_style_and_a_pending_one_joins_it() {
     assert_eq!(
         plain.get(2).map(String::as_str),
         Some("- **Editorial (2026-03-02, version unchanged):** words.")
+    );
+}
+
+#[test]
+fn why_append_and_take_keep_unprefixed_addenda_with_the_rule_and_stop_at_headings() {
+    let mut file = owned(&[
+        "## First",
+        "- **R1.** First rule.",
+        "- **R2.** Second rule.",
+        "Changed in v2: earlier addendum.",
+        "",
+        "## Second",
+        "- **R3.** Third rule.",
+        "",
+    ]);
+    let clusters = Clusters::from([(Some("First".to_owned()), BTreeSet::from([1, 2]))]);
+    why::write(
+        &mut file,
+        why::Edit::Append,
+        2,
+        "Unprefixed addendum.\nSecond line of addendum.",
+        Some("First"),
+        &clusters,
+    );
+    why::write(
+        &mut file,
+        why::Edit::Append,
+        2,
+        "Later addendum.",
+        Some("First"),
+        &clusters,
+    );
+    why::write(
+        &mut file,
+        why::Edit::Add,
+        4,
+        "Fourth rule.",
+        Some("First"),
+        &clusters,
+    );
+    assert_eq!(
+        join(&file),
+        "\
+## First
+- **R1.** First rule.
+- **R2.** Second rule.
+Changed in v2: earlier addendum.
+
+Unprefixed addendum.
+  Second line of addendum.
+
+Later addendum.
+- **R4.** Fourth rule.
+
+## Second
+- **R3.** Third rule.
+"
+    );
+
+    let taken = why::take(&mut file, &BTreeSet::from([2])).unwrap();
+    assert_eq!(
+        taken,
+        vec![owned(&[
+            "- **R2.** Second rule.",
+            "Changed in v2: earlier addendum.",
+            "",
+            "Unprefixed addendum.",
+            "  Second line of addendum.",
+            "",
+            "Later addendum.",
+        ])]
+    );
+    assert_eq!(
+        join(&file),
+        "\
+## First
+- **R1.** First rule.
+- **R4.** Fourth rule.
+
+## Second
+- **R3.** Third rule.
+"
+    );
+
+    // A trailing unprefixed addendum before a heading stops before the heading.
+    let taken_last = why::take(&mut file, &BTreeSet::from([4])).unwrap();
+    assert_eq!(taken_last, vec![owned(&["- **R4.** Fourth rule."])]);
+    assert_eq!(
+        join(&file),
+        "\
+## First
+- **R1.** First rule.
+
+## Second
+- **R3.** Third rule.
+"
     );
 }

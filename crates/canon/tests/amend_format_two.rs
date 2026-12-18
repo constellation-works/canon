@@ -19,7 +19,7 @@ mod support;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::{Fixture, copy_dir, text, tree};
+use support::{CommandDeadline, Fixture, copy_dir, text, tree};
 
 /// The format 2 fixture canon.
 const FIXTURE: &str = concat!(
@@ -1375,4 +1375,151 @@ fn provenance_survives_rule_lifecycle_transitions() {
         };
         canon.amend(&change);
     }
+}
+
+#[test]
+fn place_moves_change_appended_why_addendum_with_its_rule() {
+    let canon = Canon::new(|_| {});
+    canon.amend(&json!({
+        "op": "subgroup",
+        "standard": "STD-01",
+        "expect_version": 3,
+        "subgroup": "rust",
+        "action": "create",
+        "changelog": "creates the rust subgroup."
+    }));
+    canon.commit();
+
+    let first_addendum = "Addendum without Changed-in prefix: long lines wrap badly in git log.";
+    canon.amend(&json!({
+        "op": "change",
+        "standard": "STD-01",
+        "expect_version": 3,
+        "rule": "R3",
+        "text": "A commit body MUST wrap at 72 columns and explain why.",
+        "why": first_addendum,
+        "refs": ["qa-addendum-1"],
+        "changelog": "clarifies R3."
+    }));
+    canon.commit();
+
+    canon.amend(&json!({
+        "op": "place",
+        "standard": "STD-01",
+        "expect_version": 4,
+        "rule": "R3",
+        "subgroup": "rust",
+        "cluster": "Body",
+        "changelog": "moves R3 to rust subgroup."
+    }));
+    let common_why = canon.read("STD-01-commit-messages/why.md");
+    assert!(!common_why.contains("**R3.**"), "{common_why}");
+    assert!(!common_why.contains(first_addendum), "{common_why}");
+    assert!(!common_why.contains("qa-addendum-1"), "{common_why}");
+    let rust_why = canon.read("STD-01-commit-messages/rust/why.md");
+    assert!(rust_why.contains("- **R3.**"), "{rust_why}");
+    assert!(
+        rust_why.contains(
+            "Addendum without Changed-in prefix: long lines wrap badly in git log (qa-addendum-1)."
+        ),
+        "{rust_why}"
+    );
+    canon.commit();
+
+    let second_addendum = "Second addendum added inside the subgroup.";
+    canon.amend(&json!({
+        "op": "change",
+        "standard": "STD-01",
+        "expect_version": 5,
+        "rule": "R3",
+        "text": "A commit body MUST wrap at 72 columns and explain why it matters.",
+        "why": second_addendum,
+        "changelog": "clarifies R3 again."
+    }));
+    canon.commit();
+
+    canon.amend(&json!({
+        "op": "place",
+        "standard": "STD-01",
+        "expect_version": 6,
+        "rule": "R3",
+        "subgroup": "common",
+        "cluster": "Body",
+        "changelog": "moves R3 back to common."
+    }));
+    let rust_why = canon.read("STD-01-commit-messages/rust/why.md");
+    assert!(!rust_why.contains("**R3.**"), "{rust_why}");
+    assert!(
+        !rust_why.contains("Addendum without Changed-in prefix"),
+        "{rust_why}"
+    );
+    assert!(!rust_why.contains(second_addendum), "{rust_why}");
+    let common_why = canon.read("STD-01-commit-messages/why.md");
+    assert!(common_why.contains("- **R3.**"), "{common_why}");
+    assert!(
+        common_why.contains(
+            "Addendum without Changed-in prefix: long lines wrap badly in git log (qa-addendum-1)."
+        ),
+        "{common_why}"
+    );
+    assert!(common_why.contains(second_addendum), "{common_why}");
+}
+
+#[test]
+fn convert_moves_change_appended_why_addendum_with_its_rule() {
+    let format_one = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../canon-core/tests/fixture/canon"
+    );
+    let fx = Fixture::new();
+    let legacy = fx.elsewhere("legacy-canon");
+    copy_dir(Path::new(format_one), &legacy);
+    add_format_one(&legacy, WITH_PROFILE, &[1, 2, 3]);
+    fx.git(&legacy, &["init", "-q"]);
+    fx.git(&legacy, &["add", "-A"]);
+    fx.git(&legacy, &["commit", "-qm", "legacy"]);
+
+    let addendum = "Unprefixed addendum for R3.";
+    let change = json!({
+        "op": "change",
+        "standard": "STD-05",
+        "expect_version": 1,
+        "rule": "R3",
+        "text": "A Rust library MUST return a typed error, never a string, and attach context.",
+        "why": addendum,
+        "refs": ["qa-convert-1"],
+        "changelog": "clarifies R3."
+    });
+    let input = fx.elsewhere("legacy-change.json");
+    std::fs::write(&input, change.to_string()).unwrap();
+    let amended = fx
+        .cmd(&["amend", "--input", input.to_str().unwrap(), "--json"])
+        .current_dir(&legacy)
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(amended.status.code(), Some(0), "{}", text(&amended.stderr));
+
+    let canon = Canon::new(|dir| {
+        copy_dir(
+            &legacy.join("standards/STD-05-error-handling"),
+            &dir.join("standards/STD-05-error-handling"),
+        );
+    });
+    canon.amend(&json!({
+        "op": "convert",
+        "standard": "STD-05",
+        "expect_version": 2,
+        "concern": CONCERN,
+        "changelog": "converted to format 2."
+    }));
+    let common_why = canon.read("STD-05-error-handling/why.md");
+    assert!(!common_why.contains("**R3.**"), "{common_why}");
+    assert!(!common_why.contains(addendum), "{common_why}");
+    assert!(!common_why.contains("qa-convert-1"), "{common_why}");
+    let rust_why = canon.read("STD-05-error-handling/rust/why.md");
+    assert!(rust_why.contains("- **R3.**"), "{rust_why}");
+    assert!(
+        rust_why.contains("Unprefixed addendum for R3 (qa-convert-1)."),
+        "{rust_why}"
+    );
 }
