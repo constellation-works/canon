@@ -689,43 +689,88 @@ def renamed_from(base, rels):
     """Map each of `rels` that git detects as renamed since `base` to its path in `base`.
 
     Compares the working tree with `base`, so staged, unstaged and committed
-    renames all count. A scratch copy of the index and a scratch object
-    directory isolate `add --intent-to-add` (which writes the empty blob) from
-    the real index and object database, while `GIT_ALTERNATE_OBJECT_DIRECTORIES`
-    preserves reads from the effective repository and its existing alternates.
-    Ignored documents are recorded as well. Raises GitError when git fails.
+    renames all count. A scratch `GIT_DIR` (with `HEAD`, `commondir`, index and
+    any `sharedindex.*` copies) and a scratch object directory pre-populated
+    with the empty blob isolate `add --intent-to-add` and `diff` from the real
+    index, split-index state and object store, while
+    `GIT_ALTERNATE_OBJECT_DIRECTORIES` preserves reads from the effective
+    repository and its existing alternates. Ignored documents are recorded as
+    well. Raises GitError when git fails.
     """
     if not rels:
         return {}
+    git_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-dir")).rstrip("\r\n")
+    common_dir = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-common-dir")).rstrip("\r\n")
     index = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "index")).rstrip("\r\n")
     objects = os.fsdecode(_git("rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\r\n")
+    if not git_dir:
+        raise GitError("git did not report a git directory")
+    if not common_dir:
+        raise GitError("git did not report a common directory")
     if not objects:
         raise GitError("git did not report an objects directory")
-    scratch = tempfile.mkdtemp(prefix="doc-frontmatter-")
+    scratch = os.path.abspath(tempfile.mkdtemp(prefix="doc-frontmatter-"))
     try:
-        copy = os.path.join(scratch, "index")
+        scratch_git = os.path.join(scratch, "git")
+        os.makedirs(scratch_git)
+        try:
+            shutil.copyfile(os.path.join(git_dir, "HEAD"), os.path.join(scratch_git, "HEAD"))
+        except OSError as err:
+            raise GitError(f"could not copy git HEAD `{git_dir}`: {err}") from err
+        try:
+            with open(os.path.join(scratch_git, "commondir"), "wb") as handle:
+                handle.write(os.fsencode(common_dir) + b"\n")
+            try:
+                shutil.copyfile(
+                    os.path.join(git_dir, "config.worktree"),
+                    os.path.join(scratch_git, "config.worktree"),
+                )
+            except FileNotFoundError:
+                pass
+        except OSError as err:
+            raise GitError(f"could not stage scratch git metadata: {err}") from err
+        copy = os.path.join(scratch_git, "index")
         try:
             shutil.copyfile(index, copy)
         except FileNotFoundError:
             pass  # an empty index still lets git compare the tracked files
         except OSError as err:
             raise GitError(f"could not copy git index `{index}`: {err}") from err
+        try:
+            for entry in os.scandir(git_dir):
+                if entry.name.startswith("sharedindex.") and entry.is_file():
+                    shutil.copyfile(entry.path, os.path.join(scratch_git, entry.name))
+        except OSError as err:
+            raise GitError(f"could not copy git shared index from `{git_dir}`: {err}") from err
         scratch_objects = os.path.join(scratch, "objects")
         os.makedirs(scratch_objects)
+        base_env = {
+            **os.environ,
+            "GIT_DIR": scratch_git,
+            "GIT_WORK_TREE": os.fspath(ROOT),
+            "GIT_INDEX_FILE": copy,
+            "GIT_OBJECT_DIRECTORY": scratch_objects,
+        }
+        base_env.pop("GIT_COMMON_DIR", None)
+        # Pre-write the empty blob into scratch_objects without alternates so
+        # `add --intent-to-add` finds it locally instead of freshening an
+        # existing loose or packed empty blob in the real object store.
+        prep_env = dict(base_env)
+        prep_env.pop("GIT_ALTERNATE_OBJECT_DIRECTORIES", None)
+        _git("hash-object", "-w", "--stdin", env=prep_env)
         existing_alts = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         alternates = os.pathsep.join(
             part for part in (_quote_alt_dir(objects), existing_alts) if part
         )
         env = {
-            **os.environ,
-            "GIT_INDEX_FILE": copy,
-            "GIT_OBJECT_DIRECTORY": scratch_objects,
+            **base_env,
             "GIT_ALTERNATE_OBJECT_DIRECTORIES": alternates,
         }
         # -f: git refuses the whole `add` when one path is ignored, which would
-        # fail the check for every tracked edit. Scratch index and objects are
-        # discarded, so the real index and object store are never touched.
-        _git("add", "--intent-to-add", "-f", "--", *rels, env=env)
+        # fail the check for every tracked edit. -c core.splitIndex=false keeps
+        # `add` from splitting the scratch index, and scratch GIT_DIR keeps Git
+        # from reading or freshening any real `sharedindex.*` file.
+        _git("-c", "core.splitIndex=false", "add", "--intent-to-add", "-f", "--", *rels, env=env)
         out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
