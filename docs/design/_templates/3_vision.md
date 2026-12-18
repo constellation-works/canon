@@ -44,6 +44,6 @@ related_artifacts: []
 
 ## Task References
 
-- <public reference> — <verb phrase: what the task did>
+- <task ID> — <verb phrase: what the task did>
 
-> List public issues or pull requests cited above.
+> List every public task ID cited above as plain text.

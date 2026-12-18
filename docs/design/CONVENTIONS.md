@@ -5,7 +5,7 @@ status: Accepted
 type: design
 summary: How a feature's design docs under docs/design/ are laid out, what their frontmatter carries, and what earns a decision entry.
 created_date: 2026-09-26
-updated_date: 2026-12-06
+updated_date: 2026-12-17
 ---
 
 # Design Doc Conventions
@@ -16,10 +16,12 @@ template follows, and from STD-06.
 
 ## 1. Folder layout
 
-Copy [`1_scope.md`](_templates/1_scope.md) for a small change to an existing
-mechanism. Add `4_decisions.md` when a decision meets the criteria below.
-
-Use the full track for a subsystem that needs several design documents.
+Every new feature starts with `1_overview.md`, `2_design.md` and
+`4_decisions.md`; add `3_vision.md` when its direction needs to be recorded.
+Keep these documents concise for a small change to an existing mechanism.
+`1_scope.md` is a legacy format, not a starting point for new features. Migrate
+existing scope documents to `1_overview.md` and `2_design.md`, preserving their
+substance (STD-06 R2).
 
 ```
 docs/design/<feature>/
@@ -68,9 +70,11 @@ not assigned yet.
 Every numbered doc keeps the frontmatter from `_templates/` (`title` equals
 the H1, `status` is `Draft` until reviewed, then `Accepted`; `doc_role`
 matches the filename; `created_date` stays as first written and
-`updated_date` changes with every content edit, STD-06 R4). The entry document also carries the delivery `stage`
-and `next` step. Run `make feature-board` after changing either field. A
-document that cites public tasks ends with a **Task References** section.
+`updated_date` changes with every content edit, STD-06 R4). The entry document
+also carries the delivery `stage` and `next` step. Run `make feature-board`
+after changing either field. Every numbered design doc ends with a **Task
+References** list; cite each public task ID as plain text with a verb phrase
+saying what it did (STD-06 R13).
 
 ## 3. What earns a decision entry
 
@@ -81,9 +85,11 @@ A decision enters `4_decisions.md` through one of two doors:
 2. **It governs future decisions** — a standing rule a reader can apply to a
    case nobody has seen yet.
 
-Either way it names a real alternative and a non-trivial `Cost:`. Everything
-else is design prose in `2_design.md`. A departure from an adopted
-constellation standard is always a decision entry, citing `STD-nn@<version> §Rn`.
+Either way it names a real alternative and a non-trivial `Cost:`. Each entry
+also carries a `**Principles:**` line naming the canon principles that decided
+it and any principle traded off (STD-06 R16). Everything else is design prose
+in `2_design.md`. A departure from an adopted constellation standard is always
+a decision entry, citing `STD-nn@<version> §Rn`.
 
 A superseded entry stays in place (STD-06 R11). Its first line under the title
 is the bold label `**Superseded by:**` followed by a link to the successor's
@@ -99,6 +105,7 @@ moved while the decision stands.
 
 ## 4. Links and ids
 
-Link to repository files with relative paths. Cite public issues and pull
-requests with a phrase describing the change. Use placeholders in examples
-and help text. Private task IDs belong in the tracker.
+Link to repository files with relative paths. Cite public task IDs as plain
+text with a phrase describing the work. Cite public issues and pull requests
+with a phrase describing the change. Use placeholders in examples and help
+text; private task IDs belong in the tracker.
