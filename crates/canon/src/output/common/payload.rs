@@ -94,7 +94,8 @@ pub(crate) enum Failure {
 }
 
 /// The payload a command produced.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
 pub(crate) enum Payload {
     /// A lint of a canon.
     Lint(LintPayload),
@@ -144,91 +145,4 @@ pub(crate) enum Payload {
     Health(HealthPayload),
     /// What setup installed, removed or left.
     Setup(SetupPayload),
-}
-
-impl Payload {
-    /// What `--json` prints for this payload, and what an MCP tool returns:
-    /// one value, so the two surfaces cannot disagree (STD-01 R6, R10).
-    pub(crate) fn json(&self) -> Json<'_> {
-        match self {
-            Self::Lint(lint) => Json::Lint(lint),
-            Self::Init(init) => Json::Init(init),
-            Self::Migrate(migrate) => Json::Migrate(migrate),
-            Self::Adopt(adopt) => Json::Adopt(adopt),
-            Self::Amend(amend) => Json::Amend(amend),
-            Self::Reindex(reindex) => Json::Reindex(reindex),
-            Self::Fetch(fetch) => Json::Fetch(fetch),
-            Self::Sync(sync) => Json::Sync(sync),
-            Self::Foresight(foresight) => Json::Foresight(foresight),
-            Self::Check(check) => Json::Check(check),
-            Self::Resolve(resolve) => Json::Resolve(resolve),
-            Self::Certify(certify) => Json::Certify(certify),
-            Self::Audit(audit) => Json::Audit(audit),
-            Self::Baseline(baseline) => Json::Baseline(baseline),
-            Self::Due(due) => Json::Due(due),
-            Self::Status(status) => Json::Status(status),
-            Self::Item(item) => Json::Item(item),
-            Self::Inbox(list) => Json::Inbox(list),
-            Self::Upkeep(upkeep) => Json::Upkeep(upkeep),
-            Self::UpkeepKept(kept) => Json::UpkeepKept(kept),
-            Self::UpkeepClosed(closed) => Json::UpkeepClosed(closed),
-            Self::Import(imported) => Json::Import(imported),
-            Self::Health(health) => Json::Health(health),
-            Self::Setup(setup) => Json::Setup(setup),
-        }
-    }
-}
-
-/// A payload's machine form: each variant serializes as its own shape.
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum Json<'a> {
-    /// A lint's report.
-    Lint(&'a LintPayload),
-    /// The files a started canon wrote.
-    Init(&'a InitPayload),
-    /// The standards a migration wrote an index for.
-    Migrate(&'a MigratePayload),
-    /// The standards an adopter declares after the change.
-    Adopt(&'a AdoptPayload),
-    /// The files a change wrote.
-    Amend(&'a AmendPayload),
-    /// The standards a reindex looked at and the files it wrote.
-    Reindex(&'a ReindexPayload),
-    /// The mirror a fetch cloned or updated.
-    Fetch(&'a FetchPayload),
-    /// What a sync vendored and changed.
-    Sync(&'a SyncPayload),
-    /// The questions and their answers.
-    Foresight(&'a ForesightPayload),
-    /// What a check printed and each pin's distance.
-    Check(&'a CheckPayload),
-    /// The standards binding a change, and why.
-    Resolve(&'a ResolvePayload),
-    /// The ledger rows written and dropped.
-    Certify(&'a CertifyPayload),
-    /// The counts per rule and the bounded findings.
-    Audit(&'a AuditPayload),
-    /// The entries a baseline holds and those removed.
-    Baseline(&'a BaselinePayload),
-    /// Each standard's totals and the batch.
-    Due(&'a DuePayload),
-    /// A canon and its adopters, read.
-    Status(&'a StatusPayload),
-    /// One inbox item.
-    Item(&'a InboxItem),
-    /// The items a listing selected, and the bad rows.
-    Inbox(&'a InboxListPayload),
-    /// The candidates of each kind.
-    Upkeep(&'a UpkeepPayload),
-    /// The rule kept and why.
-    UpkeepKept(&'a UpkeepKeptPayload),
-    /// The line that closed a pass.
-    UpkeepClosed(&'a UpkeepClosedPayload),
-    /// The entries an import filed, found filed and skipped.
-    Import(&'a InboxImportPayload),
-    /// Each reading, available or with its reason.
-    Health(&'a HealthPayload),
-    /// What setup did for each provider, and what is left.
-    Setup(&'a SetupPayload),
 }

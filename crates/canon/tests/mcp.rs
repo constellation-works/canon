@@ -199,11 +199,21 @@ fn structured(result: &Value) -> Value {
 }
 
 #[test]
-fn lint_returns_a_failing_report_as_its_result_not_a_tool_error() {
+fn lint_reports_match_the_command_line() {
     // STD-01 R6, R10: the tool returns what `--json` prints; only the command
     // line exits 1 on a lint error.
     let fx = Fixture::new();
     let dir = fx.canon("canon");
+    let dir_arg = dir.to_str().unwrap();
+    let mut session = Session::start(&fx);
+    let result = session.call("lint", &json!({"dir": dir_arg}));
+    let cli = fx.run(&["lint", dir_arg, "--json"]);
+    assert_eq!(cli.status.code(), Some(0));
+    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(structured(&result), printed);
+    assert_eq!(printed["ok"], json!(true));
+    session.close();
+
     std::fs::remove_file(dir.join("standards/STD-01-todo-comments/why.md")).unwrap();
     let dir_arg = dir.to_str().unwrap();
     let mut session = Session::start(&fx);
