@@ -174,8 +174,16 @@ const ANSWERS: [(&str, Setup, Args); 26] = [
     }),
     ("resolve", synced, |ready| {
         (
-            json!({"standard": "STD-01", "dir": ready.dir()}),
-            words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
+            json!({"standard": "STD-01", "as_of": "2024-02-29", "dir": ready.dir()}),
+            words(&[
+                "resolve",
+                "--standard",
+                "STD-01",
+                "--as-of",
+                "2024-02-29",
+                "--dir",
+                ready.dir(),
+            ]),
         )
     }),
     ("certify", certifiable, |ready| {
@@ -439,14 +447,22 @@ const REFUSALS: [(&str, Setup, Args, &str); 26] = [
     ),
     (
         "resolve",
-        nothing,
+        synced,
         |ready| {
             (
-                json!({"standard": "STD-01", "dir": ready.dir()}),
-                words(&["resolve", "--standard", "STD-01", "--dir", ready.dir()]),
+                json!({"standard": "STD-01", "as_of": "2025-02-29", "dir": ready.dir()}),
+                words(&[
+                    "resolve",
+                    "--standard",
+                    "STD-01",
+                    "--as-of",
+                    "2025-02-29",
+                    "--dir",
+                    ready.dir(),
+                ]),
             )
         },
-        "adopt_not_declared",
+        "as_of_invalid",
     ),
     // AGENTS.md is tracked, and STD-01 binds only src/**.
     (

@@ -20,6 +20,7 @@ use crate::format::{Tree, part, vocabulary};
 use crate::worktree::{Error as WorktreeError, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use time::{Date, Month};
 
 /// One adopted standard as vendored.
 #[derive(Clone)]
@@ -246,11 +247,7 @@ enum Reduce {
 
 /// Resolve the change against the adopter at `root`.
 pub(super) fn resolve(root: &Path, ask: &Ask<'_>) -> Result<Outcome, Error> {
-    if let Some(given) = ask
-        .words
-        .as_of
-        .filter(|given| !crate::format::date::is_date(given))
-    {
+    if let Some(given) = ask.words.as_of.filter(|given| !is_calendar_date(given)) {
         return Err(Error::Refused {
             root: root.to_path_buf(),
             refusal: Refusal::AsOf(given.to_owned()),
@@ -259,6 +256,23 @@ pub(super) fn resolve(root: &Path, ask: &Ask<'_>) -> Result<Outcome, Error> {
     let mut loaded = load(root)?;
     let vendored = std::mem::take(&mut loaded.vendored);
     Ok(answer(&loaded, vendored, ask, Reduce::OverLimit))
+}
+
+/// Whether `text` is a real calendar date in the format's `YYYY-MM-DD` form.
+fn is_calendar_date(text: &str) -> bool {
+    if !crate::format::date::is_date(text) {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day)) = (
+        text.get(..4).and_then(|part| part.parse::<i32>().ok()),
+        text.get(5..7)
+            .and_then(|part| part.parse::<u8>().ok())
+            .and_then(|month| Month::try_from(month).ok()),
+        text.get(8..).and_then(|part| part.parse::<u8>().ok()),
+    ) else {
+        return false;
+    };
+    Date::from_calendar_date(year, month, day).is_ok()
 }
 
 /// Read the declaration at `root` and each adopted standard's vendored
