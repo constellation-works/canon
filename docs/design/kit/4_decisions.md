@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -230,7 +230,8 @@ the kit does not take.
 **Audited:** 2026-12-08 against STD-03@3 and STD-05@1; 2026-12-10 for the open
 points, the STD-02@14 §R33 recovery paths and the STD-01@6, STD-02@14,
 STD-04@3 and STD-09@6 citations; 2026-12-12 for the STD-04@3 §R8 platform note
-and the §R17 to §R20 child-wait bounds
+and the §R17 to §R20 child-wait bounds; 2026-12-18 for the STD-03@3 §R1
+single-flight gates in `setup` and `amend` (FR-0372 closed)
 
 ### Context
 
@@ -327,9 +328,11 @@ STD-02@14:
 
 STD-03@3:
 
-- **§R1, slow-work clause: met** for both holds that the gap FR-0216
-  (constellation inbox) named; see [Check and sync hold the worktree lock only
-  around reads and writes, never slow work](../0-canon/4_decisions.md#check-and-sync-hold-the-worktree-lock-only-around-reads-and-writes-never-slow-work).
+- **§R1, slow-work clause and single-flight exception: met** for both holds that the gap FR-0216
+  (constellation inbox) named — see [Check and sync hold the worktree lock only
+  around reads and writes, never slow work](../0-canon/4_decisions.md#check-and-sync-hold-the-worktree-lock-only-around-reads-and-writes-never-slow-work) —
+  and for the dedicated `setup` and `amend` single-flight gates (FR-0372 closed) — see
+  [Setup and amend take zero-wait single-flight gates outside store transactions](../0-canon/4_decisions.md#setup-and-amend-take-zero-wait-single-flight-gates-outside-store-transactions).
   `check` takes the shared worktree lock to recheck the pins and stamp the
   vendor generation, drops it before `check.sh` runs (`Script::run` in
   `app/check/run.rs`), and takes it again after to stamp once more, refusing a
@@ -341,9 +344,18 @@ STD-03@3:
   `git ls-files` and one `git hash-object` per file, all without the lock
   (`app/certify/write.rs`); it takes the exclusive worktree lock only to compare
   the stamps and write the ledger, and refuses a changed stamp as
-  `concurrent_edit`. None of these holds spans a subprocess, a directory scan
+  `concurrent_edit`. None of these worktree holds spans a subprocess, a directory scan
   of the repository or network I/O. A scan of the vendored directory for the
   stamp, as in `sync`, is metadata only.
+  `setup` (`app/setup/flow.rs:67`, `:151`) holds `<root>/setup.lock` and `amend`
+  (`app/amend/canon.rs:378`, shared with `inbox::write`, `reindex::write`,
+  `upkeep::keep` and `upkeep::close`) holds `<root>/amend-<16-hex>.lock` via
+  `Store::try_hold` (`canon-store/src/store.rs:169–177`) with `Duration::ZERO`.
+  Nothing waits on either gate (contenders on the same key fail at once with
+  `concurrent_edit`), each uses its own lock file disjoint from `store.db` and
+  other keys, and no SQLite transaction spans provider I/O (`setup` uses brief
+  `Store::write` transactions in `recovery.rs:92–94`, `:192–194` around file I/O;
+  `amend` opens no `Store` transaction).
 - **§R11: met; §R13: met except one kit path.** The kit's `Run` makes each
   child its own process-group leader (`cw-supervise` `run/supervise.rs:57` at
   rev 99619ff, which `Cargo.lock` pins). The call sites are `script/mod.rs:106`
@@ -510,15 +522,6 @@ instead, so it is not the route.
   hidden. Independent providers can proceed. This cannot recover differing
   unrecorded files from releases that had no journal. The broader question of
   the standard's scope remains with the canon.
-- **STD-03@3 §R1 for store locks: gap, FR-0372.** `setup`
-  (`app/setup/flow.rs`) holds its store lock across provider file
-  writes. `amend` (`app/amend/canon.rs:378`) holds its lock across the `git`
-  reads of HEAD and the canon tree (`Repository::commit`, `Repository::tree`)
-  and a scan of the canon directory (`Worktree::tree`). The holds are taken
-  with `try_hold`, so nothing waits on them, which is the shape of the
-  single-flight exception. The spans are unmeasured and the exception is not
-  claimed. The item asks to bound the spans or to claim the exception in a
-  decision.
 - **STD-03@3 §R13: gap in the kit, FR-0373.** The kit's `reap` returns
   without reaping the leader when the leader is still alive after the 2-second
   `REAP_WAIT` (`cw-supervise` `run/group.rs:21`, `reap` at :122, rev 99619ff).
