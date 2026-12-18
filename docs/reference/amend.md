@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 ---
 
 # Amend and reindex
@@ -673,22 +673,36 @@ Publication has separate race failures. For an existing index, the guarded repla
 stages the new bytes and compares the current bytes with the version it read just before
 renaming; if that comparison finds changed bytes while the path is still a regular file,
 the replacement fails with `concurrent_edit`. The comparison and rename are separate
-calls, so an edit after the last comparison can still be overwritten. For an index that
+calls, so an edit after the last comparison can still be overwritten.
+
+For an index that
 was missing at preflight, another process can create the path before `reindex` links its
-new file; that collision fails with `path_exists`. Either failure can follow earlier
+new file; when the hard-link attempt itself reports the destination as occupied, that
+collision fails with `path_exists`. When the earlier path check meets the new path as a
+link first, the same race fails with `path_link` instead.
+
+When the batch rollback's
+re-read meets that link, the outer error is `rollback_failed` with the link failure as
+its cause. Any of these publication failures can follow earlier
 published indexes, which `reindex` then tries to roll back.
 
 A failure while writing makes `reindex` try to roll back this run's writes, newest first.
 For a replaced index, rollback restores the prior bytes only when its checks still find
 the bytes this run wrote; if a check observes a missing path or different bytes, it does
 not write the prior bytes over that state. For a newly created index, it removes the file
-only while it still holds this run's bytes. Edits observed by these checks are therefore
+only while it still holds this run's bytes.
+
+Edits observed by these checks are therefore
 preserved, but the compare and rename are not atomic: an edit after the last comparison
 can still be overwritten, including during restoration. The failed file is part of the
 rollback when its publish landed before the failure: a rename for a replaced index, a
-hard link for a created one. When this batch rollback succeeds, the original failure code
-is retained: for example, `path_exists` for a new-index collision, `concurrent_edit` for
-a replacement conflict, or `io_failed`. A post-link cleanup failure inside creation can
+hard link for a created one.
+
+When this batch rollback succeeds, the original failure code
+is retained: for example, `path_exists` when the hard-link attempt reports the new-index
+destination as occupied, `concurrent_edit` for a replacement conflict, or `io_failed`.
+
+A post-link cleanup failure inside creation can
 instead produce `create_undo_failed`; its nested cleanup may leave a staged file containing
 this run's bytes even when the batch rollback succeeds. `rollback_failed` is the outer
 error used when restoring the batch also fails; it carries the original write error,
