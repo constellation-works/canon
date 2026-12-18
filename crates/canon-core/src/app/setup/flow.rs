@@ -192,7 +192,7 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
         );
     }
     let Tally {
-        reports,
+        mut reports,
         next,
         first_failure,
         succeeded,
@@ -202,6 +202,7 @@ pub(super) fn remove(ctx: &Ctx<'_>, named: &[Provider]) -> Result<Outcome, Error
     if any && !succeeded {
         return Err(first_failure.unwrap_or_else(|| Error::Conflict(refusals.join("; "))));
     }
+    reports.sort_by_key(|report| report.provider);
     Ok(Outcome {
         action: Action::Remove,
         providers: reports,

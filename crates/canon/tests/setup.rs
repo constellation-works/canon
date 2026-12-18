@@ -190,6 +190,56 @@ fn a_provider_failure_after_handling_files_is_named_in_table_output() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn removal_orders_reports_after_failed_codex_recovery() {
+    for format in ["json", "table"] {
+        let fx = Fixture::new();
+        home(&fx, ".claude");
+        home(&fx, ".codex");
+        assert_eq!(setup(&fx, &["--provider", "claude"]).0, Some(0));
+        let locked = fx.home().join(".agents/skills/canon/references");
+        std::fs::create_dir_all(&locked).unwrap();
+        set_mode(&fx.home().join(".agents"), 0o755);
+        set_mode(locked.parent().unwrap().parent().unwrap(), 0o755);
+        set_mode(locked.parent().unwrap(), 0o755);
+        set_mode(&locked, 0o555);
+        let (code, error) = setup(&fx, &["--provider", "codex"]);
+        assert_ne!(code, Some(0), "{error}");
+        let out = fx.run(&["setup", "--remove", "--format", format]);
+        assert!(out.status.success(), "{}", support::text(&out.stderr));
+        let text = support::text(&out.stdout);
+        if format == "json" {
+            let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(payload["providers"][0]["provider"], "claude");
+            assert_eq!(payload["providers"][0]["state"], "removed");
+            assert_eq!(payload["providers"][1]["provider"], "codex");
+            assert_eq!(payload["providers"][1]["state"], "skipped");
+            assert!(
+                payload["providers"][1]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Permission denied")
+            );
+        } else {
+            let claude = text
+                .lines()
+                .position(|line| line.contains("claude") && line.contains("removed"))
+                .unwrap();
+            let codex = text
+                .lines()
+                .position(|line| {
+                    line.contains("codex")
+                        && line.contains("skipped")
+                        && line.contains("Permission denied")
+                })
+                .unwrap();
+            assert!(claude < codex, "{text}");
+        }
+        set_mode(&locked, 0o755);
+    }
+}
+
 #[test]
 fn a_rerun_keeps_what_ships_and_preserves_an_edit_and_remove_leaves_it() {
     let fx = Fixture::new();
