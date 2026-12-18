@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # Amend and reindex
@@ -293,13 +293,19 @@ A later `lint` reports any citation it leaves broken.
 `amend` builds the result in memory and lints it before it writes. It takes a lock on the
 canon, so a second `amend` of the same canon meanwhile is refused as `concurrent_edit`.
 
-A failure while writing puts back each file it had written that still holds what it wrote, so
-the tree is as it was. Only when putting back also fails does `amend` exit with
-`rollback_failed`, naming the files that may hold some of the change.
+A refusal before the first write — validation, a version or lock check, or the recheck that
+no file changed while the change was prepared — writes nothing.
+
+A failure during a multi-file write rolls back newest first, putting back each file it had
+written that still holds what it wrote. A file holding intervening bytes from another writer
+holds nothing of this run and is left alone, so the foreign edits survive; the failure keeps
+its own code, such as `io_failed`, or `concurrent_edit` when a file changed mid-write. Only
+when putting back also fails does `amend` exit with `rollback_failed`, naming the files that
+may hold some of the change.
 
 ### Why `amend` refuses
 
-Each refusal writes nothing.
+Each refusal before the first write writes nothing.
 
 #### The change
 
