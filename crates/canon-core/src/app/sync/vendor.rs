@@ -544,12 +544,14 @@ fn read(
 pub(crate) fn locate(state: &State, url: &str, canon: Option<&Path>) -> Result<Located, GitError> {
     let search_path = state.search_path().cloned();
     if let Some(dir) = canon {
+        crate::git::mirror::validate_publication(url)?;
         return Ok(Located::Found(
             Repository::new(dir.to_path_buf(), search_path),
             "HEAD",
         ));
     }
     let Some(canons) = state.canons().cloned() else {
+        crate::git::mirror::validate_url(url)?;
         return Ok(Located::NoDataDir);
     };
     let mirror = Mirror::new(url, canons, Vec::new())?;

@@ -1,3 +1,5 @@
+//! STD-04 R23: Only direct calls exercise publication guards independently of mirror lookup.
+
 use crate::git::mirror::{Fetched, Mirror, key};
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
@@ -239,12 +241,20 @@ fn only_https_ssh_and_git_urls_are_fetched() {
 }
 
 #[test]
-fn published_refuses_a_remote_helper_before_git_runs() {
+fn published_refuses_unsafe_urls_before_git_runs() {
     let repository = crate::git::Repository::new(PathBuf::from("/c"), None);
     for url in [
         "fd::17",
         "ext::sh -c touch /tmp/x",
         "helper::ssh://host/canon",
+        "-option",
+        "https://host/\nrepo",
+        "https://user@host/repo",
+        "ssh://user:password@host/repo",
+        "git://user:password@host/repo",
+        "ssh://user%3Apassword@host/repo",
+        "user:password@host:repo",
+        "user:password%40host:repo",
     ] {
         let refused = crate::git::mirror::published(&repository, url, "0", Vec::new());
         assert_eq!(

@@ -28,7 +28,7 @@ use cw_testkit::Goldens;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use support::{ChildGuard, Fixture, pause, tree};
+use support::{ChildGuard, CommandDeadline, Fixture, pause, tree};
 
 /// The vendored directory's files a sync of STD-01 and STD-02 writes.
 const VENDORED: [&str; 22] = [
@@ -1648,6 +1648,109 @@ fn a_first_fetch_of_a_key_at_the_component_limit_clones_and_publishes_it() {
 }
 
 #[test]
+fn credentials_never_reach_git_or_reports() {
+    let fx = Fixture::new();
+    let (source, _) = canon(&fx);
+    let local = source.to_str().unwrap();
+    let url = served(&fx, "safe", &source);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let log = fx.elsewhere("argv");
+    let bin = fx.elsewhere("recorder/git");
+    let inherited = fx
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap();
+    support::write_executable(
+        &bin,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> {log:?}\ncase \"$*\" in *canary*) exit 1;; esac\nPATH={inherited:?} exec git \"$@\"\n"
+        ),
+    );
+    let mut path = bin.parent().unwrap().as_os_str().to_owned();
+    path.push(":");
+    path.push(inherited);
+    let run = |args: &[&str]| {
+        let out = fx
+            .cmd(args)
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output_with_deadline()
+            .unwrap();
+        assert!(
+            !std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .contains("canary"),
+            "Git argv"
+        );
+        assert!(!text(&out.stdout).contains("canary"));
+        assert!(!text(&out.stderr).contains("canary"));
+        out
+    };
+    let declaration = dir.join("canon.toml");
+    let safe = std::fs::read_to_string(&declaration).unwrap();
+    let unsafe_urls = [
+        "https://canary:pass@example.invalid/repo",
+        "https://canary@example.invalid/repo",
+        "https://user:p%40canary@example.invalid/repo",
+        "https://user%3Acanary%40example.invalid/repo",
+        "ssh://git:canary@[::1]/repo",
+        "ssh://git%3acanary@host/repo",
+        "git:canary@host:repo",
+    ];
+    let refuse = || {
+        for unsafe_url in unsafe_urls {
+            std::fs::write(&declaration, safe.replace(&url, unsafe_url)).unwrap();
+            for args in [
+                &["fetch", "--json"][..],
+                &["sync", "--json"],
+                &["sync", "--canon", local, "--json"],
+            ] {
+                let out = run(args);
+                assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+                let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+                assert_eq!(error["code"], "canon_url_invalid");
+            }
+        }
+    };
+    refuse();
+    assert!(!fx.root().join("canons").exists());
+    std::fs::write(&declaration, &safe).unwrap();
+    let first = run(&["fetch", "--json"]);
+    let payload: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let mirror = PathBuf::from(payload["mirror"].as_str().unwrap());
+    assert!(run(&["fetch"]).status.success());
+    assert!(run(&["sync"]).status.success());
+    assert!(run(&["sync", "--canon", local]).status.success());
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains(&url) && calls.contains("clone") && calls.contains("ls-remote"));
+    refuse();
+    let explicit = run(&["check", "--canon", local, "--json"]);
+    assert!(text(&explicit.stderr).contains("canon_url_invalid"));
+    let offline = run(&["check", "--json"]);
+    assert!(offline.status.success(), "{offline:?}");
+    assert!(text(&offline.stderr).contains("canon_url_invalid"));
+    let config = std::fs::read_to_string(mirror.join(".git/config")).unwrap();
+    assert!(config.contains(&url) && !config.contains("canary"));
+    std::fs::write(&declaration, &safe).unwrap();
+    let config_path = mirror.join(".git/config");
+    std::fs::write(config_path, config.replace(&url, unsafe_urls[0])).unwrap();
+    for command in ["fetch", "sync"] {
+        let mismatch = run(&[command, "--json"]);
+        assert_eq!(mismatch.status.code(), Some(1));
+        assert!(text(&mismatch.stderr).contains("mirror_mismatch"));
+    }
+    let check = run(&["check", "--json"]);
+    assert!(check.status.success() && text(&check.stderr).contains("mirror_mismatch"));
+    assert!(
+        !std::fs::read_to_string(fx.root().join("audit.jsonl"))
+            .unwrap()
+            .contains("canary")
+    );
+}
+
+#[test]
 fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
     let fx = Fixture::new();
     let (canon, _) = canon(&fx);
@@ -1670,10 +1773,12 @@ fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
         &[
             "config",
             "remote.origin.url",
-            "https://example.invalid/other",
+            "https://user:canary@example.invalid/other",
         ],
     );
 
+    // Even a matching final entry must not conceal the first fetch URL.
+    fx.git(&mirror, &["config", "--add", "remote.origin.url", &url]);
     let refetch = run_in(&fx, &dir, &["fetch", "--json"]);
     let resync = run_in(&fx, &dir, &["sync", "--json"]);
 
@@ -1688,6 +1793,7 @@ fn fetch_uses_only_https_ssh_and_git_and_refuses_a_mirror_of_another_url() {
         assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "mirror_mismatch");
+        assert!(!text(&out.stderr).contains("canary"));
     }
 }
 
@@ -1699,9 +1805,8 @@ fn an_ipv6_literal_canon_url_that_git_reads_fetches_and_syncs_and_a_helper_is_st
     // form; each `insteadOf` makes the URL a local clone, so no network is reached.
     let ssh = "ssh://git@[::1]/canon.git";
     let scp = "git@[::1]:canon.git";
-    serve_as(&fx, ssh, &canon);
-    serve_as(&fx, scp, &canon);
-    for (name, url) in [("ssh", ssh), ("scp", scp)] {
+    for (name, url) in [("ssh", ssh), ("scp", scp), ("native", "git://host/canon")] {
+        serve_as(&fx, url, &canon);
         let dir = adopter_of(&fx, name, url, &["STD-01"]);
         let fetched = run_in(&fx, &dir, &["fetch", "--json"]);
         assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));

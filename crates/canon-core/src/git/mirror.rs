@@ -29,6 +29,9 @@ const DEADLINE: Duration = Duration::from_secs(300);
 /// The most `ls-remote` output read: a remote may hold many branches.
 const LISTING: usize = 16 << 20;
 
+/// Placeholder for URL fields in public errors.
+const REDACTED: &str = "[redacted]";
+
 /// Marks a first clone whose default has not yet been settled.
 const UNSETTLED: &str = ".canon-unsettled";
 
@@ -51,7 +54,7 @@ impl Mirror {
     /// # Errors
     ///
     /// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds
-    /// a control character, or leaves no name for its directory;
+    /// a control character, embeds credentials, or leaves no name for its directory;
     /// [`Error::UrlUnsupported`] when it is not `https://`, `ssh://`,
     /// `git://` or the ssh form `[user@]host:path`, so a local path, `file://`
     /// or a remote helper (`<helper>::`) is never fetched.
@@ -60,16 +63,11 @@ impl Mirror {
         canons: PathBuf,
         vars: Vec<(OsString, OsString)>,
     ) -> Result<Self, Error> {
-        let invalid = || Error::UrlInvalid {
-            url: url.to_owned(),
-        };
-        if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
-            return Err(invalid());
-        }
-        let key = key(url).ok_or_else(invalid)?;
+        validate_url(url)?;
+        let key = key(url).ok_or_else(invalid_url)?;
         if !supported(url) {
             return Err(Error::UrlUnsupported {
-                url: url.to_owned(),
+                url: REDACTED.to_owned(),
             });
         }
         Ok(Self {
@@ -203,8 +201,8 @@ impl Mirror {
             Some(found) if found == self.url => Ok(()),
             found => Err(Error::MirrorMismatch {
                 mirror: self.path().display().to_string(),
-                url: self.url.clone(),
-                origin: found.unwrap_or_else(|| "none".to_owned()),
+                url: REDACTED.to_owned(),
+                origin: if found.is_some() { REDACTED } else { "none" }.to_owned(),
             }),
         }
     }
@@ -300,7 +298,7 @@ impl WithdrawalFailure {
 /// # Errors
 ///
 /// [`Error::UrlInvalid`] when the URL is empty, starts with `-`, holds a
-/// control character or names a remote helper; [`Error`] when the remote
+/// control character, embeds credentials or names a remote helper; [`Error`] when the remote
 /// cannot be listed or fetched from, or `git` fails.
 pub(crate) fn published(
     repository: &Repository,
@@ -308,15 +306,7 @@ pub(crate) fn published(
     commit: &str,
     vars: Vec<(OsString, OsString)>,
 ) -> Result<Option<bool>, Error> {
-    if url.is_empty()
-        || url.starts_with('-')
-        || url.chars().any(char::is_control)
-        || remote_helper(url)
-    {
-        return Err(Error::UrlInvalid {
-            url: url.to_owned(),
-        });
-    }
+    validate_publication(url)?;
     let git = Git::operator(repository.root("ls-remote")?, vars).deadline(DEADLINE);
     let listed = git
         .run(
@@ -689,6 +679,67 @@ pub(crate) fn key(url: &str) -> Option<String> {
         let _infallible = write!(key, "{byte:02x}");
     }
     Some(key)
+}
+
+/// Keep the public error fields safe even in debug output.
+fn invalid_url() -> Error {
+    Error::UrlInvalid {
+        url: REDACTED.to_owned(),
+    }
+}
+
+/// Reject secrets before deriving a mirror path, reporting a URL or calling Git.
+/// Only SSH accepts a login. Keep authorities literal so decoding cannot
+/// introduce a password separator or an extra userinfo delimiter.
+pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
+    if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
+        return Err(invalid_url());
+    }
+    let (authority, ssh) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.split('/').next().unwrap_or_default();
+            if host.is_empty() && scheme != "file" {
+                return Err(invalid_url());
+            }
+            (host, scheme == "ssh")
+        }
+        None => {
+            // In user:password@host:path the first colon looks like an
+            // scp path separator. Inspect the login before splitting there.
+            let first = url.split('/').next().unwrap_or_default();
+            if first.contains("%40")
+                || first
+                    .split_once('@')
+                    .is_some_and(|(login, _)| login.contains(':'))
+            {
+                return Err(invalid_url());
+            }
+            let Some((host, _)) = scp_split(url) else {
+                return Ok(());
+            };
+            if host.contains('/') {
+                return Ok(());
+            }
+            (host, true)
+        }
+    };
+    if authority.contains('%')
+        || authority.split_once('@').is_some_and(|(login, host)| {
+            !ssh || login.is_empty() || login.contains(':') || host.is_empty() || host.contains('@')
+        })
+    {
+        return Err(invalid_url());
+    }
+    Ok(())
+}
+
+/// Publication may read a local path, but never invoke a remote helper.
+pub(crate) fn validate_publication(url: &str) -> Result<(), Error> {
+    validate_url(url)?;
+    if remote_helper(url) {
+        return Err(invalid_url());
+    }
+    Ok(())
 }
 
 /// Whether `url` is in a transport a fetch uses: `https://`, `ssh://`,

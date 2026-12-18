@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-15
+updated_date: 2026-12-17
 ---
 
 # Adopt, fetch and sync
@@ -119,7 +119,9 @@ canon sync --canon . --to HEAD --json
 
 Accepted URL forms are `https://`, `ssh://`, `git://` and the SSH shorthand `[user@]host:path`, where `host` may be a bracketed IPv6 address such as `[::1]`. A local path, `file://` URL or remote helper is refused (`canon_url_unsupported`, exit 2); read a local clone with `canon sync --canon <dir>` instead.
 
-An empty URL, one starting with `-`, one containing a control character or one that yields no directory name is refused with `canon_url_invalid` (exit 2). A mirror whose `remote.origin.url` differs from `[adopt] canon` is refused by both `fetch` and `sync` (`mirror_mismatch`).
+Keep credentials out of `[adopt] canon`. Use a Git credential helper for HTTPS and omit even a username from the URL. SSH accepts login names such as `git@host:org/canon.git`. Passwords and percent escapes in the authority (the login, host and port) are refused with `canon_url_invalid`, including when `sync --canon` checks publication. Git receives accepted URLs as arguments and stores the clone URL in the mirror.
+
+An empty URL, one starting with `-`, one containing a control character or one that yields no directory name is refused with `canon_url_invalid` (exit 2). A mirror without exactly one `remote.origin.url` matching `[adopt] canon` is refused by both `fetch` and `sync` (`mirror_mismatch`).
 
 The default commit a sync vendors is the remote's `HEAD`: a symbolic `HEAD`, or a detached `HEAD` at the tip of exactly one branch, which Git infers. When the remote has none (empty, unborn, dangling, or detached at zero or multiple branch tips), initial fetches and updates succeed with `commit: null` and clear any earlier default until the remote has one again.
 
@@ -197,7 +199,7 @@ This check applies with `--canon` and `--to` as well, so an unpushed commit in a
 |---|---|---|
 | Commit not on any branch or tag | `canon_commit_unpublished` | Writes nothing to adopter; clone refs unchanged (objects may be fetched); names commit and advises landing it in the canon first |
 | Shallow clone cannot prove reachability | `shallow_clone` | Writes nothing to adopter; clone refs unchanged (objects may be fetched); run `git fetch --unshallow` or pass a full clone |
-| Source URL unreadable or timed out | `canon_source_unreadable` | Writes nothing to adopter (objects may be fetched); covers network, access, missing repo, deadline, empty, `-`, control char or remote helper |
+| Source URL unreadable or timed out | `canon_source_unreadable` | Writes nothing to adopter (objects may be fetched); covers network, access, missing repo, deadline |
 
 A commit that an advertised branch or tag reaches is accepted from a shallow clone too.
 
@@ -228,7 +230,7 @@ Every refusal below leaves your repository unchanged (for publication-check fail
 | Lint code (`adopt_not_declared`, `config_invalid`, etc.) | 1 | `[adopt]` declaration is missing or rejected by `canon lint` |
 | `canon_not_fetched` | 1 | No mirror exists for `[adopt] canon` and `--canon` was not passed |
 | `canon_url_unsupported` | 2 | Mirror URL is not `https://`, `ssh://`, `git://` or `[user@]host:path` |
-| `canon_url_invalid` | 2 | Mirror URL is empty, starts with `-`, has a control character or yields no name |
+| `canon_url_invalid` | 2 | Invalid URL, embedded credentials, escaped authority, remote helper with `--canon` or missing mirror name |
 | `mirror_mismatch` | 1 | Existing mirror's `remote.origin.url` differs from `[adopt] canon` |
 | `canon_invalid` | 1 | Canon commit lacks `canon.toml` or `[canon]`, or holds an unreadable standard |
 | `format_unsupported` | 1 | Canon, adopter `[adopt] format`, or `canon.lock` uses a format this tool does not read |

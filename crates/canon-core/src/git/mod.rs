@@ -841,26 +841,26 @@ pub enum Error {
         detail: String,
     },
     /// A canon URL a mirror cannot be made from.
-    #[error("{url:?} is not a canon URL")]
+    #[error("invalid canon URL. Use a repository address without embedded credentials")]
     UrlInvalid {
-        /// The URL as given.
+        /// Redacted because the rejected address may contain credentials.
         url: String,
     },
     /// A canon URL in a transport a fetch does not use: only `https://`,
     /// `ssh://`, `git://` and the ssh form `host:path`.
-    #[error("{url:?}: a canon is fetched only over https, ssh or git")]
+    #[error("a canon is fetched only over https, ssh or git")]
     UrlUnsupported {
-        /// The URL as given.
+        /// Redacted because the rejected address may contain credentials.
         url: String,
     },
     /// The mirror at the URL's directory was cloned from another URL.
-    #[error("the mirror {mirror} for {url} was cloned from {origin}")]
+    #[error("the origin of mirror {mirror} does not match the declared canon URL")]
     MirrorMismatch {
         /// The mirror's directory.
         mirror: String,
-        /// The declared URL.
+        /// Redacted declaration.
         url: String,
-        /// The mirror's `remote.origin.url`, or `none`.
+        /// Redacted origin, or `none` when absent.
         origin: String,
     },
     /// `git` printed something this module cannot read.
@@ -1043,7 +1043,10 @@ fn origin(git: &Git) -> Result<Option<String>, Error> {
     let reply = git
         .run(
             &Call::new("config")
-                .flag("--get")
+                // Git fetch uses the first URL, whereas --get returns the last.
+                // Keep embedded separators so multiple origins never match.
+                .flag("--null")
+                .flag("--get-all")
                 .flag("remote.origin.url")
                 .exits(&[0, 1]),
         )
@@ -1052,7 +1055,7 @@ fn origin(git: &Git) -> Result<Option<String>, Error> {
         return Ok(None);
     }
     String::from_utf8(reply.stdout)
-        .map(|text| Some(text.trim_end_matches('\n').to_owned()))
+        .map(|text| Some(text.strip_suffix('\0').unwrap_or(&text).to_owned()))
         .map_err(|_| Error::Unreadable { call: "config" })
 }
 

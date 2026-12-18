@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-12
+updated_date: 2026-12-17
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -457,11 +457,12 @@ STD-05@1:
   The inbox and scribe programs get `PATH`, `HOME` and the variables the
   operator names (`script/call.rs:15`, :89; `app/inbox/host.rs:32`). Git gets
   `FETCH_VARS` (`composition.rs:30–50`). No `CANON_*` variable is in any list.
-- **§R12: gap, FR-0219** (constellation inbox), *mirror URL credentials*; not a
-  recorded deviation. The clone (`git/mirror.rs:146–149`) and `ls-remote`
-  (:319–320) pass the mirror URL in argv, and `supported()` (:694–696) accepts an
-  `https://` URL with userinfo. Git also records the URL, userinfo included, as
-  the mirror's `remote.origin.url`, which `verify` compares (:197).
+- **§R12 met (FR-0219 closed).** In `git/mirror.rs`, mirror construction
+  and publication reject HTTPS userinfo, passwords and percent escapes in
+  the authority before Git receives the URL. SSH permits a login name.
+  `sync::locate` also checks the declaration with `--canon`, before sync or
+  check can report it. Origin mismatches disclose neither URL. The recording
+  Git fixture in `tests/sync.rs` checks arguments, output, audit and origin.
 - **§R13, §R14: met for the inbox, the one store that holds free text.** Every
   inbox writer passes its free text through one redactor before it is stored or
   sent to a command backend: `file` (and the scribe import, which files through
@@ -479,13 +480,11 @@ STD-05@1:
   per writer checks its durable output. A secret under a variable name outside
   `SECRET_VARS` is caught only when it has a known shape. The audit log and the
   logs are the kit's, and canon gives them no item text.
-- **§R15: met, except for the userinfo URL.** canon reads the operator's git
-  credentials where the operator keeps them, through named pass-through
-  variables (`SSH_AUTH_SOCK`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH_COMMAND` in
-  `composition.rs:30`). It copies none of them into its own state, except that a
-  mirror URL with userinfo is stored as the mirror's `remote.origin.url`, which
-  `verify` compares (`git/mirror.rs:197`). That case breaches §R15 as well as
-  §R12, and the §R12 gap, FR-0219, covers it.
+- **§R15 met.** Git uses the operator's credential helpers and SSH agent
+  through operator configuration and the named environment in
+  `composition.rs`. The §R12 guard keeps embedded credentials out of new
+  mirrors and locks. Existing mirrors must have exactly one matching
+  `remote.origin.url`. Canon refuses a mismatch without rewriting it.
 - **§R20: met as operator-initiated.** The network is reached only by
   `canon fetch` (`app/fetch/update.rs:24`) and by the publication probe in
   `canon sync` (`app/sync/vendor.rs:316`). `canon check` makes no network request.
