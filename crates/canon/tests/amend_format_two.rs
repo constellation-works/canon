@@ -1823,3 +1823,57 @@ fn format_two_books_share_expectation_and_pending_version_checks() {
         }),
     );
 }
+
+#[test]
+fn exhausted_book_rejects_mismatched_working_version() {
+    let canon = Canon::new(|dir| {
+        edit(
+            &dir.join("standards/STD-02-todo-comments/STD-02.md"),
+            "version: 2",
+            &format!("version: {}", u32::MAX),
+        );
+    });
+    let main = canon.dir.join("standards/STD-02-todo-comments/STD-02.md");
+    edit(&main, &format!("version: {}", u32::MAX), "version: 2");
+    canon.refused(
+        "pending_version_invalid",
+        &json!({"op": "place", "standard": "STD-02",
+        "expect_version": u32::MAX, "rule": "R2", "subgroup": "rust", "changelog": "moves R2."}),
+    );
+}
+
+#[test]
+fn book_version_limit_refuses_bumps_but_allows_reclassifying() {
+    let canon = Canon::new(|dir| {
+        edit(
+            &dir.join("standards/STD-02-todo-comments/STD-02.md"),
+            "version: 2",
+            &format!("version: {}", u32::MAX - 1),
+        );
+    });
+    let mut change = json!({"op": "place", "standard": "STD-02", "expect_version": u32::MAX - 1,
+        "rule": "R2", "subgroup": "rust", "changelog": "moves R2."});
+    let out = canon.amend(&change);
+    assert_eq!(out["to_version"], u32::MAX);
+    let joined = canon.amend(&json!({"op": "place", "standard": "STD-02",
+        "expect_version": u32::MAX - 1, "rule": "R2", "subgroup": "common",
+        "changelog": "moves R2 back."}));
+    assert_eq!(joined["to_version"], u32::MAX);
+    assert_eq!(joined["pending"], true);
+    canon.commit();
+    change["expect_version"] = json!(u32::MAX);
+    change["subgroup"] = json!("rust");
+    change["cluster"] = json!("Form");
+    canon.refused("version_exhausted", &change);
+    canon.refused(
+        "version_exhausted",
+        &json!({"op": "transfer", "standard": "STD-01",
+        "expect_version": 3, "rule": "R1", "to": "STD-02", "cluster": "Form",
+        "changelog": "transfers R1."}),
+    );
+    let out = canon.amend(
+        &json!({"op": "place", "standard": "STD-02", "expect_version": u32::MAX,
+        "rule": "R2", "cluster": "Comments", "changelog": "files R2."}),
+    );
+    assert_eq!(out["to_version"], u32::MAX);
+}

@@ -588,6 +588,54 @@ fn a_working_tree_two_versions_ahead_is_refused() {
 }
 
 #[test]
+fn exhausted_head_rejects_mismatched_working_version() {
+    let canon = Canon::new();
+    let head = canon.head_version("STD-11").unwrap();
+    let main = canon.read("STD-11", "main");
+    let max = main.replacen(
+        &format!("version: {head}"),
+        &format!("version: {}", u32::MAX),
+        1,
+    );
+    canon.write("STD-11", "main", &max);
+    canon.commit("exhausted version");
+    canon.write("STD-11", "main", &main);
+    canon.refused(
+        "pending_version_invalid",
+        json!({"op": "change", "standard": "STD-11",
+        "rule": "R1", "text": "Updated.", "changelog": "changed."}),
+    );
+}
+
+#[test]
+fn version_limit_refuses_bumps_but_allows_editorial() {
+    let canon = Canon::new();
+    let head = canon.head_version("STD-11").unwrap();
+    let main = canon.read("STD-11", "main").replacen(
+        &format!("version: {head}"),
+        &format!("version: {}", u32::MAX - 1),
+        1,
+    );
+    canon.write("STD-11", "main", &main);
+    canon.commit("near version limit");
+    let change = json!({"op": "change", "standard": "STD-11", "rule": "R1",
+        "text": "Updated.", "changelog": "changed."});
+    let out = canon.amend(change.clone());
+    assert_eq!(out["to_version"], u32::MAX);
+    let joined = canon.amend(json!({"op": "change", "standard": "STD-11", "rule": "R3",
+        "text": "Another update.", "changelog": "changed another rule."}));
+    assert_eq!(joined["to_version"], u32::MAX);
+    assert_eq!(joined["pending"], true);
+    canon.commit("last version");
+    canon.refused("version_exhausted", change);
+    let out = canon.amend(
+        json!({"op": "editorial", "standard": "STD-11", "rule": "R2",
+        "text": "Reworded, same meaning.", "why": "Plainer words.", "changelog": "reworded."}),
+    );
+    assert_eq!(out["to_version"], u32::MAX);
+}
+
+#[test]
 fn editorial_keeps_the_version_and_adds_an_editorial_entry() {
     let canon = Canon::new();
     for id in ["STD-11", "STD-05"] {
