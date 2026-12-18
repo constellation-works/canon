@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: 0-canon
 type: design
@@ -849,20 +849,20 @@ transactions (`Store::write` / `store.db`).
 - **Setup gate (`<root>/setup.lock`).**
   - **Key, holders and contenders:** `LOCK = "setup"` (`setup/flow.rs:14`), mapping to
     `<root>/setup.lock`. The sole holders and contenders are `setup::flow::install`
-    (`flow.rs:67`) and `setup::flow::remove` (`flow.rs:151`), both sharing the single key because
+    (`flow.rs:83`) and `setup::flow::remove` (`flow.rs:167`), both sharing the single key because
     both mutate the shared `setup` / `setup_pending` tables and user-scope provider trees
     (`~/.claude`, `~/.agents/skills/canon`, `~/.gemini/config/plugins/canon`).
-  - **Zero-wait contention path:** Both `install` (`flow.rs:67`) and `remove` (`flow.rs:151`)
+  - **Zero-wait contention path:** Both `install` (`flow.rs:85`) and `remove` (`flow.rs:169`)
     call `store.try_hold(LOCK)?.ok_or(Error::Busy)?` before `recover`, before
     `store.read_before_write()?.setup().all()?`, and before inspecting or touching any provider
     directory. `Error::Busy` translates to `Kind::Refused` with code `concurrent_edit`
     (`setup/mod.rs:207`, `:217`) and writes nothing to provider files, `setup`, or
     `setup_pending`.
   - **Protected work, transaction split and release boundary:** `_hold` stays in scope across
-    `recover` (`flow.rs:69`, `:153`, `:214–239`), reading published receipts via
-    `Store::read_before_write` (`flow.rs:70`, `:154`), checking `Worktree::root_private`,
+    `recover` (`flow.rs:87`, `:171`, `:228–266`), reading published receipts via
+    `Store::read_before_write` (`flow.rs:88`, `:172`), checking `Worktree::root_private`,
     `guarded`, and `plugin_installed`, and running each provider's `Decision::install` /
-    `Decision::remove` and `decision.start` (`flow.rs:118–119`, `:184–185`;
+    `Decision::remove` and `decision.start` (`flow.rs:136–137`, `:197–198`;
     `crates/canon-core/src/app/setup/recovery.rs:83–96`, `:164–203`). Fresh work in
     `Decision::start` first validates the in-memory decision (`Decision::validate`,
     `crates/canon-core/src/app/setup/recovery.rs:128–162`) and reads removal-aside paths with
@@ -876,9 +876,10 @@ transactions (`Store::write` / `store.db`).
     (`recovery.rs:198–202`; `crates/canon-store/src/repository/setup.rs:101–118`). A successful
     fresh operation therefore uses two
     transactions per provider, with neither transaction open during provider file changes.
-    On restart, `recovery::recover` (`crates/canon-core/src/app/setup/recovery.rs:207–243`)
+    On restart, `recovery::recover` (`crates/canon-core/src/app/setup/recovery.rs:215–262`)
     validates the persisted decision's digest, round-trip, fields, target and guards
-    (`recovery.rs:212–236`), then calls `decision.apply` directly (`recovery.rs:242`) without
+    (`recovery.rs:220–254`; install guards `:229–247`, remove guards `:248–253`),
+    then calls `decision.apply` directly (`recovery.rs:260`) without
     another `decide`. `Decision::apply` checks the provider root
     before changing files and, on success, publishes the receipt rows and clears the pending
     decision together through `replace` in one transaction
