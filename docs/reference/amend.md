@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-25
+updated_date: 2026-12-26
 ---
 
 # Amend and reindex
@@ -669,19 +669,22 @@ standards directory. `files` lists the paths written, relative to the root.
 Before writing, `reindex` lints the canon as it would then be. It takes the shared per-canon
 lock also held by `amend` and upkeep writes (`upkeep keep`, `upkeep close`). The lock name
 hashes the canon root after resolving links and spellings, and the lock file lives in the
-data directory ([Settings](settings.md#data-directory-and-permissions)), so only writers
-sharing both the resolved canon directory and the data directory contend; writers with
-different data directories take different lock files and do not exclude each other. The
-lock serializes those writers but not independent edits to index files.
+data directory ([Settings](settings.md#data-directory-and-permissions)).
+
+So only writers sharing both the resolved canon directory and the data directory contend;
+writers with different data directories take different lock files and do not exclude each
+other. The lock serializes those writers but not independent edits to index files.
 
 Validation refusals and pre-write contention listed under [Why `reindex` refuses](#why-reindex-refuses)
 happen before publication, so they write no indexes. There, `concurrent_edit` has two
 distinct pre-publication causes: a busy lock — another holder of the shared per-canon
 lock, an `amend`, a `reindex`, or an upkeep write sharing both the resolved canon
 directory and the data directory — or a local file check finding an index file changed
-while the indexes were prepared. The lock is taken before the format check, so under the
-same data directory a concurrent upkeep write can refuse a `reindex` of a format 1 canon
-with `concurrent_edit` even though format 1 otherwise writes nothing.
+while the indexes were prepared.
+
+The lock is taken before the format check, so under the same data directory a concurrent
+upkeep write can refuse a `reindex` of a format 1 canon with `concurrent_edit` even though
+format 1 otherwise writes nothing.
 
 Publication has separate race failures. For an existing index, the guarded replacement
 stages the new bytes and compares the current bytes with the version it read just before
@@ -735,7 +738,7 @@ Each refusal writes nothing.
 | `index_invalid` | A standard's `rules.toml` is missing or invalid |
 | `layout_invalid` | An `INDEX.md` is not a regular file |
 | `unknown_standard` | `--standard` names a standard the canon lacks |
-| `concurrent_edit` | Before publication: a busy lock — another `amend`, `reindex`, or upkeep write (`upkeep keep`, `upkeep close`) sharing both the resolved canon directory and the data directory holds the shared per-canon lock — or the local pre-write check found a file changed while the indexes were prepared; publication can also use this code for a replacement conflict |
+| `concurrent_edit` | Before publication: a busy shared per-canon lock held by another `amend`, `reindex` or upkeep write sharing the canon and data directories, or a pre-write check finding a file changed; publication can also use this code for a replacement conflict |
 
 #### While writing
 
