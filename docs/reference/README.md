@@ -2,7 +2,7 @@
 type: guide
 summary: Subject index of canon's command reference pages, with shared command-line output and error behaviour.
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # Command reference
@@ -19,7 +19,7 @@ For day-to-day use start with the [guide](../usage.md), or browse all documentat
 ## Adopting a canon
 
 - [Adopt, fetch and sync](adopt.md): `canon adopt`, `canon fetch` and `canon sync`.
-- [Status](status.md): `canon status`, adopter reports, integrity and unpublished pin audits.
+- [Status](status.md): `canon status`, adopter pins, integrity and unpublished pin audits.
 
 ## Checking a repository
 

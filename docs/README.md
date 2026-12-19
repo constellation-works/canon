@@ -2,7 +2,7 @@
 type: guide
 summary: Start page for canon's documentation, organized by subject from setup and adoption through checking, authoring and maintainer guides.
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # canon documentation
@@ -21,7 +21,7 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 ## Adopting a canon
 
 - [Adopt, fetch and sync](reference/adopt.md): declaring adopted standards, mirroring a canon and vendoring pinned copies.
-- [Status](reference/status.md): auditing adopter pins, integrity, upkeep cadence, inbox counts and status reports offline.
+- [Status](reference/status.md): auditing adopter pins, integrity, upkeep cadence and inbox counts offline.
 - [Format](format.md): how a canon and an adopter's vendored copy lay out their files, rules, checks, lock and baselines.
 
 ## Checking a repository

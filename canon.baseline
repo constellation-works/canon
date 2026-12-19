@@ -87,7 +87,6 @@ STD-12 §R27	1	crates/canon-core/src/app/setup/provider.rs
 STD-12 §R27	1	crates/canon-core/src/app/setup/tests/flow.rs
 STD-12 §R27	2	crates/canon-core/src/app/status/mod.rs
 STD-12 §R27	1	crates/canon-core/src/app/status/read.rs
-STD-12 §R27	1	crates/canon-core/src/app/status/report.rs
 STD-12 §R27	1	crates/canon-core/src/app/status/rule.rs
 STD-12 §R27	1	crates/canon-core/src/app/status/tests/rule.rs
 STD-12 §R27	2	crates/canon-core/src/app/sync/mod.rs

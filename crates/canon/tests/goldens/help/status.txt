@@ -9,7 +9,6 @@ Options:
       --rev <REV>         Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
       --clones <DIR>      The directory holding the adopters' clones, each at <DIR>/<name> [default: none; every adopter is unread]
       --closed-task <ID>  Task ids confirmed closed by the caller, for reviewing debts [default: none]
-      --report <DIR>      Write standard pages and an adopter matrix to this directory [default: none, no files are written]
   -h, --help              Print help
   -V, --version           Print version
 
@@ -27,6 +26,5 @@ It reads the canon at one commit, and each [[canon.adopter]] from its clone
 <clones>/<name> at origin/<branch>, from git objects: nothing is fetched
 or run. For each adopter it names the check scripts of its pinned
 standards that differ from the canon's, and the total its canon.baseline
-records per rule. --report writes pages to the named directory. An
-adopter with no clone or ref is listed as unread, with the reason. Exits
-0 whatever is out of step.
+records per rule. An adopter with no clone or ref is listed as unread, with
+the reason. Exits 0 whatever is out of step.
