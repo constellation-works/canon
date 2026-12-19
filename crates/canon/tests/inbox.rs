@@ -1690,3 +1690,731 @@ fn the_repo_is_inferred_from_the_physical_checkout_path() {
         "a core.worktree that redirects to a sibling named by a trailing newline"
     );
 }
+
+/// Write `[inbox]` config in the fixture's private data directory pointing at
+/// `program` with `timeout` seconds and allowed `env_vars`.
+fn configure_backend(fx: &Fixture, program: &Path, timeout: u64, env_vars: &[&str]) {
+    let data = fx.root();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let config = data.join("config.toml");
+    let env_list: Vec<String> = env_vars.iter().map(|name| format!("{name:?}")).collect();
+    std::fs::write(
+        &config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\ntimeout = {timeout}\nenv = [{}]\n",
+            program.display().to_string(),
+            env_list.join(", "),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// Run `canon <args> --json` in `dir` with `extra_env` under the test child deadline.
+fn run_json_with_env(
+    fx: &Fixture,
+    dir: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> (i32, Value) {
+    let mut full_args = args.to_vec();
+    full_args.push("--json");
+    let mut command = fx.cmd(&full_args);
+    command.current_dir(dir);
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let out = command.output_with_deadline().unwrap();
+    let code = out.status.code().unwrap();
+    let stream = if out.stdout.is_empty() {
+        &out.stderr
+    } else {
+        &out.stdout
+    };
+    let value = serde_json::from_slice(stream)
+        .unwrap_or_else(|_| panic!("{full_args:?}: {}", text(&out.stderr)));
+    (code, value)
+}
+
+/// Extract the saved diagnostic path reported after `"saved to "` in `message`.
+fn extract_saved_path(message: &str) -> PathBuf {
+    let after = message
+        .split_once("saved to ")
+        .unwrap_or_else(|| panic!("expected saved diagnostic path in: {message}"))
+        .1;
+    let end = after
+        .find([';', ']'])
+        .unwrap_or_else(|| panic!("expected closing delimiter in: {message}"));
+    PathBuf::from(&after[..end])
+}
+
+/// Assert that `path` sits physically inside `<root>/diagnostics`, with `0700`
+/// directory permissions and `0600` file permissions.
+fn assert_private_contained_diagnostic(fx: &Fixture, path: &Path) {
+    let diag_dir = fx.root().join("diagnostics");
+    let dir_real = std::fs::canonicalize(&diag_dir).unwrap();
+    let file_real = std::fs::canonicalize(path).unwrap();
+    assert_eq!(
+        file_real.parent(),
+        Some(dir_real.as_path()),
+        "diagnostic must be contained in {}",
+        dir_real.display()
+    );
+    let dir_mode = std::fs::metadata(&diag_dir).unwrap().permissions().mode() & 0o777;
+    let file_mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(dir_mode, 0o700, "diagnostics directory must be 0700");
+    assert_eq!(file_mode, 0o600, "diagnostic file must be 0600");
+}
+
+#[test]
+fn inbox_backend_diagnostics_mark_and_retain_truncated_output_and_preserve_outcomes() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let state_dir = fx.elsewhere("diag-backend");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let program = state_dir.join("backend");
+    support::write_executable(
+        &program,
+        r#"#!/bin/sh
+mode=$(cat "$BACKEND_DIR/mode")
+cat > "$BACKEND_DIR/last-req"
+case "$mode" in
+  ok)
+    printf '{"items":[]}\n'
+    exit 0
+    ;;
+  short)
+    printf 'single short line %s credential\n' "${GITHUB_TOKEN:-none}" >&2
+    exit 7
+    ;;
+  multiline)
+    printf 'first %s credential Bearer authentication\nsecond %s Authorization: Bearer tok123456789\n' "${GITHUB_TOKEN:-none}" "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB" >&2
+    exit 7
+    ;;
+  long-line)
+    awk 'BEGIN { for (idx = 0; idx < 400; idx++) printf "x"; printf "\n" }' >&2
+    exit 7
+    ;;
+  overflow)
+    printf 'first-within-cap\n' >&2
+    awk 'BEGIN {
+      for (idx = 0; idx < 1100; idx++) printf "line-%04d-0123456789abcdefghijklmnopqrstuvwxyzABCDEF\n", idx;
+      printf "later-line-within-cap\n";
+      for (idx = 0; idx < 500; idx++) printf "overflow-%04d-0123456789abcdefghijklmnopqrstuvwxyzAB\n", idx;
+      printf "beyond-64kib-cap\n";
+    }' >&2
+    exit 7
+    ;;
+  invalid-utf8)
+    printf 'bad \377\376 first\nsecond \200 tail\n' >&2
+    exit 7
+    ;;
+  signal-multiline)
+    printf 'persisted\n' > "$BACKEND_DIR/add-persisted"
+    printf 'sig-first\nsig-second\n' >&2
+    kill -TERM "$$"
+    ;;
+  malformed)
+    printf 'not json\n'
+    exit 0
+    ;;
+  oversized-stdout)
+    awk 'BEGIN {
+      chunk = "";
+      for (idx = 0; idx < 1024; idx++) chunk = chunk "a";
+      for (idx = 0; idx < 17000; idx++) printf "%s", chunk;
+    }'
+    exit 0
+    ;;
+  sleep)
+    sleep 5
+    ;;
+esac
+"#,
+    );
+    configure_backend(&fx, &program, 1, &["BACKEND_DIR", "GITHUB_TOKEN"]);
+    let env_dir = state_dir.to_str().unwrap();
+    let backend_secret = "hunter2-backend-live-secret";
+    let backend_key = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    let backend_env = [
+        ("BACKEND_DIR", env_dir),
+        ("GITHUB_TOKEN", backend_secret),
+        ("OPENAI_API_KEY", "credential"),
+    ];
+    let set_mode = |mode: &str| std::fs::write(state_dir.join("mode"), mode).unwrap();
+
+    // 1. Success stays successful and writes no diagnostic file.
+    set_mode("ok");
+    let (code, ok_out) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    assert_eq!(code, 0, "{ok_out}");
+    assert!(!fx.root().join("diagnostics").exists());
+
+    // 2. Complete short single line needs no marker, writes no file, and redacts secrets.
+    set_mode("short");
+    let (code, short_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    assert_eq!(code, 1);
+    assert_eq!(short_err["code"], "inbox_backend_failed");
+    let short_msg = short_err["error"].as_str().unwrap();
+    assert!(
+        short_msg.ends_with("status 7: single short line *** credential"),
+        "{short_msg}"
+    );
+    assert!(!short_msg.contains(backend_secret), "{short_msg}");
+    assert!(
+        !short_msg.contains("shortened") && !short_msg.contains("saved to"),
+        "{short_msg}"
+    );
+    assert!(!fx.root().join("diagnostics").exists());
+
+    // 3. Multiline nonzero failure (F2026-12-043) marks shortening, redacts, and saves.
+    set_mode("multiline");
+    let (code, multi_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    assert_eq!(code, 1);
+    assert_eq!(multi_err["code"], "inbox_backend_failed");
+    let multi_msg = multi_err["error"].as_str().unwrap();
+    assert!(
+        multi_msg.contains("status 7: first *** credential Bearer authentication ["),
+        "{multi_msg}"
+    );
+    assert!(
+        multi_msg.contains("stderr shortened for display"),
+        "{multi_msg}"
+    );
+    assert!(!multi_msg.contains("exceeded 64 KiB"), "{multi_msg}");
+    assert!(!multi_msg.contains("second"), "{multi_msg}");
+    assert!(!multi_msg.contains(backend_secret), "{multi_msg}");
+    assert!(!multi_msg.contains(backend_key), "{multi_msg}");
+    let multi_path = extract_saved_path(multi_msg);
+    assert_private_contained_diagnostic(&fx, &multi_path);
+    let multi_saved = std::fs::read_to_string(&multi_path).unwrap();
+    assert!(
+        multi_saved.contains("capture_overflow: false"),
+        "{multi_saved}"
+    );
+    assert!(!multi_saved.contains(backend_secret), "{multi_saved}");
+    assert!(!multi_saved.contains(backend_key), "{multi_saved}");
+    assert!(!multi_saved.contains("tok123456789"), "{multi_saved}");
+    assert!(
+        multi_saved.contains(
+            "first *** credential Bearer authentication\nsecond *** Authorization: Bearer ***\n"
+        ),
+        "{multi_saved}"
+    );
+
+    // 3b. A file canon did not write, named like a diagnostic, is kept, and the
+    // retention problem is reported beside the saved path and the child's own
+    // failure (STD-03 R29).
+    let note = fx
+        .root()
+        .join("diagnostics")
+        .join("20200101T000000-000000000Z-scribe-123-0000.log");
+    std::fs::write(&note, b"operator note").unwrap();
+    std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, kept_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    assert_eq!(code, 1);
+    assert_eq!(kept_err["code"], "inbox_backend_failed");
+    let kept_msg = kept_err["error"].as_str().unwrap();
+    assert!(kept_msg.contains("status 7: first"), "{kept_msg}");
+    assert!(
+        kept_msg.contains(
+            "; retention: 1 file(s) with a diagnostic name that canon did not record were kept"
+        ),
+        "{kept_msg}"
+    );
+    assert_private_contained_diagnostic(&fx, &extract_saved_path(kept_msg));
+    assert_eq!(std::fs::read(&note).unwrap(), b"operator note");
+    std::fs::remove_file(&note).unwrap();
+
+    // 4. Explicit nonzero rejection on `add` with multiline stderr remains inbox_backend_failed.
+    let (code, add_reject) = run_json_with_env(
+        &fx,
+        &dir,
+        &["gap", "--rule", "new", "--text", "explicit reject"],
+        &[("BACKEND_DIR", env_dir)],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(add_reject["code"], "inbox_backend_failed");
+    assert!(
+        add_reject["error"]
+            .as_str()
+            .unwrap()
+            .contains("stderr shortened for display"),
+        "{add_reject}"
+    );
+
+    // 5. Single long line within 64 KiB is shortened and saved whole.
+    set_mode("long-line");
+    let (code, long_err) =
+        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    assert_eq!(code, 1);
+    let long_msg = long_err["error"].as_str().unwrap();
+    assert!(
+        long_msg.contains("… [stderr shortened for display;"),
+        "{long_msg}"
+    );
+    let long_path = extract_saved_path(long_msg);
+    let long_saved = std::fs::read_to_string(&long_path).unwrap();
+    assert!(long_saved.contains(&"x".repeat(400)), "{long_saved}");
+
+    // 6. Cap overflow (> 64 KiB) drains concurrently, distinguishes capture overflow,
+    //    never implies bytes beyond the cap were saved, and retains later lines within the cap.
+    set_mode("overflow");
+    let (code, over_err) =
+        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    assert_eq!(code, 1);
+    assert_eq!(over_err["code"], "inbox_backend_failed");
+    let over_msg = over_err["error"].as_str().unwrap();
+    assert!(
+        over_msg.contains("stderr exceeded 64 KiB capture cap and was shortened for display"),
+        "{over_msg}"
+    );
+    assert!(
+        over_msg.contains("captured 64 KiB prefix saved to "),
+        "{over_msg}"
+    );
+    assert!(
+        over_msg.contains("bytes beyond cap were discarded"),
+        "{over_msg}"
+    );
+    assert!(!over_msg.contains("full captured stderr"), "{over_msg}");
+    let over_path = extract_saved_path(over_msg);
+    assert_private_contained_diagnostic(&fx, &over_path);
+    let over_saved = std::fs::read_to_string(&over_path).unwrap();
+    assert!(
+        over_saved.contains("capture_overflow: true"),
+        "{over_saved}"
+    );
+    assert!(over_saved.contains("first-within-cap"), "{over_saved}");
+    assert!(over_saved.contains("later-line-within-cap"), "{over_saved}");
+    assert!(
+        !over_saved.contains("beyond-64kib-cap"),
+        "must not exceed 64 KiB cap"
+    );
+
+    // 7. Invalid UTF-8 bytes in stderr decode lossily into both error and durable file.
+    set_mode("invalid-utf8");
+    let (code, utf8_err) =
+        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    assert_eq!(code, 1);
+    let utf8_msg = utf8_err["error"].as_str().unwrap();
+    assert!(
+        utf8_msg.contains("bad \u{FFFD}\u{FFFD} first"),
+        "{utf8_msg}"
+    );
+    let utf8_path = extract_saved_path(utf8_msg);
+    let utf8_saved = std::fs::read_to_string(&utf8_path).unwrap();
+    assert!(
+        utf8_saved.contains("bad \u{FFFD}\u{FFFD} first\nsecond \u{FFFD} tail\n"),
+        "{utf8_saved}"
+    );
+
+    // 8. Signal following a persisted add stays outcome unknown and saves truncated stderr.
+    set_mode("signal-multiline");
+    let (code, sig_err) = run_json_with_env(
+        &fx,
+        &dir,
+        &["gap", "--rule", "new", "--text", "signaled after write"],
+        &[("BACKEND_DIR", env_dir)],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(sig_err["code"], "inbox_backend_outcome_unknown");
+    let sig_msg = sig_err["error"].as_str().unwrap();
+    assert!(
+        sig_msg.contains("exited with a signal: sig-first ["),
+        "{sig_msg}"
+    );
+    assert!(
+        sig_msg.contains("run `canon inbox list` before filing it again"),
+        "{sig_msg}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(state_dir.join("add-persisted")).unwrap(),
+        "persisted\n"
+    );
+    let sig_path = extract_saved_path(sig_msg);
+    assert_private_contained_diagnostic(&fx, &sig_path);
+    let sig_saved = std::fs::read_to_string(&sig_path).unwrap();
+    assert!(sig_saved.contains("sig-first\nsig-second\n"), "{sig_saved}");
+
+    // 9. Malformed JSON and oversized stdout (> 16 MiB) still fail.
+    set_mode("malformed");
+    let (code, mal_err) =
+        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    assert_eq!(code, 1);
+    assert_eq!(mal_err["code"], "inbox_backend_failed");
+    assert!(
+        mal_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("malformed JSON"),
+        "{mal_err}"
+    );
+
+    set_mode("oversized-stdout");
+    let (code, big_err) =
+        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    assert_eq!(code, 1);
+    assert_eq!(big_err["code"], "inbox_backend_failed");
+    assert!(
+        big_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("answered more than 16777216 bytes"),
+        "{big_err}"
+    );
+
+    // 10. Deadlines are retained for both reads (timeout) and adds (outcome unknown).
+    set_mode("sleep");
+    let (code, slow_list) =
+        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    assert_eq!(code, 1);
+    assert_eq!(slow_list["code"], "inbox_backend_timeout");
+    let (code, slow_add) = run_json_with_env(
+        &fx,
+        &dir,
+        &["gap", "--rule", "new", "--text", "slow add"],
+        &[("BACKEND_DIR", env_dir)],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(slow_add["code"], "inbox_backend_outcome_unknown");
+}
+
+#[test]
+fn scribe_diagnostics_mark_retain_redact_and_preserve_pickup_outcomes() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let scribe_dir = fx.elsewhere("diag-scribe");
+    std::fs::create_dir_all(&scribe_dir).unwrap();
+    let program = scribe_dir.join("scribe");
+    let secret = "hunter2-scribe-live-token";
+    let key = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    support::write_executable(
+        &program,
+        format!(
+            r#"#!/bin/sh
+case "$1" in --root=*) SCRIBE_ROOT="${{1#--root=}}"; shift ;; esac
+mode=$(cat "$SCRIBE_ROOT/mode")
+case "$1 $2" in
+  "entry list")
+    case "$mode" in
+      ok|pickup-signal-multiline)
+        cat "$SCRIBE_ROOT/list.json"
+        exit 0
+        ;;
+      short)
+        printf 'short scribe failure\n' >&2
+        exit 2
+        ;;
+      multiline-secret)
+        printf 'scribe first {secret} credential Bearer authentication\nscribe second {key} Authorization: Bearer bearer99999\n' >&2
+        exit 2
+        ;;
+      overflow)
+        printf 'scribe-overflow-head\n' >&2
+        awk 'BEGIN {{
+          for (idx = 0; idx < 1100; idx++) printf "scribe-%04d-0123456789abcdefghijklmnopqrstuvwxyzABCD\n", idx;
+          printf "scribe-later-in-cap\n";
+          for (idx = 0; idx < 500; idx++) printf "scribe-over-%04d-0123456789abcdefghijklmnopqrstuvwxyz\n", idx;
+          printf "scribe-beyond-cap\n";
+        }}' >&2
+        exit 2
+        ;;
+      invalid-utf8)
+        printf 'scribe \377 line1\nscribe \200 line2\n' >&2
+        exit 2
+        ;;
+      malformed)
+        printf 'not json\n'
+        exit 0
+        ;;
+      oversized-stdout)
+        awk 'BEGIN {{
+          chunk = "";
+          for (idx = 0; idx < 1024; idx++) chunk = chunk "a";
+          for (idx = 0; idx < 17000; idx++) printf "%s", chunk;
+        }}'
+        exit 0
+        ;;
+    esac
+    ;;
+  "entry pickup")
+    if [ "$mode" = "pickup-signal-multiline" ]; then
+      printf 'noted\n' > "$SCRIBE_ROOT/pickup-persisted"
+      printf 'pickup-first {secret}\npickup-second {key}\n' >&2
+      kill -TERM "$$"
+    fi
+    printf '{{"entry":"ok"}}\n'
+    exit 0
+    ;;
+esac
+"#
+        ),
+    );
+    let listing = serde_json::json!({
+        "entries": [{
+            "id": "standard-1",
+            "tag": "standard",
+            "status": "active",
+            "project": "canon",
+            "content": "keep diagnostics bounded",
+            "said": "#scribe standard",
+            "quote": null,
+            "cite": {"session": "s-1", "line": 1},
+            "author": {"kind": "user", "name": "owner"},
+            "action": {"picked_up": false, "pickups": [], "past_cancel_window": true},
+            "window": null
+        }],
+        "total": 1,
+        "truncated": false
+    });
+    std::fs::write(scribe_dir.join("list.json"), listing.to_string()).unwrap();
+
+    let program_arg = program.to_str().unwrap();
+    let root_arg = scribe_dir.to_str().unwrap();
+    let set_mode = |mode: &str| std::fs::write(scribe_dir.join("mode"), mode).unwrap();
+    let run_import = |extra_env: &[(&str, &str)]| {
+        run_json_with_env(
+            &fx,
+            &dir,
+            &[
+                "inbox",
+                "import",
+                "--from",
+                "scribe",
+                "--scribe-program",
+                program_arg,
+                "--scribe-root",
+                root_arg,
+            ],
+            extra_env,
+        )
+    };
+    let secret_env = [
+        ("SCRIBE_ROOT", root_arg),
+        ("GITHUB_TOKEN", secret),
+        ("OPENAI_API_KEY", "credential"),
+    ];
+
+    // 1. Complete short single line needs no marker and writes no durable file.
+    set_mode("short");
+    let (code, short_err) = run_import(&secret_env);
+    assert_eq!(code, 1);
+    assert_eq!(short_err["code"], "scribe_failed");
+    let short_msg = short_err["error"].as_str().unwrap();
+    assert!(
+        short_msg.ends_with("status 2: short scribe failure"),
+        "{short_msg}"
+    );
+    assert!(!short_msg.contains("saved to"), "{short_msg}");
+    assert!(!fx.root().join("diagnostics").exists());
+
+    // 2. Multiline failure masks secrets in both public and durable text, keeping ordinary words.
+    set_mode("multiline-secret");
+    let (code, multi_err) = run_import(&secret_env);
+    assert_eq!(code, 1);
+    assert_eq!(multi_err["code"], "scribe_failed");
+    let multi_msg = multi_err["error"].as_str().unwrap();
+    assert!(
+        multi_msg.contains("stderr shortened for display"),
+        "{multi_msg}"
+    );
+    assert!(
+        !multi_msg.contains(secret) && !multi_msg.contains(key),
+        "{multi_msg}"
+    );
+    assert!(multi_msg.contains("credential"), "{multi_msg}");
+    assert!(multi_msg.contains("Bearer authentication"), "{multi_msg}");
+    let multi_path = extract_saved_path(multi_msg);
+    assert_private_contained_diagnostic(&fx, &multi_path);
+    let multi_saved = std::fs::read_to_string(&multi_path).unwrap();
+    assert!(
+        !multi_saved.contains(secret) && !multi_saved.contains(key),
+        "{multi_saved}"
+    );
+    assert!(!multi_saved.contains("bearer99999"), "{multi_saved}");
+    assert!(
+        multi_saved.contains("scribe second *** Authorization: Bearer ***"),
+        "{multi_saved}"
+    );
+    assert!(multi_saved.contains("credential"), "{multi_saved}");
+    assert!(
+        multi_saved.contains("Bearer authentication"),
+        "{multi_saved}"
+    );
+
+    // 3. Cap overflow (> 64 KiB) distinguishes capture overflow and saves 64 KiB prefix.
+    set_mode("overflow");
+    let (code, over_err) = run_import(&secret_env);
+    assert_eq!(code, 1);
+    assert_eq!(over_err["code"], "scribe_failed");
+    let over_msg = over_err["error"].as_str().unwrap();
+    assert!(
+        over_msg.contains("stderr exceeded 64 KiB capture cap"),
+        "{over_msg}"
+    );
+    assert!(
+        over_msg.contains("bytes beyond cap were discarded"),
+        "{over_msg}"
+    );
+    assert!(!over_msg.contains("full captured stderr"), "{over_msg}");
+    let over_path = extract_saved_path(over_msg);
+    let over_saved = std::fs::read_to_string(&over_path).unwrap();
+    assert!(over_saved.contains("scribe-later-in-cap"), "{over_saved}");
+    assert!(!over_saved.contains("scribe-beyond-cap"), "{over_saved}");
+
+    // 4. Invalid UTF-8 in Scribe stderr decodes cleanly.
+    set_mode("invalid-utf8");
+    let (code, utf8_err) = run_import(&secret_env);
+    assert_eq!(code, 1);
+    let utf8_msg = utf8_err["error"].as_str().unwrap();
+    assert!(utf8_msg.contains("scribe \u{FFFD} line1"), "{utf8_msg}");
+    let utf8_path = extract_saved_path(utf8_msg);
+    let utf8_saved = std::fs::read_to_string(&utf8_path).unwrap();
+    assert!(
+        utf8_saved.contains("scribe \u{FFFD} line1\nscribe \u{FFFD} line2\n"),
+        "{utf8_saved}"
+    );
+
+    // 5. Malformed and oversized Scribe stdout still fail.
+    set_mode("malformed");
+    let (code, mal_err) = run_import(&secret_env);
+    assert_eq!(code, 1);
+    assert_eq!(mal_err["code"], "scribe_failed");
+    assert!(
+        mal_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("malformed JSON"),
+        "{mal_err}"
+    );
+
+    set_mode("oversized-stdout");
+    let (code, big_err) = run_import(&secret_env);
+    assert_eq!(code, 1);
+    assert_eq!(big_err["code"], "scribe_failed");
+    assert!(
+        big_err["error"]
+            .as_str()
+            .unwrap()
+            .contains("answered more than 16777216 bytes"),
+        "{big_err}"
+    );
+
+    // 6. Signaled pickup after side effect stays outcome unknown, redacts and saves stderr.
+    set_mode("pickup-signal-multiline");
+    let (code, imported) = run_import(&secret_env);
+    assert_eq!(code, 0, "{imported}");
+    let unnoted = imported["filed"][0]["unnoted"].as_str().unwrap();
+    assert!(unnoted.contains("outcome unknown"), "{unnoted}");
+    assert!(
+        unnoted.contains("exited with a signal: pickup-first *** ["),
+        "{unnoted}"
+    );
+    assert!(
+        !unnoted.contains(secret) && !unnoted.contains(key),
+        "{unnoted}"
+    );
+    let pickup_path = extract_saved_path(unnoted);
+    assert_private_contained_diagnostic(&fx, &pickup_path);
+    let pickup_saved = std::fs::read_to_string(&pickup_path).unwrap();
+    assert!(
+        pickup_saved.contains("pickup-first ***\npickup-second ***\n"),
+        "{pickup_saved}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scribe_dir.join("pickup-persisted")).unwrap(),
+        "noted\n"
+    );
+
+    // 7. Clean Scribe import still succeeds.
+    set_mode("ok");
+    let (code, ok_import) = run_import(&secret_env);
+    assert_eq!(code, 0, "{ok_import}");
+    assert_eq!(ok_import["already"][0]["unnoted"], Value::Null);
+}
+
+#[test]
+fn unsafe_diagnostic_destinations_refuse_writes_without_hiding_the_original_failure() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let backend = fx.elsewhere("unsafe-dest-backend");
+    support::write_executable(
+        &backend,
+        "#!/bin/sh\ncat >/dev/null\nprintf 'orig-first\norig-second\n' >&2\nexit 7\n",
+    );
+    configure_backend(&fx, &backend, 30, &[]);
+
+    let diag_dir = fx.root().join("diagnostics");
+    let outside = fx.elsewhere("outside-target");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // 1. Symlink at <root>/diagnostics is refused; outside stays empty and original error stands.
+    std::os::unix::fs::symlink(&outside, &diag_dir).unwrap();
+    let (code, sym_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &[]);
+    assert_eq!(code, 1);
+    assert_eq!(sym_err["code"], "inbox_backend_failed");
+    let sym_msg = sym_err["error"].as_str().unwrap();
+    assert!(sym_msg.contains("status 7: orig-first ["), "{sym_msg}");
+    assert!(
+        sym_msg.contains("stderr shortened for display"),
+        "{sym_msg}"
+    );
+    assert!(
+        sym_msg.contains("failed to save captured stderr"),
+        "{sym_msg}"
+    );
+    assert!(
+        !sym_msg.contains("saved to"),
+        "must not claim a saved copy: {sym_msg}"
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    std::fs::remove_file(&diag_dir).unwrap();
+
+    // 2. Group/world-readable <root>/diagnostics (0755) is refused without writing into it.
+    std::fs::create_dir(&diag_dir).unwrap();
+    std::fs::set_permissions(&diag_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, perm_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &[]);
+    assert_eq!(code, 1);
+    assert_eq!(perm_err["code"], "inbox_backend_failed");
+    let perm_msg = perm_err["error"].as_str().unwrap();
+    assert!(perm_msg.contains("status 7: orig-first ["), "{perm_msg}");
+    assert!(
+        perm_msg.contains("failed to save captured stderr"),
+        "{perm_msg}"
+    );
+    assert!(!perm_msg.contains("saved to"), "{perm_msg}");
+    assert_eq!(std::fs::read_dir(&diag_dir).unwrap().count(), 0);
+    std::fs::remove_dir(&diag_dir).unwrap();
+
+    // 3. Regular file occupying <root>/diagnostics refuses Scribe diagnostic persistence cleanly.
+    std::fs::write(&diag_dir, b"occupied").unwrap();
+    std::fs::set_permissions(&diag_dir, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, scribe_err) = run_json_with_env(
+        &fx,
+        &dir,
+        &[
+            "inbox",
+            "import",
+            "--from",
+            "scribe",
+            "--scribe-program",
+            backend.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(code, 1);
+    assert_eq!(scribe_err["code"], "scribe_failed");
+    let scribe_msg = scribe_err["error"].as_str().unwrap();
+    assert!(
+        scribe_msg.contains("status 7: orig-first ["),
+        "{scribe_msg}"
+    );
+    assert!(
+        scribe_msg.contains("failed to save captured stderr"),
+        "{scribe_msg}"
+    );
+    assert!(!scribe_msg.contains("saved to"), "{scribe_msg}");
+    assert_eq!(std::fs::read(&diag_dir).unwrap(), b"occupied");
+}

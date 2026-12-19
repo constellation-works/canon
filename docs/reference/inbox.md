@@ -84,7 +84,7 @@ Use `canon amend --item <ID>` to apply a drafted item to its canon ([Amend](amen
 
 ## Redaction and quote isolation
 
-Before an item is stored or sent to a command backend, every free-text field passes one redactor: `canon`, `text`, `quote`, `source`, `repo`, `at`, a rejection's `reason`, and every string in `draft`. `amend --item` redacts a stored draft again before writing it into the canon.
+Before an item is stored or sent to a command backend, every free-text field passes one redactor: `canon`, `text`, `quote`, `source`, `repo`, `at`, a rejection's `reason`, and every string in `draft`. `amend --item` redacts a stored draft again before writing it into the canon. Captured stderr from configured inbox backends and local Scribe calls passes through the same redactor before appearing in an error message or being written to diagnostic storage.
 
 The redactor replaces matched secrets with `***`:
 
@@ -136,7 +136,7 @@ With the default `--scribe-source cli`, `canon` runs `--scribe-program` (default
 
 Each filed entry's pickup is noted directly with `scribe entry pickup <id> --author canon`.
 
-If listing fails, times out, or returns a truncated or malformed answer, import fails with `scribe_failed` or `scribe_timeout` and files nothing. If a pickup times out, is interrupted, exits by signal, or returns unreadable JSON, it is reported in `unnoted` as `outcome unknown` rather than a failure: Scribe may have noted it, and the next import lists it again only if Scribe did not.
+If listing fails, times out, or returns a truncated or malformed answer, import fails with `scribe_failed` or `scribe_timeout` and files nothing. If a pickup times out, is interrupted, exits by signal, or returns unreadable JSON, it is reported in `unnoted` as `outcome unknown` rather than a failure: Scribe may have noted it, and the next import lists it again only if Scribe did not. Truncated or overflowing Scribe stderr follows the same redaction, durable capture, and retention rules as command backends (see [Backend and Scribe diagnostics](#backend-and-scribe-diagnostics)).
 
 ### Relay spool mode (`--scribe-source relay`)
 
@@ -211,6 +211,20 @@ A listed item that fails `canon`'s contract (including a `drafted` or `applied` 
 For `list`, `show`, `draft`, and `resolve`, a command that cannot start or exits non-zero (or returns malformed/oversized output) is `inbox_backend_failed`; hitting the deadline is `inbox_backend_timeout`. Every backend error names the command.
 
 For `add`, inability to start or an explicit non-zero exit is `inbox_backend_failed`. Hitting the deadline, interruption, exit by signal, exceeding the 16 MiB cap, or an unreadable answer is `inbox_backend_outcome_unknown`: the item may or may not be stored, so check `canon inbox list` before retrying with the same `key`.
+
+### Backend and Scribe diagnostics
+
+Both configured `[inbox]` command backends and local Scribe CLI calls drain stdout and stderr concurrently under the supervisor: stdout is capped at 16 MiB (stopping the child on overflow), and stderr is capped at 64 KiB (draining and discarding bytes beyond 64 KiB).
+
+When a command exits non-zero or ends by signal:
+
+- **Decoding and redaction:** Captured stderr is decoded lossily as UTF-8 (replacing invalid byte sequences with U+FFFD) and passed through canon's single redactor before shortening or persistence, masking live `SECRET_VARS` values, `Bearer` tokens, and provider key shapes while keeping ordinary words and identifier substrings.
+- **Short single-line stderr:** Empty stderr or a complete single non-empty line up to 256 characters (with no capture overflow or incomplete pipe) is returned inline without a truncation marker and writes no diagnostic file.
+- **Shortened, overflowing, or incomplete stderr:** If stderr has multiple non-empty lines, a first line longer than 256 characters, exceeds the 64 KiB capture cap, or ends before EOF, `canon` keeps a bounded first-line preview (at most 256 characters) and appends an explicit marker that distinguishes display shortening from 64 KiB capture overflow, names the saved file path for retrieval, and never implies bytes beyond the 64 KiB capture cap were saved.
+- **Retrieval and permissions:** Saved diagnostics are written atomically to `<root>/diagnostics/<YYYYMMDD>T<HHMMSS>-<nanos>Z-<source>-<pid>-<seq>.log` (where `<source>` is `inbox-backend` or `scribe`), with `0700` directory and `0600` file permissions verified through `cw-fs`. Each file opens with capture metadata (`source`, `program`, `outcome`, `captured_bytes`, `capture_cap_bytes`, `capture_overflow`, `capture_complete`, and an explicit cap-overflow note when bytes beyond 64 KiB were discarded) followed by the entire redacted capture within the 64 KiB cap.
+- **Unsafe destinations and persistence failures:** Symlinks, non-directories, foreign owners, unsafe ancestors, or group/world-accessible modes on `<root>` or `<root>/diagnostics` are refused without writing. If saving fails, `canon` preserves the original command failure and error code and reports the persistence failure inline without claiming a saved copy.
+- **Retention:** Writes are serialized on `<root>/.diagnostics.lock`. Each save is recorded with its SHA-256 in `<root>/.diagnostics.manifest`. After each save, `canon` keeps the 20 newest recorded files and removes older recorded ones whose contents still match their record. The file just saved is never removed, even after a clock rollback.
+- **Files canon keeps and reports:** A file canon did not record, even one with a diagnostic name, is never removed. Neither is a recorded file edited since it was saved; it leaves the record. `canon` also keeps every file when the record cannot be read. Each of these, and any listing or removal failure, is reported after the saved path as `retention: …`, beside the command's own failure.
 
 ## Storage, output and refusal codes
 

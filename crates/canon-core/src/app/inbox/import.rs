@@ -13,7 +13,8 @@ use super::relay::{Relay, RelayError};
 use super::scribe::{self, Listing};
 use super::{Deferred, Error, Filed, Imported, Linked, Outcome, Skipped, Unnoted};
 use crate::composition::Ctx;
-use crate::script::{CALL_VARS, Call, CallError, Why};
+use crate::redact::Redactor;
+use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
 use crate::worktree::Error as WorktreeError;
 use canon_store::contract::ItemId;
 use std::collections::BTreeMap;
@@ -191,8 +192,14 @@ fn call(ctx: &Ctx<'_>, program: &str, root: Option<&Path>) -> Result<Call, Error
             "the scribe program is empty: name it, or leave the default",
         )));
     }
-    let vars = ctx.state().vars(CALL_VARS.into_iter().chain([SCRIBE_ROOT]));
-    let call = Call::new(vec![program.to_owned()], SCRIBE_DEADLINE, vars)
+    let state = ctx.state();
+    let vars = state.vars(CALL_VARS.into_iter().chain([SCRIBE_ROOT]));
+    let diagnostics = Diagnostics::new(
+        DiagnosticSource::Scribe,
+        state.store().clone(),
+        Redactor::from_env(state.env()),
+    );
+    let call = Call::new(vec![program.to_owned()], SCRIBE_DEADLINE, vars, diagnostics)
         .ok_or_else(|| Error::Invalid(String::from("the scribe program is empty")))?;
     Ok(match root {
         Some(root) => {

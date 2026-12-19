@@ -1,21 +1,25 @@
-//! The redactor and the inbox's writers: each value and shape it masks, each
-//! ordinary word it leaves, and every command that persists free text
-//! storing none of a secret (STD-05 R13, R14).
+//! The redactor and every free-text writer: each value and shape it masks,
+//! each ordinary word it leaves, and every inbox command and subprocess
+//! diagnostic writer storing none of a secret (STD-05 R13, R14).
+//! STD-04 R23: verifies the exhaustive compile-time writer inventory over internal enums.
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "a test reads the database file's bytes; production code may not"
+    clippy::disallowed_types,
+    reason = "reads database and diagnostic files and writes fake children; production code may not"
 )]
 
 use super::resolve::{CHANGE, fixture, new};
 use crate::app::amend::Input;
 use crate::app::inbox::redact::{Redactor, SECRET_VARS};
 use crate::app::inbox::rule;
-use crate::app::inbox::{self, Command, Filter, NewItem, Outcome, Resolution};
+use crate::app::inbox::{self, Command, Filter, NewItem, Outcome, Resolution, Scribe};
+use crate::script::DiagnosticSource;
 use crate::{Env, Origin, Runtime, State};
 use canon_store::Store;
 use canon_store::contract::{Draft, Item, ItemId, Kind, Line, Text};
 use cw_testkit::TempRoot;
+use std::os::unix::fs::PermissionsExt as _;
 use time::OffsetDateTime;
 
 /// A live value of a secret variable.
@@ -26,6 +30,10 @@ const GITHUB_KEY: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
 
 /// The writers `inbox` has, each tested here or in `import.rs`.
 const WRITERS: [&str; 5] = ["file", "draft", "resolve", "import", "write"];
+
+/// Every configured-program diagnostic writer, each tested below through its
+/// real entry point (STD-05 R13).
+const DIAGNOSTIC_WRITERS: [&str; 2] = ["inbox-backend", "scribe"];
 
 fn redactor() -> Redactor {
     Redactor::from_env(&Env::from_vars([
@@ -213,6 +221,164 @@ fn the_writers_inventory_names_each_command_that_persists_text() {
     ];
     let named: Vec<_> = commands.iter().filter_map(writer).collect();
     assert_eq!(named, WRITERS);
+
+    let diagnostic_named: Vec<_> = DiagnosticSource::ALL
+        .iter()
+        .map(|source| diagnostic_writer(*source))
+        .collect();
+    assert_eq!(diagnostic_named, DIAGNOSTIC_WRITERS);
+}
+
+/// Exhaustive over [`DiagnosticSource`]: a new configured program that
+/// persists truncated stderr must be added to [`DIAGNOSTIC_WRITERS`] and
+/// covered by a real-entry-point redaction test (STD-05 R13).
+fn diagnostic_writer(source: DiagnosticSource) -> &'static str {
+    match source {
+        DiagnosticSource::InboxBackend => "inbox-backend",
+        DiagnosticSource::Scribe => "scribe",
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn diagnostic_writers_mask_secrets_and_keep_ordinary_words_in_public_and_durable_text() {
+    let temp = TempRoot::new("CANON").unwrap();
+    let data = temp.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let script = temp.path().join("leaky-child");
+    let bearer = "Authorization: Bearer tok987654321";
+    let body = format!(
+        "#!/bin/sh\ncat >/dev/null\n\
+         printf 'first line %s %s credential Bearer authentication\\nsecond line %s sk-learn-pipeline\\n' \
+         '{VALUE}' '{GITHUB_KEY}' '{bearer}' >&2\nexit 7\n"
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let config = data.join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\ntimeout = 30\n",
+            script.display().to_string()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let canon = temp.path().join("canon");
+    std::fs::create_dir(&canon).unwrap();
+    std::fs::write(
+        canon.join("canon.toml"),
+        "[canon]\nformat = 1\nname = \"house\"\n",
+    )
+    .unwrap();
+
+    let env = Env::from_vars([
+        ("PATH", "/usr/bin:/bin"),
+        ("GITHUB_TOKEN", VALUE),
+        ("OPENAI_API_KEY", "credential"),
+    ]);
+    let runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
+    let origin = Origin::new(crate::Surface::CLI, None);
+
+    // 1. Configured inbox backend diagnostic writer.
+    let inbox_err = inbox::exec(
+        &runtime,
+        &origin,
+        Command::List(Filter {
+            canon: Some(String::from("house")),
+            dir: canon.clone(),
+            kind: None,
+            state: None,
+            all: true,
+        }),
+    )
+    .into_parts()
+    .0
+    .unwrap_err();
+    assert_eq!(inbox_err.code(), "inbox_backend_failed");
+
+    // 2. Scribe CLI diagnostic writer.
+    let scribe_err = inbox::exec(
+        &runtime,
+        &origin,
+        Command::Import {
+            from: Scribe::Cli {
+                program: script.display().to_string(),
+                root: None,
+            },
+            canon: Some(String::from("house")),
+            dir: canon,
+        },
+    )
+    .into_parts()
+    .0
+    .unwrap_err();
+    assert_eq!(scribe_err.code(), "scribe_failed");
+
+    for message in [inbox_err.to_string(), scribe_err.to_string()] {
+        assert!(
+            !message.contains(VALUE),
+            "public text leaked env value: {message}"
+        );
+        assert!(
+            !message.contains(GITHUB_KEY),
+            "public text leaked provider key: {message}"
+        );
+        assert!(
+            !message.contains("tok987654321"),
+            "public text leaked bearer token: {message}"
+        );
+        assert!(
+            message.contains("credential"),
+            "ordinary word masked: {message}"
+        );
+        assert!(
+            message.contains("Bearer authentication"),
+            "ordinary bearer prose masked: {message}"
+        );
+        assert!(
+            message.contains("***"),
+            "expected redaction mask: {message}"
+        );
+    }
+
+    let diag_dir = data.join("diagnostics");
+    let files: Vec<_> = std::fs::read_dir(&diag_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 2, "both writers saved a durable diagnostic");
+    for path in files {
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !saved.contains(VALUE),
+            "durable file leaked env value: {saved}"
+        );
+        assert!(
+            !saved.contains(GITHUB_KEY),
+            "durable file leaked provider key: {saved}"
+        );
+        assert!(
+            !saved.contains("tok987654321"),
+            "durable file leaked bearer token: {saved}"
+        );
+        assert!(
+            saved.contains("credential"),
+            "ordinary word masked in durable file: {saved}"
+        );
+        assert!(
+            saved.contains("Bearer authentication"),
+            "ordinary bearer prose masked in durable file: {saved}"
+        );
+        assert!(
+            saved.contains("second line Authorization: Bearer *** sk-learn-pipeline"),
+            "{saved}"
+        );
+    }
 }
 
 #[test]
