@@ -929,7 +929,7 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
 - **An MCP server** over the kit's surface: one tool per registered command that runs,
   `canon mcp` and `canon setup` aside, each calling the same app and returning the payload
   `--json` prints, and failing with the command's code. `lint`, `status`, `upkeep`,
-  `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`, `migrate`,
+  `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`,
   `upkeep keep`, `upkeep close`, `adopt`, `amend`, `reindex`, `fetch`, `sync`, `check`, `gap`,
   `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
   vendored script. The tools are registered explicitly and checked against the command
@@ -956,7 +956,6 @@ The command line:
 | `canon upkeep` | Computes candidates, records `kept`, closes a pass |
 | `canon foresight` | Lists questions and answers |
 | `canon status`, `canon health` | Report |
-| `canon migrate` | One-time: writes `canon.toml` and `rules.toml` for a canon in today's layout |
 | `canon setup` | Installs the skill the binary embeds for Claude Code, Codex or Antigravity, or removes it |
 | `canon mcp` | Serves the MCP surface |
 
@@ -1041,7 +1040,8 @@ specification, and the existing Python tests' fixtures are the reference cases f
 
 The order below is by dependency. Steps 1 to 7 need the tool; step 8 needs only the scrub.
 
-1. **The canon gains `canon.toml` and `rules.toml`.** `canon migrate` fills what it can read:
+1. **The canon gains `canon.toml` and `rules.toml`.** `canon migrate`, since removed (every known
+   canon is migrated), filled what it could read:
    - state, number and cluster from the rule bullets;
    - the check kind from `checks.md`: a cell that is exactly `review-only`, or starts with it,
      becomes `review`; a cell that names a gate and also says review-only becomes `local` with

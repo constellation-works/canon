@@ -2,7 +2,7 @@
 type: guide
 summary: Where each section of the split command reference now lives under docs/reference/.
 created_date: 2026-11-22
-updated_date: 2026-12-10
+updated_date: 2026-12-18
 ---
 
 # canon command reference
@@ -15,7 +15,7 @@ Moved to [Install](reference/install.md).
 
 ## Init
 
-Moved to [Init and migrate — Init](reference/start.md#init).
+Moved to [Init](reference/start.md#init).
 
 ## Lint
 
@@ -48,10 +48,6 @@ Moved to [Upkeep, health and foresight — Upkeep](reference/upkeep.md#upkeep).
 ## Health
 
 Moved to [Upkeep, health and foresight — Health](reference/upkeep.md#health).
-
-## Migrate
-
-Moved to [Init and migrate — Migrate](reference/start.md#migrate).
 
 ## Adopt
 

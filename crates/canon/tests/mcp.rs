@@ -250,30 +250,6 @@ fn init_through_the_tool_writes_what_the_command_line_writes() {
 }
 
 #[test]
-fn migrate_through_the_tool_writes_what_the_command_line_writes() {
-    // STD-01 R6, R10: the tool returns what `--json` prints.
-    let fx = Fixture::new();
-    let by_tool = fx.legacy("by-tool");
-    let by_cli = fx.legacy("by-cli");
-    let mut session = Session::start(&fx);
-    let result = session.call(
-        "migrate",
-        &json!({"name": "example", "dir": by_tool.to_str().unwrap()}),
-    );
-    let tool = structured(&result);
-    session.close();
-    let cli = fx.run(&["migrate", "example", by_cli.to_str().unwrap(), "--json"]);
-    assert_eq!(cli.status.code(), Some(0), "{}", support::text(&cli.stderr));
-    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
-    assert_eq!(tool["standards"], printed["standards"]);
-    assert_eq!(tool["files"], printed["files"]);
-    assert_eq!(
-        std::fs::read(by_tool.join("docs/standards/STD-01-todo-comments/rules.toml")).unwrap(),
-        std::fs::read(by_cli.join("docs/standards/STD-01-todo-comments/rules.toml")).unwrap()
-    );
-}
-
-#[test]
 fn init_is_audited_as_mcp() {
     let fx = Fixture::new();
     let dir = fx.elsewhere("by-tool");

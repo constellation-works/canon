@@ -42,7 +42,7 @@ const NOT_TOOLS: [&str; 1] = ["setup"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 26] = [
+const ANSWERS: [(&str, Setup, Args); 25] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -57,16 +57,6 @@ const ANSWERS: [(&str, Setup, Args); 26] = [
         "lint",
         |fx| Ready::at(canon(fx)),
         |ready| (json!({"dir": ready.dir()}), words(&["lint", ready.dir()])),
-    ),
-    (
-        "migrate",
-        |fx| Ready::at(fx.legacy("legacy")),
-        |ready| {
-            (
-                json!({"name": "example", "dir": ready.dir()}),
-                words(&["migrate", "example", ready.dir()]),
-            )
-        },
     ),
     (
         "reindex",
@@ -275,7 +265,7 @@ const ANSWERS: [(&str, Setup, Args); 26] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 26] = [
+const REFUSALS: [(&str, Setup, Args, &str); 25] = [
     (
         "init",
         nothing,
@@ -292,17 +282,6 @@ const REFUSALS: [(&str, Setup, Args, &str); 26] = [
         nothing,
         |ready| (json!({"dir": ready.dir()}), words(&["lint", ready.dir()])),
         "canon_not_found",
-    ),
-    (
-        "migrate",
-        nothing,
-        |ready| {
-            (
-                json!({"name": "example", "dir": ready.dir()}),
-                words(&["migrate", "example", ready.dir()]),
-            )
-        },
-        "standards_missing",
     ),
     (
         "reindex",

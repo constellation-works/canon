@@ -19,7 +19,6 @@ use crate::output::health::HealthPayload;
 use crate::output::inbox::{InboxImportPayload, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
-use crate::output::migrate::MigratePayload;
 use crate::output::reindex::ReindexPayload;
 use crate::output::resolve::ResolvePayload;
 use crate::output::setup::SetupPayload;
@@ -69,14 +68,6 @@ pub(crate) enum Failure {
         /// How many errors the lint found.
         errors: usize,
     },
-    /// The canon in `dir`, migrated, would have `errors` lint errors, so
-    /// nothing was written.
-    Migrate {
-        /// The root the canon was read from.
-        dir: String,
-        /// How many errors the lint of the migrated canon found.
-        errors: usize,
-    },
     /// The adopter's `check.sh` under `path` found something: it exited 1.
     Check {
         /// The vendored directory.
@@ -102,8 +93,6 @@ pub(crate) enum Payload {
     Lint(LintPayload),
     /// A started canon.
     Init(InitPayload),
-    /// The files a migration wrote.
-    Migrate(MigratePayload),
     /// A changed adopter declaration.
     Adopt(AdoptPayload),
     /// A change written to a standard.

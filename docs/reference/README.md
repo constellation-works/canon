@@ -2,7 +2,7 @@
 type: guide
 summary: Subject index of canon's command reference pages, with shared command-line output and error behaviour.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-18
 ---
 
 # Command reference
@@ -29,7 +29,7 @@ For day-to-day use start with the [guide](../usage.md), or browse all documentat
 
 ## Writing rules
 
-- [Init and migrate](start.md): `canon init` and `canon migrate`.
+- [Init](start.md): `canon init`.
 - [Lint](lint.md): `canon lint` for canons, adopter declarations, indexes, baselines and foresight answers.
 - [Amend and reindex](amend.md): `canon amend` (format 1 and format 2) and `canon reindex`.
 - [Upkeep, health and foresight](upkeep.md): `canon upkeep`, `canon health` and `canon foresight`.

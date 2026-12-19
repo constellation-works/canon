@@ -64,7 +64,7 @@ output/              Renders payloads and command views through the kit; imports
     payload.rs       the payloads every mode renders
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
-  adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs migrate.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
+  adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   resolve.rs         the resolve payload and its text view
   audit.rs           the audit payload: the counts per rule and the bounded findings; its table
   certify.rs         the certify payload: each row written and the rows dropped; its table

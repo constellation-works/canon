@@ -25,7 +25,6 @@ mod health;
 mod inbox;
 mod init;
 mod lint;
-mod migrate;
 mod reindex;
 mod resolve;
 mod setup;
@@ -57,7 +56,6 @@ pub(crate) use inbox::{
 };
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
-pub(crate) use migrate::MigratePayload;
 pub(crate) use reindex::ReindexPayload;
 pub(crate) use resolve::{
     ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading, ResolveIndex,

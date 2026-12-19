@@ -237,8 +237,8 @@ boundary. Editorial entries are other bullets and are not read.
 
 ## 4. `rules.toml`
 
-`rules.toml` is the facts index: the facts a machine needs about each rule. `amend` and
-`migrate` write it in the same call that writes the prose, and nobody edits it by hand. It has
+`rules.toml` is the facts index: the facts a machine needs about each rule. `amend` writes it
+in the same call that writes the prose, and nobody edits it by hand. It has
 one table per rule, named by its number:
 
 ```toml

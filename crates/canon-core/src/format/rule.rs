@@ -1,7 +1,7 @@
 //! The parts of a standard's prose files the tool reads (docs/format.md
 //! §3.2 to §3.4): the rule bullets and their clusters, the rule numbers
 //! `why.md` and `checks.md` name, and the versions `CHANGELOG.md` has, with
-//! each version entry's text for the one-time migration.
+//! each version entry's text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
