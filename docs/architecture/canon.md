@@ -4,7 +4,7 @@ summary: "The canon binary crate as it is: the command line, each command's view
 reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
 question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # canon
@@ -20,7 +20,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 - The mapping from parsed arguments to an app's `Command`, and from its `Outcome` to a payload.
 - Each command's human view (a table or detail text) and its JSON representation.
 - Surface-owned failures and the user-facing remedy printed for an error code.
-- The MCP server: 26 tools (every command except `setup` and `mcp`), with stdio protocol handled by `cw-mcp`.
+- The MCP server: 24 tools (every command except `setup` and `mcp`), with stdio protocol handled by `cw-mcp`.
 - CLI payload and error output through `cw-cli`'s sink, with `cw-cli` initializing logging separately outside the sink.
 
 ## Main modules
@@ -64,9 +64,9 @@ output/              Renders payloads and command views through the kit; imports
     payload.rs       the payloads every mode renders
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
-  adopt.rs amend.rs check.rs fetch.rs foresight.rs init.rs lint.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
+  adopt.rs amend.rs fetch.rs foresight.rs init.rs lint.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
+  check.rs           the check payload and its text view, and with --by-rule the counts per rule and bounded findings table
   resolve.rs         the resolve payload and its text view
-  audit.rs           the audit payload: the counts per rule and the bounded findings; its table
   certify.rs         the certify payload: each row written and the rows dropped; its table
   baseline.rs        the baseline payload: each entry the file holds and each one removed; its table
   due.rs             the due payload: each standard's totals and rule set, the batch's files and what each owes; its text view

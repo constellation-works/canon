@@ -409,6 +409,9 @@ retired_paths=(
   crates/canon-store/src/contract/audit.rs
   crates/canon-core/src/note.rs
   crates/canon-core/src/tests/note.rs
+  crates/canon-core/src/app/audit
+  crates/canon/src/command/audit.rs
+  crates/canon/src/output/audit.rs
 )
 for retired in "${retired_paths[@]}"; do
   [[ -e "$retired" ]] && err "retired path exists again: $retired"

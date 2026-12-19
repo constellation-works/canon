@@ -1890,3 +1890,219 @@ fn integrity_runs_no_git_and_a_selected_script_keeps_its_own_dependencies() {
         "only the selected script's own git call is expected"
     );
 }
+
+/// The binary with `args`, run in `dir` with the shared child deadline.
+fn run_in_deadline(fx: &Fixture, dir: &Path, args: &[&str]) -> Output {
+    use support::CommandDeadline as _;
+
+    let mut cmd = fx.cmd(args);
+    cmd.current_dir(dir);
+    cmd.output_with_deadline().unwrap()
+}
+
+/// `canon check --by-rule --json` in `dir`: its exit code, its payload and
+/// the error object on stderr, when there is one.
+fn check_by_rule(fx: &Fixture, dir: &Path) -> (Option<i32>, serde_json::Value, serde_json::Value) {
+    let out = run_in_deadline(fx, dir, &["check", "--by-rule", "--json"]);
+    let payload = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let error = text(&out.stderr)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    (out.status.code(), payload, error)
+}
+
+/// An adopter of the fixture canon's STD-01, synced, with `src/a.rs`
+/// holding two untracked TODOs and `src/b.rs` one. When `silent_rule` is
+/// true, R2 runs a script that exits 1 without printing a finding.
+fn adopter_for_by_rule(fx: &Fixture, silent_rule: bool) -> PathBuf {
+    let canon = fx.canon("canon");
+    if silent_rule {
+        let rules = canon.join("standards/STD-01-todo-comments/rules.toml");
+        let source = std::fs::read_to_string(&rules).unwrap();
+        let source = source.replace(
+            "check = \"review\"\n",
+            "check = \"portable\"\nscript = \"checks/silent.sh\"\n",
+        );
+        std::fs::write(rules, source).unwrap();
+        let script = canon.join("standards/STD-01-todo-comments/checks/silent.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(script, "#!/bin/sh\nexit 1\n").unwrap();
+    }
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    let url = "https://example.invalid/canon";
+    fx.serve(url, &canon);
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("[adopt]\ncanon = \"{url}\"\nstandards = [\"STD-01\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n// TODO two\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// TODO three\n").unwrap();
+    let synced = run_in_deadline(fx, &dir, &["sync", "--canon", canon.to_str().unwrap()]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+    dir
+}
+
+#[test]
+fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t5\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let before = tree(&dir);
+    let log = std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap();
+
+    let (code, report, _) = check_by_rule(&fx, &dir);
+    let shown = run_in_deadline(&fx, &dir, &["check", "--by-rule"]);
+
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["rules"],
+        serde_json::json!([{"rule": "STD-01 §R1", "findings": 3, "files": 2, "baseline": 7}])
+    );
+    assert_eq!(report["total"], 3);
+    assert_eq!(report["cut"], false);
+    assert_eq!(
+        report["findings"][0],
+        serde_json::json!({
+            "rule": "STD-01 §R1", "path": "src/a.rs", "line": 1,
+            "message": "TODO names no tracked item"
+        })
+    );
+    let shown_json = serde_json::to_string_pretty(&report)
+        .unwrap()
+        .replace(&dir.display().to_string(), "<repo>");
+    goldens().assert("output/check-by-rule.json", &format!("{shown_json}\n"));
+    assert_eq!(shown.status.code(), Some(0), "{}", text(&shown.stderr));
+    goldens().assert("output/check-by-rule.txt", &text(&shown.stdout));
+    assert_eq!(
+        tree(&dir),
+        before,
+        "check --by-rule wrote to the working tree"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.root().join("audit.jsonl")).unwrap(),
+        log,
+        "check --by-rule left an audit line"
+    );
+}
+
+#[test]
+fn check_by_rule_lists_a_rule_with_a_script_and_no_finding_as_zero() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("src/a.rs"), "// TODO(<id>): one\n").unwrap();
+    std::fs::write(dir.join("src/b.rs"), "// done\n").unwrap();
+
+    let (code, report, _) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["rules"],
+        serde_json::json!([{"rule": "STD-01 §R1", "findings": 0, "files": 0, "baseline": 0}])
+    );
+    assert_eq!(report["findings"], serde_json::json!([]));
+}
+
+#[test]
+fn check_by_rule_cuts_findings_list_at_the_bound_not_counts() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("src/a.rs"), "// TODO x\n".repeat(201)).unwrap();
+
+    let out = run_in_deadline(&fx, &dir, &["check", "--by-rule", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(report["total"], 202);
+    assert_eq!(report["limit"], 200);
+    assert_eq!(report["cut"], true);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 200);
+    assert_eq!(report["rules"][0]["findings"], 202);
+    assert!(
+        text(&out.stderr).contains("200 of 202 finding(s) listed"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn check_by_rule_reports_unrunnable_or_tampered_copy_as_typed_error() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    let locked = dir.join("src/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    chmod(&fx, "000", &locked);
+    let out = run_in_deadline(&fx, &dir, &["check", "--by-rule", "--json"]);
+    let broken_error = text(&out.stderr);
+    chmod(&fx, "755", &locked);
+    std::fs::remove_dir(&locked).unwrap();
+    let rules = dir.join("docs/standards/STD-01-todo-comments/STD-01.md");
+    let rules_text = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(&rules, format!("{rules_text}\nEdited.\n")).unwrap();
+    let (tampered, payload, tampered_error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(out.status.code(), Some(2), "{broken_error}");
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(broken_error.contains("check_cannot_run"), "{broken_error}");
+    assert_eq!(tampered, Some(1), "{tampered_error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(tampered_error["code"], "check_failed");
+}
+
+#[test]
+fn check_by_rule_does_not_hide_silent_script_failure_behind_findings() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, true);
+    std::fs::write(dir.join("src/a.rs"), "// TODO one\n").unwrap();
+
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(error["code"], "check_cannot_run");
+    assert!(
+        error
+            .to_string()
+            .contains("checks/silent.sh (exit 1 without a finding line)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn check_by_rule_refuses_unsynced_adopter_before_running() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("bare");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+    )
+    .unwrap();
+
+    let (code, _, error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "not_synced");
+}
+
+#[test]
+fn check_by_rule_rejects_conflicting_flags() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("bare");
+    std::fs::create_dir_all(&dir).unwrap();
+    for flag in ["--to", "--canon", "--base"] {
+        let out = run_in_deadline(&fx, &dir, &["check", "--by-rule", flag, "x", "--json"]);
+        assert_eq!(out.status.code(), Some(2), "{flag}: {}", text(&out.stderr));
+        assert!(out.stdout.is_empty(), "{flag}: {}", text(&out.stdout));
+    }
+}

@@ -1,8 +1,8 @@
 ---
 type: guide
-summary: Command reference for canon check, canon audit and canon baseline, running the vendored integrity and rule checks, writing and comparing the baseline, and pin distance reporting.
+summary: Command reference for canon check (including --by-rule) and canon baseline, running the vendored integrity and rule checks, writing and comparing the baseline, and pin distance reporting.
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
-question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
+question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
 updated_date: 2026-12-19
 ---
@@ -18,7 +18,7 @@ Run `canon check` to execute your vendored `check.sh` integrity and rule checks 
 - [Running a check](#running-a-check)
 - [Integrity checks and CI dependencies](#integrity-checks-and-ci-dependencies)
 - [Comparing findings with canon.baseline](#comparing-findings-with-canonbaseline)
-- [Counting findings with canon audit](#counting-findings-with-canon-audit)
+- [Counting findings with --by-rule](#counting-findings-with---by-rule)
 - [Writing canon.baseline with canon baseline](#writing-canonbaseline-with-canon-baseline)
 - [Refusing a raised baseline with --base](#refusing-a-raised-baseline-with---base)
 - [Pin distance reporting](#pin-distance-reporting)
@@ -39,6 +39,7 @@ canon check --canon . --to HEAD --json
 | `--to <REV>` | Mirror's `origin/HEAD`, or `HEAD` of `--canon` | Canon commit to measure pins against |
 | `--canon <DIR>` | None (uses mirror from `canon fetch`) | Local canon clone to read instead of the mirror |
 | `--base <REV>` | None | Repository commit whose `canon.baseline` may not be exceeded ([Refusing a raised baseline](#refusing-a-raised-baseline-with---base)) |
+| `--by-rule` | `false` | Count findings per rule with their files and baseline totals; cannot be combined with `--to`, `--canon` or `--base` ([Counting findings with --by-rule](#counting-findings-with---by-rule)) |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
 `check` runs `sh ./<path>/check.sh` from the repository root, where `[adopt] path` (default `docs/standards`) names the vendored directory.
@@ -87,14 +88,14 @@ A baseline read or parse error alongside a script that exits 1 without printing 
 
 `canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). [`canon baseline`](#writing-canonbaseline-with-canon-baseline) writes the file, and [`canon check --base`](#refusing-a-raised-baseline-with---base) refuses an entry raised since a base commit.
 
-## Counting findings with canon audit
+## Counting findings with --by-rule
 
 ```sh
-canon audit
-canon audit --standard STD-01 --json
+canon check --by-rule
+canon check --by-rule --json
 ```
 
-`audit` counts the findings a repository has, per rule. It runs the
+`canon check --by-rule` counts the findings a repository has, per rule. It runs the
 repository's generated `check.sh`, and so each portable script selected for
 it, exactly as [`canon check`](#running-a-check) runs it (the same refusals, the same
 stamps of the vendor generation, and the same process group, 600-second
@@ -103,7 +104,7 @@ finding lines the scripts print, `STD-nn §Rn <path>[:<line>]: <what>`. Lines
 that are not of that form, such as `check.sh`'s own notices, are not
 findings. It does not run a script on its own: the integrity stage runs
 first, so a vendored file changed by hand stops it. It never fetches and
-never reads the canon.
+never reads the canon. It cannot be combined with `--to`, `--canon` or `--base`.
 
 For each rule it prints, one row per rule that has a script or a finding:
 
@@ -120,11 +121,7 @@ as a sync selects the scripts `check.sh` runs. A rule with a script and no
 finding is a row of zeros. A rule that has a finding but no such script (a
 script printing a rule it does not enforce) is a row too. A rule with
 baseline entries but neither is not shown. The text view is the rows, one
-per line, with no header when piped. `--standard STD-nn` (repeatable, or
-comma-separated) keeps the rows and findings of those standards, which must
-be adopted (`standard_not_adopted`) and spelled as an id
-(`standard_id_invalid`); every script still runs, so it narrows the output,
-not the work. `--dir` names the repository's root.
+per line, with no header when piped. `--dir` names the repository's root.
 
 With `--json` the result is `{"root", "path", "rules", "findings",
 "total", "limit", "cut", "output_cut"}`: `rules` is a list of `{"rule",
@@ -134,7 +131,7 @@ of them; `total` counts every finding of the rows, listed or not; `cut` is
 true when `total` is above `limit`, and a notice on stderr says so;
 `output_cut` is true when the scripts printed past the output cap or ended
 with a pipe still open, so each count is a lower bound, and a warning says
-so. The MCP tool always returns that JSON.
+so. The MCP `check` tool with `by_rule: true` returns that same JSON.
 
 Findings never fail it: it exits 0 whatever the scripts found, a finding
 over the baseline included. It fails only when the scripts did not run to a
@@ -151,9 +148,9 @@ even when another script printed findings and `check.sh` itself exits 1; or
 missing managed block (`check_failed`, exit 1). An unreadable
 declaration or vendored copy is refused as `resolve` refuses it, before any
 script runs. It writes nothing,
-stores nothing and is not in the audit log. Like `check`, the MCP `audit`
-tool is annotated as one that may write, because it runs code the client
-cannot see.
+stores nothing and is not in the audit log. Like plain `check`, the MCP
+`check` tool is annotated as one that may write, because it runs code the
+client cannot see.
 
 ## Writing canon.baseline with canon baseline
 
@@ -164,7 +161,7 @@ canon baseline --json
 
 To record one deviated rule's current counts, pass it: `canon baseline --admit 'STD-02 §R5'`.
 
-`baseline` runs the scripts exactly as [`canon audit`](#counting-findings-with-canon-audit) runs them, counts the finding lines by rule and path, and rewrites `canon.baseline` from those counts:
+`baseline` runs the scripts exactly as [`canon check --by-rule`](#counting-findings-with---by-rule) runs them, counts the finding lines by rule and path, and rewrites `canon.baseline` from those counts:
 
 - Each entry is lowered to the current count when that is lower, and removed when it is zero.
 - It never adds an entry and never raises one, so a new finding still fails `check.sh` until it is fixed or admitted.
@@ -178,7 +175,7 @@ A path stamped absent that is present when `baseline` reads it, or when the scan
 
 The scan that runs the scripts reads `canon.toml` once more, before they run and without the lock. When that read finds it missing or without an `[adopt]` table, `baseline` refuses `concurrent_edit`, since its first read had found a declaration. A declaration missing at the first read is still refused as `adopt_not_declared` before the scripts run. Any other refusal of that second read keeps its own code.
 
-It refuses, writing nothing, every run `audit` refuses (`check_failed`, `check_cannot_run` and the rest), and a run whose output passed the cap or ended with a pipe open (`check_output_cut`), since its counts are only lower bounds. A `canon baseline` run is audited whether it writes or refuses, with or without `--admit` ([Audit log](settings.md#audit-log)). The MCP `baseline` tool is a write tool.
+It refuses, writing nothing, every run `check --by-rule` refuses (`check_failed`, `check_cannot_run` and the rest), and a run whose output passed the cap or ended with a pipe open (`check_output_cut`), since its counts are only lower bounds. A `canon baseline` run is audited whether it writes or refuses, with or without `--admit` ([Audit log](settings.md#audit-log)). The MCP `baseline` tool is a write tool.
 
 With `--json` the result is `{"root", "file", "admitted", "entries", "removed", "changed"}`: `entries` lists the file's `{"rule", "path", "count", "was"}`, `was` being the earlier count or `null` for an admitted new entry; `removed` lists `{"rule", "path", "was"}`; `changed` is false when the file was left as it was. The text view is one row per entry and per removed entry (count 0) with the columns `RULE`, `PATH`, `COUNT` and `WAS`.
 

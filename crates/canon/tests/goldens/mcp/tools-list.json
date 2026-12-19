@@ -419,6 +419,54 @@
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "not": {
+        "allOf": [
+          {
+            "properties": {
+              "by_rule": {
+                "const": true
+              }
+            },
+            "required": [
+              "by_rule"
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "properties": {
+                  "canon": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "canon"
+                ]
+              },
+              {
+                "properties": {
+                  "base": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "base"
+                ]
+              }
+            ]
+          }
+        ]
+      },
       "properties": {
         "base": {
           "default": null,
@@ -427,6 +475,11 @@
             "string",
             "null"
           ]
+        },
+        "by_rule": {
+          "default": false,
+          "description": "Count findings per rule with their files and baseline totals; findings\nnever fail it [default: false]",
+          "type": "boolean"
         },
         "canon": {
           "default": null,
@@ -567,33 +620,6 @@
       "type": "object"
     },
     "name": "certify"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Count the repository's findings per rule",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml is [default: .]",
-          "type": "string"
-        },
-        "standard": {
-          "default": [],
-          "description": "Only these standards, as STD-nn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one\nstandard [default: every adopted standard]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "name": "audit"
   },
   {
     "annotations": {

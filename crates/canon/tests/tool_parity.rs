@@ -42,7 +42,7 @@ const NOT_TOOLS: [&str; 1] = ["setup"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 25] = [
+const ANSWERS: [(&str, Setup, Args); 24] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -148,12 +148,6 @@ const ANSWERS: [(&str, Setup, Args); 25] = [
         (
             json!({"canon": ready.other(), "dir": ready.dir()}),
             words(&["check", "--canon", ready.other(), "--dir", ready.dir()]),
-        )
-    }),
-    ("audit", synced, |ready| {
-        (
-            json!({"standard": ["STD-01"], "dir": ready.dir()}),
-            words(&["audit", "--standard", "STD-01", "--dir", ready.dir()]),
         )
     }),
     ("baseline", baselined, |ready| {
@@ -265,7 +259,7 @@ const ANSWERS: [(&str, Setup, Args); 25] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 25] = [
+const REFUSALS: [(&str, Setup, Args, &str); 24] = [
     (
         "init",
         nothing,
@@ -399,18 +393,6 @@ const REFUSALS: [(&str, Setup, Args, &str); 25] = [
             )
         },
         "adopt_not_declared",
-    ),
-    // The fixture adopts STD-01 alone.
-    (
-        "audit",
-        synced,
-        |ready| {
-            (
-                json!({"standard": ["STD-07"], "dir": ready.dir()}),
-                words(&["audit", "--standard", "STD-07", "--dir", ready.dir()]),
-            )
-        },
-        "standard_not_adopted",
     ),
     // The fixture records no deviation on STD-01 §R1.
     (
@@ -1094,4 +1076,15 @@ fn every_command_but_the_recorded_exemptions_is_a_tool() {
         .filter(|name| !NOT_TOOLS.contains(&name.as_str()))
         .collect();
     assert_eq!(tools, expected);
+}
+
+#[test]
+fn check_by_rule_matches_between_mcp_and_cli() {
+    let answer = parity("check", synced, |ready| {
+        (
+            json!({"by_rule": true, "dir": ready.dir()}),
+            words(&["check", "--by-rule", "--dir", ready.dir()]),
+        )
+    });
+    assert!(payload(&answer)["rules"].is_array());
 }

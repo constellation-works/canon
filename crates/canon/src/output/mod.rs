@@ -13,7 +13,6 @@
 
 mod adopt;
 mod amend;
-mod audit;
 mod baseline;
 mod certify;
 mod check;
@@ -34,10 +33,12 @@ mod upkeep;
 
 pub(crate) use adopt::AdoptPayload;
 pub(crate) use amend::AmendPayload;
-pub(crate) use audit::{AuditFinding, AuditPayload, AuditRule};
 pub(crate) use baseline::{BaselineEntry, BaselinePayload, BaselineRemoved};
 pub(crate) use certify::{CertifyPayload, CertifyRow};
-pub(crate) use check::{CheckBase, CheckCanon, CheckPayload, CheckRaised, CheckStandard};
+pub(crate) use check::{
+    CheckBase, CheckByRulePayload, CheckCanon, CheckFinding, CheckPayload, CheckRaised, CheckRule,
+    CheckStandard,
+};
 pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};

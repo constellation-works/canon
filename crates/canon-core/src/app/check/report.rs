@@ -1,18 +1,16 @@
-//! `audit`: check the standards asked for against the declaration, run the
-//! generated `check.sh` as `check` runs it, read the finding lines it
-//! printed and the repository's baseline, and count them per rule. It
-//! writes nothing.
+//! `check --by-rule`: run the generated `check.sh` as `check` runs it, read
+//! the finding lines it printed and the repository's baseline, and count them
+//! per rule. It writes nothing.
 
-use super::{Audit, Error, FINDINGS, Finding, Outcome, Refusal, rule};
-use crate::app::check::execute;
+use std::path::{Path, PathBuf};
+
+use super::run::execute;
+use super::{ByRule, Error, FINDINGS, Finding, Outcome, Refusal, rule};
 use crate::app::resolve::RuleSets;
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry};
-use crate::format::cite;
 use crate::script::{DEADLINE, Ended};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
 /// What one run of `check.sh` printed, read as findings.
 pub(crate) struct Scanned {
@@ -27,34 +25,18 @@ pub(crate) struct Scanned {
     pub(crate) unswept: bool,
 }
 
-/// Count the findings of the adopter at `root`, for `standards` or, when
-/// none is named, for every adopted one.
-pub(super) fn audit(ctx: &Ctx<'_>, root: PathBuf, standards: &[String]) -> Result<Outcome, Error> {
-    let refused = |refusal| Error::Refused {
-        root: root.clone(),
-        refusal,
-    };
-    let mut wanted = BTreeSet::new();
-    for given in standards {
-        let id = cite::standard_id(given)
-            .ok_or_else(|| refused(Refusal::StandardInvalid(given.clone())))?;
-        wanted.insert(id);
-    }
+/// Count the findings of the adopter at `root` for every adopted standard.
+pub(super) fn by_rule(ctx: &Ctx<'_>, root: PathBuf) -> Result<Outcome, Error> {
     let sets = RuleSets::load(&root)?;
-    for id in &wanted {
-        if !sets.adopted().contains(id) {
-            return Err(refused(Refusal::NotAdopted(id.clone())));
-        }
-    }
     let scanned = scan(ctx, &root)?;
     let scripted: Vec<(String, Vec<u32>)> = sets
         .adopted()
         .iter()
         .map(|id| (id.clone(), sets.scripted(id)))
         .collect();
-    let rules = rule::tally(&scanned.findings, &scripted, &entries(&root)?, &wanted);
-    let (findings, total, cut) = rule::bounded(scanned.findings, &wanted, FINDINGS);
-    Ok(Outcome::Audited(Audit {
+    let rules = rule::tally(&scanned.findings, &scripted, &entries(&root)?);
+    let (findings, total, cut) = rule::bounded(scanned.findings, FINDINGS);
+    Ok(Outcome::ByRule(ByRule {
         root,
         path: scanned.path,
         rules,
@@ -71,10 +53,9 @@ pub(super) fn audit(ctx: &Ctx<'_>, root: PathBuf, standards: &[String]) -> Resul
 ///
 /// # Errors
 ///
-/// [`Error::Check`] when `check` refuses the run, and [`Refusal::CannotRun`]
-/// or [`Refusal::Failed`] when the scripts did not run to a count: a
-/// `canon check: cannot run` line, an exit other than 0 or 1, or an exit 1
-/// with no finding and a `canon check: FAIL:` line.
+/// [`Error::Refused`] when `check` refuses the run or when the scripts did
+/// not run to a count: a `canon check: cannot run` line, an exit other than
+/// 0 or 1, or an exit 1 with no finding and a `canon check: FAIL:` line.
 pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path) -> Result<Scanned, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
@@ -86,21 +67,21 @@ pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path) -> Result<Scanned, Error> {
     // check.sh exits 1 when a script found something even if another could
     // not run, so its own line is read before the exit code.
     if let Some(stuck) = rule::cannot_run(&ran.lines) {
-        return Err(refused(Refusal::CannotRun { why: stuck, path }));
+        return Err(refused(Refusal::CannotRun { path, why: stuck }));
     }
     match ran.ended {
         Ended::Exited(0) => {}
         Ended::Exited(1) if !found.is_empty() => {}
         Ended::Exited(1) if rule::refused_run(&ran.lines) => {
             return Err(refused(Refusal::Failed {
-                detail: first_failure(&ran.lines),
                 path,
+                detail: first_failure(&ran.lines),
             }));
         }
         Ended::Exited(_) | Ended::Signaled | Ended::TimedOut | Ended::Interrupted => {
             return Err(refused(Refusal::CannotRun {
-                why: why(ran.ended, &ran.lines),
                 path,
+                why: why(ran.ended, &ran.lines),
             }));
         }
     }

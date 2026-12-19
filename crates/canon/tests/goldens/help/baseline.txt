@@ -17,7 +17,7 @@ Examples:
   canon baseline
   canon baseline --json
 
-It runs the repository's generated check.sh as 'canon audit' does, counts
+It runs the repository's generated check.sh as 'canon check --by-rule' does, counts
 the findings the scripts print by rule and path, and rewrites
 canon.baseline beside canon.toml: each entry becomes the lower of its count
 and the current one, and an entry at zero is removed, so it never adds or

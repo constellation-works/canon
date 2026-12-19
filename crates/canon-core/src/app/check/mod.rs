@@ -1,24 +1,29 @@
 //! The `check` app: run the adopter's `<path>/check.sh` and report each
-//! pin's distance from the canon when the canon is reachable (design §5.3).
-//! Not audited: it writes nothing. The script it runs is the file in the
-//! adopter's working tree, expected to be the copy a sync generated; the
-//! launcher does not verify that. It only refuses a path that leaves the
-//! root or crosses a link, then runs whatever is there, so the caller must
-//! trust that script and the checkout. The integrity checks happen inside
-//! the script before it runs any canon check.
+//! pin's distance from the canon when the canon is reachable (design §5.3),
+//! or with `--by-rule`, count the findings the scripts print per rule
+//! (docs/design/check-script/2_design.md §4). Not audited: it writes
+//! nothing. The script it runs is the file in the adopter's working tree,
+//! expected to be the copy a sync generated; the launcher does not verify
+//! that. It only refuses a path that leaves the root or crosses a link, then
+//! runs whatever is there, so the caller must trust that script and the
+//! checkout. The integrity checks happen inside the script before it runs
+//! any canon check.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
-//! app's. The one flow is `run.rs`; with a base commit, `base.rs` reads the
+//! app's. The main flow is `run.rs`; with a base commit, `base.rs` reads the
 //! baseline and the pins there and `rule.rs` compares them with the working
-//! tree's (docs/design/check-script/2_design.md §5, "The ratchet"). Reading
-//! the canon is the `sync` app's (the lower app); running the script is the
-//! core's `script` module.
+//! tree's (docs/design/check-script/2_design.md §5, "The ratchet"); with
+//! `--by-rule`, `report.rs` runs `execute`, reads the finding lines (`scan`,
+//! shared with `baseline`) and `canon.baseline`, and tallies them via
+//! `rule.rs`. Reading the canon is the `sync` app's (the lower app); running
+//! the script is the core's `script` module.
 
 mod base;
+mod report;
 mod rule;
 mod run;
 
-pub(crate) use run::execute;
+pub(crate) use report::scan;
 
 use crate::app::fetch::Refusal as Declaration;
 use crate::app::sync::Refusal as CanonRefusal;
@@ -29,6 +34,10 @@ use crate::script::Ended;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+/// The most findings a `--by-rule` outcome lists; the counts cover every
+/// finding.
+pub const FINDINGS: usize = 200;
 
 /// What the `check` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +56,11 @@ pub enum Command {
         /// nothing.
         base: Option<String>,
     },
+    /// Count the findings of the adopter at `root`, per rule.
+    ByRule {
+        /// The adopting repository's root.
+        root: PathBuf,
+    },
 }
 
 impl Command {
@@ -54,9 +68,62 @@ impl Command {
     /// Exhaustive, so a new command decides (STD-02 R27).
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
-            Self::Run { .. } => None,
+            Self::Run { .. } | Self::ByRule { .. } => None,
         }
     }
+}
+
+/// One rule's count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    /// `STD-nn`.
+    pub standard: String,
+    /// The rule's number.
+    pub number: u32,
+    /// The findings the scripts printed for it.
+    pub findings: usize,
+    /// The distinct files they are in.
+    pub files: usize,
+    /// The findings `canon.baseline` tolerates for it, over every path.
+    pub baseline: u64,
+}
+
+/// One finding, as a script printed it: `STD-nn §Rn <path>[:<line>]: <what>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    /// `STD-nn`.
+    pub standard: String,
+    /// The rule's number.
+    pub rule: u32,
+    /// The path, relative to the root, without its line.
+    pub path: String,
+    /// The 1-based line, when the script gave one.
+    pub line: Option<u32>,
+    /// What is wrong, empty when the script gave no reason.
+    pub message: String,
+}
+
+/// The counts and the bounded list of findings from `--by-rule`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByRule {
+    /// The root, as given.
+    pub root: PathBuf,
+    /// The vendored directory, relative to the root.
+    pub path: String,
+    /// Each rule with a script or a finding, by standard and number.
+    pub rules: Vec<Rule>,
+    /// The findings of those rules, by standard, rule, path and line, at
+    /// most [`FINDINGS`] of them.
+    pub findings: Vec<Finding>,
+    /// How many findings the rules hold, listed or not.
+    pub total: usize,
+    /// The list is cut: `total` is above [`FINDINGS`].
+    pub cut: bool,
+    /// The output was cut or its tail may be missing, so the counts are
+    /// lower bounds.
+    pub output_cut: bool,
+    /// Something a script started may have outlived it.
+    pub unswept: bool,
 }
 
 /// One pin, measured against the canon.
@@ -137,6 +204,8 @@ pub enum Outcome {
         /// The baseline compared with the base commit's, when one was given.
         base: Option<Base>,
     },
+    /// The scripts ran and their findings were counted per rule.
+    ByRule(ByRule),
 }
 
 /// Why a check did not run.
@@ -187,6 +256,24 @@ pub enum Refusal {
         /// Each such entry, in the file's order.
         raised: Vec<Raised>,
     },
+    /// In `--by-rule` (or `baseline`), the scripts could not run: `check.sh`
+    /// exited other than 0 or 1, was stopped by a signal or its deadline, or
+    /// was interrupted.
+    CannotRun {
+        /// The vendored directory.
+        path: String,
+        /// How it ended, with the first line it printed about it.
+        why: String,
+    },
+    /// In `--by-rule` (or `baseline`), `check.sh` exited 1 and printed no
+    /// finding, so no script ran: a vendored file differs from its checksum,
+    /// or the instruction file lost its managed block.
+    Failed {
+        /// The vendored directory.
+        path: String,
+        /// The first failure it printed.
+        detail: String,
+    },
 }
 
 impl Refusal {
@@ -195,7 +282,7 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Declaration(refusal) => refusal.code(),
-            Self::NotSynced { .. } => "check_cannot_run",
+            Self::NotSynced { .. } | Self::CannotRun { .. } => "check_cannot_run",
             Self::ChecksStale => "checks_stale",
             Self::LockFormat(_) => "format_unsupported",
             Self::Changed | Self::Superseded { .. } => "concurrent_edit",
@@ -203,6 +290,7 @@ impl Refusal {
             Self::Canon(refusal) => refusal.code(),
             Self::BaseUnreadable { .. } => "base_unreadable",
             Self::BaselineRaised { .. } => "baseline_raised",
+            Self::Failed { .. } => "check_failed",
         }
     }
 
@@ -234,6 +322,10 @@ impl Refusal {
                  with it"
             ),
             Self::BaselineRaised { rev, raised } => raised_message(rev, raised),
+            Self::CannotRun { path, why } => format!("{path}/check.sh could not run ({why})"),
+            Self::Failed { path, detail } => {
+                format!("{path}/check.sh failed before any script ran: {detail}")
+            }
         }
     }
 
@@ -242,12 +334,14 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
-            Self::NotSynced { .. } => Kind::Usage,
+            Self::NotSynced { .. } | Self::CannotRun { .. } => Kind::Usage,
             Self::LockFormat(_) | Self::ChecksStale => Kind::Refused,
             Self::Changed | Self::Superseded { .. } => Kind::Busy,
             Self::NotFetched { .. } => Kind::NotFound,
             Self::Canon(refusal) => refusal.kind(),
-            Self::BaseUnreadable { .. } | Self::BaselineRaised { .. } => Kind::Refused,
+            Self::BaseUnreadable { .. } | Self::BaselineRaised { .. } | Self::Failed { .. } => {
+                Kind::Refused
+            }
         }
     }
 }
@@ -258,7 +352,8 @@ impl Refusal {
 pub enum Error {
     /// The check is refused: nothing ran, or, for
     /// [`Refusal::Superseded`], the script ran across a write and its result
-    /// is withheld.
+    /// is withheld, or for `--by-rule`, `check.sh` could not run or failed
+    /// before any script ran.
     #[error("{root}: {message}", root = root.display(), message = refusal.message())]
     Refused {
         /// The root, as given.
@@ -266,6 +361,10 @@ pub enum Error {
         /// Why.
         refusal: Refusal,
     },
+    /// For `--by-rule`, the declaration or vendored copy cannot be read, as
+    /// `resolve` refuses it.
+    #[error(transparent)]
+    Resolve(#[from] crate::app::resolve::Error),
     /// Reading the canon from git failed.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
@@ -283,6 +382,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Refused { refusal, .. } => refusal.code(),
+            Self::Resolve(err) => err.code(),
             Self::Git(err) => err.code(),
             Self::Worktree(err) => err.code(),
             Self::Script(err) => err.code(),
@@ -294,6 +394,7 @@ impl Error {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Refused { refusal, .. } => refusal.kind(),
+            Self::Resolve(err) => err.kind(),
             Self::Git(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
             Self::Script(err) => err.kind(),
@@ -302,11 +403,12 @@ impl Error {
 }
 
 /// The `check` app's one translator into the workspace's error type
-/// (STD-02 R12): a git, working-tree or script failure crosses as its own
-/// error.
+/// (STD-02 R12): a resolve, git, working-tree or script failure crosses as
+/// its own error.
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
+            Error::Resolve(resolve) => resolve.into(),
             Error::Git(git) => git.into(),
             Error::Worktree(worktree) => worktree.into(),
             Error::Script(script) => script.into(),
@@ -346,6 +448,7 @@ impl App for CheckApp {
                     base: base.as_deref(),
                 },
             ),
+            Command::ByRule { root } => report::by_rule(ctx, root),
         }
     }
 

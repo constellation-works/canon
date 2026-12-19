@@ -1,13 +1,15 @@
 //! The `check` command: run the adopter's generated `check.sh` and report
-//! each pin's distance from the canon. The handler maps the arguments to
-//! the `check` app's `Command`, calls `app::check::exec`, and turns the
-//! `Outcome` into a payload, with the script's exit as the command's
-//! (STD-02 R2).
+//! each pin's distance from the canon, or with `--by-rule`, count findings
+//! per rule. The handler maps the arguments to the `check` app's `Command`,
+//! calls `app::check::exec`, and turns the `Outcome` into a payload, with
+//! the script's exit as the command's (STD-02 R2).
 
+use crate::error;
 use crate::output::{
-    CheckBase, CheckCanon, CheckPayload, CheckRaised, CheckStandard, Failure, Output, Payload,
+    CheckBase, CheckByRulePayload, CheckCanon, CheckFinding, CheckPayload, CheckRaised, CheckRule,
+    CheckStandard, Failure, Output, Payload,
 };
-use canon_core::app::check::{self, Outcome};
+use canon_core::app::check::{self, ByRule, Outcome};
 use canon_core::format::vendor::distance::Distance;
 use canon_core::script::Ended;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -22,6 +24,8 @@ Examples:
   canon check --canon . --to HEAD
   canon check --json
   canon check --base HEAD
+  canon check --by-rule
+  canon check --by-rule --json
 
 It runs 'sh <path>/check.sh' from the repository's root: the file in your
 working tree, expected to be the copy 'canon sync' generated. The launcher
@@ -46,12 +50,38 @@ its standard at another tree than <rev> does: a sync that brings a new or
 stricter script may admit what it finds, and no other change may. Lowered
 and removed entries pass. A <rev> that names no commit is refused
 (rev_unknown), and a declaration or lock there that does not parse is
-refused (base_unreadable); neither is a pass.";
+refused (base_unreadable); neither is a pass.
+
+With --by-rule, for each rule with a script or a finding it prints the
+findings the scripts printed for it, the files they are in, and the total
+canon.baseline tolerates for it, over every path. With --json it also lists
+the findings, by rule, path and line, at most 200, and says when the list is
+cut; 'total' counts every finding. Findings never fail it: it exits 0
+whatever the scripts found, and 1 or 2 only when they could not run. It
+cannot be combined with --to, --canon or --base. It writes and stores
+nothing and is not in the audit log.";
 
 /// Arguments to `check`, and the `check` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(crate = "cw_mcp::schemars")]
+#[schemars(
+    crate = "cw_mcp::schemars",
+    extend("not" = {
+        "allOf": [
+            {
+                "properties": {"by_rule": {"const": true}},
+                "required": ["by_rule"]
+            },
+            {
+                "anyOf": [
+                    {"required": ["to"], "properties": {"to": {"type": "string"}}},
+                    {"required": ["canon"], "properties": {"canon": {"type": "string"}}},
+                    {"required": ["base"], "properties": {"base": {"type": "string"}}}
+                ]
+            }
+        ]
+    })
+)]
 pub(crate) struct CheckArgs {
     /// The canon commit to measure the pins against [default: the mirror's
     /// origin/HEAD, or HEAD of --canon]
@@ -68,6 +98,11 @@ pub(crate) struct CheckArgs {
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) base: Option<String>,
+    /// Count findings per rule with their files and baseline totals; findings
+    /// never fail it [default: false]
+    #[arg(long, conflicts_with_all = ["to", "canon", "base"])]
+    #[serde(default)]
+    pub(crate) by_rule: bool,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -87,11 +122,23 @@ pub(super) fn run<R>(
     origin: &Origin,
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
-    let command = check::Command::Run {
-        root: args.dir,
-        to: args.to,
-        canon: args.canon,
-        base: args.base,
+    if args.by_rule && (args.to.is_some() || args.canon.is_some() || args.base.is_some()) {
+        return (
+            finish(Err(error::usage_error(
+                "--by-rule cannot be used with --to, --canon or --base",
+            ))),
+            None,
+        );
+    }
+    let command = if args.by_rule {
+        check::Command::ByRule { root: args.dir }
+    } else {
+        check::Command::Run {
+            root: args.dir,
+            to: args.to,
+            canon: args.canon,
+            base: args.base,
+        }
     };
     let (outcome, audit) = check::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -230,7 +277,66 @@ fn output(outcome: Outcome) -> Output {
             output.failure = failure;
             output
         }
+        Outcome::ByRule(report) => by_rule_output(report),
     }
+}
+
+/// The `--by-rule` outcome as the payload every output mode renders, with a
+/// warning when the scripts' output was cut or something outlived them, and
+/// a notice when the findings list is cut (STD-01 R34).
+fn by_rule_output(report: ByRule) -> Output {
+    let path = report.path;
+    let mut warnings = Vec::new();
+    if report.output_cut {
+        warnings.push(format!(
+            "{path}/check.sh printed past the output cap or ended while something held its \
+             output; the counts are lower bounds"
+        ));
+    }
+    if report.unswept {
+        warnings.push(format!(
+            "{path}/check.sh left processes that could not be stopped"
+        ));
+    }
+    let notice = report.cut.then(|| {
+        format!(
+            "{} of {} finding(s) listed; the counts cover all of them",
+            report.findings.len(),
+            report.total
+        )
+    });
+    let payload = CheckByRulePayload {
+        root: report.root.display().to_string(),
+        path,
+        rules: report
+            .rules
+            .into_iter()
+            .map(|rule| CheckRule {
+                rule: format!("{} §R{}", rule.standard, rule.number),
+                findings: rule.findings,
+                files: rule.files,
+                baseline: rule.baseline,
+            })
+            .collect(),
+        findings: report
+            .findings
+            .into_iter()
+            .map(|finding| CheckFinding {
+                rule: format!("{} §R{}", finding.standard, finding.rule),
+                path: finding.path,
+                line: finding.line,
+                message: finding.message,
+            })
+            .collect(),
+        total: report.total,
+        limit: check::FINDINGS,
+        cut: report.cut,
+        output_cut: report.output_cut,
+    };
+    let mut output = Output::new(Payload::CheckByRule(payload));
+    output.notice = notice;
+    output.warnings = warnings;
+    output
 }
 
 /// The first failure the script printed, without its prefix.
