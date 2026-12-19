@@ -52,6 +52,31 @@ impl Worktree {
         }
     }
 
+    /// Whether the root is a symbolic link that the superuser owns, such as
+    /// `/var` on macOS or `/home` on a system that keeps it under `/var`.
+    /// Only the superuser can replace it, so a check of the directories
+    /// above a guarded one may follow it. Always `false` off Unix.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the root cannot be read; a missing root is `false`.
+    pub fn root_is_system_link(&self) -> Result<bool, Error> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            match std::fs::symlink_metadata(&self.root) {
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(source) => Err(Error::Io {
+                    path: self.root.display().to_string(),
+                    source,
+                }),
+                Ok(meta) => Ok(meta.file_type().is_symlink() && meta.uid() == 0),
+            }
+        }
+        #[cfg(not(unix))]
+        Ok(false)
+    }
+
     /// Bind a pending operation to the directory it inspected.
     pub(crate) fn root_identity(&self) -> Result<Option<(u64, u64)>, Error> {
         if self.root_private()?.is_none() {
