@@ -16,7 +16,7 @@ use crate::output::due::DuePayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
 use crate::output::health::HealthPayload;
-use crate::output::inbox::{InboxImportPayload, InboxItem, InboxListPayload};
+use crate::output::inbox::{InboxImportPayload, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
 use crate::output::migrate::MigratePayload;
@@ -26,6 +26,7 @@ use crate::output::setup::SetupPayload;
 use crate::output::status::StatusPayload;
 use crate::output::sync::SyncPayload;
 use crate::output::upkeep::{UpkeepClosedPayload, UpkeepKeptPayload, UpkeepPayload};
+use canon_core::contract::WireItem;
 use serde::Serialize;
 
 /// What a command produced, before rendering: the payload for stdout and
@@ -130,7 +131,7 @@ pub(crate) enum Payload {
     /// A reading of a canon and its adopters.
     Status(StatusPayload),
     /// One inbox item: filed, drafted, resolved or shown.
-    Item(InboxItem),
+    Item(WireItem),
     /// A listing of the inbox.
     Inbox(InboxListPayload),
     /// An upkeep pass's candidates.

@@ -5,11 +5,11 @@
 use super::change::{input, written};
 use crate::error::usage_error;
 use crate::output::{
-    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
-    InboxListPayload, InboxSkipped, InboxUnnoted, Output, Payload,
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
+    InboxSkipped, InboxUnnoted, Output, Payload,
 };
 use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
-use canon_core::contract::{ItemId, Kind, StateName};
+use canon_core::contract::{ItemId, Kind, StateName, WireItem};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand, ValueEnum};
 use cw_mcp::schemars::JsonSchema;
@@ -342,7 +342,7 @@ pub(super) fn output(outcome: Outcome) -> Output {
         }) => {
             let payload = InboxListPayload {
                 canon,
-                items: items.iter().map(InboxItem::from).collect(),
+                items: items.iter().map(WireItem::from).collect(),
                 bad: bad.iter().map(InboxBad::from).collect(),
             };
             let mut warnings: Vec<String> = payload
@@ -363,10 +363,10 @@ pub(super) fn output(outcome: Outcome) -> Output {
             output.notice = notice;
             output
         }
-        Outcome::Shown(item) => Output::new(Payload::Item(InboxItem::from(&item))),
+        Outcome::Shown(item) => Output::new(Payload::Item(WireItem::from(&item))),
         Outcome::Changed { item, path } => {
-            let payload = InboxItem::from(&item);
-            let done = match payload.state {
+            let payload = WireItem::from(&item);
+            let done = match payload.state.as_str() {
                 "open" => format!(
                     "filed {} {} for canon {}",
                     payload.kind, payload.id, payload.canon
@@ -414,7 +414,7 @@ fn import_output(imported: Imported) -> Output {
             .into_iter()
             .map(|filed| InboxImported {
                 entry: filed.entry,
-                item: InboxItem::from(&filed.item),
+                item: WireItem::from(&filed.item),
                 unnoted: filed.unnoted.map(InboxUnnoted::from),
             })
             .collect(),

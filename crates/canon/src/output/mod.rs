@@ -52,8 +52,8 @@ pub(crate) use health::{
     HealthValue,
 };
 pub(crate) use inbox::{
-    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxItem, InboxLinked,
-    InboxListPayload, InboxSkipped, InboxUnnoted,
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
+    InboxSkipped, InboxUnnoted,
 };
 pub(crate) use init::InitPayload;
 pub(crate) use lint::LintPayload;
