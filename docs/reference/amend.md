@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 ---
 
 # Amend and reindex
@@ -661,13 +661,17 @@ standards directory. `files` lists the paths written, relative to the root.
 
 ### How `reindex` writes
 
-Before writing, `reindex` lints the canon as it would then be. It takes the same per-canon
-lock as `amend`, which serializes those writers but not independent edits to index files.
+Before writing, `reindex` lints the canon as it would then be. It takes the shared per-canon
+lock also held by `amend` and upkeep writes (`upkeep keep`, `upkeep close`), which
+serializes those writers but not independent edits to index files.
 
 Validation refusals and pre-write contention listed under [Why `reindex` refuses](#why-reindex-refuses)
 happen before publication, so they write no indexes. There, `concurrent_edit` means
-another `amend` or `reindex` holds the canon, or the pre-write check finds a file changed
-while the indexes were prepared.
+another holder of the shared per-canon lock — an `amend`, a `reindex`, or an upkeep
+write — holds the canon, or the pre-write check finds a file changed while the indexes
+were prepared. The lock is taken before the format check, so a concurrent upkeep write
+can refuse a `reindex` of a format 1 canon with `concurrent_edit` even though format 1
+otherwise writes nothing.
 
 Publication has separate race failures. For an existing index, the guarded replacement
 stages the new bytes and compares the current bytes with the version it read just before
@@ -721,7 +725,7 @@ Each refusal writes nothing.
 | `index_invalid` | A standard's `rules.toml` is missing or invalid |
 | `layout_invalid` | An `INDEX.md` is not a regular file |
 | `unknown_standard` | `--standard` names a standard the canon lacks |
-| `concurrent_edit` | Before publication: a second `amend` or `reindex` of the same canon is running, or the pre-write check found a file changed while the indexes were prepared; publication can also use this code for a replacement conflict |
+| `concurrent_edit` | Before publication: another holder of the shared per-canon lock — an `amend`, a `reindex`, or an upkeep write (`upkeep keep`, `upkeep close`) — is running on the same canon, or the pre-write check found a file changed while the indexes were prepared; publication can also use this code for a replacement conflict |
 
 #### While writing
 
