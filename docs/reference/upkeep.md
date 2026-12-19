@@ -4,7 +4,7 @@ summary: Command reference for canon upkeep, canon health and canon foresight.
 reader: "The owner of a canon, keeping it small, governing and ready for what is coming"
 question: "How do I find rules worth retiring or merging, see whether the canon is governing, and track the foresight questions it has answered?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-25
 ---
 
 # Upkeep, health and foresight
@@ -125,8 +125,12 @@ With `--json`, the result is
 
 ### Writes and the MCP tools
 
-`keep` and `close` write the working tree. They run under `amend`'s lock, so an `amend` and an
-upkeep write of the same canon never interleave.
+`keep` and `close` write the working tree. They run under `amend`'s per-canon lock, whose
+name hashes the resolved canon directory and whose lock file lives in the data directory
+([Settings](settings.md#data-directory-and-permissions)). An `amend` and an upkeep write
+contend only when they share both the resolved canon directory and the data directory,
+and then they never interleave; writers with different data directories take different
+lock files and do not exclude each other.
 
 As MCP tools, the pass is `upkeep`, which reads only. The writes are `upkeep_keep` and
 `upkeep_close`. Each takes the subcommand's arguments as JSON fields.
@@ -197,7 +201,7 @@ A rule candidate is `{"rule", "check", "origin"}`. A pair is
 | `canon_not_found` | `keep`, `close` | DIR holds no `canon.toml` |
 | `vendored_copy` | `keep`, `close` | DIR's `canon.toml` has no `[canon]` |
 | `format_unsupported` | `keep`, `close` | The canon is format 2: the upkeep writes write format 1 only |
-| `concurrent_edit` | `keep`, `close` | Another `amend` or upkeep write of the same canon is running |
+| `concurrent_edit` | `keep`, `close` | Another `amend` or upkeep write sharing both the resolved canon directory and the data directory holds the lock |
 
 `invalid_input` exits 2. The other refusals of `keep`, and `upkeep_uncommitted` and
 `canon_not_found`, exit 1.
