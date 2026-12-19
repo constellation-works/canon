@@ -81,9 +81,9 @@ When removing, setup skips any provider whose directory became a link or writabl
 
 Before reading receipts or writing files, both `canon setup` and `canon setup --remove` take `<root>/setup.lock` without waiting. A concurrent run fails with `concurrent_edit`.
 
-Before changing files, setup saves the operation and original install bytes in the private store. If interrupted, rerun setup with the same provider directories. Even after an upgrade, setup first finishes that provider’s saved operation under the lock, then applies your current request. This also applies to `--remove`. Edits and links are preserved. A differing file left without a receipt by an older release stays unowned.
+Before changing files, setup saves the operation and original install bytes in the private store. If an install is interrupted, rerun `canon setup` with the same provider directories: replay requires each provider's current target to match the saved decision. If `canon setup --remove` is interrupted, replay uses the root recorded in the saved decision instead of resolving a current provider target. Removal can resume with a different or unset provider home, provided the recorded root passes its identity and path guards. After either command is interrupted, setup finishes the saved operation under the lock before applying your current request, even after an upgrade. Edits and links are preserved. A differing file left without a receipt by an older release stays unowned.
 
-If recovery cannot verify the decision or the original directory, setup keeps that provider pending and skips it. Restore the original directory and safe permissions before retrying. Keep the store intact, since deleting it loses ownership records for every provider.
+If recovery cannot verify the decision or the directories required by that operation, setup keeps that provider pending and skips it. Restore the required install target or recorded removal root, and make the guarded directories safe before retrying. Keep the store intact, since deleting it loses ownership records for every provider.
 
 Directories setup creates are at most mode `0755` on Unix, whatever the umask. Each provider's receipt commits once its files finish, so one failing provider is reported `skipped` with its error code while others install.
 
