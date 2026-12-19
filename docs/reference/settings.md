@@ -4,7 +4,7 @@ reader: Operators and developers configuring canon or reading its audit log.
 question: Which environment variables does canon read, what lives in its data directory, and how do the audit log and exit statuses work?
 summary: Reference for canon environment variables, the data directory, the audit log format and troubleshooting.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 ---
 
 # Settings
@@ -62,7 +62,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `canons/` | Bare git mirrors created by `canon fetch`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status` without `--report`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `audit`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31).
+Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `audit`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31).
 
 ## Audit log
 

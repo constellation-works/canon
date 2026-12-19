@@ -1,10 +1,10 @@
 ---
 type: guide
-summary: Command reference for canon status, reporting adopter pins, integrity, upkeep cadence, inbox counts and markdown status reports.
-reader: "Someone maintaining a canon who audits adopter pins, integrity, upkeep cadence, inbox backlog or status reports"
-question: "How does canon status report adopter pins, offline integrity, upkeep cadence, inbox counts and Markdown reports?"
+summary: Command reference for canon status, its offline audit of adopter pins, integrity, upkeep cadence and inbox counts.
+reader: "Someone maintaining a canon who audits adopter pins, integrity, upkeep cadence or inbox backlog"
+question: "How does canon status audit adopter pins, offline integrity, upkeep cadence and inbox counts?"
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # Status
@@ -14,7 +14,6 @@ Run `canon status` in a canon repository to read the canon at one commit and aud
 ## Contents
 
 - [Reading canon and adopter status](#reading-canon-and-adopter-status)
-- [Writing Markdown reports](#writing-markdown-reports)
 - [Pin distances and format 2 reviews](#pin-distances-and-format-2-reviews)
 - [Auditing unpublished pins](#auditing-unpublished-pins)
 - [Check scripts and baselines](#check-scripts-and-baselines)
@@ -37,21 +36,12 @@ canon status --clones .. --json | jq '.adopters[] | select(.state == "unread")'
 | `--rev <REV>` | `HEAD` | Canon commit, branch or tag to read |
 | `--clones <DIR>` | none | Directory holding adopter clones at `<clones>/<name>` |
 | `--closed-task <ID>` | none | Task id confirmed closed for format 2 debt checks (repeatable) |
-| `--report <DIR>` | none | Write `STD-nn.md` pages and `matrix.md` to this directory |
 
 `status` reads the canon at `--rev` and each `[[canon.adopter]]` from `<clones>/<name>` using git objects, at `origin/<branch>` or `origin/HEAD` when no branch is set. Where clones sit belongs to the machine, not the canon, so `--clones` is a flag rather than a `canon.toml` key; without it, no adopter is read.
 
-`status` fetches nothing and runs no adopter checks; without `--report` it writes nothing and is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
+`status` fetches nothing, runs no adopter checks and writes nothing; it is not audited. Each adopter reflects its clone's last fetch: `ref` names the ref read, and `fetched` gives its newest reflog entry's timestamp in RFC 3339 UTC. A no-op fetch leaves `fetched` unchanged, and it is `null` when unknown (including when that reflog entry set a different commit than the one read).
 
 It exits 0 whatever it finds, including unread adopters and canon lint errors; use `--json` and `jq` to choose what to act on.
-
-## Writing Markdown reports
-
-Pass `--report <DIR>` to write one `STD-nn.md` page per standard and one `matrix.md` overview into `<DIR>` from the same reading.
-
-The pages report each standard's lifecycle, subgroups, adopter pins and distances, declines, deviations and contested rules. A rule is contested when waivers in two or more adopters are not copies of one another; a deviation with `from` counts together with the decision it copies as one.
-
-A report directory inside a standard directory is refused with `report_inside_standard`. Report generation is audited in `audit.jsonl`, while a plain status read is not. The owner chooses where to keep and commit snapshots.
 
 ## Pin distances and format 2 reviews
 
@@ -173,7 +163,7 @@ When `error` is `format_unsupported`, `detail` names the file, the format found 
 
 ### Command refusal codes
 
-`status` fails (non-zero exit) only when the canon itself cannot be read at `--rev` or when `--report` cannot be written; canon lint findings in the standards exit 0 with `lint.ok: false`.
+`status` fails (non-zero exit) only when the canon itself cannot be read at `--rev`; canon lint findings in the standards exit 0 with `lint.ok: false`.
 
 | Code | Cause |
 |---|---|
@@ -181,4 +171,3 @@ When `error` is `format_unsupported`, `detail` names the file, the format found 
 | `config_invalid` | Canon's `canon.toml` at `--rev` is not valid UTF-8 or does not parse |
 | `format_unsupported` | Canon's `canon.toml` at `--rev` declares an unsupported `[canon]` or `[adopt]` format |
 | `rev_unknown`, `rev_invalid` | `--rev` names no commit or is not a valid revision |
-| `report_inside_standard` | `--report <DIR>` resolves inside a standard directory |

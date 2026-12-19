@@ -27,9 +27,8 @@ It reads the canon at one commit, and each [[canon.adopter]] from its clone
 <clones>/<name> at origin/<branch>, from git objects: nothing is fetched
 or run. For each adopter it names the check scripts of its pinned
 standards that differ from the canon's, and the total its canon.baseline
-records per rule. --report writes pages to the named directory. An
-adopter with no clone or ref is listed as unread, with the reason. Exits
-0 whatever is out of step.";
+records per rule. An adopter with no clone or ref is listed as unread, with
+the reason. Exits 0 whatever is out of step.";
 
 /// Arguments to `status`, and the `status` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -54,11 +53,6 @@ pub(crate) struct StatusArgs {
     #[arg(long = "closed-task", value_name = "ID")]
     #[serde(default)]
     pub(crate) closed_tasks: Vec<String>,
-    /// Write standard pages and an adopter matrix to this directory
-    /// [default: none, no files are written]
-    #[arg(long, value_name = "DIR")]
-    #[serde(default)]
-    pub(crate) report: Option<PathBuf>,
 }
 
 /// Run `status` through the `status` app against `runtime` for `origin`,
@@ -74,7 +68,6 @@ pub(super) fn run<R>(
         rev: args.rev,
         clones: args.clones,
         closed_tasks: args.closed_tasks.into_iter().collect(),
-        report: args.report,
     };
     let (outcome, audit) = status::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));

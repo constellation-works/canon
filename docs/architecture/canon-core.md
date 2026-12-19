@@ -63,7 +63,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | `reindex` | yes | Rewrites a format 2 canon's generated `INDEX.md` files from current rules via `amend`'s lock and guarded write, without bumping versions |
 | `resolve` | no | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` matches globs and summarises rules |
 | `setup` | yes | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
-| `status` | `--report` | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items; writes `--report` |
+| `status` | no | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items |
 | `sync` | yes | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds |
 | `upkeep` | `keep`, `close` | Computes upkeep candidates from canon commit and `inbox::list`; writes `kept` and closing UPKEEP.md lines via `amend`'s lock and guarded write |
 
@@ -163,9 +163,8 @@ app/                 Defines one app per subject; imports composition, format, g
     redact.rs        pure: the one redactor every inbox write and inbox-to-amend draft passes through: live secret values, bearer tokens and provider key shapes masked in free text (STD-05 R13, R14)
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
-    mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (a plain read not audited, a report write audited)
-    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep; a report written from that reading
-    report.rs        the destination checked against every standard's directory, then one page per standard and the adopter matrix written from the reading
+    mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (read-only, not audited)
+    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep
     rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
