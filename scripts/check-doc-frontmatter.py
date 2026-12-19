@@ -20,12 +20,12 @@ R29 above), and `status` is `Draft`, `Accepted` or `Deprecated`.
 STD-09 R29 also requires `updated_date` to change with every content edit.
 For each covered document whose body (everything after the closing `---` of
 the frontmatter) differs from the base, `updated_date` must differ from the
-base value and not precede it, with two exceptions. A base value within a day
+base value and not precede it, with one exception: a base value within a day
 of today (UTC, or `CHECK_DOC_FRONTMATTER_TODAY`) may stay unchanged, since a
-second edit on the day of the last one already carries its date; and a base
-value after tomorrow may move back to a real date. No `created_date` or
-`updated_date` may be later than tomorrow, so no edit passes on an invented
-date. The base is the merge base of `HEAD` with
+second edit on the day of the last one already carries its date. No
+`created_date` or `updated_date` may be later than tomorrow, so no edit passes
+on an invented date; a frontmatter-only change, unchecked here, can correct
+one. The base is the merge base of `HEAD` with
 `origin/agent-main`, else with local `agent-main`; the working tree is
 compared, so committed, staged, unstaged and untracked edits all count. When
 neither ref resolves, or the script's root is not a git work tree root, one
@@ -869,8 +869,7 @@ def check_content_edits(paths, fail):
             # A second edit on the day of the last one already carries its date.
             if not EARLIEST_TODAY <= old_date <= LATEST:
                 fail(rel, "content edited, updated_date unchanged (STD-09 R29)")
-        elif new_date < old_date and old_date <= LATEST:
-            # Only a base date after today may move back, to a real one.
+        elif new_date < old_date:
             fail(rel, f"content edited, updated_date {new_date} precedes the base value {old_date} (STD-09 R29)")
 
 

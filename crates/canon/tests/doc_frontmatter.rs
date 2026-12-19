@@ -310,7 +310,7 @@ fn check_doc_frontmatter_requires_updated_date_with_a_content_edit() {
 }
 
 /// A second edit on the day of the last one keeps its date, a future date
-/// never passes, and a future base date may move back to a real one.
+/// never passes, and only a frontmatter-only change moves one back.
 #[test]
 fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
     let (temp, script) = base_repo();
@@ -350,9 +350,13 @@ fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
     let (code, _, stderr) = on("2026-02-04");
     assert_eq!(code, 0, "tomorrow is within the slack: {stderr}");
 
-    // A base already dated in the future may move back to a real date.
+    // A base dated in the future: a frontmatter-only correction back to a real
+    // date passes; a body edit may still not move the date back.
     fs::write(&guide, DOC_OLD.replace("2026-02-01", "2026-03-01")).unwrap();
     git(&temp, &["commit", "-q", "-am", "future"]);
+    fs::write(&guide, DOC_OLD.replace("2026-02-01", "2026-02-10")).unwrap();
+    let (code, _, stderr) = on("2026-02-10");
+    assert_eq!(code, 0, "{stderr}");
     fs::write(
         &guide,
         DOC_OLD
@@ -361,7 +365,11 @@ fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
     )
     .unwrap();
     let (code, _, stderr) = on("2026-02-10");
-    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("precedes the base value 2026-03-01"),
+        "{stderr}"
+    );
     let (code, _, stderr) = on("2026-02-10x");
     assert_eq!(code, 1, "{stderr}");
     assert!(
