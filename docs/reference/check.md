@@ -4,7 +4,7 @@ summary: Command reference for canon check, canon audit and canon baseline, runn
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # Check
@@ -79,11 +79,11 @@ When a `canon.baseline` file sits beside `canon.toml` ([format.md §7.1](../form
 |---|---|---|
 | More findings than baseline entry, or no entry | 1 | Fails; finding lines stay on stdout, and a per-rule/path comparison diagnostic is printed on stderr |
 | Fewer findings than entry (including zero) | 0 | Passes and prints a notice on stderr that the baseline can be lowered |
-| Script exits 1 with no finding line printed | 1 | Fails even with a baseline |
+| Script exits 1 with no finding line printed | 2 | Reported as cannot run, with or without a baseline; exit 1 only if findings also fail the run |
 | `canon.baseline` is a symlink or not a regular file | 2 | Fails before running rule scripts |
-| Unreadable baseline, malformed line (including CRLF), or duplicate key | 2 | Reported as cannot run (unless paired with an unstructured exit-1 script) |
+| Unreadable baseline, malformed line (including CRLF), or duplicate key | 2 | Reported as cannot run |
 
-If a baseline read or parse error occurs alongside a script that exits 1 without printing a finding line, the script failure takes precedence: `check.sh` exits 1 while keeping the baseline diagnostic. Otherwise, the baseline error exits 2, even when a script prints structured findings.
+A baseline read or parse error alongside a script that exits 1 without printing a finding line exits 2 with both diagnostics. A baseline error exits 2 even when a script prints structured findings.
 
 `canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). [`canon baseline`](#writing-canonbaseline-with-canon-baseline) writes the file, and [`canon check --base`](#refusing-a-raised-baseline-with---base) refuses an entry raised since a base commit.
 
