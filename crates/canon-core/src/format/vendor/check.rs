@@ -27,8 +27,8 @@
 //! scripts print by rule and path and compares them with the file's entries,
 //! in `sh` and `awk`, so CI needs no canon binary: more than an entry, or a
 //! finding with no entry, fails and is printed; fewer is a notice. A script
-//! that exits 1 and prints no finding line fails and gets a "cannot run"
-//! diagnostic, even if another script printed findings; a `canon.baseline`
+//! that exits 1 and prints no finding line is "cannot run" (exit 2 unless
+//! another script found something, which keeps exit 1); a `canon.baseline`
 //! it cannot open or read, or a line it cannot parse, is "cannot run". With no
 //! `canon.baseline`, any finding fails.
 
@@ -191,13 +191,14 @@ $out"
   case $code in
     0) ;;
     1)
-      # With a baseline the comparison below decides; a script that exits 1
-      # without one finding line gives it nothing to count, so that fails.
+      # With a baseline the comparison below decides. A script that exits 1
+      # without one finding line found nothing it can name: it cannot run.
       if [ "$lines" -eq 0 ]; then
         printf 'canon check: cannot run %s (exit 1 without a finding line)\n' "$vendored/$script" >&2
         broken=1
+      elif [ "$have_baseline" -eq 0 ]; then
+        findings=1
       fi
-      if [ "$have_baseline" -eq 0 ] || [ "$lines" -eq 0 ]; then findings=1; fi
       ;;
     *)
       printf 'canon check: cannot run %s (exit %s)\n' "$vendored/$script" "$code" >&2

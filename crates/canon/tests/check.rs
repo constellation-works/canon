@@ -1743,12 +1743,36 @@ fn an_unstructured_child_failure_precedes_a_malformed_baseline_and_keeps_its_dia
 
     let (code, stdout, stderr) = run_script(&fx, &dir);
 
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
     assert!(
         stderr.contains("canon check: cannot run: canon.baseline line 1: not"),
         "{stderr}"
     );
     assert!(stdout.is_empty(), "{stdout}");
+}
+
+/// A script that exits 1 and names no finding cannot run: exit 2 with or
+/// without a baseline. A finding keeps exit 1
+/// (`with_no_baseline_any_finding_fails_the_script`).
+#[test]
+fn a_child_exiting_1_without_a_finding_line_cannot_run_with_or_without_a_baseline() {
+    let fx = Fixture::new();
+    let dir = adopter_with_todos(&fx);
+    let relative = "STD-01-todo-comments/checks/todo-item.sh";
+    let child = dir.join("docs/standards").join(relative);
+    std::fs::write(&child, "#!/bin/sh\nexit 1\n").unwrap();
+    refresh_checksum(&fx, &dir.join("docs/standards"), relative);
+    let silent = "canon check: cannot run docs/standards/STD-01-todo-comments/checks/todo-item.sh \
+                  (exit 1 without a finding line)";
+
+    let (without, stdout, stderr) = run_script(&fx, &dir);
+    assert_eq!(without, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(silent), "{stderr}");
+
+    std::fs::write(dir.join("canon.baseline"), "STD-01 §R1\t2\tsrc/a.rs\n").unwrap();
+    let (with, stdout, stderr) = run_script(&fx, &dir);
+    assert_eq!(with, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(silent), "{stderr}");
 }
 
 #[test]
