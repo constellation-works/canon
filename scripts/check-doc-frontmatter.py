@@ -777,8 +777,11 @@ def renamed_from(base, rels):
         # -f: git refuses the whole `add` when one path is ignored, which would
         # fail the check for every tracked edit. -c core.splitIndex=false keeps
         # `add` from splitting the scratch index, and scratch GIT_DIR keeps Git
-        # from reading or freshening any real `sharedindex.*` file.
-        _git("-c", "core.splitIndex=false", "add", "--intent-to-add", "-f", "--", *rels, env=env)
+        # from reading or freshening any real `sharedindex.*` file. `add` runs
+        # without the alternates: it writes only the empty blob, and some Git
+        # versions freshen a real pack holding it even when the scratch store
+        # has it loose. Only the read-only `diff` reads the real objects.
+        _git("-c", "core.splitIndex=false", "add", "--intent-to-add", "-f", "--", *rels, env=prep_env)
         out = _git("diff", "-M", "--name-status", "-z", base, "--", env=env)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

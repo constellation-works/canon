@@ -1811,6 +1811,7 @@ fn an_ipv6_literal_canon_url_that_git_reads_fetches_and_syncs_and_a_helper_is_st
         ("ssh", ssh),
         ("scp", scp),
         ("scp-path-escape", "git@host:repo%40name.git"),
+        ("scp-loginless-path-escape", "host:repo%40name.git"),
         ("native", "git://host/canon"),
     ] {
         serve_as(&fx, url, &canon);

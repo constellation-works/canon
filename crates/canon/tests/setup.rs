@@ -615,3 +615,28 @@ fn historical_claude_removal_refuses_writable_skills_dir() {
     assert_eq!(setup(&fx, &["--remove"]).0, Some(0));
     assert!(!claude.join("skills/canon").exists());
 }
+
+/// A link above the guarded directories is followed only when the superuser
+/// owns it (the fixture itself sits under macOS's `/var`); one the user owns
+/// could be repointed, so setup refuses it and writes nothing.
+#[cfg(unix)]
+#[test]
+fn a_link_the_user_owns_above_the_config_dir_is_refused() {
+    use support::CommandDeadline as _;
+    let fx = Fixture::new();
+    let real = home(&fx, "real");
+    let claude = real.join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    set_mode(&claude, 0o755);
+    let link = fx.home().join("linked");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let out = fx
+        .cmd(&["setup", "--provider", "claude", "--json"])
+        .env("CLAUDE_CONFIG_DIR", link.join("claude"))
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", support::text(&out.stdout));
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "setup_conflict", "{error}");
+    assert!(!claude.join("skills").exists());
+}

@@ -16,9 +16,8 @@
 
 mod support;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -1986,8 +1985,13 @@ fn check_doc_frontmatter_cleans_scratch_on_success_and_failure() {
     assert_eq!(fs::read_dir(&scratch_parent).unwrap().count(), 0);
 }
 
+// APFS refuses a file name that is not UTF-8 (EILSEQ), so the paths this
+// test needs cannot exist on macOS; the Linux job runs it.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn check_doc_frontmatter_round_trips_non_utf8_git_object_and_index_paths() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();

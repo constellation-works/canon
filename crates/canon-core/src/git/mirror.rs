@@ -706,10 +706,18 @@ pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
         None => {
             // In user:password@host:path the first colon looks like an
             // scp path separator. Inspect the login before splitting there.
+            // An escaped `@` (`user:password%40host:path`) is the same
+            // login shape once decoded; a `%40` in an ssh path
+            // (`git@host:repo%40name.git`, `host:repo%40name.git`) is not.
             let first = url.split('/').next().unwrap_or_default();
+            let decoded = first.replace("%40", "@");
             if first
                 .split_once('@')
                 .is_some_and(|(login, _)| login.contains(':'))
+                || (!first.contains('@')
+                    && decoded
+                        .split_once('@')
+                        .is_some_and(|(login, rest)| login.contains(':') && rest.contains(':')))
             {
                 return Err(invalid_url());
             }
