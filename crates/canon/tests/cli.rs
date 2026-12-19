@@ -491,15 +491,6 @@ fn documented_examples_run_through_the_binary() {
     fx.git(&mine, &["init", "-q"]);
     fx.git(&mine, &["add", "-A"]);
     fx.git(&mine, &["commit", "-q", "-m", "canon"]);
-    // The migrate examples each turn a copy of the legacy canon.
-    for legacy in [
-        "work/old-canon",
-        "work/legacy-three",
-        "other-legacy",
-        "work/legacy-canon",
-    ] {
-        fx.legacy(legacy);
-    }
     // The certify examples read source files STD-01 binds (`src/**`),
     // tracked in the working directory once the adopt and sync examples
     // have made it an adopter.

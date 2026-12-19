@@ -37,7 +37,6 @@ const GROUPS: &[Group<'_>] = &[
             "init",
             "lint",
             "status",
-            "migrate",
             "amend",
             "reindex",
             "foresight",

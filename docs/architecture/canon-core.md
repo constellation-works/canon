@@ -60,7 +60,6 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | `inbox` | mutating | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
 | `init` | yes | Initializes a new canon with `canon.toml` and the shipped standard template |
 | `lint` | no | Reads a canon from its working tree or a git commit and lints it; owns the missing-directory check shared with `status` |
-| `migrate` | yes | Gives a pre-format-1 canon its `canon.toml` and each standard its `rules.toml`, derived from prose by pure `rule.rs` |
 | `reindex` | yes | Rewrites a format 2 canon's generated `INDEX.md` files from current rules via `amend`'s lock and guarded write, without bumping versions |
 | `resolve` | no | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` matches globs and summarises rules |
 | `setup` | yes | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
@@ -129,10 +128,6 @@ app/                 Defines one app per subject; imports composition, format, g
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
     canon.rs         one flow: a canon's canon.toml, standards and foresight.toml, from its working tree or a commit, linted
-  migrate/
-    mod.rs           Command, Outcome, Error, exec, as for init; MigrateApp: cw_app::App (audited)
-    convert.rs       one flow: standards read, each rules.toml and canon.toml built and linted in memory, then written (indexes first, canon.toml last)
-    rule.rs          pure: derives each rule's state, cluster, check kind, origin, and versions from the standard's prose
   amend/
     mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
     change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with

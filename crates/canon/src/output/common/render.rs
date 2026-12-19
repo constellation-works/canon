@@ -17,7 +17,6 @@ use crate::output::health;
 use crate::output::inbox;
 use crate::output::init;
 use crate::output::lint;
-use crate::output::migrate;
 use crate::output::reindex;
 use crate::output::resolve;
 use crate::output::setup;
@@ -48,9 +47,6 @@ pub(crate) fn finish<O: Write, E: Write>(
     match &output.failure {
         None => ExitCode::SUCCESS,
         Some(Failure::Lint { dir, errors }) => report(sink, &error::lint_failed(dir, *errors)),
-        Some(Failure::Migrate { dir, errors }) => {
-            report(sink, &error::migrate_unclean(dir, *errors))
-        }
         Some(Failure::Check { path, finding }) => {
             report(sink, &error::check_failed(path, finding.as_deref()))
         }
@@ -81,7 +77,6 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
     let emitted = match payload {
         Payload::Lint(report) => sink.emit(payload, |_| lint::to_table(report)),
         Payload::Init(created) => sink.emit(payload, |_| init::to_table(created)),
-        Payload::Migrate(migrated) => sink.emit(payload, |_| migrate::to_table(migrated)),
         Payload::Adopt(adopted) => sink.emit(payload, |_| adopt::to_table(adopted)),
         Payload::Amend(amended) => sink.emit(payload, |_| amend::to_table(amended)),
         Payload::Reindex(reindexed) => sink.emit(payload, |_| reindex::to_table(reindexed)),

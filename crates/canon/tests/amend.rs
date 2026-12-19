@@ -1,8 +1,7 @@
-//! `canon amend` through the built binary, on a frozen legacy-layout copy of
-//! ten standards (`tests/fixture/amend/standards/`, never this repository's
-//! `docs/standards`, which a sync re-vendors in a newer layout) migrated to
-//! format 1 and committed: STD-01 (a
-//! newest-first changelog, a three-column `checks.md`), STD-03 (paragraph
+//! `canon amend` through the built binary, on a frozen format 1 copy of
+//! ten standards (`tests/fixture/amend/`, never this repository's
+//! `docs/standards`, which a sync re-vendors in a newer layout), committed:
+//! STD-01 (a newest-first changelog, a three-column `checks.md`), STD-03 (paragraph
 //! reasons in `why.md`) and STD-11 (an oldest-first changelog, `##` cluster
 //! sections in `why.md`), plus the format's `_template/`. Each test builds
 //! its own copy. Versions are read from the copy, never hard-coded.
@@ -34,11 +33,16 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use support::{Fixture, copy_dir, text};
 
-/// The frozen legacy-layout standards the canon is built from. They do not
-/// follow `docs/standards`: a sync of the canon re-vendors that in the newest
-/// layout, which `canon migrate` is not given.
-const LEGACY_STANDARDS: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/amend/standards");
+/// The frozen standards, each with its `rules.toml`, the canon is built from.
+/// They do not follow `docs/standards`: a sync of the canon re-vendors that
+/// in the newest layout.
+const STANDARDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture/amend/standards");
+
+/// The declaration that names them.
+const DECLARATION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixture/amend/canon.toml"
+);
 
 /// The format's template, as `canon init` writes it.
 const TEMPLATE: &str = concat!(
@@ -59,22 +63,16 @@ struct Canon {
 }
 
 impl Canon {
-    /// The frozen legacy standards and the template under `docs/standards/`,
-    /// migrated and committed.
+    /// The frozen standards and the template under `docs/standards/`, with
+    /// the declaration, committed.
     fn new() -> Self {
         let fx = Fixture::new();
         let dir = fx.elsewhere("umbrella");
         let standards = dir.join("docs/standards");
         std::fs::create_dir_all(&standards).unwrap();
-        copy_dir(Path::new(LEGACY_STANDARDS), &standards);
+        copy_dir(Path::new(STANDARDS), &standards);
+        std::fs::copy(DECLARATION, dir.join("canon.toml")).unwrap();
         let canon = Self { fx, dir };
-        let migrated = canon.run(&["migrate", "constellation"]);
-        assert_eq!(
-            migrated.status.code(),
-            Some(0),
-            "{}",
-            text(&migrated.stderr)
-        );
         copy_dir(Path::new(TEMPLATE), &standards.join("_template"));
         canon.fx.git(&canon.dir, &["init", "-q"]);
         canon.fx.serve("https://example.invalid/canon", &canon.dir);

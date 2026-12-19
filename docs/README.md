@@ -2,7 +2,7 @@
 type: guide
 summary: Start page for canon's documentation, organized by subject from setup and adoption through checking, authoring and maintainer guides.
 created_date: 2026-12-10
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 ---
 
 # canon documentation
@@ -32,7 +32,7 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 
 ## Writing rules
 
-- [Init and migrate](reference/start.md): starting a new canon or migrating a legacy standards directory to format 1.
+- [Init](reference/start.md): starting a new canon.
 - [Lint](reference/lint.md): checking a canon's structure, adopter declarations, generated indexes, baselines and foresight answers.
 - [Amend and reindex](reference/amend.md): adding, changing, merging, retiring and renumbering rules, and regenerating format 2 indexes.
 - [Upkeep, health and foresight](reference/upkeep.md): reviewing unused or overlapping rules, measuring canon health and tracking foresight questions.

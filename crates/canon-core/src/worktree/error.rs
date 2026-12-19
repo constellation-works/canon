@@ -136,51 +136,6 @@ impl Error {
             Self::Io { .. } | Self::Undo { .. } => Kind::Io,
         }
     }
-
-    /// The path and operating-system error, when this is [`Error::Io`].
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn io(&self) -> Option<(&str, &std::io::Error)> {
-        match self {
-            Self::Io { path, source } => Some((path.as_str(), source)),
-            Self::OutsideRoot { .. }
-            | Self::Link { .. }
-            | Self::NotRegular { .. }
-            | Self::TooLarge { .. }
-            | Self::NotDirectory { .. }
-            | Self::Exists { .. }
-            | Self::NotFound { .. }
-            | Self::NameInvalid { .. }
-            | Self::Changed { .. }
-            | Self::Busy { .. }
-            | Self::Undo { .. } => None,
-        }
-    }
-
-    /// The post-link failure, each cleanup failure, and any path that may
-    /// remain, when this is a failed create-undo. Any other error is
-    /// returned unchanged, with no cleanup.
-    #[must_use]
-    pub(crate) fn into_create_undo(self) -> (Self, Vec<Self>, Vec<String>) {
-        match self {
-            Self::Undo {
-                cause,
-                cleanup,
-                remaining,
-            } => (*cause, cleanup, remaining),
-            other @ (Self::OutsideRoot { .. }
-            | Self::Link { .. }
-            | Self::NotRegular { .. }
-            | Self::TooLarge { .. }
-            | Self::NotDirectory { .. }
-            | Self::Exists { .. }
-            | Self::NotFound { .. }
-            | Self::NameInvalid { .. }
-            | Self::Changed { .. }
-            | Self::Busy { .. }
-            | Self::Io { .. }) => (other, Vec::new(), Vec::new()),
-        }
-    }
 }
 
 impl From<Error> for cw_base::Error {

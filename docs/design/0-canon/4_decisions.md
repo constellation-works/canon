@@ -135,6 +135,9 @@ that append fails (`audit_start_failed`); the line's actor field is `self_report
 
 ## The migration lints its result before it writes, and reads the changelog by clause
 
+`canon migrate` was removed on 2026-12-19, every known canon being migrated; this
+entry records how it behaved.
+
 Design §14 step 1 says what `migrate` reads from each kind of prose. Running it over the
 constellation canon showed three places where the text could be read more than one way.
 
@@ -787,7 +790,7 @@ The alternative was to keep the default UI profile and adopt STD-07 now.
 **Code anchors:** `crates/canon-core/src/app/inbox/import.rs::import`,
 `crates/canon-core/src/app/inbox/scribe.rs::correction`,
 `crates/canon-core/src/app/inbox/relay.rs::Relay`,
-`crates/canon-core/src/app/migrate/rule.rs::origin` and `records`
+`crates/canon-core/src/app/migrate/rule.rs::origin` and `records` (removed with `canon migrate`; see git history)
 **Principles:** CP-1 takes precedence over CP-7 while existing pickups and evidence depend on these formats.
 
 ### Context

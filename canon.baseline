@@ -75,10 +75,6 @@ STD-12 §R27	1	crates/canon-core/src/app/init/create.rs
 STD-12 §R27	1	crates/canon-core/src/app/init/mod.rs
 STD-12 §R27	1	crates/canon-core/src/app/lint/canon.rs
 STD-12 §R27	2	crates/canon-core/src/app/lint/mod.rs
-STD-12 §R27	1	crates/canon-core/src/app/migrate/convert.rs
-STD-12 §R27	1	crates/canon-core/src/app/migrate/mod.rs
-STD-12 §R27	1	crates/canon-core/src/app/migrate/rule.rs
-STD-12 §R27	1	crates/canon-core/src/app/migrate/tests/convert.rs
 STD-12 §R27	1	crates/canon-core/src/app/reindex/mod.rs
 STD-12 §R27	1	crates/canon-core/src/app/reindex/write.rs
 STD-12 §R27	1	crates/canon-core/src/app/resolve/mod.rs
@@ -167,7 +163,6 @@ STD-12 §R27	1	crates/canon/src/command/health.rs
 STD-12 §R27	1	crates/canon/src/command/inbox.rs
 STD-12 §R27	1	crates/canon/src/command/init.rs
 STD-12 §R27	1	crates/canon/src/command/lint.rs
-STD-12 §R27	1	crates/canon/src/command/migrate.rs
 STD-12 §R27	1	crates/canon/src/command/reindex.rs
 STD-12 §R27	1	crates/canon/src/command/resolve.rs
 STD-12 §R27	1	crates/canon/src/command/setup.rs
@@ -204,7 +199,6 @@ STD-12 §R27	1	crates/canon/tests/inbox.rs
 STD-12 §R27	1	crates/canon/tests/init.rs
 STD-12 §R27	1	crates/canon/tests/lint.rs
 STD-12 §R27	1	crates/canon/tests/mcp.rs
-STD-12 §R27	1	crates/canon/tests/migrate.rs
 STD-12 §R27	2	crates/canon/tests/module_cycle.rs
 STD-12 §R27	2	crates/canon/tests/private_task_id.rs
 STD-12 §R27	2	crates/canon/tests/readme.rs

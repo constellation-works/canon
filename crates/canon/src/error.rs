@@ -109,10 +109,6 @@ const HINTS: &[(&str, &str)] = &[
         "fix each error the lint lists on stdout, then run 'canon lint' again",
     ),
     (
-        "migrate_unclean",
-        "fix each error listed on stdout in the standards' prose, then run 'canon migrate' again",
-    ),
-    (
         "mirror_mismatch",
         "move the mirror directory the error names out of the way, then run 'canon fetch' again",
     ),
@@ -228,17 +224,6 @@ enum SurfaceError {
     /// The MCP server could not be built or served.
     #[error(transparent)]
     Mcp(cw_mcp::Error),
-    /// A migration would leave lint errors; its payload, already printed,
-    /// lists them, and nothing was written.
-    #[error(
-        "{dir}: after migration the canon would have {errors} lint error(s); nothing was written"
-    )]
-    MigrateUnclean {
-        /// The root the canon was read from.
-        dir: String,
-        /// How many errors the lint of the migrated canon found.
-        errors: usize,
-    },
     /// An adopter's `check.sh` found something; its payload, already
     /// printed, holds what it printed.
     #[error("{path}/check.sh failed{finding}")]
@@ -284,7 +269,6 @@ impl SurfaceError {
             Self::CheckFailed { .. } => "check_failed",
             Self::CheckCannotRun { .. } => "check_cannot_run",
             Self::LintFailed { .. } => "lint_failed",
-            Self::MigrateUnclean { .. } => "migrate_unclean",
         }
     }
 
@@ -295,9 +279,7 @@ impl SurfaceError {
             Self::Usage(_) => Kind::Usage,
             Self::Encode(_) => Kind::Internal,
             Self::Mcp(err) => err.kind(),
-            Self::CheckFailed { .. } | Self::LintFailed { .. } | Self::MigrateUnclean { .. } => {
-                Kind::Refused
-            }
+            Self::CheckFailed { .. } | Self::LintFailed { .. } => Kind::Refused,
             Self::CheckCannotRun { .. } => Kind::Usage,
         }
     }
@@ -332,17 +314,6 @@ pub(crate) fn mcp_error(source: cw_mcp::Error) -> Error {
 /// R20).
 pub(crate) fn lint_failed(dir: &str, errors: usize) -> Error {
     SurfaceError::LintFailed {
-        dir: dir.to_owned(),
-        errors,
-    }
-    .into()
-}
-
-/// A migration of the canon in `dir` that would leave `errors` lint errors,
-/// as the workspace's error type: the command printed the lint's payload,
-/// wrote nothing, and exits 1 (STD-01 R20).
-pub(crate) fn migrate_unclean(dir: &str, errors: usize) -> Error {
-    SurfaceError::MigrateUnclean {
         dir: dir.to_owned(),
         errors,
     }

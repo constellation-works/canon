@@ -23,7 +23,6 @@ mod health;
 mod inbox;
 mod init;
 mod lint;
-mod migrate;
 mod reindex;
 mod resolve;
 mod setup;
@@ -54,7 +53,6 @@ pub(crate) use inbox::{
 };
 pub(crate) use init::InitArgs;
 pub(crate) use lint::LintArgs;
-pub(crate) use migrate::MigrateArgs;
 pub(crate) use reindex::ReindexArgs;
 pub(crate) use resolve::ResolveArgs;
 pub(crate) use setup::SetupArgs;
@@ -71,9 +69,6 @@ pub(crate) enum Command {
     /// Check that a canon follows the format
     #[command(after_help = lint::LINT_EXAMPLES)]
     Lint(LintArgs),
-    /// Give a canon in the old layout its canon.toml and rules.toml, once
-    #[command(after_help = migrate::MIGRATE_EXAMPLES)]
-    Migrate(MigrateArgs),
     /// Read each adopter's pins, integrity and block, and the upkeep due
     #[command(after_help = status::STATUS_EXAMPLES)]
     Status(StatusArgs),
@@ -136,7 +131,6 @@ impl Command {
         match self {
             Self::Init(_) => "init",
             Self::Lint(_) => "lint",
-            Self::Migrate(_) => "migrate",
             Self::Status(_) => "status",
             Self::Upkeep(_) => "upkeep",
             Self::Health(_) => "health",
@@ -176,7 +170,6 @@ pub(crate) fn run<R>(
     match command {
         Command::Init(args) => init::run(args, runtime, origin, finish),
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
-        Command::Migrate(args) => migrate::run(args, runtime, origin, finish),
         Command::Status(args) => status::run(args, runtime, origin, finish),
         Command::Upkeep(args) => upkeep::run(args, runtime, origin, finish),
         Command::Health(args) => health::run(args, runtime, origin, finish),
