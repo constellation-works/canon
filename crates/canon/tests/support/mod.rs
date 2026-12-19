@@ -80,10 +80,27 @@ impl Fixture {
 
     /// A path inside the fixture but outside both the home and the data
     /// root. Its folder exists, so a test can write the file directly.
+    /// Each folder it creates is closed to group and other writes whatever
+    /// the umask, since the binary refuses a data root under such a folder.
     pub fn elsewhere(&self, name: &str) -> PathBuf {
         let path = self.temp.elsewhere(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("create the elsewhere folder");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let top = self.temp.elsewhere("");
+                let mut dir = Some(parent);
+                while let Some(at) = dir.filter(|at| at.starts_with(&top)) {
+                    let mode = std::fs::metadata(at)
+                        .expect("read the elsewhere folder")
+                        .permissions()
+                        .mode();
+                    std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode & !0o022))
+                        .expect("close the elsewhere folder");
+                    dir = at.parent();
+                }
+            }
         }
         path
     }
