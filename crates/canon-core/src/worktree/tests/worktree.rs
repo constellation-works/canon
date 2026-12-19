@@ -90,3 +90,60 @@ fn a_link_the_user_owns_is_not_protected() {
     let missing = temp.path().join("missing");
     assert!(!Worktree::new(missing).root_is_protected_link().unwrap());
 }
+
+/// The directories counted are those the link's own target names: a direct
+/// link reaches them, and a link through a second link to the same place is
+/// refused, since the second link's directories would go unread.
+#[test]
+fn only_a_direct_link_has_its_target_directories_collected() {
+    use crate::worktree::dir::link_chain;
+    use std::os::unix::fs::{MetadataExt as _, symlink};
+    let temp = TempRoot::new("CANON").unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    let real = base.join("real");
+    std::fs::create_dir_all(real.join("sub")).unwrap();
+    let dirs = |path: &std::path::Path| -> Vec<(u32, u32)> {
+        path.ancestors()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|dir| {
+                let meta = std::fs::symlink_metadata(dir).unwrap();
+                (meta.uid(), meta.mode())
+            })
+            .collect()
+    };
+    for (name, target) in [
+        ("direct", real.join("sub")),
+        ("relative", "real/sub".into()),
+        ("hop", base.join("direct")),
+        ("through", base.join("hop-dir/sub")),
+        ("dotdot", base.join("real/../real/sub")),
+        ("dangling", base.join("absent")),
+    ] {
+        if name == "through" {
+            symlink(&real, base.join("hop-dir")).unwrap();
+        }
+        symlink(&target, base.join(name)).unwrap();
+    }
+    let holder = dirs(&base).last().copied();
+    for (name, expected) in [
+        ("direct", Some(dirs(&real.join("sub")))),
+        ("relative", Some(dirs(&real.join("sub")))),
+        ("hop", None),
+        ("through", None),
+        ("dotdot", None),
+        ("dangling", None),
+        ("real", None),
+    ] {
+        let got = link_chain(&base.join(name)).unwrap();
+        assert_eq!(
+            got.as_ref()
+                .map(|(_, holder, chain)| (Some(*holder), chain.clone())),
+            expected.map(|chain| (holder, chain)),
+            "{name}"
+        );
+    }
+    let below_a_link = base.join("hop-dir").join("sub");
+    assert_eq!(link_chain(&below_a_link).unwrap(), None);
+}
