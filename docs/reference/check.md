@@ -212,7 +212,7 @@ Every pin that is not `current` prints a warning, and an `ahead` pin warns that 
 
 Without `--to` or `--canon`, a missing mirror or an unreadable mirror or canon (such as an unsupported URL, no `origin/HEAD`, or an invalid canon `canon.toml`) skips pin distances, explains why in a notice, and continues toward `check.sh`. The later lock and pin recheck and post-script stamp can still refuse with `concurrent_edit`.
 
-With an explicit `--to` or `--canon`, the chosen revision or clone must be readable. Otherwise `check` refuses before running `check.sh` and prints no payload: exit 1 (including `canon_not_fetched` when `--to` is used without a mirror) or exit 2 when the declared URL names no mirror (`canon_url_unsupported` or `canon_url_invalid`). The declared URL is validated before an explicit `--canon` clone is read, so an invalid declared URL refuses with `canon_url_invalid` (exit 2, no payload) even when that clone is readable; without `--to` or `--canon` the same unreadable canon only produces a notice and the check continues toward `check.sh`.
+With an explicit `--to` or `--canon`, the chosen revision or clone must be readable. Otherwise `check` refuses before running `check.sh` and prints no payload: exit 1 (including `canon_not_fetched` when `--to` is used without a mirror) or exit 2 for an invalid declared URL (`canon_url_invalid`) or an unsupported transport when mirror lookup is required (`canon_url_unsupported`). A `--canon <dir>` selection reads that clone directly, so an otherwise valid URL with an unsupported mirror transport does not block it: with `ftp://example.invalid/example`, `--to HEAD` alone exits 2 with `canon_url_unsupported`, while `--canon <readable clone> --to HEAD` succeeds and runs the script. The declared URL is still validated before an explicit `--canon` clone is read, so an invalid URL refuses with `canon_url_invalid` (exit 2, no payload) even when that clone is readable; without `--to` or `--canon` the same unreadable canon only produces a notice and the check continues toward `check.sh`.
 
 ### How canon.lock is read for pin distances
 
@@ -259,7 +259,7 @@ With `--json`, `check` returns one object:
 | 1 | `check_failed` | yes | Changed, added or removed file; mismatched `canon.lock`; missing or altered block; or rule findings |
 | 2 | `check_cannot_run` | yes | Script exited 2 (or another code besides 0 or 1), no SHA-256 tool, signal, 600 s deadline or interrupted |
 | 2 | `check_cannot_run` | no | Missing `<path>/check.sh` (run `canon sync`), or `sh` could not be started |
-| 2 | `canon_url_unsupported`, `canon_url_invalid` | no | Explicit `--to` or `--canon` whose declared URL names no mirror; with `--canon` the URL is validated before the clone is read |
+| 2 | `canon_url_unsupported`, `canon_url_invalid` | no | An explicit `--to` whose declared URL uses an unsupported mirror transport, or an explicit `--to`/`--canon` with an invalid declared URL; with `--canon` the URL is validated before the clone is read, but an unsupported mirror transport alone does not block a readable clone |
 | 1 | `path_link` | no | `check.sh` (or a directory on its path) or `canon.lock` is a symbolic link |
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
