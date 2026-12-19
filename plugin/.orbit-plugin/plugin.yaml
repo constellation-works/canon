@@ -84,8 +84,9 @@ spec:
       description: >-
         Report the canon at canon_ref and every adopter: canon's own status payload (each
         standard's version, the canon lint, and per adopter its pins, how far each is behind, its
-        integrity and Claude block), plus each adopter whose pin is not published. Adopters are read
-        under config.clones when set. Writes nothing.
+        integrity and Claude block), plus any adopter report a former canon.bind sweep left in
+        plugin state (an empty list when none) and each adopter whose pin is not published.
+        Adopters are read under config.clones when set. Writes nothing.
       execution_kind: read_only
       mcp_scope: workspace
       input_schema: { $ref: schemas/status.request.json }

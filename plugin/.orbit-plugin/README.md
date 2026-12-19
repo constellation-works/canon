@@ -16,7 +16,7 @@ the adapter and the binary it was tested with.
 
 | Tool | Kind | Does |
 |---|---|---|
-| `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
+| `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus `bind_reports`, any adopter report a former `canon.bind` sweep left in plugin state (`[]` when none; nothing writes new ones), and `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
 | `canon.due` | read-only | `canon due` in the workspace, with standard, batch and skip filters |
 | `canon.certify` | mutating | `canon certify` records rows in the workspace ledger; paths outside the workspace are refused |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |

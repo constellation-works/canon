@@ -4,7 +4,8 @@
   "type": "object",
   "required": [
     "canon",
-    "warnings"
+    "warnings",
+    "bind_reports"
   ],
   "properties": {
     "canon": {
@@ -20,6 +21,12 @@
       "type": "array",
       "items": {
         "type": "string"
+      }
+    },
+    "bind_reports": {
+      "type": "array",
+      "items": {
+        "type": "object"
       }
     },
     "unpublished": {

@@ -133,6 +133,7 @@ class Adapter(support.Sandbox):
         self.assertEqual(adopter["name"], "app")
         self.assertEqual([(pin["id"], pin["pinned"], pin["current"]) for pin in adopter["pins"]],
                          [("STD-01", 1, 1)])
+        self.assertEqual(out["bind_reports"], [])
         self.assertEqual(out["unpublished"], [])
 
     def test_status_lists_an_adopter_pinned_to_a_commit_not_on_the_canons_origin(self):
