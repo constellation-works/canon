@@ -1,8 +1,8 @@
-"""canon.resolve: which of the calling workspace's adopted standards bind a change.
+"""`canon resolve` for the calling workspace, and the scope check on a path selector.
 
-Read-only and offline: `canon resolve --dir <workspace>` over the declaration and the vendored
-copy in the workspace. The adapter adds the scope check: every path is the workspace's, so an
-absolute path outside it or a `..` segment is refused before canon runs.
+Not a tool. Read-only and offline: `canon resolve --dir <workspace>` over the declaration and the
+vendored copy in the workspace. Every path is the workspace's, so an absolute path outside it or a
+`..` segment is refused before canon runs.
 """
 
 import os
@@ -12,11 +12,6 @@ from ..errors import ToolError
 
 SELECTOR_KINDS = ("file:", "dir:", "symbol:")
 TEXT_LIMIT = 100000
-
-
-def run(request, ctx):
-    return resolve(ctx, request.get("tags"), request.get("paths"), request.get("text"),
-                   standard=request.get("standard"), as_of=request.get("as_of"))
 
 
 def resolve(ctx, tags=None, paths=None, text=None, standard=None, as_of=None):

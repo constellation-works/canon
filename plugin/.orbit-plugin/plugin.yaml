@@ -9,11 +9,10 @@ metadata:
   name: canon
   version: 0.1.1
   description: >-
-    canon's engineering rules in Orbit: reports the canon and every adopter's pins, resolves which
-    adopted rules bind a change, writes one rule change, re-vendors the calling workspace, keeps its
-    one sync task matched to the canon, writes each task's standards note, files gaps, misses and
-    corrections into a canon inbox kept as Orbit frictions, and turns each open correction into a
-    decision task and an amend task.
+    canon's engineering rules in Orbit: reports the canon and every adopter's pins, writes one rule change, re-vendors the
+    calling workspace, keeps its one sync task matched to the canon, files gaps, misses (each
+    added to its task's standards note) and corrections into a canon inbox kept as Orbit
+    frictions, and turns each open correction into a decision task and an amend task.
 spec:
   requires:
     orbit: ">=0.51.1 <1.0.0"
@@ -46,9 +45,9 @@ spec:
       write: ["{{workspace}}/docs/standards", "{{workspace}}/canon.certified", "{{plugin_state}}", "{{config.scribe_root}}"]
       write_files: ["{{workspace}}/AGENTS.md"]
     # The callbacks, bound to the calling workspace. canon.drift lists, files, refreshes and holds
-    # its one sync task; canon.bind reads, lists and notes tasks; canon.misses reads
-    # review-report.json (action get); canon.gap with a miss reads the task; canon.intake lists and
-    # files its pair of tasks; the inbox backend adds, searches and updates frictions.
+    # its one sync task; canon.misses lists tasks in review and reads review-report.json
+    # (action get); canon.gap with a miss reads the task and writes its standards note;
+    # canon.intake lists and files its pair of tasks; the inbox backend adds, searches and updates frictions.
     orbit_tools:
       - orbit.task.list
       - orbit.task.show
@@ -85,24 +84,12 @@ spec:
       description: >-
         Report the canon at canon_ref and every adopter: canon's own status payload (each
         standard's version, the canon lint, and per adopter its pins, how far each is behind, its
-        integrity and Claude block), plus each adopter's last canon.bind report from plugin state
-        (`running` under 15 minutes old, else `stale`). Adopters are read under config.clones when
-        set. Writes nothing.
+        integrity and Claude block), plus each adopter whose pin is not published. Adopters are read
+        under config.clones when set. Writes nothing.
       execution_kind: read_only
       mcp_scope: workspace
       input_schema: { $ref: schemas/status.request.json }
       output_schema: { $ref: schemas/status.response.json }
-
-    - name: resolve
-      description: >-
-        Which of the calling workspace's adopted standards bind a change, from its tags, paths
-        (bare, file:, dir: or symbol:, all inside the workspace) and text, with each standard's rule
-        index and the citations the text makes; or one standard's whole index. Reads the workspace's
-        canon.toml and vendored copy. Writes nothing.
-      execution_kind: read_only
-      mcp_scope: workspace
-      input_schema: { $ref: schemas/resolve.request.json }
-      output_schema: { $ref: schemas/resolve.response.json }
 
     - name: due
       description: >-
@@ -162,20 +149,6 @@ spec:
       input_schema: { $ref: schemas/drift.request.json }
       output_schema: { $ref: schemas/drift.response.json }
 
-    - name: bind
-      description: >-
-        Write the fixed-form standards note comment and `standards` tag onto one task (`task_id`),
-        or sweep this workspace's open tasks whose note is missing or stale (at most `limit`).
-        The rules come from `canon resolve` over the task's tags, context selectors and text, plus
-        the pilot's picks and any `review` rules. After a sweep it writes the adopter report
-        canon.status reads.
-      execution_kind: mutating
-      mcp_scope: workspace
-      input_schema: { $ref: schemas/bind.request.json }
-      output_schema: { $ref: schemas/bind.response.json }
-      cli:
-        positional: [task_id]
-
     - name: misses
       description: >-
         File a reviewer's not-cited findings as binding misses: reads the review-report.json of one
@@ -216,6 +189,6 @@ spec:
     # Jobs only. The routines under definitions/routines/ are per-workspace templates: Orbit
     # seeds a plugin routine under one name in every workspace, and routine names are unique on a
     # host (README.md, Routines).
-    jobs: [definitions/jobs/drift.yaml, definitions/jobs/bind.yaml, definitions/jobs/intake.yaml]
+    jobs: [definitions/jobs/drift.yaml, definitions/jobs/intake.yaml]
 
   tests: [tests/conformance/*.yaml]

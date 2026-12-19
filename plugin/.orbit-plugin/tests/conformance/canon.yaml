@@ -61,41 +61,6 @@ tests:
   expect:
     error:
       code: invalid_input
-- name: resolve_an_absolute_path_outside_the_workspace_is_refused
-  tool: resolve
-  input:
-    paths: [/etc/passwd]
-  expect:
-    error:
-      code: path_outside_workspace
-- name: resolve_a_parent_segment_is_refused
-  tool: resolve
-  input:
-    paths: ["dir:../other"]
-  expect:
-    error:
-      code: path_outside_workspace
-- name: resolve_a_selector_outside_the_workspace_is_refused
-  tool: resolve
-  input:
-    paths: ["file:/etc/hosts"]
-  expect:
-    error:
-      code: path_outside_workspace
-- name: resolve_a_tag_with_a_comma_is_invalid
-  tool: resolve
-  input:
-    tags: ["cli,docs"]
-  expect:
-    error:
-      code: invalid_input
-- name: resolve_in_a_workspace_that_has_not_adopted_is_refused_by_canon
-  tool: resolve
-  input:
-    tags: [cli]
-  expect:
-    error:
-      code: adopt_not_declared
 - name: amend_with_both_a_change_and_an_item_is_invalid
   tool: amend
   input:
@@ -110,26 +75,6 @@ tests:
   expect:
     error:
       code: invalid_input
-- name: bind_with_a_malformed_task_id_is_invalid
-  tool: bind
-  input:
-    task_id: "../APP-1"
-  expect:
-    error:
-      code: invalid_input
-- name: bind_a_review_without_a_task_is_invalid
-  tool: bind
-  input:
-    review: [{standard: STD-01, rule: R1}]
-  expect:
-    error:
-      code: invalid_input
-- name: bind_in_a_workspace_that_has_not_adopted_is_refused_before_any_callback
-  tool: bind
-  input: {}
-  expect:
-    error:
-      code: adopt_not_declared
 - name: misses_in_a_workspace_that_has_not_adopted_is_refused_before_any_callback
   tool: misses
   input: {}

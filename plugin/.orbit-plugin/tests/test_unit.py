@@ -19,7 +19,7 @@ from unittest import mock
 import support
 from canon_orbit import canon_cli, cli, context, inbox_backend, orbit_cli, process, schema
 from canon_orbit.errors import ToolError
-from canon_orbit.tools import bind, drift, misses, resolve, sync
+from canon_orbit.tools import drift, misses, notes, resolve, sync
 
 
 class Schemas(unittest.TestCase):
@@ -47,11 +47,6 @@ class Schemas(unittest.TestCase):
         self.assertEqual(manifest, cargo)
 
     def test_patterns_and_bounds(self):
-        bind_schema = schema.load("bind.request")
-        self.assertEqual(schema.validate(bind_schema, {"task_id": "APP-12", "limit": 5}), [])
-        self.assertTrue(schema.validate(bind_schema, {"task_id": "../x"}))
-        self.assertTrue(schema.validate(bind_schema, {"limit": 0}))
-        self.assertTrue(schema.validate(bind_schema, {"limit": True}))
         sync_schema = schema.load("sync.request")
         self.assertTrue(schema.validate(sync_schema, {"canon_commit": "abc1234"}))
         self.assertEqual(schema.validate(sync_schema, {"canon_commit": "a" * 40}), [])
@@ -93,19 +88,19 @@ class Note(unittest.TestCase):
     def test_a_note_reads_back_as_written(self):
         entries = [{"id": "STD-01", "version": 3, "why": ["glob src/**"],
                     "citations": {"filer": ["R1"], "review": ["R4"]}}]
-        digest = bind.inputs_digest(["cli"], ["file:src/a.rs"], entries, [])
-        text = bind.format_note(entries, digest)
+        digest = notes.inputs_digest(["cli"], ["file:src/a.rs"], entries, [])
+        text = notes.format_note(entries, digest)
         self.assertEqual(text.splitlines()[0],
                          "standards: STD-01@3 [glob src/**] §R1 (filer) §R4 (review)")
-        parsed = bind.parse_note(text)
+        parsed = notes.parse_note(text)
         self.assertEqual(parsed["digest"], digest)
         self.assertEqual(parsed["entries"], entries)
-        self.assertEqual(bind.latest_note([{"message": "hi"}, {"message": text}]), parsed)
-        self.assertIsNone(bind.parse_note("standards: x\nnope"))
+        self.assertEqual(notes.latest_note([{"message": "hi"}, {"message": text}]), parsed)
+        self.assertIsNone(notes.parse_note("standards: x\nnope"))
 
     def test_the_digest_ignores_the_standards_tag_and_order(self):
-        one = bind.inputs_digest(["b", "a", "standards"], ["x", "y"], [], [])
-        self.assertEqual(one, bind.inputs_digest(["a", "b"], ["y", "x"], [], []))
+        one = notes.inputs_digest(["b", "a", "standards"], ["x", "y"], [], [])
+        self.assertEqual(one, notes.inputs_digest(["a", "b"], ["y", "x"], [], []))
 
 
 class Misses(unittest.TestCase):
@@ -1174,13 +1169,13 @@ class Envelope(support.Sandbox):
         self.assertEqual(self.run_backend("", "extra").returncode, 2)
 
     def test_without_canon_on_path_a_canon_call_is_refused(self):
-        self.assertEqual(self.refused(self.tmp, "resolve", {"tags": ["x"]})["code"],
+        self.assertEqual(self.refused(self.tmp, "due")["code"],
                          "canon_unavailable")
 
     def test_without_plugin_state_the_call_is_refused(self):
         env = self.env()
         del env["ORBIT_PLUGIN_STATE"]
-        envelope = {"tool": "canon.resolve", "input": {}, "context": {"workspace_root": self.tmp}}
+        envelope = {"tool": "canon.due", "input": {}, "context": {"workspace_root": self.tmp}}
         done = subprocess.run([support.BACKEND], input=json.dumps(envelope), capture_output=True,
                               text=True, env=env, timeout=60, check=False)
         self.assertEqual(json.loads(done.stdout)["error"]["code"], "state_unavailable")

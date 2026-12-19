@@ -16,15 +16,13 @@ the adapter and the binary it was tested with.
 
 | Tool | Kind | Does |
 |---|---|---|
-| `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus each adopter's last `canon.bind` report and `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
-| `canon.resolve` | read-only | `canon resolve` in the workspace: which adopted standards bind the given tags, paths and text. A path outside the workspace is refused with `path_outside_workspace` |
+| `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
 | `canon.due` | read-only | `canon due` in the workspace, with standard, batch and skip filters |
 | `canon.certify` | mutating | `canon certify` records rows in the workspace ledger; paths outside the workspace are refused |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |
 | `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check`; with `preflight: true`, proves this adapter reads the commit from the canon's declared source and writes nothing ([Private canons](#private-canons)) |
 | `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, holds an unstarted one on a hold, and answers `held` |
-| `canon.bind` | mutating | Writes the fixed-form standards note and `standards` tag on one task, or sweeps the open ones |
-| `canon.misses` | mutating | Files each `STD-nn §Rn (not cited)` finding of a review report as a miss and binds the rule with source `review` |
+| `canon.misses` | mutating | Files each `STD-nn §Rn (not cited)` finding of a review report as a miss and adds the rule to the task's standards note with source `review` |
 | `canon.gap` | mutating | `canon gap`: a gap, a correction (`correction: {quote, source}`) or a miss (`miss: {task_id}`) |
 | `canon.intake` | mutating | In the canon's own workspace, imports scribe corrections, then files a decision task and an amend task for each open correction; any other workspace is refused `workspace_not_canon` |
 
@@ -33,7 +31,7 @@ Each tool's input and output are in `schemas/`. A refusal keeps canon's own code
 [the user guide](../../docs/reference/README.md)); the adapter's own codes are `not_configured`,
 `canon_unavailable`, `path_outside_workspace`, `not_synced`, `layout_not_granted`,
 `declaration_not_granted`, `commit_mismatch` (a preflight hold only),
-`workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`, `bind_incomplete`,
+`workspace_not_an_adopter`, `workspace_not_canon`, `task_terminal`, `already_recorded`,
 `misses_incomplete` and `orbit_callback_failed`.
 
 ## Config
@@ -202,7 +200,7 @@ plugin's inbox view.
 
 ## Routines
 
-The plugin ships the jobs `canon_drift`, `canon_bind` (bind, then misses) and `canon_intake`.
+The plugin ships the jobs `canon_drift` and `canon_intake`.
 Routine names are unique on a host, so the routines in `definitions/routines/` are
 templates. To use one, copy it into an adopting workspace's `.orbit/routines/` as
 `canon-<job>-<workspace>.yaml`, set `name` to match, and enable it there. `intake` is the
@@ -218,7 +216,7 @@ it imports or files anything.
   grants; the preflight reports what this adapter's path can read, not why the sandbox allows
   it. Orbit's own admission does not read the preflight: only `canon.drift`'s filing does, and an
   operator admitting other standards work runs the preflight first.
-- `canon.resolve` and `canon.bind` read the workspace's vendored copy in its working tree, not
+- `canon.misses` and `canon.gap` read the workspace's vendored copy in its working tree, not
   `origin/<branch>`. `canon.drift` and `canon.status` read each adopter's clone at its remote
   branch through `canon status --clones`.
 - The inbox's compare-and-write is atomic on one host only. Two hosts drafting the same item at

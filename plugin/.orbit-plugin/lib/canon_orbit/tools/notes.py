@@ -1,13 +1,8 @@
-"""canon.bind: write the standards note and `standards` tag onto tasks in the calling workspace.
+"""The standards note: the fixed-form comment and `standards` tag a task carries.
 
-Which standards bind a task, and which rules its text cites, is `canon resolve` over the task's
-tags, `context_files` and words, run in the workspace against its vendored copy. The adapter adds
-the Orbit half: the fixed-form note comment, the pilot's picks and the per-adopter report.
-
-- One task (`task_id`): read with orbit.task.show; a note is appended, and the tag added, when the
-  note is missing or its `inputs:` digest is stale.
-- A sweep (no `task_id`): this workspace's open tasks through orbit.task.list, writing at most
-  `limit`, then the workspace's adopter report in plugin state, which canon.status reads.
+Not a tool: canon.misses and canon.gap (with `miss`) use it to add a rule to a task's note with
+source `review`. Which standards bind a task, and which rules its text cites, is `canon resolve`
+over the task's tags, `context_files` and words, run in the workspace against its vendored copy.
 
 Orbit appends comments and cannot edit one, so the newest standards note is authoritative. The
 task pilot's `standards` note is untrusted text: each line `STD-nn §Rn: <why>` naming a rule a
@@ -17,7 +12,6 @@ is dropped and named, never copied. Description, criteria, plan and selectors ar
 
 import hashlib
 import json
-import os
 import re
 
 from ..errors import ToolError
@@ -27,36 +21,17 @@ TAG = "standards"
 TERMINAL = ("done", "archived", "rejected")
 OPEN = ("proposed", "backlog", "in-progress", "review", "blocked", "someday")
 SOURCES = ("filer", "pilot", "review")
-DEFAULT_LIMIT = 20
-LIST_LIMIT = 500
 TASK_FIELDS = ["id", "status", "title", "description", "acceptance_criteria", "tags",
                "context_files", "comments", "pilot_notes"]
 PILOT_LABEL = "standards"
 PILOT_MAX_RULES = 8
 PILOT_LINE_ECHO = 120
-REPORT_DIRECTORY = "adopters"
 
 _INPUTS_LINE = re.compile(r"^inputs:\s+(sha256:[0-9a-f]{16,64})$")
 _ENTRY = re.compile(r"^(STD-\d+)@(\d+|\?)\s+\[([^\]]+)\](.*)$")
 _SOURCE_GROUP = re.compile(r"((?:§R\d+\s+)+)\((filer|pilot|review)\)")
 _RULE_TOKEN = re.compile(r"§(R\d+)")
 _PICK_LINE = re.compile(r"^(STD-\d{1,6}) §(R[1-9]\d{0,5}): (\S.*)$")
-
-
-def run(request, ctx):
-    task_id = request.get("task_id")
-    if task_id is not None and "limit" in request:
-        raise ToolError("invalid_input",
-                        "limit applies only to a workspace sweep; omit task_id or omit limit")
-    if task_id is None and request.get("review"):
-        raise ToolError("invalid_input", "review applies to one task; name task_id")
-    pins = Pins(ctx)
-    pins.adopted()  # an adopter with nothing vendored is refused before Orbit is called
-    with ctx.lock("bind"):
-        if task_id is not None:
-            review = review_extra(pins, request.get("review"))
-            return bind_one(ctx, pins, task_id, review)
-        return _sweep(ctx, pins, request.get("limit", DEFAULT_LIMIT))
 
 
 class Pins:
@@ -133,75 +108,6 @@ def bind_one(ctx, pins, task_id, review=None):
     else:
         unbound.append({"task_id": task["id"], "errors": plan["errors"]})
     return _output("single", 1, written, unchanged, unbound, [], [], False, None)
-
-
-def _sweep(ctx, pins, limit):
-    listed = ctx.orbit.call("orbit.task.list", {
-        "status": list(OPEN), "limit": LIST_LIMIT, "fields": list(TASK_FIELDS)})
-    tasks = [task for task in listed.get("tasks") or () if task.get("status") in OPEN]
-    truncated = bool(listed.get("truncated"))
-    written, unchanged, unbound, waiting, failed = [], [], [], [], []
-    for task in tasks:
-        task_id = task.get("id")
-        if not task_id:
-            continue
-        try:
-            plan = plan_task(ctx, pins, task)
-        except ToolError as error:
-            failed.append({"task_id": task_id, "code": error.code, "message": error.message})
-            continue
-        if plan["kind"] == "unchanged":
-            unchanged.append(_unchanged(task_id, plan))
-        elif plan["kind"] == "unbound":
-            unbound.append({"task_id": task_id, "errors": plan["errors"]})
-        elif len(written) + len(failed) >= limit:
-            waiting.append(task_id)
-        else:
-            try:
-                written.append(_apply(ctx, task, plan))
-            except ToolError as error:
-                failed.append({"task_id": task_id, "code": error.code, "message": error.message})
-    report = write_report(ctx, tasks, written, unchanged, unbound, truncated)
-    out = _output("sweep", limit, written, unchanged, unbound, waiting, failed, truncated, report)
-    if failed:
-        raise ToolError("bind_incomplete",
-                        "%d task(s) could not be bound; see detail.failed" % len(failed),
-                        retryable=True, detail=out)
-    return out
-
-
-def write_report(ctx, tasks, written, unchanged, unbound, truncated):
-    """Replace this workspace's adopter report; a failed write is reported, never raised."""
-    noted = sum(1 for task in tasks if latest_note(task.get("comments")) is not None)
-    report = {
-        "workspace_root": ctx.workspace_root,
-        "name": os.path.basename(ctx.workspace_root),
-        "written_at": int(ctx.now()),
-        "open_tasks": len(tasks),
-        "noted": noted + sum(1 for item in written if item["action"] in ("bound", "updated")
-                             and not _was_noted(tasks, item["task_id"])),
-        "bound_written": len(written),
-        "unchanged": len(unchanged),
-        "unbound": len(unbound),
-        "tasks_truncated": truncated,
-    }
-    directory = os.path.join(ctx.state, REPORT_DIRECTORY)
-    key = hashlib.sha256(ctx.workspace_root.encode("utf-8")).hexdigest()[:16]
-    path = os.path.join(directory, key + ".json")
-    try:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        staged = path + ".tmp-%d" % os.getpid()
-        with open(staged, "w", encoding="utf-8") as handle:
-            json.dump(report, handle, sort_keys=True)
-        os.replace(staged, path)
-    except OSError as error:
-        return dict(report, written=False, message=str(error)[:300])
-    return dict(report, written=True, message=None)
-
-
-def _was_noted(tasks, task_id):
-    task = next((item for item in tasks if item.get("id") == task_id), {})
-    return latest_note(task.get("comments")) is not None
 
 
 def _output(mode, limit, written, unchanged, unbound, waiting, failed, truncated, report):
