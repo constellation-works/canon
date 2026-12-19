@@ -3,7 +3,7 @@
 canon owns the item's rules (the rule's form, the kinds, a correction's quote); this plugin's
 inbox backend stores it as a friction, so items federate across hosts. With `miss: {task_id}` the
 item is a miss: a reviewer found the rule violated on that task and its standards note did not
-cite it. The rule is then added to the task's note with source `review` through canon.bind.
+cite it. The rule is then added to the task's note with source `review` (tools/notes.py).
 
 A miss already on the note, a standard the workspace does not adopt, a rule its vendored copy
 lacks and a finished task are refused before anything is filed. When the item is filed and the
@@ -17,7 +17,7 @@ import os
 import re
 
 from ..errors import ToolError
-from . import bind
+from . import notes
 
 FILED_DIRECTORY = "filed-misses"
 _RULE = re.compile(r"^(STD-\d{1,6})@\d+ (?:§)?(R[1-9]\d{0,5})$")
@@ -52,14 +52,14 @@ def file_miss(ctx, request, task_id, pins=None):
                         "a miss names a violated rule as STD-nn@version §Rn, got %r"
                         % request["rule"])
     std_id, rule = match.group(1), match.group(2)
-    pins = pins or bind.Pins(ctx)
-    bind.review_extra(pins, [{"standard": std_id, "rule": rule}])
+    pins = pins or notes.Pins(ctx)
+    notes.review_extra(pins, [{"standard": std_id, "rule": rule}])
     task = ctx.orbit.call("orbit.task.show", {"id": task_id,
                                               "fields": ["id", "status", "comments", "terminal"]})
-    if task.get("terminal") or task.get("status") in bind.TERMINAL:
+    if task.get("terminal") or task.get("status") in notes.TERMINAL:
         raise ToolError("task_terminal", "task %s is %s; a miss is filed on a task still open"
                         % (task_id, task.get("status") or "terminal"))
-    note = bind.latest_note(task.get("comments"))
+    note = notes.latest_note(task.get("comments"))
     if note is not None and rule in note["citations_by_source"]["review"].get(std_id, []):
         raise ToolError("already_recorded",
                         "%s §%s is already on %s's standards note as a review citation"
@@ -71,7 +71,7 @@ def file_miss(ctx, request, task_id, pins=None):
         item, _ = ctx.canon.call(args, cwd=ctx.workspace_root)
         _record(record, item)
     with ctx.lock("bind"):
-        bound = bind.bind_one(ctx, pins, task_id, {std_id: [rule]})
+        bound = notes.bind_one(ctx, pins, task_id, {std_id: [rule]})
     os.remove(record)
     return {"item": item, "miss": {"task_id": task_id, "standard": std_id, "rule": rule,
                                    "bind": bound}}

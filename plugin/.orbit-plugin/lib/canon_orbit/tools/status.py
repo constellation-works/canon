@@ -1,9 +1,9 @@
 """canon.status: the canon and every adopter, as `canon status` reads them from git objects.
 
-The adapter adds the bind reports each adopter's own canon.bind sweep leaves in plugin state, so
-one call says whether every workspace's binding routine is running, and lists each adopter whose
-canon.lock pins a commit not reachable from the canon's locally stored origin-tracking refs
-(`unpublished`). This offline audit does not check tags or the current remote.
+The adapter adds `bind_reports`, the adopter reports a canon.bind sweep left in plugin state
+before that tool was removed (an empty list when there are none; nothing writes new ones), and
+lists each adopter whose canon.lock pins a commit not reachable from the canon's locally stored
+origin-tracking refs (`unpublished`). This offline audit does not check tags or the current remote.
 """
 
 import json

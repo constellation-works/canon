@@ -117,7 +117,7 @@ The skill's single source is `skills/canon/`. Run `make plugin-sync` to mirror i
 
 ## Orbit plugin
 
-`plugin/.orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools run `canon` with `--json` inside an Orbit workspace: `canon.status`, `canon.resolve`, `canon.due`, `canon.certify`, `canon.amend`, `canon.sync`, `canon.drift`, `canon.bind`, `canon.misses`, `canon.gap`, and `canon.intake`.
+`plugin/.orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools run `canon` with `--json` inside an Orbit workspace: `canon.status`, `canon.due`, `canon.certify`, `canon.amend`, `canon.sync`, `canon.drift`, `canon.misses`, `canon.gap`, and `canon.intake`.
 
 Around those calls, the adapter files and notes Orbit tasks, and keeps canon's inbox as Orbit frictions through a [command backend](inbox.md#a-command-backend).
 
