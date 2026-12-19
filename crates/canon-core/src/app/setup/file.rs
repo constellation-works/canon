@@ -180,13 +180,13 @@ pub(super) fn guarded(dirs: &[PathBuf]) -> Option<String> {
         // Inspect ancestors in traversal order, including those above
         // an environment override. Only the guarded directories require
         // private modes (a shared temporary parent is legitimate). An
-        // ancestor may be a link only the superuser can replace (macOS
-        // `/var`); a guarded directory is never a link.
+        // ancestor may be a link only the superuser can replace or redirect
+        // (macOS `/var`); a guarded directory is never a link.
         let mut prefix = PathBuf::new();
         for part in dir.components() {
             prefix.push(part);
             let at = Worktree::new(prefix.clone());
-            if prefix != *dir && matches!(at.root_is_system_link(), Ok(true)) {
+            if prefix != *dir && matches!(at.root_is_protected_link(), Ok(true)) {
                 continue;
             }
             if let Err(err) = at.root_private() {

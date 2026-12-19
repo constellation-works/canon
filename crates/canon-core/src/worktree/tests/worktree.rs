@@ -1,4 +1,7 @@
-//! A link at the last component of a path is followed within the root.
+//! A link at the last component of a path is followed within the root, and
+//! which links above a guarded directory count as protected.
+//!
+//! STD-04 R23: a root-owned link, holder or target cannot be made without privilege.
 
 #![expect(
     clippy::disallowed_methods,
@@ -38,4 +41,42 @@ fn a_link_at_the_last_component_is_followed_within_the_root() {
         let code = worktree.follow(refused).map_err(|err| err.code());
         assert_eq!(code, Err("path_outside_root"), "{refused}");
     }
+}
+
+/// The rule `root_is_protected_link` applies, on its inputs; the macOS setup
+/// tests follow the real `/var` link.
+#[test]
+fn only_a_link_root_owns_in_and_to_protected_directories_is_protected() {
+    use crate::worktree::dir::protected_link;
+    let root_dir = (0, 0o040_755);
+    for (link_uid, holder, target, protected) in [
+        (0, root_dir, root_dir, true),
+        (0, (0, 0o041_777), (0, 0o041_777), true),
+        (501, root_dir, root_dir, false),
+        (0, (501, 0o040_755), root_dir, false),
+        (0, (0, 0o040_775), root_dir, false),
+        (0, (0, 0o040_777), root_dir, false),
+        (0, root_dir, (501, 0o040_755), false),
+        (0, root_dir, (0, 0o040_757), false),
+    ] {
+        assert_eq!(
+            protected_link(link_uid, holder, target),
+            protected,
+            "link {link_uid}, holder {holder:?}, target {target:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_the_user_owns_is_not_protected() {
+    use std::os::unix::fs::symlink;
+    let temp = TempRoot::new("CANON").unwrap();
+    let real = temp.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let link = temp.path().join("link");
+    symlink(&real, &link).unwrap();
+    assert!(!Worktree::new(link).root_is_protected_link().unwrap());
+    assert!(!Worktree::new(real).root_is_protected_link().unwrap());
+    let missing = temp.path().join("missing");
+    assert!(!Worktree::new(missing).root_is_protected_link().unwrap());
 }

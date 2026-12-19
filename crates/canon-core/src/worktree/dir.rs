@@ -52,26 +52,55 @@ impl Worktree {
         }
     }
 
-    /// Whether the root is a symbolic link that the superuser owns, such as
-    /// `/var` on macOS or `/home` on a system that keeps it under `/var`.
-    /// Only the superuser can replace it, so a check of the directories
-    /// above a guarded one may follow it. Always `false` off Unix.
+    /// Whether the root is a symbolic link only the superuser can replace or
+    /// redirect, such as `/var` on macOS or `/home` on a system that keeps it
+    /// under `/var`: the superuser owns the link, the directory holding it and
+    /// the directory it names, and neither directory is open to group or
+    /// other writes unless it is sticky. A check of the directories above a
+    /// guarded one may follow such a link. Always `false` off Unix.
     ///
     /// # Errors
     ///
-    /// [`Error::Io`] when the root cannot be read; a missing root is `false`.
-    pub fn root_is_system_link(&self) -> Result<bool, Error> {
+    /// [`Error::Io`] when the root, its parent or its target cannot be read;
+    /// a missing root or a dangling link is `false`.
+    pub fn root_is_protected_link(&self) -> Result<bool, Error> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt as _;
-            match std::fs::symlink_metadata(&self.root) {
-                Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                Err(source) => Err(Error::Io {
-                    path: self.root.display().to_string(),
-                    source,
-                }),
-                Ok(meta) => Ok(meta.file_type().is_symlink() && meta.uid() == 0),
+            let read = |path: &std::path::Path, follow: bool| {
+                let meta = if follow {
+                    std::fs::metadata(path)
+                } else {
+                    std::fs::symlink_metadata(path)
+                };
+                match meta {
+                    Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(source) => Err(Error::Io {
+                        path: path.display().to_string(),
+                        source,
+                    }),
+                    Ok(meta) => Ok(Some(meta)),
+                }
+            };
+            let Some(link) = read(&self.root, false)? else {
+                return Ok(false);
+            };
+            if !link.file_type().is_symlink() {
+                return Ok(false);
             }
+            let Some(parent) = self.root.parent() else {
+                return Ok(false);
+            };
+            let (Some(holder), Some(target)) = (read(parent, true)?, read(&self.root, true)?)
+            else {
+                return Ok(false);
+            };
+            Ok(target.is_dir()
+                && protected_link(
+                    link.uid(),
+                    (holder.uid(), holder.mode()),
+                    (target.uid(), target.mode()),
+                ))
         }
         #[cfg(not(unix))]
         Ok(false)
@@ -317,6 +346,16 @@ fn builder(access: Access, recursive: bool) -> std::fs::DirBuilder {
 fn open_to_others(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     meta.permissions().mode() & 0o022 != 0
+}
+
+/// Whether a link owned by `link_uid`, in a directory and naming a directory
+/// with these `(owner, mode)`, can be replaced or redirected only by the
+/// superuser: all three belong to root, and each directory is closed to group
+/// and other writes or sticky (so others cannot rename the root-owned entry).
+#[cfg(unix)]
+pub(crate) fn protected_link(link_uid: u32, holder: (u32, u32), target: (u32, u32)) -> bool {
+    let protected = |(uid, mode): (u32, u32)| uid == 0 && (mode & 0o022 == 0 || mode & 0o1000 != 0);
+    link_uid == 0 && protected(holder) && protected(target)
 }
 
 /// No group or other bits to read off Unix.

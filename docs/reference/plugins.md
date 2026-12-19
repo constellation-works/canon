@@ -94,7 +94,7 @@ A provider is skipped with its reason in these cases:
 | Named provider's directory is missing | Skipped; create or point the provider directory before rerunning. |
 | `HOME` is unset | Skipped (for Claude Code, only if `CLAUDE_CONFIG_DIR` is also unset). |
 | Guarded directory is writable by group or others | Skipped; run `chmod go-w` on it. |
-| Guarded directory, or a directory above it, is a symbolic link | Skipped; point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the link. A link above the guarded directories that the superuser owns, such as `/var` on macOS, is followed. |
+| Guarded directory, or a directory above it, is a symbolic link | Skipped; point `CLAUDE_CONFIG_DIR` or `CODEX_HOME` at the real directory, or replace the link. A link above the guarded directories is followed only when the superuser owns it, the directory holding it and the directory it names, and neither directory is writable by group or others unless sticky, such as `/var` on macOS. |
 | Provider's own plugin manager holds `canon` | Skipped; uninstall the plugin in that harness first. |
 
 Guarded directories include the provider directory, the target directory, and every directory between them. For Codex this includes `HOME`, `~/.agents`, and `~/.agents/skills`; for Antigravity, `~/.gemini`, `~/.gemini/config`, and `~/.gemini/config/plugins`; for Claude Code, its config directory and `skills/`.
