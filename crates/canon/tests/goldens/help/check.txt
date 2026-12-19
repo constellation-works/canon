@@ -3,12 +3,14 @@ Run the vendored check.sh and say how far each pin is from the canon
 Usage: canon check [OPTIONS]
 
 Options:
-      --to <REV>     The canon commit to measure the pins against [default: the mirror's origin/HEAD, or HEAD of --canon]
-      --canon <DIR>  A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
-      --base <REV>   A commit of this repository whose canon.baseline may not be raised while a pin is unchanged [default: none; nothing is compared]
-      --dir <DIR>    The repository's root, where canon.toml is [default: .]
-  -h, --help         Print help
-  -V, --version      Print version
+      --to <REV>           The canon commit to measure the pins against [default: the mirror's origin/HEAD, or HEAD of --canon]
+      --canon <DIR>        A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
+      --base <REV>         A commit of this repository whose canon.baseline may not be raised while a pin is unchanged [default: none; nothing is compared]
+      --by-rule            Count findings per rule with their files and baseline totals; findings never fail it [default: false]
+      --standard <STD-nn>  With --by-rule, only these standards' rows, as STD-nn; on the command line a comma separates them, and in an MCP tool's array each element is one standard [default: every adopted standard]
+      --dir <DIR>          The repository's root, where canon.toml is [default: .]
+  -h, --help               Print help
+  -V, --version            Print version
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
@@ -20,6 +22,9 @@ Examples:
   canon check --canon . --to HEAD
   canon check --json
   canon check --base HEAD
+  canon check --by-rule
+  canon check --by-rule --standard STD-01
+  canon check --by-rule --json
 
 It runs 'sh <path>/check.sh' from the repository's root: the file in your
 working tree, expected to be the copy 'canon sync' generated. The launcher
@@ -45,3 +50,13 @@ stricter script may admit what it finds, and no other change may. Lowered
 and removed entries pass. A <rev> that names no commit is refused
 (rev_unknown), and a declaration or lock there that does not parse is
 refused (base_unreadable); neither is a pass.
+
+With --by-rule, for each rule with a script or a finding it prints the
+findings the scripts printed for it, the files they are in, and the total
+canon.baseline tolerates for it, over every path. --standard names the rows
+to print; the scripts still run whole. With --json it also lists the
+findings, by rule, path and line, at most 200, and says when the list is
+cut; 'total' counts every finding. Findings never fail it: it exits 0
+whatever the scripts found, and 1 or 2 only when they could not run. It
+cannot be combined with --to, --canon or --base, and --standard needs it.
+It writes and stores nothing and is not in the audit log.

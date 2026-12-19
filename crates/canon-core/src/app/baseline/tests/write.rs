@@ -1,8 +1,9 @@
 //! Regression coverage for `baseline` with absent paths at initial stamp and
 //! ordinary unchanged paths, synchronized deterministically through the
-//! worktree's post-stamp probe: the generation stamp `audit`'s scan takes
+//! worktree's post-stamp probe: the generation stamp `check`'s scan takes
 //! after reading the baseline and again after the scripts ran is where a
 //! test edits the tree.
+//! STD-04 R23: stamp-race interleaving needs the post-stamp probe unavailable via CLI.
 
 #![expect(
     clippy::disallowed_methods,

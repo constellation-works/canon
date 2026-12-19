@@ -10,7 +10,6 @@
 
 mod adopt;
 mod amend;
-mod audit;
 mod baseline;
 mod certify;
 mod change;
@@ -38,7 +37,6 @@ use crate::output::Output;
 
 pub(crate) use adopt::AdoptArgs;
 pub(crate) use amend::AmendArgs;
-pub(crate) use audit::AuditArgs;
 pub(crate) use baseline::BaselineArgs;
 pub(crate) use certify::CertifyArgs;
 pub(crate) use check::CheckArgs;
@@ -102,9 +100,6 @@ pub(crate) enum Command {
     /// Say which adopted standards bind a change, with their rule indexes
     #[command(after_help = resolve::RESOLVE_EXAMPLES)]
     Resolve(ResolveArgs),
-    /// Count the repository's findings per rule
-    #[command(after_help = audit::AUDIT_EXAMPLES)]
-    Audit(AuditArgs),
     /// Lower canon.baseline to current findings, or record one rule's counts
     #[command(after_help = baseline::BASELINE_EXAMPLES)]
     Baseline(BaselineArgs),
@@ -142,7 +137,6 @@ impl Command {
             Self::Foresight(_) => "foresight",
             Self::Check(_) => "check",
             Self::Resolve(_) => "resolve",
-            Self::Audit(_) => "audit",
             Self::Baseline(_) => "baseline",
             Self::Certify(_) => "certify",
             Self::Due(_) => "due",
@@ -181,7 +175,6 @@ pub(crate) fn run<R>(
         Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
         Command::Check(args) => check::run(args, runtime, origin, finish),
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
-        Command::Audit(args) => audit::run(args, runtime, origin, finish),
         Command::Baseline(args) => baseline::run(args, runtime, origin, finish),
         Command::Certify(args) => certify::run(args, runtime, origin, finish),
         Command::Due(args) => due::run(args, runtime, origin, finish),

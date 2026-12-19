@@ -21,10 +21,6 @@ STD-12 §R27	1	crates/canon-core/src/app/amend/text/mod.rs
 STD-12 §R27	1	crates/canon-core/src/app/amend/text/template.rs
 STD-12 §R27	1	crates/canon-core/src/app/amend/text/tests/writer.rs
 STD-12 §R27	1	crates/canon-core/src/app/amend/text/why.rs
-STD-12 §R27	2	crates/canon-core/src/app/audit/mod.rs
-STD-12 §R27	1	crates/canon-core/src/app/audit/read.rs
-STD-12 §R27	1	crates/canon-core/src/app/audit/rule.rs
-STD-12 §R27	1	crates/canon-core/src/app/audit/tests/rule.rs
 STD-12 §R27	1	crates/canon-core/src/app/baseline/mod.rs
 STD-12 §R27	1	crates/canon-core/src/app/baseline/rule.rs
 STD-12 §R27	1	crates/canon-core/src/app/baseline/tests/write.rs
@@ -149,7 +145,6 @@ STD-12 §R27	1	crates/canon-store/src/tests/store.rs
 STD-12 §R27	1	crates/canon/src/cli.rs
 STD-12 §R27	1	crates/canon/src/command/adopt.rs
 STD-12 §R27	1	crates/canon/src/command/amend.rs
-STD-12 §R27	1	crates/canon/src/command/audit.rs
 STD-12 §R27	1	crates/canon/src/command/baseline.rs
 STD-12 §R27	1	crates/canon/src/command/certify.rs
 STD-12 §R27	1	crates/canon/src/command/change.rs
@@ -178,7 +173,6 @@ STD-12 §R27	1	crates/canon/tests/adopt.rs
 STD-12 §R27	1	crates/canon/tests/amend.rs
 STD-12 §R27	1	crates/canon/tests/amend_format_two.rs
 STD-12 §R27	2	crates/canon/tests/architecture_map.rs
-STD-12 §R27	1	crates/canon/tests/audit.rs
 STD-12 §R27	1	crates/canon/tests/baseline.rs
 STD-12 §R27	2	crates/canon/tests/cargo_deny.rs
 STD-12 §R27	1	crates/canon/tests/certify.rs

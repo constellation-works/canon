@@ -47,7 +47,7 @@ const GROUPS: &[Group<'_>] = &[
     Group {
         heading: "Adopter",
         commands: &[
-            "adopt", "fetch", "sync", "check", "audit", "baseline", "resolve", "certify", "due",
+            "adopt", "fetch", "sync", "check", "baseline", "resolve", "certify", "due",
         ],
     },
     Group {

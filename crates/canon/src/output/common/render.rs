@@ -6,7 +6,6 @@ use super::payload::{Output, Payload};
 use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
-use crate::output::audit;
 use crate::output::baseline;
 use crate::output::certify;
 use crate::output::check;
@@ -84,9 +83,9 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Sync(synced) => sink.emit(payload, |_| sync::to_table(synced)),
         Payload::Foresight(listed) => sink.emit(payload, |_| foresight::to_table(listed)),
         Payload::Check(checked) => sink.emit_text(payload, |_| check::to_text(checked)),
+        Payload::CheckByRule(report) => sink.emit(payload, |_| check::by_rule_table(report)),
         Payload::Resolve(resolved) => sink.emit_text(payload, |_| resolve::to_text(resolved)),
         Payload::Certify(certified) => sink.emit(payload, |_| certify::to_table(certified)),
-        Payload::Audit(audited) => sink.emit(payload, |_| audit::to_table(audited)),
         Payload::Baseline(written) => sink.emit(payload, |_| baseline::to_table(written)),
         Payload::Due(listed) => sink.emit_text(payload, |_| due::to_text(listed)),
         Payload::Status(read) => sink.emit(payload, |_| status::to_table(read)),
