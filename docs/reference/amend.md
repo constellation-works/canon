@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations) an
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # Amend and reindex
@@ -303,17 +303,29 @@ no file changed while the change was prepared — writes nothing.
 
 A failure during a multi-file write rolls back newest first, putting back each file it had
 written that still holds what it wrote. A file holding intervening bytes from another writer
-holds nothing of this run and is left alone, so the foreign edits survive; the failure keeps
-its own code, such as `io_failed`, `concurrent_edit` when a file it replaces changed
-mid-write, or `path_exists` when a peer created a newly added file after the pre-write
-check.
+holds nothing of this run and is left alone, so the foreign edits survive.
+
+For a file that was missing at the pre-write check, another process can create the path
+before `amend` links its new file; when the hard-link attempt itself reports the destination
+as occupied, that collision fails with `path_exists`. When the earlier containment check
+meets the new path as a link first, the same race fails with `path_link` instead.
+
+When the batch rollback's re-read meets that link, the outer error is `rollback_failed`
+with the link failure as its cause. Any of these write failures can follow earlier writes,
+which `amend` then tries to roll back.
+
+When this batch rollback succeeds, the original failure code is retained: for example,
+`path_exists` when the hard-link attempt reports the new-file destination as occupied,
+`concurrent_edit` when a file it replaces changed mid-write, or `io_failed`.
 
 A post-link cleanup failure inside file creation can instead produce `create_undo_failed`;
 its nested cleanup may leave the new file or a staged `.canon-*.tmp` file holding this
 run's bytes behind even when the batch rollback succeeds.
 
-Only when putting back also fails does `amend` exit with `rollback_failed`, naming the
-root-relative paths that may still hold this run's bytes.
+`rollback_failed` is the outer error used when restoring the batch also fails; it carries
+the original write error, cleanup failures, and root-relative paths that may still hold this
+run's bytes. For example, cleanup errors on earlier entries can replace an outer
+`path_exists` with `rollback_failed`.
 
 ### Why `amend` refuses
 
@@ -395,9 +407,9 @@ canon](#in-a-format-2-canon)). It also refuses a change that gives `subgroup`, `
 | Code | Cause |
 |---|---|
 | `concurrent_edit` | Another `amend` sharing both the resolved canon directory and the data directory holds the lock, a file it replaces changed while it ran, or a foresight answer it used changed |
-| `path_exists` | A peer created a newly added file after the pre-write check; earlier writes roll back and the code is kept |
+| `path_exists` | The hard-link attempt for a newly added file reported the destination as occupied; earlier writes roll back and the code is kept |
 | `create_undo_failed` | Cleaning up a linked new file failed; the error names the new file and any staged `.canon-*.tmp` file that may remain |
-| `rollback_failed` | A write failed, and putting back the files failed too |
+| `rollback_failed` | A write failed, and putting back the files failed too; the error carries the original write failure and names the root-relative paths that may differ |
 
 ## In a format 2 canon
 
