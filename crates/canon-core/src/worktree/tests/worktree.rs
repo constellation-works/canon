@@ -49,20 +49,30 @@ fn a_link_at_the_last_component_is_followed_within_the_root() {
 fn only_a_link_root_owns_in_and_to_protected_directories_is_protected() {
     use crate::worktree::dir::protected_link;
     let root_dir = (0, 0o040_755);
-    for (link_uid, holder, target, protected) in [
-        (0, root_dir, root_dir, true),
-        (0, (0, 0o041_777), (0, 0o041_777), true),
-        (501, root_dir, root_dir, false),
-        (0, (501, 0o040_755), root_dir, false),
-        (0, (0, 0o040_775), root_dir, false),
-        (0, (0, 0o040_777), root_dir, false),
-        (0, root_dir, (501, 0o040_755), false),
-        (0, root_dir, (0, 0o040_757), false),
+    let sticky = (0, 0o041_777);
+    for (link_uid, holder, chain, protected) in [
+        (0, root_dir, vec![root_dir, root_dir, root_dir], true),
+        (0, sticky, vec![root_dir, sticky], true),
+        (501, root_dir, vec![root_dir, root_dir], false),
+        (0, (501, 0o040_755), vec![root_dir, root_dir], false),
+        (0, (0, 0o040_775), vec![root_dir, root_dir], false),
+        (0, (0, 0o040_777), vec![root_dir, root_dir], false),
+        (0, root_dir, vec![root_dir, (501, 0o040_755)], false),
+        (0, root_dir, vec![root_dir, (0, 0o040_757)], false),
+        // An intervening directory of the resolved path counts like the target.
+        (
+            0,
+            root_dir,
+            vec![root_dir, (501, 0o040_755), root_dir],
+            false,
+        ),
+        (0, root_dir, vec![root_dir, (0, 0o040_777), root_dir], false),
+        (0, root_dir, vec![], false),
     ] {
         assert_eq!(
-            protected_link(link_uid, holder, target),
+            protected_link(link_uid, holder, &chain),
             protected,
-            "link {link_uid}, holder {holder:?}, target {target:?}"
+            "link {link_uid}, holder {holder:?}, chain {chain:?}"
         );
     }
 }

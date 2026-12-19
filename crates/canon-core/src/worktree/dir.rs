@@ -54,53 +54,60 @@ impl Worktree {
 
     /// Whether the root is a symbolic link only the superuser can replace or
     /// redirect, such as `/var` on macOS or `/home` on a system that keeps it
-    /// under `/var`: the superuser owns the link, the directory holding it and
-    /// the directory it names, and neither directory is open to group or
-    /// other writes unless it is sticky. A check of the directories above a
-    /// guarded one may follow such a link. Always `false` off Unix.
+    /// under `/var`: the superuser owns the link and the directory holding
+    /// it, and every directory of the path it resolves to, from `/` down; and
+    /// none of those directories is open to group or other writes unless it
+    /// is sticky. A check of the directories above a guarded one may follow
+    /// such a link. Always `false` off Unix.
     ///
     /// # Errors
     ///
-    /// [`Error::Io`] when the root, its parent or its target cannot be read;
-    /// a missing root or a dangling link is `false`.
+    /// [`Error::Io`] when the root, its parent or a directory of its resolved
+    /// path cannot be read; a missing root or a dangling link is `false`.
     pub fn root_is_protected_link(&self) -> Result<bool, Error> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt as _;
-            let read = |path: &std::path::Path, follow: bool| {
-                let meta = if follow {
-                    std::fs::metadata(path)
-                } else {
-                    std::fs::symlink_metadata(path)
-                };
-                match meta {
-                    Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                    Err(source) => Err(Error::Io {
-                        path: path.display().to_string(),
-                        source,
-                    }),
-                    Ok(meta) => Ok(Some(meta)),
-                }
+            let io = |path: &std::path::Path, source: std::io::Error| Error::Io {
+                path: path.display().to_string(),
+                source,
             };
-            let Some(link) = read(&self.root, false)? else {
+            let missing = |source: &std::io::Error| source.kind() == std::io::ErrorKind::NotFound;
+            let link = match std::fs::symlink_metadata(&self.root) {
+                Err(source) if missing(&source) => return Ok(false),
+                Err(source) => return Err(io(&self.root, source)),
+                Ok(meta) => meta,
+            };
+            let Some(parent) = self.root.parent() else {
                 return Ok(false);
             };
             if !link.file_type().is_symlink() {
                 return Ok(false);
             }
-            let Some(parent) = self.root.parent() else {
-                return Ok(false);
+            let holder = std::fs::metadata(parent).map_err(|source| io(parent, source))?;
+            let resolved = match std::fs::canonicalize(&self.root) {
+                Err(source) if missing(&source) => return Ok(false),
+                Err(source) => return Err(io(&self.root, source)),
+                Ok(path) => path,
             };
-            let (Some(holder), Some(target)) = (read(parent, true)?, read(&self.root, true)?)
-            else {
-                return Ok(false);
-            };
-            Ok(target.is_dir()
-                && protected_link(
-                    link.uid(),
-                    (holder.uid(), holder.mode()),
-                    (target.uid(), target.mode()),
-                ))
+            // The resolved path holds no link, so each prefix is read as it
+            // is: every directory a later write passes through.
+            let mut chain = Vec::new();
+            let mut prefix = std::path::PathBuf::new();
+            for part in resolved.components() {
+                prefix.push(part);
+                let meta =
+                    std::fs::symlink_metadata(&prefix).map_err(|source| io(&prefix, source))?;
+                if !meta.is_dir() {
+                    return Ok(false);
+                }
+                chain.push((meta.uid(), meta.mode()));
+            }
+            Ok(protected_link(
+                link.uid(),
+                (holder.uid(), holder.mode()),
+                &chain,
+            ))
         }
         #[cfg(not(unix))]
         Ok(false)
@@ -348,14 +355,16 @@ fn open_to_others(meta: &std::fs::Metadata) -> bool {
     meta.permissions().mode() & 0o022 != 0
 }
 
-/// Whether a link owned by `link_uid`, in a directory and naming a directory
-/// with these `(owner, mode)`, can be replaced or redirected only by the
-/// superuser: all three belong to root, and each directory is closed to group
-/// and other writes or sticky (so others cannot rename the root-owned entry).
+/// Whether a link owned by `link_uid`, in a directory with owner and mode
+/// `holder`, resolving through the directories `chain` (from `/` down to its
+/// target), can be replaced or redirected only by the superuser: root owns
+/// all of them, and each directory is closed to group and other writes or
+/// sticky (so others cannot rename a root-owned entry in it).
 #[cfg(unix)]
-pub(crate) fn protected_link(link_uid: u32, holder: (u32, u32), target: (u32, u32)) -> bool {
-    let protected = |(uid, mode): (u32, u32)| uid == 0 && (mode & 0o022 == 0 || mode & 0o1000 != 0);
-    link_uid == 0 && protected(holder) && protected(target)
+pub(crate) fn protected_link(link_uid: u32, holder: (u32, u32), chain: &[(u32, u32)]) -> bool {
+    let protected =
+        |&(uid, mode): &(u32, u32)| uid == 0 && (mode & 0o022 == 0 || mode & 0o1000 != 0);
+    link_uid == 0 && protected(&holder) && !chain.is_empty() && chain.iter().all(protected)
 }
 
 /// No group or other bits to read off Unix.
