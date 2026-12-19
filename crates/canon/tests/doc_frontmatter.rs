@@ -2455,6 +2455,9 @@ fn check_doc_frontmatter_preserves_split_index_and_rename_checks() {
     let root = temp.path();
 
     // Enable split index and prewrite the empty blob, rewinding mtimes of both.
+    // A commit can start detached `git maintenance`, whose repack reads the
+    // shared index and refreshes its mtime while this test compares it.
+    git(&temp, &["config", "maintenance.auto", "false"]);
     git(&temp, &["config", "core.splitIndex", "true"]);
     git(&temp, &["update-index", "--split-index"]);
     let scratch = temp.elsewhere("empty-input");
