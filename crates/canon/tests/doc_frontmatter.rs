@@ -309,6 +309,75 @@ fn check_doc_frontmatter_requires_updated_date_with_a_content_edit() {
     assert!(!stdout.contains("skip"), "{stdout}");
 }
 
+/// A second edit on the day of the last one keeps its date, a future date
+/// never passes, and only a frontmatter-only change moves one back.
+#[test]
+fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
+    let (temp, script) = base_repo();
+    let guide = temp.path().join("docs/guide.md");
+    let on = |today: &str| {
+        run_check_os_env(
+            &temp,
+            &script,
+            &[(OsStr::new("CHECK_DOC_FRONTMATTER_TODAY"), OsStr::new(today))],
+        )
+    };
+    let edited = |date: &str| {
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("updated_date: 2026-02-01", &format!("updated_date: {date}"))
+    };
+    // The base's 2026-02-01, unchanged under a body edit: (today, passes, breach).
+    for (today, ok, breach) in [
+        ("2026-02-01", true, ""),
+        ("2026-02-02", true, ""),
+        ("2026-01-31", true, ""),
+        ("2026-02-03", false, "updated_date unchanged"),
+    ] {
+        fs::write(&guide, edited("2026-02-01")).unwrap();
+        let (code, _, stderr) = on(today);
+        assert_eq!(code == 0, ok, "today {today}: {stderr}");
+        assert!(stderr.contains(breach), "today {today}: {stderr}");
+    }
+    // A date after tomorrow fails in an edit and on its own.
+    fs::write(&guide, edited("2026-02-05")).unwrap();
+    let (code, _, stderr) = on("2026-02-03");
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("`updated_date` 2026-02-05 is after today, 2026-02-03 UTC (STD-09 R29)"),
+        "{stderr}"
+    );
+    let (code, _, stderr) = on("2026-02-04");
+    assert_eq!(code, 0, "tomorrow is within the slack: {stderr}");
+
+    // A base dated in the future: a frontmatter-only correction back to a real
+    // date passes; a body edit may still not move the date back.
+    fs::write(&guide, DOC_OLD.replace("2026-02-01", "2026-03-01")).unwrap();
+    git(&temp, &["commit", "-q", "-am", "future"]);
+    fs::write(&guide, DOC_OLD.replace("2026-02-01", "2026-02-10")).unwrap();
+    let (code, _, stderr) = on("2026-02-10");
+    assert_eq!(code, 0, "{stderr}");
+    fs::write(
+        &guide,
+        DOC_OLD
+            .replace("Old body.", "New body.")
+            .replace("2026-02-01", "2026-02-10"),
+    )
+    .unwrap();
+    let (code, _, stderr) = on("2026-02-10");
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("precedes the base value 2026-03-01"),
+        "{stderr}"
+    );
+    let (code, _, stderr) = on("2026-02-10x");
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("CHECK_DOC_FRONTMATTER_TODAY must be YYYY-MM-DD"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn check_doc_frontmatter_ignores_edits_that_leave_the_body_alone() {
     let (temp, script) = base_repo();

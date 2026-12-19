@@ -4,7 +4,7 @@ summary: Command reference for canon upkeep, canon health and canon foresight.
 reader: "The owner of a canon, keeping it small, governing and ready for what is coming"
 question: "How do I find rules worth retiring or merging, see whether the canon is governing, and track the foresight questions it has answered?"
 created_date: 2026-12-10
-updated_date: 2026-12-25
+updated_date: 2026-12-19
 ---
 
 # Upkeep, health and foresight

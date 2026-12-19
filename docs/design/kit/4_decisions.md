@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-23
+updated_date: 2026-12-18
 last_validated: 2026-11-27
 status: Accepted
 feature: kit

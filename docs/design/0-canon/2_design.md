@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-20
+updated_date: 2026-12-18
 status: Accepted
 feature: 0-canon
 type: design
