@@ -22,7 +22,7 @@
 //! The store decides nothing about a record: which id comes next, which
 //! records a listing returns and when a command is refused are an app's rules.
 
-use crate::diagnostic;
+use crate::diagnostic::{self, SavedDiagnostic};
 use crate::driver::sqlite::{self, STORE_FILE};
 use crate::error::{Error, Result};
 use crate::repository::{Snapshot, Tx};
@@ -212,8 +212,10 @@ impl Store {
 
     /// Persist a redacted diagnostic capture as an owner-only (`0600`) file
     /// inside `<root>/diagnostics` (`0700`), refusing symlinks, foreign owners,
-    /// unsafe ancestry, or open modes, and pruning canon-written diagnostic
-    /// files beyond [`crate::DIAGNOSTIC_RETENTION`].
+    /// unsafe ancestry, or open modes, then prune the oldest files canon
+    /// recorded past [`crate::DIAGNOSTIC_RETENTION`] whose contents still match.
+    /// Retention problems come back in [`SavedDiagnostic::cleanup`], beside
+    /// the saved path.
     ///
     /// # Errors
     ///
@@ -224,7 +226,7 @@ impl Store {
         &self,
         source: &str,
         bytes: &[u8],
-    ) -> std::result::Result<PathBuf, cw_base::Error> {
+    ) -> std::result::Result<SavedDiagnostic, cw_base::Error> {
         Ok(diagnostic::save(
             &self.root,
             self.lock_wait,
@@ -242,7 +244,7 @@ impl Store {
         source: &str,
         now: time::OffsetDateTime,
         bytes: &[u8],
-    ) -> std::result::Result<PathBuf, cw_base::Error> {
+    ) -> std::result::Result<SavedDiagnostic, cw_base::Error> {
         Ok(diagnostic::save(
             &self.root,
             self.lock_wait,

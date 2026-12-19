@@ -50,7 +50,7 @@ mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use diagnostic::{DIAGNOSTIC_RETENTION, DIAGNOSTICS_DIR};
+pub use diagnostic::{DIAGNOSTIC_RETENTION, DIAGNOSTICS_DIR, SavedDiagnostic};
 pub use driver::sqlite::STORE_FILE;
 pub use error::{BadRecord, BadRecordReason, Error, RecordLocator, Result};
 pub use repository::{Inbox, InboxMut, Setup, SetupMut, Snapshot, Stored, Tx};

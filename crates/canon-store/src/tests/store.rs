@@ -110,7 +110,8 @@ fn save_diagnostic_creates_owner_only_files_and_prunes_oldest_past_retention() {
     // proves it only removes canon-written diagnostic logs (STD-03 R29).
     let first = store
         .save_diagnostic_at("inbox-backend", base, b"capture 0")
-        .unwrap();
+        .unwrap()
+        .path;
     let dir_mode = std::fs::metadata(store.diagnostics_dir())
         .unwrap()
         .permissions()
@@ -132,7 +133,8 @@ fn save_diagnostic_creates_owner_only_files_and_prunes_oldest_past_retention() {
         let saved = store
             .save_diagnostic_at("scribe", when, format!("capture {offset}").as_bytes())
             .unwrap();
-        paths.push(saved);
+        assert_eq!(saved.cleanup, Vec::<String>::new(), "save {offset}");
+        paths.push(saved.path);
     }
 
     for stale in &paths[..4] {
@@ -145,6 +147,158 @@ fn save_diagnostic_creates_owner_only_files_and_prunes_oldest_past_retention() {
         assert!(kept.exists(), "recent diagnostic should remain: {kept:?}");
     }
     assert!(unrelated.exists(), "unrelated file must never be pruned");
+}
+
+/// The `.log` files now in the diagnostics directory.
+fn logs(store: &Store) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(store.diagnostics_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".log"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Write `bytes` at `path` as an owner-only file, as an operator would.
+fn plant(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn retention_removes_only_unchanged_files_canon_recorded_and_reports_the_rest() {
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let at = |offset: usize| base + time::Duration::seconds(i64::try_from(offset).unwrap());
+
+    // An unrelated owner-only note whose name matches the diagnostic scheme
+    // and sorts before every save is never canon's to delete.
+    let temp = private_tempdir();
+    let store = Store::open(temp.path().join("data"));
+    let first = store
+        .save_diagnostic_at("scribe", at(0), b"capture 0")
+        .unwrap()
+        .path;
+    let note = store
+        .diagnostics_dir()
+        .join("20200101T000000-000000000Z-scribe-123-0000.log");
+    plant(&note, b"operator note");
+    let mut last = None;
+    for offset in 1..=DIAGNOSTIC_RETENTION + 2 {
+        last = Some(
+            store
+                .save_diagnostic_at("scribe", at(offset), b"capture")
+                .unwrap(),
+        );
+    }
+    let last = last.unwrap();
+    assert_eq!(std::fs::read(&note).unwrap(), b"operator note");
+    assert!(!first.exists(), "the oldest recorded save is pruned");
+    assert!(
+        last.cleanup
+            .iter()
+            .any(|line| line.contains("did not record")),
+        "{:?}",
+        last.cleanup
+    );
+    assert_eq!(
+        logs(&store).len(),
+        DIAGNOSTIC_RETENTION + 1,
+        "20 saves and the note"
+    );
+
+    // A recorded file edited since it was saved is kept and reported, and it
+    // leaves the record instead of blocking retention.
+    let temp = private_tempdir();
+    let store = Store::open(temp.path().join("data"));
+    let edited = store
+        .save_diagnostic_at("scribe", at(0), b"capture 0")
+        .unwrap()
+        .path;
+    plant(&edited, b"capture 0, annotated by hand");
+    let mut cleanups = Vec::new();
+    for offset in 1..=DIAGNOSTIC_RETENTION {
+        cleanups.extend(
+            store
+                .save_diagnostic_at("scribe", at(offset), b"capture")
+                .unwrap()
+                .cleanup,
+        );
+    }
+    assert_eq!(
+        std::fs::read(&edited).unwrap(),
+        b"capture 0, annotated by hand"
+    );
+    assert!(
+        cleanups
+            .iter()
+            .any(|line| line.contains("changed since canon saved it")),
+        "{cleanups:?}"
+    );
+
+    // After a clock rollback the fresh save sorts first; it is never the
+    // file pruned, and the newest 20 recorded saves remain.
+    let temp = private_tempdir();
+    let store = Store::open(temp.path().join("data"));
+    for offset in 10..10 + DIAGNOSTIC_RETENTION {
+        store
+            .save_diagnostic_at("scribe", at(offset), b"capture")
+            .unwrap();
+    }
+    let rolled_back = store
+        .save_diagnostic_at("scribe", at(0), b"rolled back")
+        .unwrap();
+    assert!(rolled_back.path.exists());
+    assert_eq!(rolled_back.cleanup, Vec::<String>::new());
+    assert_eq!(logs(&store).len(), DIAGNOSTIC_RETENTION);
+
+    // A recorded file that cannot be verified is kept and the failure is
+    // reported beside the saved path; the save itself stands.
+    let temp = private_tempdir();
+    let store = Store::open(temp.path().join("data"));
+    let stuck = store
+        .save_diagnostic_at("scribe", at(0), b"capture 0")
+        .unwrap()
+        .path;
+    std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut cleanups = Vec::new();
+    for offset in 1..=DIAGNOSTIC_RETENTION {
+        let saved = store
+            .save_diagnostic_at("scribe", at(offset), b"capture")
+            .unwrap();
+        assert!(saved.path.exists());
+        cleanups.extend(saved.cleanup);
+    }
+    assert!(stuck.exists());
+    assert!(
+        cleanups
+            .iter()
+            .any(|line| line.contains("could not verify")),
+        "{cleanups:?}"
+    );
+
+    // A record that cannot be trusted proves no ownership: nothing is pruned
+    // and the problem is reported.
+    let temp = private_tempdir();
+    let root = temp.path().join("data");
+    let store = Store::open(&root);
+    for offset in 0..DIAGNOSTIC_RETENTION {
+        store
+            .save_diagnostic_at("scribe", at(offset), b"capture")
+            .unwrap();
+    }
+    plant(&root.join(".diagnostics.manifest"), b"not a record\n");
+    let saved = store
+        .save_diagnostic_at("scribe", at(99), b"capture")
+        .unwrap();
+    assert!(saved.path.exists());
+    assert!(
+        saved.cleanup.iter().any(|line| line.contains("malformed")),
+        "{:?}",
+        saved.cleanup
+    );
+    assert_eq!(logs(&store).len(), DIAGNOSTIC_RETENTION + 1);
 }
 
 #[cfg(unix)]

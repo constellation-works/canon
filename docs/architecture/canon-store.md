@@ -19,7 +19,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 - The data directory's database file (`store.db`), its owner-only permission checks, and named advisory locks (`try_hold`).
 - The deployment's host configuration file (`<root>/config.toml`), read-only with owner-only checks.
-- Private truncated subprocess diagnostics (`<root>/diagnostics/`), created owner-only (`0700`/`0600`) with bounded retention (20 files) under `<root>/.diagnostics.lock`.
+- Private truncated subprocess diagnostics (`<root>/diagnostics/`), created owner-only (`0700`/`0600`) with bounded retention (20 recorded files, verified by SHA-256 in `<root>/.diagnostics.manifest` before removal) under `<root>/.diagnostics.lock`.
 - The schema: one module per table and the single append-only `MIGRATIONS` list.
 - One private repository per record holding its SQL queries and row mappings.
 - The record shapes (`contract`) and the invariants each type enforces on itself.
@@ -51,7 +51,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 | `store.write(\|tx\| …)` | Creates the directory/database if needed, runs `IMMEDIATE` transaction `tx`, and commits or rolls back |
 | `store.try_hold(name)` | Acquires a non-blocking exclusive advisory lock (`<root>/<name>.lock`), released when `Hold` drops |
 | `store.host_config()` | Reads `<root>/config.toml` (up to 64 KiB, owner-only) without creating anything |
-| `store.save_diagnostic(source, bytes)` | Saves a redacted diagnostic capture as `0600` inside verified `0700` `<root>/diagnostics/` under `<root>/.diagnostics.lock` and prunes older canon-written `.log` files past 20 |
+| `store.save_diagnostic(source, bytes)` | Saves a redacted diagnostic capture as `0600` inside verified `0700` `<root>/diagnostics/` under `<root>/.diagnostics.lock` records it in `<root>/.diagnostics.manifest`, and prunes older recorded files past 20 whose contents still match; returns the path and any retention problems (`SavedDiagnostic`) |
 | `snapshot.<record>()` / `tx.<record>()` | The only way callers reach a record's repository (`inbox()`, `setup()`) |
 | `test_support::{execute, checkpoint}` | Raw SQL and WAL checkpoint behind the `test-support` feature for tests |
 

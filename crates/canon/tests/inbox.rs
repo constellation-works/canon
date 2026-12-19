@@ -1902,6 +1902,30 @@ esac
         "{multi_saved}"
     );
 
+    // 3b. A file canon did not write, named like a diagnostic, is kept, and the
+    // retention problem is reported beside the saved path and the child's own
+    // failure (STD-03 R29).
+    let note = fx
+        .root()
+        .join("diagnostics")
+        .join("20200101T000000-000000000Z-scribe-123-0000.log");
+    std::fs::write(&note, b"operator note").unwrap();
+    std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, kept_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    assert_eq!(code, 1);
+    assert_eq!(kept_err["code"], "inbox_backend_failed");
+    let kept_msg = kept_err["error"].as_str().unwrap();
+    assert!(kept_msg.contains("status 7: first"), "{kept_msg}");
+    assert!(
+        kept_msg.contains(
+            "; retention: 1 file(s) with a diagnostic name that canon did not record were kept"
+        ),
+        "{kept_msg}"
+    );
+    assert_private_contained_diagnostic(&fx, &extract_saved_path(kept_msg));
+    assert_eq!(std::fs::read(&note).unwrap(), b"operator note");
+    std::fs::remove_file(&note).unwrap();
+
     // 4. Explicit nonzero rejection on `add` with multiline stderr remains inbox_backend_failed.
     let (code, add_reject) = run_json_with_env(
         &fx,

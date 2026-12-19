@@ -341,7 +341,15 @@ fn format_stderr(
         .store
         .save_diagnostic(diagnostics.source.tag(), document.as_bytes());
     let recovery = match saved {
-        Ok(path) => saved_notice(&path, flags),
+        Ok(saved) if saved.cleanup.is_empty() => saved_notice(&saved.path, flags),
+        Ok(saved) => {
+            let problems = diagnostics.redactor.text(&saved.cleanup.join("; "));
+            let problems = single_line_bounded(&problems, SAVE_REASON_CHAR_CAP);
+            format!(
+                "{}; retention: {problems}",
+                saved_notice(&saved.path, flags)
+            )
+        }
         Err(err) => {
             let redacted_reason = diagnostics.redactor.text(&err.to_string());
             let reason = single_line_bounded(&redacted_reason, SAVE_REASON_CHAR_CAP);

@@ -393,9 +393,11 @@ STD-03@3:
   characters, 64 KiB capture overflow, or incomplete capture, `script/call.rs`
   persists the full redacted capture with capture metadata via
   `canon_store::Store::save_diagnostic` to owner-only (`0600`) files in
-  verified `0700` `<root>/diagnostics/` (retaining the 20 newest canon-written
-  `.log` files under `<root>/.diagnostics.lock`, refusing symlinks and unsafe
-  destinations), and returns a bounded error that distinguishes capture
+  verified `0700` `<root>/diagnostics/` (recording each save with its SHA-256 in
+  `<root>/.diagnostics.manifest` and pruning only the oldest recorded files
+  past 20 whose contents still match, under `<root>/.diagnostics.lock`;
+  unrecorded or edited files are kept and reported; refusing symlinks and
+  unsafe destinations), and returns a bounded error that distinguishes capture
   overflow from display shortening, names the saved path without implying bytes
   beyond 64 KiB were saved, or reports any persistence failure without claiming
   a saved copy or hiding the original failure (closing FR-0374).
