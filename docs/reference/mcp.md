@@ -21,7 +21,7 @@ Run `canon mcp` without `--root` to use the default data directory (`CANON_ROOT`
 
 Each tool is named after its command, with `_` between words (for example `lint` or `inbox_list`).
 
-Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). A tool that runs an external program counts as `writes`: `check` and `audit` run vendored `check.sh` and `inbox_import` runs `scribe`.
+Each tool carries `readOnlyHint: true` (`reads`) or `readOnlyHint: false` (`writes`). A tool that runs an external program counts as `writes`: `check` runs vendored `check.sh` and `inbox_import` runs `scribe`.
 
 The `status` tool only reads data, so it is annotated as `reads`.
 
@@ -46,7 +46,6 @@ The tools, in the order `tools/list` returns them:
 | `check` | `canon check` | writes |
 | `resolve` | `canon resolve` | reads |
 | `certify` | `canon certify` | writes |
-| `audit` | `canon audit` | writes |
 | `baseline` | `canon baseline` | writes |
 | `due` | `canon due` | reads |
 | `gap` | `canon gap` | writes |
@@ -69,13 +68,13 @@ Each tool accepts its command's arguments as JSON fields and returns the same JS
 
 ## Errors, warnings and auditing
 
-The `writes` annotation says a tool may change state, including through external scripts the client cannot see. It does not decide whether Canon appends an audit record: each command decides that itself ([Audit log](settings.md#audit-log)). A `writes` tool appends an audit record, a `started` line before it runs and an `outcome` line after it finishes, with `surface` set to `mcp` and the client's name as `self_reported_actor`, except `check` and `audit`:
+The `writes` annotation says a tool may change state, including through external scripts the client cannot see. It does not decide whether Canon appends an audit record: each command decides that itself ([Audit log](settings.md#audit-log)). A `writes` tool appends an audit record, a `started` line before it runs and an `outcome` line after it finishes, with `surface` set to `mcp` and the client's name as `self_reported_actor`, except `check`:
 
-- **`check` and `audit`** run vendored `check.sh` scripts, so both are annotated `writes`. Canon writes nothing for either and appends no audit line.
+- **`check`** runs vendored `check.sh` scripts, so it is annotated `writes`. Canon writes nothing for it and appends no audit line.
 - **`status`** is a read-only tool and appends no audit line.
 
 A `reads` tool appends nothing. The two audit failures below apply only to audited calls:
 
-- **Audit start failure:** if an audited call's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`. `check`, `audit`, and every `reads` tool never write that line, so they cannot fail this way.
+- **Audit start failure:** if an audited call's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`. `check` and every `reads` tool never write that line, so they cannot fail this way.
 - **Audit outcome warning:** if an audited call succeeds but its `outcome` line cannot be written, the tool result includes the warning in a `warnings` array.
 - **Tool errors:** a failed call returns an MCP tool error carrying the same `code` the CLI reports, along with `message`, `kind`, and `retryable` (`true` only for `busy` errors).

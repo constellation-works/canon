@@ -59,11 +59,11 @@ impl From<Failure> for Unreachable {
 }
 
 /// What [`execute`] ran: the vendored directory and how its `check.sh` ended.
-pub(crate) struct Executed {
+pub(super) struct Executed {
     /// The vendored directory, relative to the root.
-    pub(crate) path: String,
+    pub(super) path: String,
     /// How the script ended and what it printed.
-    pub(crate) ran: Ran,
+    pub(super) ran: Ran,
 }
 
 /// What a check measures and compares against.
@@ -168,7 +168,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
 /// format this tool does not read, a script generated for another
 /// declaration), the same containment, and a run that spans a write to the
 /// vendor generation is refused rather than reported.
-pub(crate) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
+pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
         refusal,

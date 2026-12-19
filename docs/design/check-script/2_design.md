@@ -2,12 +2,12 @@
 title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, `canon audit`, the `canon baseline` writer and the `canon check --base` ratchet are built; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, the per-rule count (built as `canon audit`, now `canon check --by-rule`), the `canon baseline` writer and the `canon check --base` ratchet are built; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger."
 ---
 
 # Design: check script
@@ -15,7 +15,7 @@ summary: "Approved; the cleared environment, Python check scripts and baseline c
 The owner approved this design on 2026-12-08. Built: the cleared environment, which shipped in
 `cd31031` (section 3), the Python script contract (section 2), which shipped in `b5f4d21`,
 and the count comparison against the baseline (section 5), which shipped in `7a7abc9`.
-`canon audit` (section 4) is built, and so are the `canon baseline` writer and the `canon check --base`
+The per-rule count (section 4) is built, as `canon check --by-rule`, and so are the `canon baseline` writer and the `canon check --base`
 ratchet (section 5). Naming changed scripts in `canon sync` and `canon status --clones`, and
 reading each adopter's baseline totals from git objects there (sections 3 and 4), are built too. Not built: the rest of the build order in
 [1_overview.md section 5](1_overview.md#5-build-order). Command names, flags, file names and
@@ -124,9 +124,13 @@ with the five variables, so both routes clear, and adopters get it at their next
 ## 4. Audit
 
 ```sh
-canon audit
-canon audit --standard STD-12 --json
+canon check --by-rule
+canon check --by-rule --standard STD-12 --json
 ```
+
+It was built as its own command, `canon audit`, and later folded into `canon check` as the
+`--by-rule` flag with the same output, `--standard` filter and refusals; the `audit` command
+and its MCP tool were removed.
 
 A read. It runs the selected scripts under the same containment as `canon check`, reads their
 finding lines, and prints for each rule: findings, files with findings, and the baseline's
@@ -137,10 +141,10 @@ refused before any script ran.
 As built, it runs the generated `check.sh` as `canon check` runs it, not each script
 alone, so the integrity stage, the freshness refusals and the containment are `check`'s; it
 counts the finding lines that run printed. A script that exits 1 without a finding line is
-marked `cannot run`, even beside another script's findings, so `audit` never reports an
+marked `cannot run`, even beside another script's findings, so `--by-rule` never reports an
 incomplete count as clean. `--standard` narrows the rows, not the run. The list
-under `--json` is cut at 200 findings, with `total` counting all. Its MCP tool is annotated as
-one that may write, as `check`'s is, because it runs code the client cannot see
+under `--json` is cut at 200 findings, with `total` counting all. Through MCP it is the `check`
+tool with `by_rule`, annotated as one that may write because it runs code the client cannot see
 ([decision](../0-canon/4_decisions.md#the-mcp-surface)).
 
 Nothing is stored. A count is recomputed in seconds and a stored count goes stale at the next

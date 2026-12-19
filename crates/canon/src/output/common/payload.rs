@@ -8,10 +8,9 @@
 
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
-use crate::output::audit::AuditPayload;
 use crate::output::baseline::BaselinePayload;
 use crate::output::certify::CertifyPayload;
-use crate::output::check::CheckPayload;
+use crate::output::check::{CheckByRulePayload, CheckPayload};
 use crate::output::due::DuePayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
@@ -107,12 +106,12 @@ pub(crate) enum Payload {
     Foresight(ForesightPayload),
     /// An adopter's check.
     Check(CheckPayload),
+    /// The findings of a repository, counted per rule.
+    CheckByRule(CheckByRulePayload),
     /// The standards binding a change.
     Resolve(ResolvePayload),
     /// The ledger rows a certification wrote.
     Certify(CertifyPayload),
-    /// The findings of a repository, counted per rule.
-    Audit(AuditPayload),
     /// A rewritten baseline.
     Baseline(BaselinePayload),
     /// The ledgers' totals and a batch of due files.

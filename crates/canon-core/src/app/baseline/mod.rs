@@ -8,7 +8,7 @@
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `write.rs`; the pure part, `rule.rs`. Running the
-//! scripts and reading their findings is the `audit` app's; the file's text
+//! scripts and reading their findings is the `check` app's; the file's text
 //! is `format::baseline`'s.
 
 mod rule;
@@ -185,9 +185,9 @@ pub enum Error {
         /// Why.
         refusal: Refusal,
     },
-    /// The scripts did not run to a count, as `audit` refuses it.
+    /// The scripts did not run to a count, as `check` refuses it.
     #[error(transparent)]
-    Audit(#[from] crate::app::audit::Error),
+    Check(#[from] crate::app::check::Error),
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
@@ -199,7 +199,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Refused { refusal, .. } => refusal.code(),
-            Self::Audit(err) => err.code(),
+            Self::Check(err) => err.code(),
             Self::Worktree(err) => err.code(),
         }
     }
@@ -209,18 +209,18 @@ impl Error {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Refused { refusal, .. } => refusal.kind(),
-            Self::Audit(err) => err.kind(),
+            Self::Check(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
         }
     }
 }
 
 /// The `baseline` app's one translator into the workspace's error type
-/// (STD-02 R12): an audit or working-tree failure crosses as its own error.
+/// (STD-02 R12): a check or working-tree failure crosses as its own error.
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
-            Error::Audit(audit) => audit.into(),
+            Error::Check(check) => check.into(),
             Error::Worktree(worktree) => worktree.into(),
             Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
         }

@@ -4,7 +4,7 @@
 //! rule.
 
 use super::{Line, Removed};
-use crate::app::audit::Finding;
+use crate::app::check::Finding;
 use crate::format::adopt::parse_citation;
 use crate::format::baseline::{Entry, key};
 use crate::format::config::Adopt;

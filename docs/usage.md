@@ -4,7 +4,7 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # Using canon
@@ -30,7 +30,7 @@ Canon keeps your engineering standards in one git repository (a *canon*) and cop
 | To know which rules apply to a change | Nothing: agents look this up before they edit | `canon resolve --paths <files>` |
 | A missing or wrong rule recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
 | Which repositories are behind | "canon status" | `canon status --clones <dir>` |
-| How many findings a repository has, per rule | "audit orbit" | `canon audit` |
+| How many findings a repository has, per rule | "audit orbit" | `canon check --by-rule` |
 | The baseline lowered to what is left, or one deviated rule's findings recorded | "lower orbit's baseline", "baseline STD-02 §R5 in orbit" | `canon baseline`, or `canon baseline --admit 'STD-02 §R5'` |
 | CI to refuse a baseline raised by a change | "ratchet the baseline in CI" | `canon check --base <rev>` |
 | Whether the canon still earns its keep | "canon health and upkeep" | `canon health`, `canon upkeep` |
@@ -79,12 +79,12 @@ When a repository cannot follow a rule, record a *deviation*: a short design dec
 
 ## Looking for yourself
 
-Run these commands directly (none writes to your repository; `audit` runs the repository's own check script) whenever you want to inspect the canon yourself:
+Run these commands directly (none writes to your repository; `check --by-rule` runs the repository's own check script) whenever you want to inspect the canon yourself:
 
 ```sh
 canon status --clones ..
 canon health
-canon audit
+canon check --by-rule
 canon inbox list --all
 ```
 
@@ -92,10 +92,10 @@ canon inbox list --all
 | --- | --- |
 | `status` | Each adopter's pinned standards, versions, and drift, the check scripts that differ from the canon's, and the total its `canon.baseline` records per rule. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
 | `health` | Each standard's rule count against its budget, how many rules a script checks, inbox readings, and (with `--clones`) adopter gate coverage. |
-| `audit` | Runs the repository's checks, like `check`, and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
+| `check --by-rule` | Runs the repository's checks and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
 | `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
 
-`canon baseline` writes `canon.baseline` and is audited. It runs the checks as `audit` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
+`canon baseline` writes `canon.baseline` and is audited. It runs the checks as `check --by-rule` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
 
 `canon sync` warns of each check script it adds, changes or removes, because a script's bytes can change with no version change and the adopter approves that code by merging the sync; a sync that changes no script says nothing about scripts. `status --clones` shows the same difference for each adopter as it stands, without running anything.
 

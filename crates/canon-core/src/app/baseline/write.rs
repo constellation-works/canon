@@ -1,14 +1,13 @@
 //! `baseline`: stamp the declaration, the baseline and the vendored copy,
-//! read them, run the scripts as `audit` runs them without a lock, then take
-//! the worktree lock only to compare the stamps and write the file whole, or
-//! remove it when no entry is left. A path read after it was stamped absent
-//! is refused even when it is absent again at the comparison, and a
-//! declaration the scripts' own read finds gone is refused as a concurrent
-//! edit too.
+//! read them, run the scripts as `check --by-rule` runs them without a lock,
+//! then take the worktree lock only to compare the stamps and write the file
+//! whole, or remove it when no entry is left. A path read after it was
+//! stamped absent is refused even when it is absent again at the comparison,
+//! and a declaration the scripts' own read finds gone is refused as a
+//! concurrent edit too.
 
 use super::{Error, Outcome, Refusal, rule};
-use crate::app::audit::{Error as AuditError, scan};
-use crate::app::check::{Error as CheckError, Refusal as CheckRefusal};
+use crate::app::check::{Error as CheckError, Refusal as CheckRefusal, scan};
 use crate::app::fetch::{Refusal as Declaration, declared};
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry, Fault};
@@ -101,11 +100,11 @@ pub(super) fn baseline(
 /// without an `[adopt]` table, the declaration changed during the run, so the
 /// refusal is [`WorktreeError::Changed`] (`concurrent_edit`), not
 /// `adopt_not_declared`. Any other failure is passed through unchanged.
-fn scan_failure(err: AuditError) -> Error {
-    if let AuditError::Check(CheckError::Refused {
+fn scan_failure(err: CheckError) -> Error {
+    if let CheckError::Refused {
         refusal: CheckRefusal::Declaration(Declaration::NotDeclared),
         ..
-    }) = &err
+    } = &err
     {
         return WorktreeError::Changed {
             path: config::FILE.to_owned(),
