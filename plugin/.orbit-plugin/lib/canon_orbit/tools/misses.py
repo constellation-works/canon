@@ -15,7 +15,7 @@ import json
 import re
 
 from ..errors import ToolError
-from . import bind, gap
+from . import gap, notes
 
 REPORT = "review-report.json"
 DEFAULT_LIMIT = 20
@@ -32,7 +32,7 @@ def run(request, ctx):
         raise ToolError("invalid_input",
                         "limit applies only to a workspace sweep; omit task_id or omit limit")
     limit = request.get("limit", DEFAULT_LIMIT)
-    pins = bind.Pins(ctx)
+    pins = notes.Pins(ctx)
     pins.adopted()  # a workspace that adopts nothing is refused before Orbit is called
     with ctx.lock("misses"):
         if task_id is not None:

@@ -124,7 +124,7 @@ class Adapter(support.Sandbox):
     def task(self, task_id):
         return next(task for task in self.load_db()["tasks"] if task["id"] == task_id)
 
-    # status, resolve
+    # status
 
     def test_status_reads_the_canon_and_the_adopter_at_its_remote(self):
         out = self.ok(self.app, "status")
@@ -133,7 +133,6 @@ class Adapter(support.Sandbox):
         self.assertEqual(adopter["name"], "app")
         self.assertEqual([(pin["id"], pin["pinned"], pin["current"]) for pin in adopter["pins"]],
                          [("STD-01", 1, 1)])
-        self.assertEqual(out["bind_reports"], [])
         self.assertEqual(out["unpublished"], [])
 
     def test_status_lists_an_adopter_pinned_to_a_commit_not_on_the_canons_origin(self):
@@ -153,12 +152,6 @@ class Adapter(support.Sandbox):
         self.assertEqual(out["unpublished"], [{"name": "app", "commit": v2}])
         self.assertTrue(any("canon.lock pins %s" % v2 in line for line in out["warnings"]),
                         out["warnings"])
-
-    def test_resolve_binds_a_path_in_the_standards_globs(self):
-        out = self.ok(self.app, "resolve", {"paths": ["src/main.rs"]})
-        self.assertEqual([entry["id"] for entry in out["standards"]], ["STD-01"])
-        out = self.ok(self.app, "resolve", {"paths": [os.path.join(self.app, "README.md")]})
-        self.assertEqual(out["standards"], [])
 
     def test_due_returns_the_command_payload_with_filters(self):
         filters = {"standard": ["STD-01"], "limit": 2, "lines": 100, "skip": ["other/**"]}
@@ -399,25 +392,7 @@ class Adapter(support.Sandbox):
         other = self.mkdir("other")
         self.assertEqual(self.refused(other, "drift")["code"], "workspace_not_an_adopter")
 
-    # bind, gap, misses
-
-    def test_bind_writes_the_note_once(self):
-        task_id = self.add_task(context_files=["file:src/main.rs"])
-        out = self.ok(self.app, "bind", {"task_id": task_id})
-        self.assertEqual([entry["task_id"] for entry in out["written"]], [task_id])
-        task = self.task(task_id)
-        self.assertIn("standards", task["tags"])
-        self.assertIn("STD-01@1", task["comments"][-1]["message"])
-        again = self.ok(self.app, "bind", {"task_id": task_id})
-        self.assertEqual(again["written"], [])
-        self.assertEqual(len(self.task(task_id)["comments"]), 1)
-
-    def test_a_bind_sweep_writes_the_report_status_reads(self):
-        self.add_task(context_files=["file:src/main.rs"])
-        self.ok(self.app, "bind", {})
-        reports = self.ok(self.app, "status")["bind_reports"]
-        self.assertEqual(len(reports), 1)
-        self.assertEqual(reports[0]["state"], "running")
+    # gap, misses
 
     def test_a_gap_is_kept_as_a_friction_canon_reads_back(self):
         out = self.ok(self.app, "gap", {"rule": "new", "text": "Nothing covers FIXME."})
@@ -619,7 +594,6 @@ class Adapter(support.Sandbox):
 
     def test_a_miss_is_filed_and_bound_once(self):
         task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
-        self.ok(self.app, "bind", {"task_id": task_id})
         request = {"rule": "STD-01@1 §R2", "text": "left a bare TODO",
                    "miss": {"task_id": task_id}}
         out = self.ok(self.app, "gap", request)
