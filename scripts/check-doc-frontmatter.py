@@ -20,7 +20,12 @@ R29 above), and `status` is `Draft`, `Accepted` or `Deprecated`.
 STD-09 R29 also requires `updated_date` to change with every content edit.
 For each covered document whose body (everything after the closing `---` of
 the frontmatter) differs from the base, `updated_date` must differ from the
-base value and not precede it. The base is the merge base of `HEAD` with
+base value and not precede it, with two exceptions. A base value within a day
+of today (UTC, or `CHECK_DOC_FRONTMATTER_TODAY`) may stay unchanged, since a
+second edit on the day of the last one already carries its date; and a base
+value after tomorrow may move back to a real date. No `created_date` or
+`updated_date` may be later than tomorrow, so no edit passes on an invented
+date. The base is the merge base of `HEAD` with
 `origin/agent-main`, else with local `agent-main`; the working tree is
 compared, so committed, staged, unstaged and untracked edits all count. When
 neither ref resolves, or the script's root is not a git work tree root, one
@@ -38,8 +43,9 @@ while Git runs stops Git's isolated
 process group (SIGTERM, a short grace, then SIGKILL, then reap) and exits
 128 plus the signal number without a verdict. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
-Limit: the check requires a different date, not the correct one, and cannot
-see an edit made on the same calendar day after an earlier bump.
+Limit: the check requires a changed or current date, not the correct one: a
+date in the past that differs from the base passes, and the one-day slack lets
+an edit keep yesterday's date.
 
 Prints one line per breach and exits 1 when there is one. Embedded carriage
 returns and newlines in breach paths or diagnostics are shown as `\\r` and
@@ -49,6 +55,7 @@ returns and newlines in breach paths or diagnostics are shown as `\\r` and
 from pathlib import Path
 import contextlib
 import ctypes
+import datetime
 import re
 import os
 import shutil
@@ -116,6 +123,27 @@ NUMBERED_FIELDS = (
 )
 STATUSES = {"Draft", "Accepted", "Deprecated"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _today_env():
+    """Today's UTC date, or `CHECK_DOC_FRONTMATTER_TODAY` (YYYY-MM-DD) for a test (STD-02 R28)."""
+    raw = os.environ.get("CHECK_DOC_FRONTMATTER_TODAY")
+    if raw is None:
+        return datetime.datetime.now(datetime.timezone.utc).date()
+    try:
+        if not DATE.fullmatch(raw):
+            raise ValueError
+        return datetime.date.fromisoformat(raw)
+    except ValueError:
+        print(f"doc-frontmatter: CHECK_DOC_FRONTMATTER_TODAY must be YYYY-MM-DD, got {raw!r}", file=sys.stderr)
+        sys.exit(1)
+
+
+# A date is checked against UTC today with one day of slack either way, so a
+# writer ahead of or behind UTC is neither refused nor forced to invent a date.
+TODAY = _today_env()
+LATEST = (TODAY + datetime.timedelta(days=1)).isoformat()
+EARLIEST_TODAY = (TODAY - datetime.timedelta(days=1)).isoformat()
 # A sentence end followed by more text: a second sentence.
 SECOND_SENTENCE = re.compile(r"[.!?][\"')\]]*\s+\S")
 KEY_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*)|[ \t]*)$")
@@ -838,8 +866,11 @@ def check_content_edits(paths, fail):
         if not (DATE.fullmatch(old_date) and DATE.fullmatch(new_date)):
             continue
         if new_date == old_date:
-            fail(rel, "content edited, updated_date unchanged (STD-09 R29)")
-        elif new_date < old_date:
+            # A second edit on the day of the last one already carries its date.
+            if not EARLIEST_TODAY <= old_date <= LATEST:
+                fail(rel, "content edited, updated_date unchanged (STD-09 R29)")
+        elif new_date < old_date and old_date <= LATEST:
+            # Only a base date after today may move back, to a real one.
             fail(rel, f"content edited, updated_date {new_date} precedes the base value {old_date} (STD-09 R29)")
 
 
@@ -862,6 +893,9 @@ def check_dates(rel, fields, template, fail):
             dates[key] = value
     if len(dates) == 2 and dates["updated_date"] < dates["created_date"]:
         fail(rel, "`updated_date` is before `created_date` (STD-09 R29)")
+    for key, value in dates.items():
+        if value > LATEST:
+            fail(rel, f"`{key}` {value} is after today, {TODAY.isoformat()} UTC (STD-09 R29)")
 
 
 def check_document(rel, fields, fail):
