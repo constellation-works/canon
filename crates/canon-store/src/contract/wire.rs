@@ -110,15 +110,16 @@ impl From<&Item> for WireItem {
                 .draft
                 .as_ref()
                 .map(|draft| serde_json::Value::Object(draft.as_map().clone())),
-            filed: rfc3339(item.filed),
-            updated: rfc3339(item.updated),
+            filed: item_time(item.filed),
+            updated: item_time(item.updated),
         }
     }
 }
 
-/// `at` as RFC 3339 in UTC; a time the format cannot carry as its Unix
-/// seconds, which no item reaches.
-fn rfc3339(at: OffsetDateTime) -> String {
+/// An item's time as RFC 3339 in UTC, the text every surface shows; a time
+/// the format cannot carry as its Unix seconds, which no item reaches.
+#[must_use]
+pub fn item_time(at: OffsetDateTime) -> String {
     at.to_offset(time::UtcOffset::UTC)
         .format(&Rfc3339)
         .unwrap_or_else(|_| at.unix_timestamp().to_string())

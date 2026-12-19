@@ -16,7 +16,7 @@ pub use inbox::{
     Text,
 };
 pub use setup::{Installed, PendingSetup};
-pub use wire::WireItem;
+pub use wire::{WireItem, item_time};
 
 #[cfg(test)]
 mod tests;

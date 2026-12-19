@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-18
+updated_date: 2026-12-19
 ---
 
 # canon-store
@@ -75,7 +75,7 @@ contract/            Defines persisted record shapes; imports no sibling modules
   mod.rs             re-exports the inbox and setup shapes
   inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, StateName, StdId, Said, Draft, Text, Line, InboxError
   setup.rs           Installed and PendingSetup: receipt rows and unpublished decisions
-  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks
+  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks; item_time: an item's time as RFC 3339 UTC text
   tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
 error.rs             Defines store errors and bad-record reports; imports contract.
 test_support.rs      Provides raw SQL for tests behind a feature; imports driver, error and store.

@@ -581,12 +581,10 @@ fn stamp(ctx: &Ctx<'_>) -> time::OffsetDateTime {
 }
 
 /// `at` as RFC 3339 in UTC, as the store keeps it and every surface shows
-/// it.
+/// it: the contract's item-time formatter.
 #[must_use]
 pub fn timestamp(at: time::OffsetDateTime) -> String {
-    at.to_offset(time::UtcOffset::UTC)
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|_| at.unix_timestamp().to_string())
+    canon_store::contract::item_time(at)
 }
 
 /// Run one `inbox` command through the kit's chokepoint, for the client
