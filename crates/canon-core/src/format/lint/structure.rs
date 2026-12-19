@@ -632,7 +632,7 @@ impl<'canon> Context<'canon> {
                         findings.error(
                             "index_stale",
                             format!(
-                                "{id}: INDEX.md differs from a fresh generation at {}; run 'canon reindex' to rewrite it",
+                                "{id}: INDEX.md differs from a fresh generation at {}; run an editorial 'canon amend --input <FILE>' on {id} (restating an existing field such as binds) to rewrite it",
                                 difference.describe()
                             ),
                         );
@@ -650,7 +650,7 @@ impl<'canon> Context<'canon> {
                     findings.error(
                         "index_stale",
                         format!(
-                            "{id}: INDEX.md does not open with the generator line canon writes; differs at {difference}; run 'canon reindex' to rewrite it"
+                            "{id}: INDEX.md does not open with the generator line canon writes; differs at {difference}; run an editorial 'canon amend --input <FILE>' on {id} (restating an existing field such as binds) to rewrite it"
                         ),
                     );
                 }

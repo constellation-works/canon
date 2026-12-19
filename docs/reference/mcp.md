@@ -39,7 +39,6 @@ The tools, in the order `tools/list` returns them:
 | `health` | `canon health` | reads |
 | `adopt` | `canon adopt` | writes |
 | `amend` | `canon amend` | writes |
-| `reindex` | `canon reindex` | writes |
 | `fetch` | `canon fetch` | writes |
 | `sync` | `canon sync` | writes |
 | `foresight` | `canon foresight` | reads |

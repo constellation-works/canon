@@ -4,7 +4,7 @@ summary: Command reference for canon lint, checking a canon, adopter declaration
 reader: "Someone writing a canon, or keeping an adopter's canon.toml in order"
 question: "How do I check that a canon or an adopter's declaration follows the format, and what does each row of the report mean?"
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 ---
 
 # Lint
@@ -94,7 +94,8 @@ generation is an `index_stale` row. The row names the first line that differs: i
 line a fresh generation has, and the line found.
 
 When the final newline is the only difference, the row names the last line and marks its line
-break as present or missing. Run [`canon reindex`](amend.md#reindex) to rewrite the file.
+break as present or missing. Run an editorial [`canon amend`](amend.md#repairing-a-stale-indexmd)
+on that standard (restating an existing field such as `binds`) to rewrite the file.
 
 ## Lint a commit
 

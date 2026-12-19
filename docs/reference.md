@@ -27,15 +27,11 @@ Moved to [Status](reference/status.md).
 
 ## Amend
 
-Moved to [Amend and reindex — Amend](reference/amend.md#amend).
+Moved to [Amend — Amend](reference/amend.md#amend).
 
 ### In a format 2 canon
 
-Moved to [Amend and reindex — In a format 2 canon](reference/amend.md#in-a-format-2-canon).
-
-## Reindex
-
-Moved to [Amend and reindex — Reindex](reference/amend.md#reindex).
+Moved to [Amend — In a format 2 canon](reference/amend.md#in-a-format-2-canon).
 
 ## Foresight
 

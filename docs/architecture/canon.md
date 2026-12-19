@@ -20,7 +20,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 - The mapping from parsed arguments to an app's `Command`, and from its `Outcome` to a payload.
 - Each command's human view (a table or detail text) and its JSON representation.
 - Surface-owned failures and the user-facing remedy printed for an error code.
-- The MCP server: 24 tools (every command except `setup` and `mcp`), with stdio protocol handled by `cw-mcp`.
+- The MCP server: 23 tools (every command except `setup` and `mcp`), with stdio protocol handled by `cw-mcp`.
 - CLI payload and error output through `cw-cli`'s sink, with `cw-cli` initializing logging separately outside the sink.
 
 ## Main modules
@@ -64,7 +64,7 @@ output/              Renders payloads and command views through the kit; imports
     payload.rs       the payloads every mode renders
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
-  adopt.rs amend.rs fetch.rs foresight.rs init.rs lint.rs reindex.rs setup.rs status.rs sync.rs   each command's payload and its table or text
+  adopt.rs amend.rs fetch.rs foresight.rs init.rs lint.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   check.rs           the check payload and its text view, and with --by-rule the counts per rule and bounded findings table
   resolve.rs         the resolve payload and its text view
   certify.rs         the certify payload: each row written and the rows dropped; its table
