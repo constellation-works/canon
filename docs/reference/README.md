@@ -31,7 +31,7 @@ For day-to-day use start with the [guide](../usage.md), or browse all documentat
 
 - [Init](start.md): `canon init`.
 - [Lint](lint.md): `canon lint` for canons, adopter declarations, indexes, baselines and foresight answers.
-- [Amend and reindex](amend.md): `canon amend` (format 1 and format 2) and `canon reindex`.
+- [Amend](amend.md): `canon amend` (format 1 and format 2), including repairing a stale `INDEX.md`.
 - [Upkeep, health and foresight](upkeep.md): `canon upkeep`, `canon health` and `canon foresight`.
 - [Inbox](inbox.md): `canon gap`, `canon inbox`, importing from Scribe and the command backend protocol.
 

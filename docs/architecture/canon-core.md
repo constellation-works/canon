@@ -9,7 +9,7 @@ updated_date: 2026-12-19
 
 # canon-core
 
-The `canon-core` library holds all 19 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
+The `canon-core` library holds all 18 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
 
 The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-core-library). For design intent, see the [feature board](../design/FEATURES.md) or the scaffold [design](../design/_archived/scaffold/2_design.md).
 
@@ -34,7 +34,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 | Module | Role |
 |---|---|
-| [app/](../../crates/canon-core/src/app/) | One directory per domain app (19 apps, listed below) |
+| [app/](../../crates/canon-core/src/app/) | One directory per domain app (18 apps, listed below) |
 | [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links, and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, index, blob ids, history walks) plus crate-private `mirror::Mirror` (operator-profile canon clones under the data dir) and `mirror::published` (operator-profile sync provenance check); outside the crate only `Repository::{new, commit, tree}` and `Error` are public |
@@ -59,7 +59,6 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | `inbox` | mutating | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
 | `init` | yes | Initializes a new canon with `canon.toml` and the shipped standard template |
 | `lint` | no | Reads a canon from its working tree or a git commit and lints it; owns the missing-directory check shared with `status` |
-| `reindex` | yes | Rewrites a format 2 canon's generated `INDEX.md` files from current rules via `amend`'s lock and guarded write, without bumping versions |
 | `resolve` | no | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` matches globs and summarises rules |
 | `setup` | yes | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
 | `status` | no | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items |
@@ -141,9 +140,6 @@ app/                 Defines one app per subject; imports composition, format, g
     create.rs        one flow: a new standard from _template/, linted, staged, then renamed into place
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: standard, subgroup, why.md, checks.md, exemplars, changelog, template
-  reindex/
-    mod.rs           Command, Outcome, Status, exec, as for init; ReindexApp (audited); its Error is amend's
-    write.rs         one flow: the canon opened through amend's reader, each standard's INDEX.md rendered, the result linted, then the files that differ written
   inbox/
     mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status, list() for upkeep/health, unused() for health; transition() shared by draft and resolve
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve

@@ -29,7 +29,7 @@ mod shape;
 mod subgroup;
 mod text;
 
-pub(crate) use canon::{Canon, Write, open as open_canon, open_for as open_canon_for};
+pub(crate) use canon::open as open_canon;
 pub use change::Op;
 
 use crate::composition::{Ctx, Runtime, State};

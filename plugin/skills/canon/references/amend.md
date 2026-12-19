@@ -51,7 +51,7 @@ Run every command from the root of the canon's git checkout, the directory holdi
 
 ## A stale index
 
-In a format 2 canon, `canon lint` reports `index_stale` when a standard's generated `INDEX.md` differs from a fresh generation, naming the first differing line. Do not edit the file by hand and do not `amend` for it: run `canon reindex` (`--standard STD-nn` for one standard). It bumps no version and writes no changelog entry. Show the owner `git diff` and commit only when they approve.
+In a format 2 canon, `canon lint` reports `index_stale` when a standard's generated `INDEX.md` differs from a fresh generation, naming the first differing line. Do not edit it by hand: run an `editorial` `canon amend --input change.json` on that standard, restating an existing field such as `binds` (or a rule's `text`, `why`, `check` or `exemplar`). It bumps no version and adds an editorial changelog entry. Run `canon lint`, show the owner `git diff`, and commit only when approved.
 
 ## Refusals
 

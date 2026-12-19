@@ -2109,3 +2109,99 @@ fn principle_add_refuses_when_the_largest_id_is_used() {
         "{error}"
     );
 }
+
+#[test]
+fn stale_index_lint_names_editorial_amend_and_editorial_amend_repairs_it() {
+    let stale_cases = [
+        ("changed line", "- R1 · ", "- R1 · stale · ", "at line "),
+        (
+            "missing header",
+            "<!-- canon index generator 4:",
+            "not an index <!-- ",
+            "at line 1:",
+        ),
+    ];
+    for (label, from, to, location) in stale_cases {
+        let canon = Canon::new(|dir| {
+            let path = dir.join("standards/STD-02-todo-comments/INDEX.md");
+            let fresh = std::fs::read_to_string(&path).unwrap();
+            let stale = fresh.replacen(from, to, 1);
+            assert_ne!(stale, fresh, "{label}");
+            std::fs::write(&path, stale).unwrap();
+        });
+        let fresh_index = Canon::new(|_| {}).read("STD-02-todo-comments/INDEX.md");
+        let lint = canon.run(&["lint", "--json"]);
+        let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+        let problems: Vec<&str> = report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|problem| problem["code"] == "index_stale")
+            .map(|problem| problem["message"].as_str().unwrap())
+            .collect();
+        assert_eq!(problems.len(), 1, "{label}: {problems:?}");
+        assert!(problems[0].contains(location), "{label}: {problems:?}");
+        assert!(
+            problems[0].contains("canon amend --input <FILE>"),
+            "{label}: {problems:?}"
+        );
+        assert!(!problems[0].contains("reindex"), "{label}: {problems:?}");
+
+        let amended = canon.amend(&json!({
+            "op": "editorial",
+            "standard": "STD-02",
+            "expect_version": 2,
+            "binds": { "tags": [], "globs": ["src/**"] },
+            "changelog": "Regenerate stale INDEX.md."
+        }));
+        assert_eq!(amended["from_version"], 2, "{label}: {amended}");
+        assert_eq!(amended["to_version"], 2, "{label}: {amended}");
+        assert_eq!(
+            canon.read("STD-02-todo-comments/INDEX.md"),
+            fresh_index,
+            "{label}"
+        );
+    }
+
+    let missing_newline = Canon::new(|dir| {
+        let path = dir.join("standards/STD-02-todo-comments/INDEX.md");
+        let fresh = std::fs::read_to_string(&path).unwrap();
+        let bare = fresh.strip_suffix('\n').unwrap().to_owned();
+        std::fs::write(&path, bare).unwrap();
+    });
+    let lint = missing_newline.run(&["lint", "--json"]);
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let problems: Vec<&str> = report["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|problem| problem["code"] == "index_stale")
+        .map(|problem| problem["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].contains("followed by a line break")
+            && problems[0].contains("with no line break"),
+        "{problems:?}"
+    );
+    assert!(
+        problems[0].contains("canon amend --input <FILE>"),
+        "{problems:?}"
+    );
+    missing_newline.refused(
+        "invalid_input",
+        &json!({
+            "op": "editorial",
+            "standard": "STD-02",
+            "expect_version": 2,
+            "changelog": "Regenerate stale INDEX.md."
+        }),
+    );
+    missing_newline.amend(&json!({
+        "op": "editorial",
+        "standard": "STD-02",
+        "expect_version": 2,
+        "binds": { "tags": [], "globs": ["src/**"] },
+        "changelog": "Regenerate stale INDEX.md."
+    }));
+}

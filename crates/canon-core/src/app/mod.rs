@@ -22,7 +22,6 @@ pub mod health;
 pub mod inbox;
 pub mod init;
 pub mod lint;
-pub mod reindex;
 pub mod resolve;
 pub mod setup;
 pub mod status;

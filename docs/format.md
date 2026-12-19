@@ -937,21 +937,22 @@ lowest-numbered such rule it realizes.
 When any number is retired, the file ends with `## Retired`. It has one line per retired number
 and where it went: `merged into`, `moved to`, `gave way to`, `relocated` or `retired`.
 
-#### A stale index and `canon reindex`
+#### A stale index
 
 `lint` regenerates the file and reports a copy that differs (`index_stale`), naming the first
 line that differs. A difference in the final newline alone is named on the line that newline
 ends, and says which side has the line break.
 
-`canon reindex` rewrites the file with no version bump and no changelog entry.
+An editorial `canon amend` on that standard (restating an existing field such as `binds`)
+rewrites the file with no version bump and appends an editorial changelog entry.
 
 #### Generator numbers
 
 A change to the bytes the generator writes for the same rules takes a new generator number. So a
 copy written by an older binary is never `index_stale` after an upgrade.
 
-A copy written by another generator number is not compared. `canon reindex` rewrites one from an
-older generator and leaves one from a newer generator as it is.
+A copy written by another generator number is not compared. An editorial `canon amend` on that
+standard rewrites one from an older generator.
 
 ### 9.6 `[canon]`
 
@@ -1059,7 +1060,7 @@ names.
 | `renumbering_invalid` | error | `lint` | A `retired` entry has `until` for a number the map gives to no standard |
 | `forward_cycle` | error | `lint` | Following `merged_into`, `moved_to`, `retired … rules` and `Replaced by` from an id returns to it |
 | `script_parts` | error | `lint` | A script under `checks/` is named by rules of two parts |
-| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; `canon reindex` rewrites it |
+| `index_stale` | error | `lint` | `INDEX.md` differs from a fresh generation (the first differing line is named), or does not open with the generator line; an editorial `canon amend` rewrites it |
 | `principles_invalid` | error | `lint` | The principles' frontmatter, ids or bullets cannot be read, or an id is defined twice |
 | `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
 | `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |

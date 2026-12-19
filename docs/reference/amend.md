@@ -1,26 +1,25 @@
 ---
 type: guide
-summary: Command reference for canon amend (format 1 and format 2 operations) and canon reindex.
+summary: Command reference for canon amend (format 1 and format 2 operations), including repairing a stale INDEX.md.
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
 updated_date: 2026-12-19
 ---
 
-# Amend and reindex
+# Amend
 
 To change a canon's rules, write the change as a JSON object and pass it to `canon amend`: it
 writes the change into every file it touches, for you to review and commit.
 
 A canon is a git repository of versioned rules, grouped into standards; each standard has a
-version and a changelog. This page also covers `canon reindex`, which regenerates the
-`INDEX.md` files of a format 2 canon.
+version and a changelog. In a format 2 canon, every `amend` also regenerates the standard's
+`INDEX.md`.
 
 ## Contents
 
 - [Amend](#amend): write one change to a standard.
-- [In a format 2 canon](#in-a-format-2-canon): the ops format 2 adds.
-- [Reindex](#reindex): rewrite the generated `INDEX.md` files.
+- [In a format 2 canon](#in-a-format-2-canon): the ops format 2 adds, and repairing a stale `INDEX.md`.
 - [The audit log](#the-audit-log): the two lines each write records.
 
 ## Amend
@@ -640,123 +639,31 @@ cannot be read is named in `follow_up`; without `clones`, that is every declared
 `renumber_blocked` names the first blocking adopter, the standard id and the file, with no line
 number. It adds how many more adopter and standard pairs were found.
 
-## Reindex
+### Repairing a stale `INDEX.md`
 
-```sh
-canon reindex
-canon reindex ../my-canon
-canon reindex --standard STD-01
-canon reindex --json | jq '.standards[] | select(.status == "written")'
+When `lint` reports `index_stale` on a format 2 standard (after a hand edit or an older
+generator), repair it with an `editorial` `canon amend` on that standard. Every format 2
+`amend` regenerates the standard's `INDEX.md` from its current rules and `rules.toml`, with no
+version bump and no rule-text change.
+
+`editorial` requires at least one field to be supplied (otherwise it refuses with
+`invalid_input`), so restate an existing field such as `binds` (or a rule's current `text`,
+`why`, `check` or `exemplar`):
+
+```json
+{
+  "op": "editorial",
+  "standard": "STD-02",
+  "expect_version": 2,
+  "binds": { "tags": [], "globs": ["src/**"] },
+  "changelog": "Regenerate stale INDEX.md."
+}
 ```
 
-`reindex [DIR] [--standard STD-nn]` rewrites the generated `INDEX.md` of a format 2 canon from
-its current rules, without an `amend`. Use it when `lint` reports `index_stale`.
-
-It bumps no version, writes no changelog entry and commits nothing, since `INDEX.md` is outside
-a standard's tree id ([format.md §9.5](../format.md#95-indexmd)).
-
-DIR is the canon's root, default `.`: a git checkout with a commit at `HEAD`. `--standard`
-takes one standard, and reads `std-2` as `STD-02`. Without it, every standard is looked at.
-
-### What `reindex` writes
-
-Each index carries the number of the generator that wrote it. A change to the generator takes
-a new number, so `lint` does not report an index an older binary wrote; `reindex` brings it up
-to date.
-
-| The `INDEX.md` | What `reindex` does | Status |
-|---|---|---|
-| Missing, not opening with the generator line, or different from a fresh generation | Writes it | `written` |
-| Written by an older generator number | Rewrites it | `written` |
-| Already matches | Leaves it untouched | `current` |
-| Written by a newer generator number | Leaves it as it is, as `lint` does not compare it | `left` |
-| None, in a format 1 canon | Writes nothing: format 1 has no generated index | `none` |
-
-With `--json`, the result is `{"dir", "standards", "files"}`. Each standard is
-`{"id", "directory", "status"}`, with the status above. Its `directory` is relative to the
-standards directory. `files` lists the paths written, relative to the root.
-
-### How `reindex` writes
-
-Before writing, `reindex` lints the canon as it would then be. It takes the shared per-canon
-lock also held by `amend` and upkeep writes (`upkeep keep`, `upkeep close`). The lock name
-hashes the canon root after resolving links and spellings, and the lock file lives in the
-data directory ([Settings](settings.md#data-directory-and-permissions)).
-
-So only writers sharing both the resolved canon directory and the data directory contend;
-writers with different data directories take different lock files and do not exclude each
-other. The lock serializes those writers but not independent edits to index files.
-
-Validation refusals and pre-write contention listed under [Why `reindex` refuses](#why-reindex-refuses)
-happen before publication, so they write no indexes. There, `concurrent_edit` has two
-distinct pre-publication causes: a busy lock — another holder of the shared per-canon
-lock, an `amend`, a `reindex`, or an upkeep write sharing both the resolved canon
-directory and the data directory — or a local file check finding an index file changed
-while the indexes were prepared.
-
-The lock is taken before the format check, so under the same data directory a concurrent
-upkeep write can refuse a `reindex` of a format 1 canon with `concurrent_edit` even though
-format 1 otherwise writes nothing.
-
-Publication has separate race failures. For an existing index, the guarded replacement
-stages the new bytes and compares the current bytes with the version it read just before
-renaming; if that comparison finds changed bytes while the path is still a regular file,
-the replacement fails with `concurrent_edit`. The comparison and rename are separate
-calls, so an edit after the last comparison can still be overwritten.
-
-For an index that
-was missing at preflight, another process can create the path before `reindex` links its
-new file; when the hard-link attempt itself reports the destination as occupied, that
-collision fails with `path_exists`. When the earlier path check meets the new path as a
-link first, the same race fails with `path_link` instead.
-
-When the batch rollback's
-re-read meets that link, the outer error is `rollback_failed` with the link failure as
-its cause. Any of these publication failures can follow earlier
-published indexes, which `reindex` then tries to roll back.
-
-A failure while writing makes `reindex` try to roll back this run's writes, newest first.
-For a replaced index, rollback restores the prior bytes only when its checks still find
-the bytes this run wrote; if a check observes a missing path or different bytes, it does
-not write the prior bytes over that state. For a newly created index, it removes the file
-only while it still holds this run's bytes.
-
-Edits observed by these checks are therefore
-preserved, but the compare and rename are not atomic: an edit after the last comparison
-can still be overwritten, including during restoration. The failed file is part of the
-rollback when its publish landed before the failure: a rename for a replaced index, a
-hard link for a created one.
-
-When this batch rollback succeeds, the original failure code
-is retained: for example, `path_exists` when the hard-link attempt reports the new-index
-destination as occupied, `concurrent_edit` for a replacement conflict, or `io_failed`.
-
-A post-link cleanup failure inside creation can
-instead produce `create_undo_failed`; its nested cleanup may leave a staged file containing
-this run's bytes even when the batch rollback succeeds. `rollback_failed` is the outer
-error used when restoring the batch also fails; it carries the original write error,
-cleanup failures, and root-relative paths that may still hold this run's bytes.
-
-`reindex` is audited as `reindex`. As an MCP tool, `reindex` writes the directory it is given,
-relative to the server's working directory, with the access of the user running it.
-
-### Why `reindex` refuses
-
-Each refusal writes nothing.
-
-| Code | Cause |
-|---|---|
-| `canon_invalid` | A standard it looked at would have an error the canon does not have now |
-| `index_invalid` | A standard's `rules.toml` is missing or invalid |
-| `layout_invalid` | An `INDEX.md` is not a regular file |
-| `unknown_standard` | `--standard` names a standard the canon lacks |
-| `concurrent_edit` | Before publication: a busy shared per-canon lock held by another `amend`, `reindex` or upkeep write sharing the canon and data directories, or a pre-write check finding a file changed; publication can also use this code for a replacement conflict |
-
-#### While writing
-
-| Code | Cause |
-|---|---|
-| `rollback_failed` | A write failed, and putting back the files failed too; the error carries the original write failure and names the root-relative paths that may differ |
+Run `canon amend --input change.json`. It rewrites `INDEX.md`, appends an editorial bullet to
+`CHANGELOG.md`, and commits nothing. It leaves the standard's version unchanged and normalizes
+any restated field (for example, omitting an empty `tags: []` line under `binds`). Run
+`canon lint` afterward, review `git diff`, and commit only when approved.
 
 ## The audit log
 

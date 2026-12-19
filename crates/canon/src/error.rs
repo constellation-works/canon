@@ -192,11 +192,6 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "rev_unknown",
         "pass --base a commit or branch that exists in this repository, such as origin/main; in CI, fetch it first",
     ),
-    (
-        "reindex",
-        "canon_invalid",
-        "fix the lint error the message names in the standard's rules or rules.toml, then run 'canon reindex' again",
-    ),
 ];
 
 /// The surface's own failures.

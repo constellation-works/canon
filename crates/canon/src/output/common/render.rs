@@ -16,7 +16,6 @@ use crate::output::health;
 use crate::output::inbox;
 use crate::output::init;
 use crate::output::lint;
-use crate::output::reindex;
 use crate::output::resolve;
 use crate::output::setup;
 use crate::output::status;
@@ -78,7 +77,6 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Init(created) => sink.emit(payload, |_| init::to_table(created)),
         Payload::Adopt(adopted) => sink.emit(payload, |_| adopt::to_table(adopted)),
         Payload::Amend(amended) => sink.emit(payload, |_| amend::to_table(amended)),
-        Payload::Reindex(reindexed) => sink.emit(payload, |_| reindex::to_table(reindexed)),
         Payload::Fetch(fetched) => sink.emit(payload, |_| fetch::to_table(fetched)),
         Payload::Sync(synced) => sink.emit(payload, |_| sync::to_table(synced)),
         Payload::Foresight(listed) => sink.emit(payload, |_| foresight::to_table(listed)),

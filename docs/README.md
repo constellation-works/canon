@@ -34,7 +34,7 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 
 - [Init](reference/start.md): starting a new canon.
 - [Lint](reference/lint.md): checking a canon's structure, adopter declarations, generated indexes, baselines and foresight answers.
-- [Amend and reindex](reference/amend.md): adding, changing, merging, retiring and renumbering rules, and regenerating format 2 indexes.
+- [Amend](reference/amend.md): adding, changing, merging, retiring and renumbering rules, and regenerating format 2 indexes.
 - [Upkeep, health and foresight](reference/upkeep.md): reviewing unused or overlapping rules, measuring canon health and tracking foresight questions.
 - [Inbox](reference/inbox.md): filing gaps, misses and corrections, importing from Scribe and configuring a command backend.
 - [Command reference](reference/README.md): every reference page in one list, with shared command-line output and error behaviour.

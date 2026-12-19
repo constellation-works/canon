@@ -18,7 +18,6 @@ use crate::output::health::HealthPayload;
 use crate::output::inbox::{InboxImportPayload, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
-use crate::output::reindex::ReindexPayload;
 use crate::output::resolve::ResolvePayload;
 use crate::output::setup::SetupPayload;
 use crate::output::status::StatusPayload;
@@ -96,8 +95,6 @@ pub(crate) enum Payload {
     Adopt(AdoptPayload),
     /// A change written to a standard.
     Amend(AmendPayload),
-    /// The indexes a reindex wrote.
-    Reindex(ReindexPayload),
     /// A fetched canon mirror.
     Fetch(FetchPayload),
     /// A sync of the vendored standards.

@@ -21,9 +21,8 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::app::amend::canon::{Canon, Step};
-use crate::app::amend::{self, Command, Error, Input, open_canon_for};
-use crate::app::reindex;
+use crate::app::amend::canon::{Canon, Step, open_for as open_canon_for};
+use crate::app::amend::{self, Command, Error, Input};
 use crate::worktree::{Mode, Worktree};
 use crate::{Origin, Runtime, State, Surface};
 
@@ -135,14 +134,21 @@ fn set_before_rollback_undo(probe: impl FnMut(&str) + 'static) {
 }
 
 /// Copy and commit the format 2 fixture with `STD-01` missing `INDEX.md` and
-/// `STD-02`'s `INDEX.md` stale, returning `(temp, dir, runtime, stale_std02)`.
-fn with_multifile_reindex_fixture() -> (TempRoot, PathBuf, Runtime, Vec<u8>) {
+/// `STD-02`'s `INDEX.md` stale, then run `check` with its opened [`Canon`],
+/// the original `STD-01` index bytes, the stale `STD-02` bytes, and the fresh
+/// `STD-02` bytes.
+fn with_multifile_index_fixture(
+    check: impl FnOnce(&Canon, Vec<u8>, Vec<u8>, Vec<u8>) + 'static,
+) -> (TempRoot, PathBuf, Vec<u8>) {
     let temp = TempRoot::new("CANON").unwrap();
     let dir = temp.path().join("canon");
     copy(Path::new(CANON_TWO), &dir);
-    std::fs::remove_file(dir.join("standards/STD-01-commit-messages/INDEX.md")).unwrap();
+    let std01_index = dir.join("standards/STD-01-commit-messages/INDEX.md");
+    let fresh_std01 = std::fs::read(&std01_index).unwrap();
+    std::fs::remove_file(&std01_index).unwrap();
     let std02_index = dir.join("standards/STD-02-todo-comments/INDEX.md");
     let fresh = std::fs::read_to_string(&std02_index).unwrap();
+    let fresh_std02 = fresh.clone().into_bytes();
     let stale = fresh.replacen("- R1 · ", "- R1 · stale · ", 1);
     assert_ne!(stale, fresh);
     let stale_std02 = stale.into_bytes();
@@ -151,7 +157,17 @@ fn with_multifile_reindex_fixture() -> (TempRoot, PathBuf, Runtime, Vec<u8>) {
     let data = temp.path().join("data");
     let state = State::new(Store::open(&data)).with_search_path(Some(OsString::from(SEARCH_PATH)));
     let runtime = Runtime::new(&data, state);
-    (temp, dir, runtime, stale_std02)
+    let origin = Origin::new(Surface::CLI, None);
+    let _clear = ClearProbes;
+    let returned_stale = stale_std02.clone();
+    CANON_CHECK.with(|slot| {
+        slot.set(Some(Box::new(move |canon| {
+            check(canon, fresh_std01, stale_std02, fresh_std02);
+        })));
+    });
+    let (outcome, _) = cw_app::exec::<CanonProbe>(&runtime, &origin, dir.clone()).into_parts();
+    outcome.unwrap();
+    (temp, dir, returned_stale)
 }
 
 /// Assert no staged `.tmp` or `.del` scratch files remain in `directory`.
@@ -1251,37 +1267,45 @@ fn apply_and_write_report_rollback_failures_and_remaining_paths_in_reverse_order
 
 #[test]
 fn concurrent_edit_after_rollback_byte_check_survives_undo_of_new_index() {
-    let (_temp, dir, runtime, stale_std02) = with_multifile_reindex_fixture();
+    let (_temp, dir, stale_std02) =
+        with_multifile_index_fixture(|canon, fresh_std01, stale_std02, fresh_std02| {
+            let target_dir = canon.worktree.root().to_path_buf();
+            set_before_rollback_undo(move |path| {
+                if path == "standards/STD-01-commit-messages/INDEX.md" {
+                    let full = target_dir.join(path);
+                    let staged = full.with_extension("foreign");
+                    std::fs::write(&staged, b"foreign-index\n").unwrap();
+                    std::fs::rename(&staged, &full).unwrap();
+                }
+            });
+            crate::worktree::fail_sync_at(Some(2));
 
-    let _clear = ClearProbes;
-    let target_dir = dir.clone();
-    set_before_rollback_undo(move |path| {
-        if path == "standards/STD-01-commit-messages/INDEX.md" {
-            let full = target_dir.join(path);
-            let staged = full.with_extension("foreign");
-            std::fs::write(&staged, b"foreign-index\n").unwrap();
-            std::fs::rename(&staged, &full).unwrap();
-        }
-    });
-    crate::worktree::fail_sync_at(Some(2));
-
-    let origin = Origin::new(Surface::CLI, None);
-    let command = reindex::Command::Write {
-        dir: dir.clone(),
-        standard: None,
-    };
-    let (outcome, _) = reindex::exec(&runtime, &origin, command).into_parts();
-    let err = outcome.unwrap_err();
-    assert_eq!(err.code(), "rollback_failed", "{err}");
-    let message = err.to_string();
-    assert!(
-        message.contains("Changed { path: \"standards/STD-01-commit-messages/INDEX.md\" }"),
-        "{message}"
-    );
-    assert!(
-        message.contains("may differ: [\"standards/STD-01-commit-messages/INDEX.md\"]"),
-        "{message}"
-    );
+            let err = canon
+                .write(&[
+                    (
+                        "STD-01-commit-messages/INDEX.md".to_owned(),
+                        None,
+                        fresh_std01,
+                    ),
+                    (
+                        "STD-02-todo-comments/INDEX.md".to_owned(),
+                        Some(stale_std02),
+                        fresh_std02,
+                    ),
+                ])
+                .unwrap_err();
+            let err: cw_base::Error = err.into();
+            assert_eq!(err.code(), "rollback_failed", "{err}");
+            let message = err.to_string();
+            assert!(
+                message.contains("Changed { path: \"standards/STD-01-commit-messages/INDEX.md\" }"),
+                "{message}"
+            );
+            assert!(
+                message.contains("may differ: [\"standards/STD-01-commit-messages/INDEX.md\"]"),
+                "{message}"
+            );
+        });
     assert_eq!(
         std::fs::read(dir.join("standards/STD-01-commit-messages/INDEX.md")).unwrap(),
         b"foreign-index\n"
@@ -1295,20 +1319,28 @@ fn concurrent_edit_after_rollback_byte_check_survives_undo_of_new_index() {
 }
 
 #[test]
-fn multifile_reindex_failure_without_concurrent_edit_removes_created_index_and_restores_others() {
-    let (_temp, dir, runtime, stale_std02) = with_multifile_reindex_fixture();
+fn multifile_write_failure_without_concurrent_edit_removes_created_index_and_restores_others() {
+    let (_temp, dir, stale_std02) =
+        with_multifile_index_fixture(|canon, fresh_std01, stale_std02, fresh_std02| {
+            crate::worktree::fail_sync_at(Some(2));
 
-    let _clear = ClearProbes;
-    crate::worktree::fail_sync_at(Some(2));
-
-    let origin = Origin::new(Surface::CLI, None);
-    let command = reindex::Command::Write {
-        dir: dir.clone(),
-        standard: None,
-    };
-    let (outcome, _) = reindex::exec(&runtime, &origin, command).into_parts();
-    let err = outcome.unwrap_err();
-    assert_eq!(err.code(), "io_failed", "{err}");
+            let err = canon
+                .write(&[
+                    (
+                        "STD-01-commit-messages/INDEX.md".to_owned(),
+                        None,
+                        fresh_std01,
+                    ),
+                    (
+                        "STD-02-todo-comments/INDEX.md".to_owned(),
+                        Some(stale_std02),
+                        fresh_std02,
+                    ),
+                ])
+                .unwrap_err();
+            let err: cw_base::Error = err.into();
+            assert_eq!(err.code(), "io_failed", "{err}");
+        });
     assert!(
         !dir.join("standards/STD-01-commit-messages/INDEX.md")
             .exists()
@@ -1323,25 +1355,33 @@ fn multifile_reindex_failure_without_concurrent_edit_removes_created_index_and_r
 
 #[test]
 fn deletion_after_rollback_byte_check_treats_new_index_as_rolled_back() {
-    let (_temp, dir, runtime, stale_std02) = with_multifile_reindex_fixture();
+    let (_temp, dir, stale_std02) =
+        with_multifile_index_fixture(|canon, fresh_std01, stale_std02, fresh_std02| {
+            let target_dir = canon.worktree.root().to_path_buf();
+            set_before_rollback_undo(move |path| {
+                if path == "standards/STD-01-commit-messages/INDEX.md" {
+                    std::fs::remove_file(target_dir.join(path)).unwrap();
+                }
+            });
+            crate::worktree::fail_sync_at(Some(2));
 
-    let _clear = ClearProbes;
-    let target_dir = dir.clone();
-    set_before_rollback_undo(move |path| {
-        if path == "standards/STD-01-commit-messages/INDEX.md" {
-            std::fs::remove_file(target_dir.join(path)).unwrap();
-        }
-    });
-    crate::worktree::fail_sync_at(Some(2));
-
-    let origin = Origin::new(Surface::CLI, None);
-    let command = reindex::Command::Write {
-        dir: dir.clone(),
-        standard: None,
-    };
-    let (outcome, _) = reindex::exec(&runtime, &origin, command).into_parts();
-    let err = outcome.unwrap_err();
-    assert_eq!(err.code(), "io_failed", "{err}");
+            let err = canon
+                .write(&[
+                    (
+                        "STD-01-commit-messages/INDEX.md".to_owned(),
+                        None,
+                        fresh_std01,
+                    ),
+                    (
+                        "STD-02-todo-comments/INDEX.md".to_owned(),
+                        Some(stale_std02),
+                        fresh_std02,
+                    ),
+                ])
+                .unwrap_err();
+            let err: cw_base::Error = err.into();
+            assert_eq!(err.code(), "io_failed", "{err}");
+        });
     assert!(
         !dir.join("standards/STD-01-commit-messages/INDEX.md")
             .exists()
