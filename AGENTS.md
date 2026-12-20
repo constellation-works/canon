@@ -12,6 +12,7 @@ Loaded as both `AGENTS.md` and `CLAUDE.md` (a symlink). canon is a git-only CLI 
 - Update affected docs in the same PR as the code; stale docs are a review blocker. Edit `AGENTS.md` only when a rule, a command or a pointer in it changes; a new feature is described in its own docs.
 - Don't touch `CHANGELOG.md` during tasks; it is compiled at release time.
 - Outside the constellation umbrella the standards are plain vendored files that `docs/standards/check.sh` only verifies.
+- Never commit secrets: not in code, docs, records, commit messages or filenames.
 
 ## Branching
 
