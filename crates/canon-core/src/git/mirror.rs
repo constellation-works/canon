@@ -718,7 +718,7 @@ pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
             let ipv6 = scp.is_some_and(|(host, _)| {
                 host.strip_prefix('[')
                     .and_then(|rest| rest.strip_suffix(']'))
-                    .is_some_and(|address| address.parse::<std::net::Ipv6Addr>().is_ok())
+                    .is_some_and(|address| address.parse::<core::net::Ipv6Addr>().is_ok())
             });
             if first
                 .split_once('@')
