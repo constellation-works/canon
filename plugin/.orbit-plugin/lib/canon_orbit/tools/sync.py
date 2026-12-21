@@ -201,6 +201,8 @@ def _stage(ctx, root):
             "%s has no vendored copy at %s; vendor it once with `canon sync`, then this tool "
             "keeps it current" % (root, VENDORED),
         )
+    if os.path.realpath(vendored) != os.path.join(os.path.realpath(root), VENDORED):
+        raise ToolError("path_outside_workspace", "%s is reached through a link" % VENDORED)
     config = os.path.join(root, "canon.toml")
     if os.path.islink(config) or not os.path.isfile(config):
         raise ToolError("adopt_not_declared", "%s has no canon.toml regular file" % root)
@@ -216,13 +218,18 @@ def _stage(ctx, root):
 
 
 def instruction_target(root):
-    """The file the managed block lives in: AGENTS.md, or the in-workspace file it links to."""
+    """The file the managed block lives in: AGENTS.md, or the in-workspace file it links to.
+
+    No part of the target's path may be named `.git`, in any case, as canon's own writer has it:
+    `.git` is a file in a linked worktree and in a submodule, and a directory elsewhere.
+    """
     path = os.path.join(root, INSTRUCTION)
     if not os.path.lexists(path):
         raise ToolError("instruction_file_missing", "%s has no %s" % (root, INSTRUCTION))
     target = os.path.realpath(path)
-    git = os.path.join(root, ".git")
-    if not target.startswith(root + os.sep) or target.startswith(git + os.sep):
+    inside = target.startswith(root + os.sep)
+    parts = os.path.relpath(target, root).split(os.sep)
+    if not inside or any(part.lower() == ".git" for part in parts):
         raise ToolError("path_outside_workspace",
                         "%s links outside the workspace or into .git" % INSTRUCTION)
     if not os.path.isfile(target):

@@ -4,7 +4,7 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 ---
 
 # Using canon
@@ -108,7 +108,7 @@ npm install -g @orbit-tools/canon
 canon setup
 ```
 
-The `@orbit-tools/canon` package needs Node.js 18 or newer. It downloads the release binary for your platform and verifies its SHA-256 checksum before installing it. Without npm, download `install.sh` from a [GitHub release](https://github.com/constellation-works/canon/releases) and run `sh install.sh vX.Y.Z`. It first verifies the signature of the release's checksum list (it needs `openssl`), then the checksum, and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`). Both support macOS and Linux with glibc on arm64 or x86_64. On a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
+The `@orbit-tools/canon` package needs Node.js 18 or newer. It downloads the release binary for your platform and verifies its SHA-256 checksum before installing it. Without npm, follow [Install from a release](reference/install.md#install-from-a-release), which verifies the release installer `install.sh` before running it. The installer then verifies the binary the same way (it needs `openssl`) and installs `canon` to `~/.local/bin` (or `CANON_INSTALL_DIR`). Both support macOS and Linux with glibc on arm64 or x86_64. On a musl system such as Alpine, build from source with `cargo install --git https://github.com/constellation-works/canon --locked canon`. See the [install reference](reference/install.md) for all options.
 
 `canon setup` installs the canon skill for Claude Code, Codex, and Antigravity. For Claude Code and Codex it prints the command to register the Model Context Protocol (MCP) server and a restart: run the printed command, then restart Claude Code or Codex, before opening a new chat. For Antigravity it writes the canon plugin, MCP configuration included, to `~/.gemini/config/plugins/canon/` and prints only a restart; open a new chat afterwards.
 

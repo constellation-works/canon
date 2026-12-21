@@ -24,6 +24,7 @@ import os
 import re
 
 from ..errors import ToolError
+from ..inbox_backend import is_item_id
 
 TAGS = ["standards", "canon-intake"]
 MAX_FILED_PER_CALL = 10
@@ -55,11 +56,11 @@ Act on the owner's answer to the decision task this task is blocked by, for inbo
 1. Read the answer. Without one, stop and say so.
 2. approve: write the change as a canon amend input in the canon's own words, never the quote \
 (canon refuses a draft that holds it: `item_quote_in_draft`); attach it with \
-`canon inbox draft {item} --input <file>`, then write it with `canon amend --item {item}` in this \
+`canon inbox draft --input <file> -- {item}`, then write it with `canon amend --item={item}` in this \
 task's checkout of the canon; the command needs no plugin tool. \
-Once the change lands, record `canon inbox resolve {item} --applied STD-nn@<version>`.
-3. covered: `canon inbox resolve {item} --covered 'STD-nn §Rn'`, with no diff.
-4. reject: `canon inbox resolve {item} --rejected '<reason>'`, with no diff.
+Once the change lands, record `canon inbox resolve --applied STD-nn@<version> -- {item}`.
+3. covered: `canon inbox resolve --covered 'STD-nn §Rn' -- {item}`, with no diff.
+4. reject: `canon inbox resolve --rejected '<reason>' -- {item}`, with no diff.
 """
 
 AMEND_CRITERIA = [
@@ -138,6 +139,8 @@ def _file_all(ctx, items, state):
         raise ToolError("not_configured",
                         "set [plugins.canon] decision_crew to the human crew a correction's "
                         "decision task is filed on")
+    for item in pending:
+        _require_item_id(item)
     known = _known_tasks(ctx)
     for item in pending:
         item_id = str(item["id"])
@@ -154,6 +157,13 @@ def _file_all(ctx, items, state):
         filed.append({"item": item_id, "decision_task": record["decision"],
                       "amend_task": record["amend"]})
     return {"filed": filed, "already": already, "waiting": waiting}
+
+
+def _require_item_id(item):
+    """Refuse an id that the amend task's commands could not carry as an id."""
+    if not is_item_id(item.get("id")):
+        raise ToolError("item_bad", "canon listed an inbox item with the invalid id %r"
+                        % (item.get("id"),))
 
 
 def _complete(record):
@@ -215,6 +225,7 @@ def decision_payload(item, crew):
 
 def amend_payload(item, decision_id):
     """The amend task for one correction, blocked by its decision task."""
+    _require_item_id(item)
     facts = [line for line in _facts(item) if not line.startswith("> ")]
     return {
         "title": AMEND % item["id"],

@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-21
 ---
 
 # Inbox
@@ -193,7 +193,7 @@ There is one backend per deployment: once `[inbox]` is set, `canon` neither read
 
 - **`ITEM`:** matches `canon inbox show --json`.
 - **`KEY`:** 64 hex digits, the SHA-256 of the sent `ITEM` without `id`, `filed`, or `updated`. Retries of the same filing send the same `KEY`. A backend that may be retried after a lost reply should be idempotent on `key`, returning the existing item instead of creating a duplicate.
-- **`ID`:** a positive decimal up to `2^63 - 1`, or a token of 1 to 64 ASCII letters, digits, `.`, `_`, `:`, or `-`. Digits with a leading zero, `0`, or numbers past `2^63 - 1` are tokens.
+- **`ID`:** a positive decimal up to `2^63 - 1`, or a token of 1 to 64 ASCII letters, digits, `.`, `_`, `:`, or `-`, not starting with `-`. Digits with a leading zero, `0`, or numbers past `2^63 - 1` are tokens.
 - **`expect_state` and `expect_updated`:** `draft` and `resolve` must replace the item only if its state and `updated` still match; otherwise refuse with `item_changed`. `expect_updated` is opaque—`canon` echoes `show`'s `updated` string byte for byte. Backends should change `updated` on every write (1-second timestamps let two writes in one second collide).
 
 ### Answer validation and backend errors

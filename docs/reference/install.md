@@ -4,7 +4,7 @@ summary: How to install canon through npm, a release binary, or from source, wha
 reader: "Someone installing canon on a workstation or in CI, or checking which build is installed"
 question: "How do you install canon, and what does canon --version report?"
 created_date: 2026-12-10
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 ---
 
 # Install
@@ -24,13 +24,39 @@ The package carries no native binary: its postinstall uses the npm package versi
 
 ## Install from a release
 
-Download `install.sh` from the [GitHub release](https://github.com/constellation-works/canon/releases) and pass the release tag you want:
+You need `curl`, `openssl`, and `sha256sum` or `shasum`. Replace `vX.Y.Z` in both steps with a tag from [releases](https://github.com/constellation-works/canon/releases), `v0.1.1` or later: `v0.1.0` has no signature.
 
-```sh
-sh install.sh vX.Y.Z
-```
+1. The first time, get the release signing key and keep it for later versions:
 
-Run `sh install.sh --help` to see its usage line.
+   ```sh
+   curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+     --output canon-release-signing.pub \
+     https://raw.githubusercontent.com/constellation-works/canon/vX.Y.Z/release-signing.pub
+   ```
+
+2. In the same directory, download the installer, verify it with that key, and run it. The commands stop at the first failure, before `install.sh` runs:
+
+   ```sh
+   (
+     set -eu
+     version=vX.Y.Z
+     key=$PWD/canon-release-signing.pub
+     dir=$(mktemp -d)
+     cd "$dir"
+     release=https://github.com/constellation-works/canon/releases/download/$version
+     for asset in install.sh canon-checksums.txt canon-checksums.txt.sig; do
+       curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+         --output "$asset" "$release/$asset"
+     done
+     openssl dgst -sha256 -verify "$key" -signature canon-checksums.txt.sig canon-checksums.txt
+     test "$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1)  install.sh" = \
+       "$(grep ' install\.sh$' canon-checksums.txt)" ||
+       { echo 'install.sh does not match the signed checksum list' >&2; exit 1; }
+     sh install.sh "$version"
+   )
+   ```
+
+The key you download in step 1 is trusted on first use: it comes from the same GitHub repository as the release, so the check cannot detect a repository that was already compromised that day. To lower that risk, compare the key with the one inside the `@orbit-tools/canon` npm package (`scripts/install-binary.js`), which is published separately. With a key you already hold, the check detects any later change to `install.sh` that the key's owner did not sign.
 
 The installer downloads the release's `canon-checksums.txt` and `canon-checksums.txt.sig` over HTTPS and verifies the signature (RSA over SHA-256, with `openssl`) against the release signing key built into `install.sh`, the one committed as [`release-signing.pub`](../../release-signing.pub). Only then does it read the binary's SHA-256 from that signed list, download `canon-<target>`, check its digest, and install `canon` into `$CANON_INSTALL_DIR` (default `~/.local/bin`). Put that directory on your `PATH`. The tag selects the download URL, but the signed list does not include the requested tag, so its signature does not authenticate that the assets belong to that specific release.
 

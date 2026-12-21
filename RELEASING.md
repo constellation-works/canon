@@ -4,7 +4,7 @@ summary: Operator procedure for validating and tagging a canon release, which CI
 reader: "An operator validating, tagging, and publishing a canon release"
 question: "How do you validate a release candidate, tag it for publication, promote it to main, and publish and smoke-test npm?"
 created_date: 2026-12-08
-updated_date: 2026-12-15
+updated_date: 2026-12-21
 ---
 
 # Releasing canon
@@ -48,14 +48,27 @@ The tag push triggers the [release workflow](.github/workflows/release.yml). It 
 When every build passed, the workflow's publish job runs [`scripts/release-publish.sh`](scripts/release-publish.sh). It refuses, writing nothing, if an asset is missing, a binary does not match its `.sha256`, `CHANGELOG.md` has no section for the version, or the signing secret is missing. Otherwise it writes `canon-checksums.txt`, signs it, checks the signature against the committed `release-signing.pub` (see [Release signing key](#release-signing-key)), and publishes `install.sh`, the four `canon-<target>` binaries, their `.sha256` files, `canon-checksums.txt` and `canon-checksums.txt.sig`, with that section as the notes, in one public release; there is no draft to publish by hand. A re-run never replaces a release: it finishes without writing when the public release's asset digests equal the rebuilt ones, and fails otherwise or when a draft exists for the tag.
 
 1. Confirm the tag resolves to the approved SHA and the release lists all eight binary and checksum assets, `canon-checksums.txt`, `canon-checksums.txt.sig` and `install.sh`.
-2. Smoke-test the published release in a disposable directory with `CANON_INSTALL_DIR` and confirm the installed binary prints the expected version (the installer refuses unless the checksum signature verifies; it needs `openssl`):
+2. Smoke-test the published release from this checkout, whose committed `release-signing.pub` verifies the installer before it runs. The commands install into a disposable directory and stop at the first failure; confirm the last line prints the expected version (they need `openssl`):
 
    ```sh
-   dir=$(mktemp -d)
-   curl --fail --location --output "$dir/install.sh" \
-       https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
-   CANON_INSTALL_DIR="$dir/bin" sh "$dir/install.sh" vX.Y.Z
-   "$dir/bin/canon" --version
+   (
+     set -eu
+     version=vX.Y.Z
+     key=$PWD/release-signing.pub
+     dir=$(mktemp -d)
+     cd "$dir"
+     release=https://github.com/constellation-works/canon/releases/download/$version
+     for asset in install.sh canon-checksums.txt canon-checksums.txt.sig; do
+       curl --fail --show-error --location --proto '=https' --proto-redir '=https' \
+         --output "$asset" "$release/$asset"
+     done
+     openssl dgst -sha256 -verify "$key" -signature canon-checksums.txt.sig canon-checksums.txt
+     test "$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1)  install.sh" = \
+       "$(grep ' install\.sh$' canon-checksums.txt)" ||
+       { echo 'install.sh does not match the signed checksum list' >&2; exit 1; }
+     CANON_INSTALL_DIR="$dir/bin" sh install.sh "$version"
+     "$dir/bin/canon" --version
+   )
    ```
 
 3. Promote the tag to `main` (below).
@@ -166,4 +179,4 @@ Open a pull request touching `.github/workflows/release.yml`, `Cargo.toml`, `ins
 
 ## Install
 
-See the [install reference](docs/reference/install.md): `npm install -g @orbit-tools/canon` for the npm proxy, `sh install.sh vX.Y.Z` for a release binary, or `cargo install --git https://github.com/constellation-works/canon --locked canon` from source.
+See the [install reference](docs/reference/install.md): `npm install -g @orbit-tools/canon` for the npm proxy, the verified `install.sh` for a release binary, or `cargo install --git https://github.com/constellation-works/canon --locked canon` from source.

@@ -31,15 +31,7 @@ canon lint our-canon
 <details>
 <summary>Install without npm</summary>
 
-With `curl`, `openssl` and `sha256sum` or `shasum`:
-
-```sh
-curl --fail --show-error --location --output install.sh https://github.com/constellation-works/canon/releases/download/vX.Y.Z/install.sh
-sh install.sh vX.Y.Z
-canon setup
-```
-
-Replace `vX.Y.Z` with a tag from [releases](https://github.com/constellation-works/canon/releases). `install.sh` verifies the signature of the release's checksum list and then the binary's SHA-256 checksum, and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
+Follow [Install from a release](docs/reference/install.md#install-from-a-release), then run `canon setup`. Its commands download `install.sh`, verify it with the release signing key, and only then run it. `install.sh` verifies the binary the same way and installs `canon` in `~/.local/bin` (or `CANON_INSTALL_DIR`).
 </details>
 
 <details>

@@ -52,7 +52,9 @@ fn an_item_id_is_a_positive_decimal_or_a_backends_token() {
         assert_eq!((id.number(), id.to_string()), (None, token.to_owned()));
     }
     let long = "a".repeat(65);
-    for bad in ["-1x/", "+1", " 1", "", "a b", "é", &long] {
+    for bad in [
+        "-1", "-x", "--help", "-", "1/", "+1", " 1", "", "a b", "é", "x\n", &long,
+    ] {
         assert!(bad.parse::<ItemId>().is_err(), "{bad:?} parsed");
     }
     assert!("9".parse::<ItemId>().unwrap() < "10".parse::<ItemId>().unwrap());
