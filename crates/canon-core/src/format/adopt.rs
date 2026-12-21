@@ -31,10 +31,11 @@ pub mod code {
     pub const ADOPT_REMOVE_CANON_URL_CONFLICT: &str = "adopt_remove_canon_url_conflict";
 }
 
-use super::config::{self, Adopt, Declined, Deviation};
-use super::{date, frontmatter, vocabulary};
 use std::collections::BTreeSet;
 use std::ops::Range;
+
+use super::config::{self, Adopt, Declined, Deviation};
+use super::{date, frontmatter, vocabulary};
 
 /// One problem in the declaration: a stable code, whether it fails the
 /// lint, and one line.

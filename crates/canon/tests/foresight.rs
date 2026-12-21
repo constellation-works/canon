@@ -23,6 +23,7 @@ use cw_testkit::Goldens;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::{Fixture, text};
 
 /// One answer of each kind, for questions the tool ships.

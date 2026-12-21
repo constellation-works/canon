@@ -9,13 +9,14 @@
 
 mod update;
 
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
+
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::adopt::{self, Refusal as AdoptRefusal};
 use crate::format::config::{self, Adopt};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use cw_app::{App, AuditMeta, Finished, Origin};
-use cw_base::Kind;
-use std::path::PathBuf;
 
 /// What the `fetch` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

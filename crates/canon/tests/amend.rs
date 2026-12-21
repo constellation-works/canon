@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::{Fixture, copy_dir, text};
 
 /// The frozen standards, each with its `rules.toml`, the canon is built from.

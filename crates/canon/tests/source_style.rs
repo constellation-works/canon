@@ -15,9 +15,9 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
+
+use support::CommandDeadline;
 use support::script::{copy_script, git};
 
 /// Source that breaches STD-12 R21, R22 and R26, one breach per marked line.

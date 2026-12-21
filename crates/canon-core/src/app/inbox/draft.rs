@@ -1,11 +1,12 @@
 //! `canon inbox draft`: attach a change to an open or drafted item.
 
+use canon_store::contract::{Draft, ItemId};
+
 use super::redact::Redactor;
 use super::rule;
 use super::{Error, Outcome, backend, transition};
 use crate::app::amend::{self, Input};
 use crate::composition::Ctx;
-use canon_store::contract::{Draft, ItemId};
 
 /// Check the change's shape with the amend app's own checks, then attach
 /// it in one write. The canon is not read: the change is checked again,

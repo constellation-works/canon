@@ -2,10 +2,11 @@
 //! becomes an item, pure (design §12.2). The calls themselves are the
 //! import flow's.
 
-use super::rule::NewItem;
 use canon_store::contract::Kind;
 use serde::Deserialize;
 use std::path::Path;
+
+use super::rule::NewItem;
 
 /// The tag of the entries imported.
 pub(super) const TAG: &str = "standard";

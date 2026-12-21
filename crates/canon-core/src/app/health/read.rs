@@ -5,6 +5,12 @@
 //! A reading whose source is missing at run time is unavailable with its
 //! reason. Nothing is written and nothing is run.
 
+use canon_store::contract::Item;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use time::Date;
+
 use super::rule::{self, Change};
 use super::{Adopter, Error, Health, Reading, Unread, Upkeep};
 use crate::app::inbox::{self, Filter};
@@ -14,11 +20,6 @@ use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::index::{self, Index};
 use crate::format::{Tree, config, rule as releases, standard_id};
 use crate::git::{Error as GitError, Repository};
-use canon_store::contract::Item;
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use time::Date;
 
 /// Every reading of the canon at `rev` (default `HEAD`) in the repository
 /// at `dir`, with the adopters' clones in `clones`.

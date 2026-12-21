@@ -22,6 +22,7 @@ mod support;
 use cw_testkit::Goldens;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
 use support::{Fixture, text};
 
 /// A third rule for the example canon's STD-01, worded to overlap both

@@ -20,7 +20,6 @@
 mod support;
 
 use support::CommandDeadline;
-
 use support::Fixture;
 
 fn json(bytes: &[u8]) -> serde_json::Value {

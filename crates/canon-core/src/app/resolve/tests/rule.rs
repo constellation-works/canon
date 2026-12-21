@@ -1,7 +1,10 @@
+//! STD-04 R23: pure glob, selector, range and summary parsing edge cases as tables.
+
+use std::collections::BTreeMap;
+
 use crate::app::resolve::rule::{Selector, as_written, glob_matches, ranges, selector, summary};
 use crate::format::cite;
 use crate::format::vendor::lock::Renumbered;
-use std::collections::BTreeMap;
 
 /// `path` relative to `/repo`, as a resolved root gives it.
 fn under_repo(path: &str) -> Option<String> {

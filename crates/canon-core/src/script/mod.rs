@@ -15,9 +15,6 @@
 
 mod call;
 
-pub(crate) use call::{CALL_VARS, Call, DiagnosticSource, Diagnostics};
-pub use call::{CallError, Why};
-
 use cw_base::Kind;
 use cw_supervise::env::Allow;
 use cw_supervise::{Cap, End, Run};
@@ -25,6 +22,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
+
+pub(crate) use call::{CALL_VARS, Call, DiagnosticSource, Diagnostics};
+pub use call::{CallError, Why};
 
 /// How long a check may run before its group is stopped.
 pub const DEADLINE: Duration = Duration::from_secs(600);

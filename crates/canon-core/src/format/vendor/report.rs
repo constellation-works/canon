@@ -5,13 +5,14 @@
 //! against. The same comparison tells `status` where an adopter's scripts
 //! differ from the canon's.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::lock::{Lock, Unreadable};
 use super::{LOCK, Standard};
 use crate::format::adopt::parse_citation;
 use crate::format::config::Deviation;
 use crate::format::index;
 use crate::format::{Tree, frontmatter, rule, standard_id};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// One changelog entry between the pins.
 #[derive(Clone, Debug, PartialEq, Eq)]

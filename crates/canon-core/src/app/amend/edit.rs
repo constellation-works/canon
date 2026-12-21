@@ -8,6 +8,9 @@
 //! uncommitted, a further normative op joins the pending version and its
 //! changelog entry. `editorial` never bumps.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use super::canon::{self, Canon};
 use super::change::{Change, Op};
 use super::text::{self, Clusters, changelog, check, exemplar, standard, why};
@@ -17,8 +20,6 @@ use crate::format::index::{self, Check, Dated, Entry, Facts, Index, Stamp, State
 use crate::format::lint::{self, Problem, Severity};
 use crate::format::part::{self, SUBGROUP_FILES, SUBGROUP_RULES};
 use crate::format::{Tree, config, frontmatter, listing, principle, rule};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 /// A standard's files, by name, as lines.
 type Files = BTreeMap<String, Vec<String>>;

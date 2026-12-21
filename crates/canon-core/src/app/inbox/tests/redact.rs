@@ -9,6 +9,12 @@
     reason = "reads database and diagnostic files and writes fake children; production code may not"
 )]
 
+use canon_store::Store;
+use canon_store::contract::{Draft, Item, ItemId, Kind, Line, Text};
+use cw_testkit::TempRoot;
+use std::os::unix::fs::PermissionsExt as _;
+use time::OffsetDateTime;
+
 use super::resolve::{CHANGE, fixture, new};
 use crate::app::amend::Input;
 use crate::app::inbox::redact::{Redactor, SECRET_VARS};
@@ -16,11 +22,6 @@ use crate::app::inbox::rule;
 use crate::app::inbox::{self, Command, Filter, NewItem, Outcome, Resolution, Scribe};
 use crate::script::DiagnosticSource;
 use crate::{Env, Origin, Runtime, State};
-use canon_store::Store;
-use canon_store::contract::{Draft, Item, ItemId, Kind, Line, Text};
-use cw_testkit::TempRoot;
-use std::os::unix::fs::PermissionsExt as _;
-use time::OffsetDateTime;
 
 /// A live value of a secret variable.
 const VALUE: &str = "hunter2-hunter2-live";

@@ -3,9 +3,6 @@
 //! `Command`, calls `app::amend::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use super::change::{input, written};
-use crate::error::usage_error;
-use crate::output::Output;
 use canon_core::app::amend::{self, Outcome};
 use canon_core::app::inbox;
 use canon_core::contract::ItemId;
@@ -15,6 +12,10 @@ use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
+
+use super::change::{input, written};
+use crate::error::usage_error;
+use crate::output::Output;
 
 pub(super) const AMEND_EXAMPLES: &str = "\
 Examples:

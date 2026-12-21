@@ -1,12 +1,15 @@
 //! The health counts on fixed inputs: the corrections window, the rows and
 //! waits by rule, the months of rule changes, the pass line and the gates.
+//!
+//! STD-04 R23: pure date-window, median and month arithmetic needs a fixed today.
+
+use canon_store::contract::{Item, ItemId, Kind, Line, Pin, State, Text};
+use std::collections::BTreeMap;
+use time::{Date, Duration, Month, OffsetDateTime, UtcOffset};
 
 use crate::app::health::rule::{by_rule, changes, corrections, gates, last_pass, week};
 use crate::format::config::Adopt;
 use crate::format::index::{self, Index};
-use canon_store::contract::{Item, ItemId, Kind, Line, Pin, State, Text};
-use std::collections::BTreeMap;
-use time::{Date, Duration, Month, OffsetDateTime, UtcOffset};
 
 /// Noon UTC on Saturday 2026-12-05, in seconds since the epoch.
 const DEC_5: i64 = 1_796_472_000;

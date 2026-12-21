@@ -1,11 +1,12 @@
 //! Error and usage-error rendering through the kit's sink.
 
-use super::terminal::{decide, sink};
-use crate::error;
 use canon_core::{Env, Error, Kind};
 use cw_cli::{Exit, Format, Mode, Probe, Sink};
 use std::io::Write;
 use std::process::ExitCode;
+
+use super::terminal::{decide, sink};
+use crate::error;
 
 /// Report a failure that is not a command's outcome (a usage error the
 /// surface raises itself, the MCP server's own) and return its exit code.

@@ -3,16 +3,17 @@
 //! `Command`, calls `app::resolve::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use crate::output::{
-    Output, Payload, ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading,
-    ResolveIndex, ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
-};
 use canon_core::app::resolve::{self, Citation, Index, Outcome, Problem, Reason, Resolved};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{
+    Output, Payload, ResolveBound, ResolveCitation, ResolveCluster, ResolveError, ResolveHeading,
+    ResolveIndex, ResolvePayload, ResolveReason, ResolveRule, ResolveStandard,
+};
 
 pub(super) const RESOLVE_EXAMPLES: &str = "\
 Examples:

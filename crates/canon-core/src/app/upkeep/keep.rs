@@ -3,12 +3,13 @@
 //! write, so a keep and an amend of one canon never interleave. It changes
 //! no version: `kept` is a fact of the index, not of the rule's text.
 
+use std::path::PathBuf;
+
 use super::{Error, Kept, refused, rule};
 use crate::app::amend::open_canon;
 use crate::composition::Ctx;
 use crate::format::index::{self, Kept as Fact, State};
 use crate::format::rule::bullets;
-use std::path::PathBuf;
 
 /// Keep the rule `text` names in the canon in `dir`, for `reason`.
 pub(super) fn keep(ctx: &Ctx<'_>, dir: PathBuf, text: &str, reason: &str) -> Result<Kept, Error> {

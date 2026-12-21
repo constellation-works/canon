@@ -9,8 +9,9 @@
 mod read;
 mod rule;
 
-pub(crate) use read::{Located, UPKEEP, declaration, lint_at, locate, upkeep};
-pub(crate) use rule::changes;
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
 
 use crate::app::inbox::Unresolved;
 use crate::composition::{Ctx, Runtime, State};
@@ -20,9 +21,9 @@ use crate::format::lint::Report;
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::integrity::Integrity;
 use crate::format::vendor::report::Script;
-use cw_app::{App, AuditMeta, Finished, Origin};
-use cw_base::Kind;
-use std::path::PathBuf;
+
+pub(crate) use read::{Located, UPKEEP, declaration, lint_at, locate, upkeep};
+pub(crate) use rule::changes;
 
 /// What the `status` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

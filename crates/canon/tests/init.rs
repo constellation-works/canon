@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Output;
+
 use support::Fixture;
 
 /// The goldens folder.

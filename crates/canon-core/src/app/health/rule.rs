@@ -1,6 +1,10 @@
 //! Pure counts of the `health` readings (design §10) from what `read.rs`
 //! read: no I/O, so each is checked on fixed inputs.
 
+use canon_store::contract::{Item, Kind, RuleRef, State as Stored};
+use std::collections::{BTreeMap, BTreeSet};
+use time::{Date, Duration, OffsetDateTime, UtcOffset};
+
 use super::{
     Answered, ByRule, Changes, Checks, Corrections, Count, Filed, Foresight, Gates, Month, Pass,
     Repo,
@@ -10,9 +14,6 @@ use crate::format::config::{Adopt, Budget};
 use crate::format::date::is_date;
 use crate::format::foresight::Answers;
 use crate::format::index::{Check, Index, Origin, Stamp, State};
-use canon_store::contract::{Item, Kind, RuleRef, State as Stored};
-use std::collections::{BTreeMap, BTreeSet};
-use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 /// The weeks the corrections reading covers, the current one included.
 pub(crate) const WEEKS: i64 = 12;

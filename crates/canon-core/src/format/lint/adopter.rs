@@ -3,6 +3,8 @@
 //! decisions, its generated `check.sh`, and the canon's [`View`]. Each
 //! function is pure; a caller reads the files and the canon.
 
+use std::collections::BTreeSet;
+
 use super::{Problem, Severity, View};
 use crate::format::baseline::{self, Fault};
 use crate::format::cite;
@@ -12,7 +14,6 @@ use crate::format::glob;
 use crate::format::ledger;
 use crate::format::principle::{Principles, Resolved};
 use crate::format::vocabulary::Vocabulary;
-use std::collections::BTreeSet;
 
 /// The name an adopter's problems are reported under.
 const ADOPT: &str = "adopt";

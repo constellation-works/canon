@@ -3,10 +3,11 @@
 //! `setup` app's `Command`, calls `app::setup::exec`, and turns the
 //! `Outcome` into a payload (STD-02 R2). It is not an MCP tool.
 
-use crate::output::{Output, Payload, SetupFile, SetupPayload, SetupProvider};
 use canon_core::app::setup::{self, Action, Outcome, Provider, ProviderState};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, ValueEnum};
+
+use crate::output::{Output, Payload, SetupFile, SetupPayload, SetupProvider};
 
 pub(super) const SETUP_EXAMPLES: &str = "\
 Examples:

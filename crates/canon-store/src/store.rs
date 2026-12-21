@@ -22,12 +22,13 @@
 //! The store decides nothing about a record: which id comes next, which
 //! records a listing returns and when a command is refused are an app's rules.
 
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use crate::diagnostic::{self, SavedDiagnostic};
 use crate::driver::sqlite::{self, STORE_FILE};
 use crate::error::{Error, Result};
 use crate::repository::{Snapshot, Tx};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// How long a writer waits for another writer before refusing (STD-03 R7).
 const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(10);

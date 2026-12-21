@@ -1,12 +1,13 @@
 //! `adopt`: read `canon.toml`, change its `[adopt] standards` in memory,
 //! then write it back whole.
 
+use std::path::PathBuf;
+
 use super::{Change, Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::adopt::{self, Refusal};
 use crate::format::config;
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
-use std::path::PathBuf;
 
 /// Change `ids` in the declaration at `root`. The new text is computed and
 /// read back before it replaces the file whole, keeping its mode, or is

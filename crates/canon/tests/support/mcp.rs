@@ -1,11 +1,12 @@
 //! An in-process MCP session over `canon::mcp_server`, through the kit's
 //! harness, against a fixture's data directory and environment.
 
-use super::Fixture;
 use canon_core::Env;
 use cw_mcp::testing::Harness;
 use serde_json::{Value, json};
 use std::ffi::OsString;
+
+use super::Fixture;
 
 /// The client name each session's handshake sends.
 pub const CLIENT: &str = "test-client";

@@ -21,6 +21,7 @@ mod support;
 use cw_testkit::Goldens;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::Fixture;
 
 /// A declaration with comments, a canon table and a multi-line list.

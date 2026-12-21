@@ -2,9 +2,12 @@
 //! unique, numbered from 1 within its topic, every topic covered, every text
 //! one question that quotes no one, and a merged question pointing at one
 //! still asked.
+//!
+//! STD-04 R23: the invariant covers compiled question tables, including questions merged away.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::format::foresight::question::{TOPICS, every, questions};
-use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn every_shipped_question_keeps_the_contract() {

@@ -3,10 +3,11 @@
 //! with the budget lines it renames. Pure: each takes the text of
 //! `canon.toml` and gives the text to write, or the reason it cannot.
 
-use super::config::{self, Canon, Renumbering, Retired};
-use super::{rule, toml_error_line, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+use super::config::{self, Canon, Renumbering, Retired};
+use super::{rule, toml_error_line, toml_string as quoted};
 
 /// The spans the edit of `retired` needs; every other key is ignored.
 #[derive(Deserialize)]

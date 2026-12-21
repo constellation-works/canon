@@ -3,12 +3,13 @@
 //! rule and path, and the rewrite that only lowers, but for the admitted
 //! rule.
 
+use std::collections::BTreeMap;
+
 use super::{Line, Removed};
 use crate::app::check::Finding;
 use crate::format::adopt::parse_citation;
 use crate::format::baseline::{Entry, key};
 use crate::format::config::Adopt;
-use std::collections::BTreeMap;
 
 /// The findings by rule (`STD-nn §Rn`) and path.
 pub(super) type Counts = BTreeMap<(String, String), u64>;

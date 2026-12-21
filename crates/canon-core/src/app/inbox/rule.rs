@@ -2,13 +2,14 @@
 //! filter selects, the next id, which transition is legal and what status
 //! counts. No file, no store, no clock: the flows hand in what they read.
 
-use super::Error;
 use canon_store::Stored;
 use canon_store::contract::{
     Cite, Draft, Item, ItemId, Kind, Line, Pin, RuleRef, Said, State, StateName, Text,
 };
 use std::path::PathBuf;
 use time::OffsetDateTime;
+
+use super::Error;
 
 /// An item as a caller files it, before the store assigns its id.
 #[derive(Clone, Debug, PartialEq, Eq)]

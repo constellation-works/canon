@@ -2,8 +2,6 @@
 //! The handler maps the arguments to the `inbox` app's `Command`, calls
 //! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use super::inbox::output;
-use crate::output::Output;
 use canon_core::app::inbox::{self, NewItem};
 use canon_core::contract::Kind;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -11,6 +9,9 @@ use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use super::inbox::output;
+use crate::output::Output;
 
 pub(super) const GAP_EXAMPLES: &str = "\
 Examples:

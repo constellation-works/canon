@@ -6,6 +6,9 @@
 //! or retyping one is a breaking change, pinned by the output goldens. This
 //! shape is deliberately separate from the store's persisted document.
 
+use canon_core::contract::WireItem;
+use serde::Serialize;
+
 use crate::output::adopt::AdoptPayload;
 use crate::output::amend::AmendPayload;
 use crate::output::baseline::BaselinePayload;
@@ -23,8 +26,6 @@ use crate::output::setup::SetupPayload;
 use crate::output::status::StatusPayload;
 use crate::output::sync::SyncPayload;
 use crate::output::upkeep::{UpkeepClosedPayload, UpkeepKeptPayload, UpkeepPayload};
-use canon_core::contract::WireItem;
-use serde::Serialize;
 
 /// What a command produced, before rendering: the payload for stdout and
 /// the lines for stderr.

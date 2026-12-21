@@ -1,14 +1,17 @@
 //! Each kind filed, drafted and resolved to each end state, and every
 //! illegal transition refused with its code (docs/design/0-canon/2_design.md
 //! §15).
+//!
+//! STD-04 R23: the full kind by end-state transition table without a process per step.
 
-use crate::app::amend::Input;
-use crate::app::inbox::{self, Command, NewItem, Outcome, Resolution};
-use crate::{Origin, Runtime, State, Surface};
 use canon_store::Store;
 use canon_store::contract::{ItemId, Kind, StateName};
 use cw_testkit::TempRoot;
 use std::path::PathBuf;
+
+use crate::app::amend::Input;
+use crate::app::inbox::{self, Command, NewItem, Outcome, Resolution};
+use crate::{Origin, Runtime, State, Surface};
 
 /// A change of STD-02 §R1: an amend input of the right shape.
 pub(super) const CHANGE: &str = concat!(

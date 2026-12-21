@@ -3,11 +3,6 @@
 //! `Command`, calls `app::status::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use crate::output::{
-    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusBaseline, StatusInbox,
-    StatusIntegrity, StatusLint, StatusOldest, StatusPayload, StatusPin, StatusScript,
-    StatusStandard, StatusUpkeep,
-};
 use canon_core::app::inbox::{Unresolved, timestamp};
 use canon_core::app::status::{self, Adopter, Outcome, Reading, Upkeep};
 use canon_core::format::vendor::integrity::State;
@@ -16,6 +11,12 @@ use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{
+    LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusBaseline, StatusInbox,
+    StatusIntegrity, StatusLint, StatusOldest, StatusPayload, StatusPin, StatusScript,
+    StatusStandard, StatusUpkeep,
+};
 
 pub(super) const STATUS_EXAMPLES: &str = "\
 Examples:

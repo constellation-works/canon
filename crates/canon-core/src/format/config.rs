@@ -6,10 +6,11 @@
 /// before the format 2 superset, so a format 2 key in a format 1 table is an
 /// unknown key as it always was.
 mod one {
-    use super::{Adopter, Budget, Upkeep};
     use serde::Deserialize;
     use serde::de::IgnoredAny;
     use std::collections::BTreeMap;
+
+    use super::{Adopter, Budget, Upkeep};
 
     /// The whole file, both tables format 1.
     #[derive(Deserialize)]
@@ -117,9 +118,10 @@ mod one {
     }
 }
 
-use super::toml_error_line;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+use super::toml_error_line;
 
 /// The original format, used when an adopter omits its format and when starting a new canon.
 pub const FORMAT: u32 = 1;

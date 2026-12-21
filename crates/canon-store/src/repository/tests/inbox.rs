@@ -1,7 +1,10 @@
+//! STD-04 R23: corrupt rows and wrong column types need direct database writes.
+
+use time::macros::datetime;
+
 use crate::Store;
 use crate::contract::{Draft, Item, ItemId, Kind, Line, Said, State, Text};
 use crate::error::{BadRecordReason, RecordLocator};
-use time::macros::datetime;
 
 fn item(id: u64, kind: Kind) -> Item {
     Item {

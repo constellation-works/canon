@@ -2,11 +2,12 @@
 //! §4 and §6): whether a row holds, the order of the due files, and the
 //! batch that fills the bounds.
 
+use std::collections::BTreeMap;
+
 use super::Reason;
 use crate::app::resolve::RuleSet;
 use crate::format::glob;
 use crate::format::ledger::{Outcome, Row};
-use std::collections::BTreeMap;
 
 /// Where one bound file stands with one standard.
 #[derive(Clone, Debug, PartialEq, Eq)]

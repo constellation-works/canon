@@ -11,11 +11,12 @@
 mod read;
 mod rule;
 
-use crate::app::resolve::Line;
-use crate::composition::{Ctx, Runtime, State};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::app::resolve::Line;
+use crate::composition::{Ctx, Runtime, State};
 
 /// The most files a batch holds when the caller names no bound.
 pub const LIMIT: usize = 6;

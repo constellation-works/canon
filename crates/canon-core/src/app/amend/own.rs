@@ -3,6 +3,8 @@
 //! part and its `[Pn]` table in `rules.toml`. Each takes a version; a
 //! number is never reused.
 
+use std::path::PathBuf;
+
 use super::change::{Change, Op};
 use super::draft::{Book, Draft};
 use super::edit::{invalid, refused};
@@ -13,7 +15,6 @@ use crate::composition::Ctx;
 use crate::format::index::{Dated, PrincipleEntry, Stamp, State};
 use crate::format::part::SUBGROUP_RULES;
 use crate::format::rule;
-use std::path::PathBuf;
 
 /// The part of `book` that holds the live principle `number`.
 fn holder(draft: &Draft, book: &Book, number: u32) -> Result<Option<String>, Error> {

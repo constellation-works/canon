@@ -7,12 +7,13 @@
 
 mod list;
 
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::foresight::Answer;
-use crate::format::foresight::question::Question;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::foresight::Answer;
+use crate::format::foresight::question::Question;
 
 /// What the `foresight` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

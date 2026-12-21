@@ -1,13 +1,16 @@
 //! A stamp changes with every write, creation or removal at or beneath its
 //! paths, ABA included, and stays equal when nothing was written.
+//!
+//! STD-04 R23: ABA rewrites and entry changes between two stamps are invisible via CLI.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
+
+use crate::worktree::{Mode, Worktree};
 
 /// The paths a sync writes in [`fixture`].
 const PATHS: [&str; 3] = ["canon.toml", "docs/standards", "AGENTS.md"];

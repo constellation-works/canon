@@ -3,6 +3,9 @@
 //! then take the worktree lock only to compare the stamps and write the
 //! ledger whole or not at all.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
 use super::rule;
 use super::{Certified, Error, Outcome, Refusal};
 use crate::app::fetch::declared;
@@ -13,8 +16,6 @@ use crate::format::lint::adopter;
 use crate::format::{FileKind, cite, config};
 use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 /// What the caller claims: the standard, the files, the rules left open
 /// and who read them.

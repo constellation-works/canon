@@ -15,12 +15,13 @@
 mod history;
 pub(crate) mod mirror;
 
-use crate::format::{File, FileKind, Tree, is_plain_segment};
-use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 use cw_base::Kind;
 use cw_git::{Call, Entry, EntryKind, Git, ObjectId, Rev};
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+use crate::format::{File, FileKind, Tree, is_plain_segment};
+use crate::worktree::{FILE_CAP, TREE_CAP, Worktree};
 
 /// The most bytes of `git ls-tree` output one listing may hold: the tree
 /// cap, with room for each record's mode, id and size.

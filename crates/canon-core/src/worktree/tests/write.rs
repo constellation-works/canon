@@ -1,6 +1,8 @@
 //! `create` and `replace_unchanged`: a replacement during failed-create
 //! rollback survives and the failure is still reported, and a file changed
 //! after the read is refused. The probe is the interleaving seam (STD-04 R23).
+//!
+//! STD-04 R23: failed-create rollback and peer replacement need the in-process interleaving probe.
 
 #![expect(
     clippy::disallowed_methods,
@@ -8,11 +10,12 @@
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+
+use crate::worktree::{Mode, Worktree};
 
 /// Clears the thread-local probe, including when the test panics.
 struct ClearAfterLink;

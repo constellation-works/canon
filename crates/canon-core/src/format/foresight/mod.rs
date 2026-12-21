@@ -4,12 +4,13 @@
 
 pub mod question;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use self::question as foresight;
 use super::adopt::{self, Citation};
 use super::config::Canon;
 use super::lint::{Problem, Severity};
 use super::{Tree, index, rule, standard_id};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The file's name in the canon's root (the directory `[canon] path`
 /// names), and the `standard` its problems are

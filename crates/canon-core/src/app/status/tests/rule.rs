@@ -1,9 +1,12 @@
 //! Pin distance and the upkeep count, on fixed inputs.
+//!
+//! STD-04 R23: pure pin-distance and change-count combinations impractical as clone fixtures.
+
+use std::collections::BTreeMap;
 
 use crate::app::status::Standard;
 use crate::app::status::rule::{Recorded, changes, pins};
 use crate::format::vendor::distance::Distance;
-use std::collections::BTreeMap;
 
 fn versions(pairs: &[(&str, u32)]) -> BTreeMap<String, u32> {
     pairs

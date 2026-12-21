@@ -1,5 +1,8 @@
-use crate::cli::Cli;
+//! STD-04 R23: clap argument ids shared with a global are not observable in help output.
+
 use clap::CommandFactory;
+
+use crate::cli::Cli;
 
 #[test]
 fn no_subcommand_argument_shares_an_id_with_a_global_one() {

@@ -3,13 +3,14 @@
 //! app's `Command`, calls `app::fetch::exec`, and turns the `Outcome` into
 //! a payload (STD-02 R2).
 
-use crate::output::{FetchPayload, Output, Payload};
 use canon_core::app::fetch::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{FetchPayload, Output, Payload};
 
 pub(super) const FETCH_EXAMPLES: &str = "\
 Examples:

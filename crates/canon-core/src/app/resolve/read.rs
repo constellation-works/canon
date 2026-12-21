@@ -2,6 +2,10 @@
 //! copy, then return the standards the change binds or the explicitly
 //! selected standard, with each one's rule index.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use time::{Date, Month};
+
 use super::rule::{self, INDEX_RULE_LIMIT, Selector};
 use super::{
     Bound, Citation, Cluster, Error, GlobSource, Heading, Index, Line, Outcome, Problem, Reason,
@@ -18,9 +22,6 @@ use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, Refusal as VendorRefusal};
 use crate::format::{Tree, part, vocabulary};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use time::{Date, Month};
 
 /// One adopted standard as vendored.
 #[derive(Clone)]

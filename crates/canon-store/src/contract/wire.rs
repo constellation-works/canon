@@ -3,10 +3,11 @@
 //! [`WireItem::into_item`] checks each through its contract type, as the
 //! store checks a row.
 
-use super::inbox::{Draft, InboxError, Item, ItemId, Kind, Line, Said, State, StateName, Text};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+use super::inbox::{Draft, InboxError, Item, ItemId, Kind, Line, Said, State, StateName, Text};
 
 /// An inbox item as JSON. Absent fields are `null`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

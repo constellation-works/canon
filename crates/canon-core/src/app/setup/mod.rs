@@ -16,12 +16,13 @@ mod provider;
 mod recovery;
 mod rule;
 
-pub use provider::VARS;
-
-use crate::composition::{Ctx, Runtime, State};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
+
+pub use provider::VARS;
 
 /// A provider setup installs for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -24,6 +24,7 @@ use cw_testkit::Goldens;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
 use support::{Fixture, text};
 
 /// STD-01's `rules.toml` after version 2, with R2's last change `changed`:

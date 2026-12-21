@@ -1,14 +1,15 @@
 //! The change an `amend` or an `inbox draft` reads, and a written change as
 //! a payload, which `amend` and `amend --item` (through the inbox) share.
 
-use crate::error::usage_error;
-use crate::output::{AmendPayload, Output, Payload};
 use canon_core::Error;
 use canon_core::app::amend::{Amended, Input};
 use canon_core::contract::ItemId;
 use serde_json::Value;
 use std::io::Read as _;
 use std::path::PathBuf;
+
+use crate::error::usage_error;
+use crate::output::{AmendPayload, Output, Payload};
 
 /// Where the change comes from: a file, standard input for `-`, or the
 /// tool's inline object.

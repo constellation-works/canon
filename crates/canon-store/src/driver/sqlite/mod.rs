@@ -12,9 +12,10 @@ mod damage;
 mod schema;
 
 use cw_sqlite::Db;
-pub(crate) use damage::find as find_damage;
 use std::path::Path;
 use std::time::Duration;
+
+pub(crate) use damage::find as find_damage;
 
 /// The database's file name under the data directory. SQLite keeps
 /// its `-wal` and `-shm` files beside it.
