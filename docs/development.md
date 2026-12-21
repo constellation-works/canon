@@ -82,12 +82,12 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 
 A noun's flags and handlers live in one module under [`crates/canon/src/command/`](../crates/canon/src/command/). A large noun becomes a directory there with one file per verb.
 
-Every command is also an MCP tool in `crates/canon/src/mcp/`:
+Every command except the exemptions below and `mcp` itself is also an MCP tool in `crates/canon/src/mcp/`:
 
 - **Shared declaration:** A command's clap `Args` struct derives `Deserialize` and `JsonSchema` as the tool's input, and one line in `tools()` maps it to the CLI's `Command` so the tool calls the same handler.
 - **Commands with subcommands:** A command that also runs on its own (such as `upkeep`) gets a tool for its own arguments alongside one tool per subcommand.
 - **Parity and boundaries:** Add the MCP tool in the same change as a new command (a parity test fails otherwise). A tool never holds a rule, store call, or file access, and nothing in `mcp/` writes to stdout outside the stdio protocol.
-- **Exemptions:** `setup` is the one exempted command (it writes files loaded by an agent harness, so a tool would let an agent edit its own configuration, STD-05). `NOT_TOOLS` in `crates/canon/tests/tool_parity.rs` names it; any new exemption needs a decision in [The MCP surface](design/0-canon/4_decisions.md#the-mcp-surface).
+- **Exemptions:** `setup` (it writes files loaded by an agent harness, so a tool would let an agent edit its own configuration, STD-05) and `completions` (it prints a script for the owner's shell, which no MCP client runs) are exempted. `NOT_TOOLS` in `crates/canon/tests/tool_parity.rs` names them; any new exemption needs a decision in [The MCP surface](design/0-canon/4_decisions.md#the-mcp-surface).
 
 ### Auditing
 
