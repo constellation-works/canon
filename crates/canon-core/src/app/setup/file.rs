@@ -102,7 +102,7 @@ pub(super) fn remove_files(
         let now = found(worktree, path)?;
         let (status, reason) = match (rule::remove(&now, &old.digest), &now) {
             (Step::Remove, Found::File(bytes)) => {
-                match worktree.remove_unchanged_recoverable(path, bytes, &aside) {
+                match worktree.remove_unchanged_aside(path, bytes, &aside) {
                     Ok(()) => {
                         prune(worktree, path, own)?;
                         (FileStatus::Removed, None)

@@ -311,6 +311,33 @@ pub enum Mode {
     Executable,
 }
 
+/// Metadata at `full` without following a link at its last component;
+/// `None` when nothing is there or a component above it is a file
+/// (`NotFound` and `NotADirectory` both mean absent).
+pub(super) fn metadata_if_present(
+    path: &str,
+    full: &Path,
+) -> Result<Option<std::fs::Metadata>, Error> {
+    match std::fs::symlink_metadata(full) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(source) => Err(classify(path, source)),
+    }
+}
+
+/// Whether a walk or a stamp skips the entry named `name`: `.git` in any
+/// case and `.DS_Store`, so a stamp covers what a walk reads.
+pub(super) fn is_skipped(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git") || name == ".DS_Store"
+}
+
 /// `base/name`, or `name` when `base` is empty.
 fn join(base: &str, name: &str) -> String {
     match (base.is_empty(), name.is_empty()) {
