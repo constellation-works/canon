@@ -80,7 +80,8 @@ Examples:
   canon mcp
   canon --root ~/data mcp
 
-Point an MCP client at the command. It serves until its input closes.";
+Point an MCP client at the command. It serves until its input closes.
+`setup`, `completions` and `mcp` are not served as tools.";
 
 /// A command-line tool with a private local store.
 #[derive(Debug, Parser)]
@@ -133,14 +134,14 @@ pub(crate) enum Parsed {
 #[derive(Debug, Args)]
 pub(crate) struct McpArgs {}
 
-/// What an invocation does: run one command, or serve every command as a
-/// tool.
+/// What an invocation does: run one command, or serve most commands as
+/// tools.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Invocation {
     /// One command.
     #[command(flatten)]
     Run(Command),
-    /// Serve every command as an MCP tool on stdin and stdout
+    /// Serve most commands as MCP tools on stdin and stdout
     #[command(after_help = MCP_EXAMPLES)]
     Mcp(McpArgs),
 }

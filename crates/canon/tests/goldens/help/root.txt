@@ -27,7 +27,7 @@ Inbox:
 
 Agents:
   setup        Install the canon skill for an agent harness, or remove it
-  mcp          Serve every command as an MCP tool on stdin and stdout
+  mcp          Serve most commands as MCP tools on stdin and stdout
 
 Help:
   completions  Print shell completions

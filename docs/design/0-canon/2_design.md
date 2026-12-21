@@ -737,8 +737,8 @@ does. An item naming no rule (`new`, or a new rule in a standard) is not a signa
     `status` does. It is not audited. It is the read-only MCP tool `upkeep`.
   - `canon upkeep keep <STD-nn §Rn> [DIR] --reason` and `canon upkeep close [DIR]` write
     the working tree under `amend`'s lock and are audited. They are the mutating MCP tools
-    `upkeep_keep` and `upkeep_close`: every command is an MCP tool, and these write only the
-    working tree, as `amend` does (formation request req-g-11-f6b2b8826, option a).
+    `upkeep_keep` and `upkeep_close`, and these write only the working tree, as `amend` does
+    (formation request req-g-11-f6b2b8826, option a).
   - A kind is computed only when every source it reads is present at run time. Otherwise it
     is `not computed`, with the absent sources listed, never empty. An adopter that cannot be
     read is listed and does not stop the pass.
@@ -927,17 +927,18 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
 - **The managed block** in the instruction file (section 5.2).
 - **Vendored instructions** (section 3.5), for a harness that injects files by task.
 - **An MCP server** over the kit's surface: one tool per registered command that runs,
-  `canon mcp` and `canon setup` aside, each calling the same app and returning the payload
-  `--json` prints, and failing with the command's code. `lint`, `status`, `upkeep`,
-  `foresight`, `resolve`, `inbox list` and `inbox show` read; `init`,
-  `upkeep keep`, `upkeep close`, `adopt`, `amend`, `fetch`, `sync`, `check`, `gap`,
-  `inbox draft`, `inbox import` and `inbox resolve` may write, `check` because it runs the
-  vendored script. The tools are registered explicitly and checked against the command
-  tree; docs/reference.md lists them, checked against `tools/list`, with the parameters a tool
-  does not take ([4_decisions.md](4_decisions.md#the-mcp-surface)). `health` (section 10) is
-  planned: it joins the registry with its command, with parity cases beside the others.
-  `setup` is the one documented exemption: it writes what an agent harness loads, and
-  STD-05 keeps that choice away from an agent.
+  `canon mcp`, `canon setup` and `canon completions` aside, each calling the same app and
+  returning the payload `--json` prints, and failing with the command's code. `lint`,
+  `status`, `health`, `upkeep`, `foresight`, `due`, `resolve`, `inbox list` and `inbox show`
+  read; `init`, `upkeep keep`, `upkeep close`, `adopt`, `amend`, `fetch`, `sync`, `check`,
+  `certify`, `baseline`, `gap`, `inbox draft`, `inbox import` and `inbox resolve` may write,
+  `check` because it runs the vendored script. The tools are registered explicitly and checked
+  against the command tree; docs/reference.md lists them, checked against `tools/list`, with
+  the parameters a tool does not take
+  ([4_decisions.md](4_decisions.md#the-mcp-surface)). `setup` and `completions` are the two
+  documented exemptions and are not MCP tools. `setup` writes what an agent harness loads, and
+  STD-05 keeps that choice away from an agent. `completions` prints a script for the owner's
+  shell, which no MCP client runs.
 
 The command line:
 
