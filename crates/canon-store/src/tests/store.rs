@@ -15,7 +15,20 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::error::Error;
+use crate::prune::{Step, install_probe};
 use crate::{DIAGNOSTIC_RETENTION, Store};
+
+/// What another process does to the oldest capture while it is pruned.
+enum Meddling {
+    /// Edits the file in place.
+    Edit,
+    /// Renames a file of its own over the capture.
+    Replace,
+    /// Writes through a descriptor it opened before the prune began.
+    HeldWrite,
+    /// Edits through a held descriptor, and saves a new file under the name.
+    HeldWriteAndNewFile,
+}
 
 /// A write held by another thread until this is dropped, as
 /// another process would hold it.
@@ -300,6 +313,122 @@ fn retention_removes_only_unchanged_files_canon_recorded_and_reports_the_rest() 
         saved.cleanup
     );
     assert_eq!(logs(&store).len(), DIAGNOSTIC_RETENTION + 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
+    use std::io::Write as _;
+
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let at = |offset: usize| base + time::Duration::seconds(i64::try_from(offset).unwrap());
+    let cases = [
+        (Step::Checked, Meddling::Edit),
+        (Step::Checked, Meddling::Replace),
+        (Step::Moved, Meddling::HeldWrite),
+        (Step::Moved, Meddling::HeldWriteAndNewFile),
+        (Step::Verified, Meddling::HeldWrite),
+        (Step::Verified, Meddling::HeldWriteAndNewFile),
+    ];
+    for (case, (when, meddling)) in cases.into_iter().enumerate() {
+        let temp = private_tempdir();
+        let store = Store::open(temp.path().join("data"));
+        let oldest = store
+            .save_diagnostic_at("scribe", at(0), b"capture 0")
+            .unwrap()
+            .path;
+        for offset in 1..DIAGNOSTIC_RETENTION {
+            store
+                .save_diagnostic_at("scribe", at(offset), b"capture")
+                .unwrap();
+        }
+        let new_file = matches!(meddling, Meddling::HeldWriteAndNewFile);
+        let mut held = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&oldest)
+            .unwrap();
+        let target = oldest.clone();
+        let spare = temp.path().join("spare");
+        install_probe(Some(Box::new(move |step, _| {
+            if step != when {
+                return;
+            }
+            match meddling {
+                Meddling::Edit => plant(&target, b"capture 0, by hand"),
+                Meddling::Replace => {
+                    plant(&spare, b"capture 0, by hand");
+                    std::fs::rename(&spare, &target).unwrap();
+                }
+                Meddling::HeldWrite => held.write_all(b", by hand").unwrap(),
+                Meddling::HeldWriteAndNewFile => {
+                    held.write_all(b", by hand").unwrap();
+                    plant(&target, b"a new note");
+                }
+            }
+        })));
+        let saved = store
+            .save_diagnostic_at("scribe", at(DIAGNOSTIC_RETENTION), b"fresh")
+            .unwrap();
+        install_probe(None);
+
+        let aside = oldest.with_extension("log.pruning");
+        let edited = if new_file { &aside } else { &oldest };
+        assert_eq!(
+            std::fs::read(edited).unwrap(),
+            b"capture 0, by hand",
+            "case {case}"
+        );
+        if new_file {
+            assert_eq!(std::fs::read(&oldest).unwrap(), b"a new note");
+        } else {
+            assert!(!aside.exists(), "case {case} leaves no second name");
+        }
+        assert_eq!(std::fs::read(&saved.path).unwrap(), b"fresh");
+        let reason = saved
+            .cleanup
+            .iter()
+            .find(|line| line.contains("changed since canon saved it; kept"))
+            .unwrap_or_else(|| panic!("case {case}: {:?}", saved.cleanup));
+        assert_eq!(
+            reason.contains(aside.to_str().unwrap()),
+            new_file,
+            "case {case}: {reason}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn retention_finishes_a_prune_that_was_interrupted_after_the_rename() {
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let at = |offset: usize| base + time::Duration::seconds(i64::try_from(offset).unwrap());
+    for edited in [false, true] {
+        let temp = private_tempdir();
+        let store = Store::open(temp.path().join("data"));
+        let oldest = store
+            .save_diagnostic_at("scribe", at(0), b"capture 0")
+            .unwrap()
+            .path;
+        for offset in 1..DIAGNOSTIC_RETENTION {
+            store
+                .save_diagnostic_at("scribe", at(offset), b"capture")
+                .unwrap();
+        }
+        let aside = oldest.with_extension("log.pruning");
+        std::fs::rename(&oldest, &aside).unwrap();
+        if edited {
+            plant(&aside, b"by hand");
+        }
+        let saved = store
+            .save_diagnostic_at("scribe", at(DIAGNOSTIC_RETENTION), b"fresh")
+            .unwrap();
+        assert!(!aside.exists());
+        assert_eq!(oldest.exists(), edited);
+        assert_eq!(saved.cleanup.is_empty(), !edited, "{:?}", saved.cleanup);
+        if edited {
+            assert_eq!(std::fs::read(&oldest).unwrap(), b"by hand");
+        }
+    }
 }
 
 #[cfg(unix)]

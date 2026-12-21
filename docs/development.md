@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-15
+updated_date: 2026-12-21
 ---
 
 # Development rules
@@ -72,7 +72,7 @@ The workspace has three crates — `canon -> canon-core -> canon-store` — buil
 - **Entry (`main`):** Reads arguments once and captures the environment once through `canon_core::capture_env()` (`Env::capture()` in `crates/canon-core/src/environment.rs`; STD-02 R7 keeps every environment read out of `canon`). Clippy refuses every other read of the process.
 - **Command handlers:** Map parsed arguments to the app's `Command`, call `app::<app>::exec` (one line forwarding to `cw_app::exec`), convert `Outcome` to a payload, render it, and settle the audit record; nothing else.
 - **Core (`canon-core`):** Holds the apps ([`crates/canon-core/src/app/`](../crates/canon-core/src/app/)), each implementing `cw_app::App`, plus `composition.rs`, which builds the runtime from the captured `Env`. A store-backed flow loads from one store read, decides with the app's pure `rule`, and commits in one store write.
-- **Working-tree I/O:** No crate calls `std::fs` outside `canon-core`'s `worktree/` module (STD-02 R47), the one place a repository's working tree is read or written.
+- **Working-tree I/O:** Only `canon-core`'s `worktree/` module (STD-02 R47) reads or writes a repository's working tree. No other production module calls `std::fs`, except `canon-store`'s `prune.rs`, which removes an old diagnostic without losing a concurrent edit.
 - **Store (`canon-store`):** `driver/sqlite/` configures the database (file and lock wait in `mod.rs`; `schema/` holds one module per table and the ordered step list) and returns `cw_sqlite::Db`. Each repository (one per record) holds SQL and row mapping; `contract/` holds record shapes; none holds an app's rule.
 - **Record access:** `canon-core` reaches stored records only through `snapshot.<record>()` and `tx.<record>()`.
 

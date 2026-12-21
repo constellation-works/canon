@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-21
 ---
 
 # Inbox
@@ -223,8 +223,8 @@ When a command exits non-zero or ends by signal:
 - **Shortened, overflowing, or incomplete stderr:** If stderr has multiple non-empty lines, a first line longer than 256 characters, exceeds the 64 KiB capture cap, or ends before EOF, `canon` keeps a bounded first-line preview (at most 256 characters) and appends an explicit marker that distinguishes display shortening from 64 KiB capture overflow, names the saved file path for retrieval, and never implies bytes beyond the 64 KiB capture cap were saved.
 - **Retrieval and permissions:** Saved diagnostics are written atomically to `<root>/diagnostics/<YYYYMMDD>T<HHMMSS>-<nanos>Z-<source>-<pid>-<seq>.log` (where `<source>` is `inbox-backend` or `scribe`), with `0700` directory and `0600` file permissions verified through `cw-fs`. Each file opens with capture metadata (`source`, `program`, `outcome`, `captured_bytes`, `capture_cap_bytes`, `capture_overflow`, `capture_complete`, and an explicit cap-overflow note when bytes beyond 64 KiB were discarded) followed by the entire redacted capture within the 64 KiB cap.
 - **Unsafe destinations and persistence failures:** Symlinks, non-directories, foreign owners, unsafe ancestors, or group/world-accessible modes on `<root>` or `<root>/diagnostics` are refused without writing. If saving fails, `canon` preserves the original command failure and error code and reports the persistence failure inline without claiming a saved copy.
-- **Retention:** Writes are serialized on `<root>/.diagnostics.lock`. Each save is recorded with its SHA-256 in `<root>/.diagnostics.manifest`. After each save, `canon` keeps the 20 newest recorded files and removes older recorded ones whose contents still match their record. The file just saved is never removed, even after a clock rollback.
-- **Files canon keeps and reports:** A file canon did not record, even one with a diagnostic name, is never removed. Neither is a recorded file edited since it was saved; it leaves the record. `canon` also keeps every file when the record cannot be read. Each of these, and any listing or removal failure, is reported after the saved path as `retention: …`, beside the command's own failure.
+- **Retention:** Writes are serialized on `<root>/.diagnostics.lock`. Each save is recorded with its SHA-256 in `<root>/.diagnostics.manifest`. After each save, `canon` keeps the 20 newest recorded files and removes older recorded ones whose contents still match their record. Each is renamed to `<name>.log.pruning` in the same directory, checked there, and only then deleted; the next save finishes a removal that was interrupted. The file just saved is never removed, even after a clock rollback.
+- **Files canon keeps and reports:** A file canon did not record, even one with a diagnostic name, is never removed. Neither is a recorded file edited or replaced since it was saved, even while retention is removing it; it leaves the record. It keeps its name, unless another file took that name meanwhile: then it stays as `<name>.log.pruning`, and the report gives that path. The one edit `canon` cannot keep is a write by a program that still holds the file open after `canon` has deleted it. `canon` also keeps every file when the record cannot be read. Each of these, and any listing or removal failure, is reported after the saved path as `retention: …`, beside the command's own failure.
 
 ## Storage, output and refusal codes
 
