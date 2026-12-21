@@ -113,6 +113,9 @@ fn the_board_lists_designs_by_id_and_refuses_ids_and_project_folders_that_break_
     // A repository with no project design is allowed (R18 binds one that keeps it).
     repo.board(&[("alpha", Some("DS-01"))], false).unwrap();
 
+    // A slug ending in `ds` before `-nn` carries no id token, so it is accepted.
+    repo.board(&[("records-01", Some("DS-01"))], false).unwrap();
+
     for (designs, vision, refusal) in [
         (&[("alpha", None)][..], true, "missing id"),
         (&[("alpha", Some("DS-1"))], true, "malformed id"),
@@ -122,6 +125,11 @@ fn the_board_lists_designs_by_id_and_refuses_ids_and_project_folders_that_break_
         (&[("alpha", Some("DS-01\nid: DS-02"))], true, "repeated id"),
         (
             &[("ds-05-alpha", Some("DS-05"))],
+            true,
+            "stays out of the folder's name",
+        ),
+        (
+            &[("ds-01-alpha", Some("DS-05"))],
             true,
             "stays out of the folder's name",
         ),
