@@ -4,12 +4,12 @@ reader: Developers and operators connecting an MCP client to canon.
 question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 ---
 
 # MCP server
 
-Run `canon mcp` to serve every `canon` command except `setup` (and `mcp` itself) as a Model Context Protocol tool over stdin and stdout until the client closes its input; this page lists each tool's access annotation and the three parameters that differ from the CLI.
+Run `canon mcp` to serve every `canon` command except `setup` and `completions` (and `mcp` itself) as a Model Context Protocol tool over stdin and stdout until the client closes its input; this page lists each tool's access annotation and the three parameters that differ from the CLI. `completions` is CLI-only: it prints a script for your shell, which no MCP client runs ([Shell completions](install.md#shell-completions)).
 
 ```sh
 canon --root <DIR> mcp

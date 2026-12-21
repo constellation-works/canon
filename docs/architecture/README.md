@@ -4,7 +4,7 @@ summary: How one canon invocation flows end to end through the three crates, wit
 reader: "Someone tracing a canon CLI or MCP invocation from entry to output"
 question: "How does one canon command flow through the three crates, and where is each crate documented?"
 created_date: 2026-11-25
-updated_date: 2026-12-18
+updated_date: 2026-12-21
 ---
 
 # Architecture overview
@@ -28,7 +28,7 @@ For why the code is shaped this way, see the feature design docs on the [feature
 One CLI invocation runs through seven stages, from process arguments to bytes on stdout:
 
 1. **Entry.** `main` in [canon](canon.md) asks [canon-core](canon-core.md) to capture the process environment once (`capture_env`), reads the arguments once, and hands both to `canon::run`.
-2. **Parse and decide.** `run` probes the streams, parses arguments with clap, lets `cw-cli` decide output mode, colour, and width from the probe and captured environment, opens the output sink, checks global flag conflicts, and starts logging.
+2. **Parse and decide.** `run` probes the streams, parses arguments with clap, lets `cw-cli` decide output mode, colour, and width from the probe and captured environment, opens the output sink, checks global flag conflicts, and starts logging. `completions` ends here: `run` checks the global flags and writes the script, with no logging, runtime or audit record.
 3. **Compose.** `canon_core::start` resolves the data directory from `--root` and the environment, prepares a `Store` handle in [canon-store](canon-store.md) without doing I/O yet, and builds the `Runtime` (store, `PATH`, mirror and check settings, captured environment, clock, and audit log).
 4. **Execute.** The command handler maps parsed arguments to its app's `Command` and calls `app::<app>::exec`, forwarding to the kit's chokepoint, `cw_app::exec`. The chokepoint writes the audit start line for a mutating command, runs the app's flow, and returns the outcome with its pending audit record.
 5. **Store work.** `inbox` uses either `canon-store` or a configured command backend; `setup` records installation receipts in `canon-store`. Store-backed flows read through `Store::read` (or `read_before_write`), decide with pure rules, and commit in one `Store::write` transaction using private record repositories, except `setup`: it commits its decision in one `Store::write` before file writes (`Decision::start` → `setup().decide`), then publishes the receipt rows and retires the decision in a second `Store::write` after file writes (`Decision::apply` → `setup().replace`).
@@ -39,4 +39,4 @@ One CLI invocation runs through seven stages, from process arguments to bytes on
 
 `canon mcp` enters the same path at step 3: `start` builds the `Runtime`, and `cw-mcp` serves tools on stdin and stdout. Each tool's input is its command's clap `Args`, and every call runs the same handler and `exec`, returning what `--json` prints (with audit warnings carried in `warnings`).
 
-All commands except `setup` (excluded so an agent cannot edit its own harness configuration, STD-05) and `mcp` itself are exposed as MCP tools.
+All commands except `setup` (excluded so an agent cannot edit its own harness configuration, STD-05), `completions` (CLI-only: it prints a script for the owner's shell) and `mcp` itself are exposed as MCP tools.
