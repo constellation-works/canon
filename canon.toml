@@ -24,6 +24,12 @@ decision = "docs/design/0-canon/4_decisions.md#a-running-canon-mcp-server-is-not
 
 [[adopt.deviation]]
 kind = "waiver"
+scope = "A file another program puts at canon's own .log.pruning name while an old diagnostic is removed."
+rule = "STD-03@3 §R29"
+decision = "docs/design/0-canon/4_decisions.md#pruning-an-old-diagnostic-trusts-its-private-name"
+
+[[adopt.deviation]]
+kind = "waiver"
 scope = "Status, upkeep and health freshness readings of adopter clones."
 rule = "STD-03@3 §R32"
 decision = "docs/design/0-canon/4_decisions.md#status-reads-each-clone-as-of-its-last-fetch-and-says-when-that-was"

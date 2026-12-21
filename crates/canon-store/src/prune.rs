@@ -8,6 +8,11 @@
 //! before the rename is saved too. Anything else goes back to its own name,
 //! never over a file written there since (STD-03 R29).
 //!
+//! The private name itself is trusted: a file another program puts there
+//! during a removal can be lost. That is a recorded deviation from R29
+//! (`docs/design/0-canon/4_decisions.md`, "Pruning an old diagnostic trusts
+//! its private name").
+//!
 //! The one module of the store that names `std::fs`: `cw_fs` has no rename
 //! that keeps the inode and no read of a held descriptor.
 
