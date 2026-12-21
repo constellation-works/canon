@@ -69,7 +69,7 @@ Each generated `check.sh` embeds the SHA-256 of the `canon.lock` that the same s
 
 Selected rule scripts run only after the integrity stage passes, and they keep their own dependencies. A script may call `git` (the STD-11 script does when `git` is available, with a fallback) or reach a network; `check.sh` neither provides nor blocks that, so the full run is offline and git-free only when the selected scripts are.
 
-If you adopt a standard with a Python script (`checks/<name>.py`), `python3` must be on `PATH`. `check.sh` runs it as `python3 -I -B <script>`; a missing `python3` is recorded as a check that cannot run (exit 2 when no other script produces findings, never treated as findings).
+If you adopt a standard with a Python script (`checks/<name>.py`), `python3` must be on `PATH`. `check.sh` runs it as `python3 -I -B <script>`; a missing `python3` is recorded as a check that cannot run (exit 2 unless a finding fails the run, and never treated as a finding).
 
 ## Comparing findings with canon.baseline
 
@@ -85,7 +85,7 @@ When a `canon.baseline` file sits beside `canon.toml` ([format.md §7.1](../form
 | `canon.baseline` is a symlink or not a regular file | 2 | Fails before running rule scripts |
 | Unreadable baseline, malformed line (including CRLF), or duplicate key | 2 | Reported as cannot run |
 
-A baseline read or parse error alongside a script that exits 1 without printing a finding line exits 2 with both diagnostics. A baseline error exits 2 even when a script prints structured findings.
+A baseline read or parse error alongside a script that exits 1 without printing a finding line exits 2 with both diagnostics. A baseline error exits 2 even when a script prints structured findings. Without a baseline error, findings that fail the run take precedence over a script that cannot run: when another script's findings fail the run, `check.sh` exits 1 and prints the cannot-run line with them. Plain `canon check` then reports `check_failed` (exit 1), and [`canon check --by-rule`](#counting-findings-with---by-rule) reports `check_cannot_run` (exit 2) for the same run.
 
 `canon lint` validates `canon.baseline` for entries whose rule has no `[[adopt.deviation]]` (`baseline_no_deviation`), malformed lines (`baseline_malformed`) and repeated rule-and-path keys (`baseline_duplicate`). [`canon baseline`](#writing-canonbaseline-with-canon-baseline) writes the file, and [`canon check --base`](#refusing-a-raised-baseline-with---base) refuses an entry raised since a base commit.
 
@@ -264,8 +264,9 @@ With `--json`, `check` returns one object:
 | Exit | Code | Payload | Cause |
 |---|---|---|---|
 | 0 | — | yes | Vendored copy intact, managed block valid and rule checks clean |
-| 1 | `check_failed` | yes | Changed, added or removed file; mismatched `canon.lock`; missing or altered block; or rule findings |
+| 1 | `check_failed` | yes | Changed, added or removed file; mismatched `canon.lock`; missing or altered block; or rule findings that fail the run ([Comparing findings](#comparing-findings-with-canonbaseline)) |
 | 2 | `check_cannot_run` | yes | Script exited 2 (or another code besides 0 or 1), no SHA-256 tool, signal, 600 s deadline or interrupted |
+| 2 | `check_cannot_run` | yes | A script exited 1 without a finding line, a script could not run (such as a missing `python3`), or `canon.baseline` could not be read or parsed, with no finding that fails the run; a `canon.baseline` read or parse error exits 2 even with findings |
 | 2 | `check_cannot_run` | no | Missing `<path>/check.sh` (run `canon sync`), or `sh` could not be started |
 | 2 | `canon_url_unsupported`, `canon_url_invalid` | no | An explicit `--to` whose declared URL uses an unsupported mirror transport, or an explicit `--to`/`--canon` with an invalid declared URL; with `--canon` the URL is validated before the clone is read, but an unsupported mirror transport alone does not block a readable clone |
 | 1 | `path_link` | no | `check.sh` (or a directory on its path) or `canon.lock` is a symbolic link |

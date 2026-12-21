@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-18
+updated_date: 2026-12-21
 ---
 
 # The canon format, versions 1 and 2
@@ -492,8 +492,8 @@ repository root. Format 2 runs the scripts selected under section 9.10.
 | Exit | Meaning |
 |---|---|
 | `0` | Intact and clean |
-| `1` | A file changed, added or removed, a lock other than the bound one, no managed block or one that differs from the generated one, or a check found something |
-| `2` | No SHA-256 tool, or a check that could not run and none that found something |
+| `1` | A file changed, added or removed, a lock other than the bound one, no managed block or one that differs from the generated one (these stop the run before any script runs), or a check found something that fails the run ([7.1](#71-canonbaseline)) |
+| `2` | No SHA-256 tool, or once the integrity stage passes, a `canon.baseline` that is not a regular file or cannot be read or parsed (even alongside findings), or a check that could not run and no finding that fails the run |
 
 ### Limits of the integrity check
 
@@ -607,7 +607,7 @@ no canon binary.
 | A finding with no entry | Fails (exit 1) and is printed |
 | A path with fewer findings than its entry, or an entry whose path has none | Passes, with a notice that the baseline can be lowered |
 | No `canon.baseline` | Any finding fails |
-| A script that exits 1 and prints no finding line | Fails, whatever the baseline holds |
+| A script that exits 1 and prints no finding line | Exits 2 (cannot run), unless another script's findings fail the run (exit 1); a baseline error keeps exit 2 (see below) |
 
 Counts are per file: a change that fixes one finding and adds another in the same file passes.
 
@@ -622,10 +622,16 @@ Each of these is a check that cannot run (exit 2):
 A `canon.baseline` that is not a regular file, a symbolic link included, exits 2 before any
 script runs.
 
-If one of those three errors occurs together with a script that exits 1 without printing a
-finding line, the script failure takes precedence: `check.sh` exits 1 and still prints the
-baseline diagnostic. Otherwise, that baseline error exits 2, including when a script prints
-structured findings.
+A baseline error outranks the script results of a run. When one of those three errors occurs,
+`check.sh` exits 2 and prints its diagnostic, even if a script exits 1 without printing a
+finding line or prints structured findings: the findings are not compared with the baseline,
+so they cannot fail the run.
+
+Without such an error, a script that exits 1 without a finding line is a check that cannot
+run, and so is any other script that cannot run. Findings that fail the run take precedence
+over that. When another script's findings fail the run, `check.sh` exits 1 and prints both
+the findings and the cannot-run line. Findings that stay within `canon.baseline` do not fail
+the run, so the run exits 2.
 
 #### Writing and ratcheting the baseline
 
