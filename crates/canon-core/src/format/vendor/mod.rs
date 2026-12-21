@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 use super::config::Adopt;
 use super::{File, FileKind, Tree, frontmatter, standard_id};
 
+pub(crate) use checksum::digest;
+
 /// The file `canon.lock` is written to, under `path`.
 pub const LOCK: &str = "canon.lock";
 

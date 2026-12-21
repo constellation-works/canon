@@ -32,7 +32,7 @@ pub(super) fn text(files: &Tree) -> String {
 }
 
 /// The lowercase hex SHA-256 of `bytes`.
-pub(super) fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         let _infallible = write!(out, "{byte:02x}");

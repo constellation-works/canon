@@ -2,10 +2,8 @@
 //! while unchanged, or created without replacing anything, with the rollback
 //! of a failed create, and the permissions a write keeps or gives.
 
-use sha2::{Digest as _, Sha256};
 #[cfg(test)]
 use std::cell::Cell;
-use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +16,7 @@ use super::probe::{
     undo_cleanup_failure,
 };
 use super::{Error, Mode, Worktree};
+use crate::format::vendor::digest;
 
 /// Distinguishes the temporary files of concurrent writes in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -121,13 +120,7 @@ impl Worktree {
             path: aside.to_owned(),
             source,
         })?;
-        let actual_digest = Sha256::digest(&aside_bytes).iter().fold(
-            String::with_capacity(64),
-            |mut text, byte| {
-                let _infallible = write!(text, "{byte:02x}");
-                text
-            },
-        );
+        let actual_digest = digest(&aside_bytes);
         if actual_digest == expected_digest {
             std::fs::remove_file(&aside_full).map_err(|source| Error::Io {
                 path: aside.to_owned(),
