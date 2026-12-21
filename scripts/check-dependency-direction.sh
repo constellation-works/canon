@@ -326,7 +326,9 @@ ban "$STORE"         '^[[:space:]]*pub[[:space:]]+(fn|struct|enum|type|use|const
 
 # Core: apps and composition. Nothing in the core touches a file or
 # a process; it reaches the data directory through the store (R5).
-ban "$CORE"          'std::net|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b'  "the core reaches files only through canon-store"
+# An address type of `std::net` (`Ipv6Addr`) only parses text; every other name
+# there opens or resolves a socket.
+ban "$CORE"          'std::net(::[^I]|[^:]|$)|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b'  "the core reaches files only through canon-store"
 # The record-access seam: the core reaches a record only through
 # snapshot.<record>() and tx.<record>(). The store's `repository` module is
 # private, so a repository path from the core does not compile: visibility
