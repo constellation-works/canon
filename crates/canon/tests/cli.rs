@@ -89,7 +89,7 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
     assert!(wide.stderr.is_empty() && narrow.stderr.is_empty());
     let rendered = support::text(&wide.stdout);
     assert!(rendered.contains("Canon:\n  init "), "{rendered}");
-    assert!(rendered.contains("Help:\n  help "), "{rendered}");
+    assert!(rendered.contains("Help:\n  completions "), "{rendered}");
     assert!(rendered.contains(" Print this message"), "{rendered}");
 }
 

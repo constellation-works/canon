@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-18
+updated_date: 2026-12-20
 status: Accepted
 feature: 0-canon
 type: design
@@ -261,6 +261,8 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
   would choose what its own harness loads: an escalation of its own configuration that
   STD-05 keeps away from an agent's input. The owner installs it from a shell. `NOT_TOOLS` in
   `tool_parity.rs` names it, so the exemption is tested, not just an absence.
+- `canon completions` is not a tool: it prints a completion script for the owner's shell,
+  which no MCP client runs. `NOT_TOOLS` names it too.
 - A tool's parameters are its command's arguments, with exceptions where a
   client must not reach past the tool's input:
   - `amend` and `inbox_draft` take the change itself as `change`, not `--input FILE`: a tool
