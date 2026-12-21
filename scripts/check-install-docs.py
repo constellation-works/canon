@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Check that no document runs a downloaded install.sh before verifying it.
+
+Reads the shell blocks and inline code of the user and release documents. A
+`curl` of a URL must be HTTPS-only, redirects included, and must not feed a
+shell. A block that runs `install.sh` for a release must first verify the
+signature of the checksum list, then compare install.sh with that list, and stop
+at the first failure. `crates/canon/tests/install_doc.rs` runs the blocks.
+"""
+
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parent.parent
+PATTERNS = ("*.md", "docs/*.md", "docs/reference/**/*.md", "npm/*.md", "plugin/**/*.md")
+# Generated from released changes, so it describes commands and gives none.
+SKIPPED = {"CHANGELOG.md"}
+HTTPS_ONLY = ("--proto '=https'", "--proto-redir '=https'")
+# A fence left open runs to the end, so its commands are still read.
+FENCE = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*\n(.*?)(?:^[ \t]*\1[ \t]*$|\Z)", re.M | re.S)
+RUNS = re.compile(r"\b(?:sh|bash)\s+[^\s|;&]*install\.sh\"?\s+(?!--help\b)[^\s`]")
+STEPS = (
+    ("set -e", re.compile(r"^\s*set -eu?\b", re.M)),
+    ("verify the signature of canon-checksums.txt", re.compile(
+        r"^\s*openssl dgst -sha256 -verify \S+ -signature canon-checksums\.txt\.sig "
+        r"canon-checksums\.txt$", re.M)),
+    ("compare install.sh with canon-checksums.txt", re.compile(
+        r"^\s*test .*\binstall\.sh\b.*canon-checksums\.txt\)\" \|\|\s*\{.*exit 1; \}$", re.M)),
+)
+
+
+def commands(text):
+    """Each fenced block, then each inline code span, with continued lines joined."""
+    blocks = [match[2] for match in FENCE.finditer(text)]
+    spans = re.findall(r"`([^`\n]+)`", FENCE.sub("", text))
+    for code in blocks + spans:
+        code = re.sub(r"\\\n\s*", "", code)
+        yield re.sub(r"\|\|\n\s*", "|| ", code)
+
+
+def problems(code):
+    for line in code.splitlines():
+        if not re.search(r"\bcurl\s+-", line):
+            continue
+        if any(flag not in line for flag in HTTPS_ONLY):
+            yield "curl without " + " ".join(HTTPS_ONLY)
+        if re.search(r"\|\s*(?:sudo\s+)?(?:sh|bash)\b", line):
+            yield "curl piped into a shell"
+    run = RUNS.search(code)
+    if not run:
+        return
+    position = 0
+    for name, step in STEPS:
+        found = step.search(code, position, run.start())
+        if not found:
+            yield f"install.sh runs without first having: {name}"
+            return
+        position = found.end()
+
+
+def main():
+    errors = []
+    documents = sorted({path for pattern in PATTERNS for path in ROOT.glob(pattern)})
+    for path in documents:
+        if path.name in SKIPPED:
+            continue
+        for code in commands(path.read_text(encoding="utf-8")):
+            errors += [f"{path.relative_to(ROOT)}: {problem}" for problem in problems(code)]
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"install commands: {len(documents)} documents checked")
+
+
+if __name__ == "__main__":
+    main()

@@ -41,6 +41,7 @@ STATUS = {"open": "open", "drafted": "triaged", "applied": "resolved", "rejected
 # marker-like fence. So a match may not have a later marker block after it.
 KEY_LABEL = "Add key: "
 _KEY = re.compile(r"^[0-9a-f]{64}\Z")
+_ITEM_ID = re.compile(r"[A-Za-z0-9._:][A-Za-z0-9._:-]{0,63}")
 _BLOCK = re.compile(r"^(?:" + re.escape(KEY_LABEL) + r"([0-9a-f]{64})\n)?" + re.escape(MARKER)
                     + r"\n```json\n(?!.*^" + re.escape(MARKER) + r"\n```json\n)(.*)\n```\s*\Z",
                     re.S | re.M)
@@ -201,8 +202,13 @@ def _order(friction_id):
     return (int(digits.group(1)) if digits else 0, friction_id)
 
 
+def is_item_id(value):
+    """Whether `value` is an item id canon accepts: never one a command line reads as an option."""
+    return isinstance(value, str) and _ITEM_ID.fullmatch(value) is not None
+
+
 def _id(value):
-    if not isinstance(value, str) or not re.match(r"^[A-Za-z0-9._:-]{1,64}$", value):
+    if not is_item_id(value):
         raise ToolError("item_not_found", "no inbox item %r" % (value,))
     return value
 

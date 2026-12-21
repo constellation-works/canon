@@ -19,7 +19,7 @@ from unittest import mock
 import support
 from canon_orbit import canon_cli, cli, context, inbox_backend, orbit_cli, process, schema
 from canon_orbit.errors import ToolError
-from canon_orbit.tools import drift, misses, notes, resolve, sync
+from canon_orbit.tools import drift, intake, misses, notes, resolve, sync
 
 
 class Schemas(unittest.TestCase):
@@ -448,6 +448,89 @@ class Inbox(unittest.TestCase):
             canon_cli.prepare_data_root(root)
             with open(path, encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), config)
+
+class ItemIds(unittest.TestCase):
+    """An id is a token a command line cannot read as an option."""
+    REFUSED = ["-", "-1", "-x", "--help", "--rejected", "", "a b", "a/b", "FR-1\n", "a" * 65, 7]
+
+    def test_the_backend_refuses_an_id_outside_the_token(self):
+        for good in ("FR-0001", "42", "a.b_c:d-", "a" * 64):
+            self.assertEqual(inbox_backend._id(good), good)
+        for bad in self.REFUSED:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ToolError) as caught:
+                    inbox_backend._id(bad)
+                self.assertEqual(caught.exception.code, "item_not_found")
+
+    def test_intake_files_nothing_for_an_id_outside_the_token(self):
+        ctx = mock.Mock(config={"decision_crew": "owner"})
+        for bad in self.REFUSED:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ToolError) as caught:
+                    intake._file_all(ctx, [{"id": "FR-0001"}, {"id": bad}], {})
+                self.assertEqual(caught.exception.code, "item_bad")
+                with self.assertRaises(ToolError):
+                    intake.amend_payload({"id": bad}, "T-1")
+        ctx.orbit.call.assert_not_called()
+
+    def test_the_amend_task_commands_pass_the_id_as_a_value(self):
+        text = intake.amend_payload({"id": "FR-0001"}, "T-1")["description"]
+        commands = re.findall(r"`(canon [^`]*FR-0001[^`]*)`", text)
+        self.assertEqual(len(commands), 5)
+        for command in commands:
+            self.assertRegex(command, r"( -- |--item=)FR-0001$")
+
+
+class SyncTargets(unittest.TestCase):
+    """The workspace files a sync reads and writes: never git's own, never through a link."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = os.path.realpath(temp.name)
+
+    def write(self, relative, text="text\n"):
+        path = os.path.join(self.root, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(text)
+
+    def link(self, target):
+        path = os.path.join(self.root, "AGENTS.md")
+        if os.path.lexists(path):
+            os.remove(path)
+        os.symlink(target, path)
+
+    def test_the_instruction_file_is_never_a_git_file(self):
+        # `.git` as a linked worktree's or a submodule's file, then as a directory.
+        for target in (".git", "sub/.git", "upper/.GIT", "main/.git/config"):
+            self.write(target)
+            self.link(target)
+            with self.subTest(target=target):
+                with self.assertRaises(ToolError) as caught:
+                    sync.instruction_target(self.root)
+                self.assertEqual(caught.exception.code, "path_outside_workspace")
+
+    def test_the_root_git_directory_is_refused(self):
+        self.write(".git/config")
+        self.link(".git/config")
+        with self.assertRaises(ToolError) as caught:
+            sync.instruction_target(self.root)
+        self.assertEqual(caught.exception.code, "path_outside_workspace")
+
+    def test_an_ordinary_link_and_a_near_name_still_resolve(self):
+        for target in ("docs/guide.md", ".github/AGENTS.md", "x.git/AGENTS.md"):
+            self.write(target)
+            self.link(target)
+            self.assertEqual(sync.instruction_target(self.root), os.path.join(self.root, target))
+
+    def test_a_vendored_directory_behind_a_link_is_refused(self):
+        self.write("elsewhere/standards/README.md")
+        os.symlink("elsewhere", os.path.join(self.root, "docs"))
+        with self.assertRaises(ToolError) as caught:
+            sync._stage(mock.Mock(state=self.root), self.root)
+        self.assertEqual(caught.exception.code, "path_outside_workspace")
+
 
 class SyncWriteBack(unittest.TestCase):
 

@@ -22,7 +22,7 @@ pub enum InboxError {
     /// The id was neither a positive integer up to [`ItemId::MAX`] nor a
     /// backend's token.
     #[error(
-        "invalid item id {0:?}: expected a positive integer such as 1, or a backend's id of 1 to 64 letters, digits, '.', '_', ':' and '-'"
+        "invalid item id {0:?}: expected a positive integer such as 1, or a backend's id of 1 to 64 letters, digits, '.', '_', ':' and '-', not starting with '-'"
     )]
     InvalidId(String),
     /// A text field was empty or only whitespace.
@@ -87,7 +87,8 @@ pub enum InboxError {
 /// An item's identifier. The built-in store assigns a positive integer up
 /// to [`ItemId::MAX`] when the item is filed and never reuses it; a command
 /// backend names its items its own way, with a token of 1 to 64 letters,
-/// digits, `.`, `_`, `:` and `-`. Digits alone are a number when they are
+/// digits, `.`, `_`, `:` and `-` that does not start with `-`, so a command
+/// line never reads an id as an option. Digits alone are a number when they are
 /// one in its single spelling (no leading zero, 1 to [`ItemId::MAX`]), so a
 /// number never has two spellings; other digits (`007`, `0`, past the
 /// maximum) are a backend's token.
@@ -138,7 +139,7 @@ impl FromStr for ItemId {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let invalid = || InboxError::InvalidId(s.to_owned());
-        if s.is_empty() || s.len() > Self::TOKEN_MAX {
+        if s.is_empty() || s.len() > Self::TOKEN_MAX || s.starts_with('-') {
             return Err(invalid());
         }
         let number = s
