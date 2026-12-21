@@ -11,8 +11,8 @@ use crate::error;
 use canon_core::env::{FORMAT, ROOT};
 use canon_core::{APP, Error};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use cw_cli::Format;
 use cw_cli::help::{self, Group};
+use cw_cli::{Format, completion};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -59,9 +59,20 @@ const GROUPS: &[Group<'_>] = &[
     },
     Group {
         heading: "Help",
-        commands: &["help"],
+        commands: &["completions", "help"],
     },
 ];
+
+/// The kit's completions subcommand's name.
+const COMPLETIONS: &str = "completions";
+
+const COMPLETIONS_EXAMPLES: &str = "\
+Examples:
+  canon completions zsh
+  canon completions fish
+
+The script goes to stdout as is, whatever the output format. Save it where
+your shell loads completions, such as a directory on zsh's fpath as _canon.";
 
 const MCP_EXAMPLES: &str = "\
 Examples:
@@ -94,10 +105,24 @@ impl Cli {
     pub(crate) fn parse_args(
         args: &[OsString],
         help_width: Option<usize>,
-    ) -> Result<Self, clap::Error> {
+    ) -> Result<Parsed, clap::Error> {
         let matches = root(help_width).try_get_matches_from(args)?;
-        Self::from_arg_matches(&matches)
+        if matches.subcommand_name() == Some(COMPLETIONS) {
+            return Ok(Parsed::Completions(matches));
+        }
+        Self::from_arg_matches(&matches).map(|cli| Parsed::Cli(Box::new(cli)))
     }
+}
+
+/// What a command line parsed to: a command, or the kit's `completions`
+/// subcommand, which needs no data directory and is answered before the
+/// runtime starts.
+#[derive(Debug)]
+pub(crate) enum Parsed {
+    /// A command and its global flags.
+    Cli(Box<Cli>),
+    /// `completions <shell>`, with the matches the kit reads it from.
+    Completions(clap::ArgMatches),
 }
 
 /// Arguments to `mcp`: none of its own; `--root` picks the data directory
@@ -220,10 +245,22 @@ fn format_help() -> String {
     )
 }
 
-/// The command tree with its root help grouped by the kit, wrapped to
-/// `help_width` (`None` keeps one line per command).
+/// The command tree with the kit's `completions <shell>` mounted and its
+/// root help grouped by the kit, wrapped to `help_width` (`None` keeps one
+/// line per command).
 fn root(help_width: Option<usize>) -> clap::Command {
-    help::grouped(Cli::command(), GROUPS, help_width)
+    let completions = completion::command()
+        .mut_arg("shell", |arg| {
+            arg.help("The shell to print completions for")
+        })
+        .after_help(COMPLETIONS_EXAMPLES);
+    help::grouped(Cli::command().subcommand(completions), GROUPS, help_width)
+}
+
+/// The command tree a completion script is generated from: [`root`] without
+/// `--version`, which the kit's copy of the visible tree cannot carry.
+pub(crate) fn completion_root() -> clap::Command {
+    root(None).disable_version_flag(true)
 }
 
 /// The format a command line that failed to parse asked for, so the usage

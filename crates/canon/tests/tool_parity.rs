@@ -35,8 +35,9 @@ use support::{CommandDeadline as _, Fixture};
 
 /// The commands that are not tools, each recorded in 4_decisions, "The MCP
 /// surface": `setup` writes what the client's own harness loads, so a tool
-/// would let an agent choose its own configuration (STD-05).
-const NOT_TOOLS: [&str; 1] = ["setup"];
+/// would let an agent choose its own configuration (STD-05), and
+/// `completions` prints a script for the owner's shell, which no client runs.
+const NOT_TOOLS: [&str; 2] = ["setup", "completions"];
 
 /// When every fixture commit is made.
 const COMMITTED: &str = "2026-11-01T12:00:00Z";

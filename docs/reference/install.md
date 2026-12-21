@@ -1,10 +1,10 @@
 ---
 type: guide
-summary: How to install canon through npm, a release binary, or from source, and what canon --version prints.
+summary: How to install canon through npm, a release binary, or from source, what canon --version prints, and how to load shell completions.
 reader: "Someone installing canon on a workstation or in CI, or checking which build is installed"
 question: "How do you install canon, and what does canon --version report?"
 created_date: 2026-12-10
-updated_date: 2026-12-14
+updated_date: 2026-12-20
 ---
 
 # Install
@@ -73,3 +73,13 @@ The [MCP server](mcp.md) reports that same version-and-commit string without the
 | Checksum list or signature missing, or the signature does not verify | The list must be signed by the canon release key before any checksum in it is trusted |
 | List does not name the binary exactly once, or the digest is invalid or mismatched | Requires one entry of 64 lowercase hex digits matching the downloaded binary |
 | Destination is a link or directory | Refuses to replace a symlink or directory at `$CANON_INSTALL_DIR/canon` |
+
+## Shell completions
+
+`canon completions <shell>` prints a completion script for `bash`, `zsh` or `fish` to stdout. Save it where your shell loads completions, for example as `_canon` in a directory on zsh's `fpath`:
+
+```sh
+canon completions zsh
+```
+
+Regenerate the script after an upgrade so new commands and flags complete.

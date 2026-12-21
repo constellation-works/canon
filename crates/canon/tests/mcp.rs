@@ -55,11 +55,12 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
         .filter(|(path, cmd)| {
             // A command with subcommands is a tool too when it runs on
             // its own, as `upkeep` lists a pass's candidates.
-            // `setup` is the one command that is no tool, recorded in
-            // 4_decisions, "The MCP surface"; tool_parity names it.
+            // `setup` and `completions` are the commands that are no tool,
+            // recorded in 4_decisions, "The MCP surface"; tool_parity names them.
             path != "canon"
                 && path != "canon mcp"
                 && path != "canon setup"
+                && path != "canon completions"
                 && (cmd.get_subcommands().next().is_none()
                     || cmd.is_args_conflicts_with_subcommands_set())
         })
