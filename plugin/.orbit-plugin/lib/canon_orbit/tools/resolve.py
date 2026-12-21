@@ -14,7 +14,7 @@ SELECTOR_KINDS = ("file:", "dir:", "symbol:")
 TEXT_LIMIT = 100000
 
 
-def resolve(ctx, tags=None, paths=None, text=None, standard=None, as_of=None):
+def resolve(ctx, tags=None, paths=None, text=None, standard=None):
     """canon's resolve payload for the calling workspace."""
     args = ["resolve", "--dir=" + ctx.workspace_root]
     paths = [check_path(ctx.workspace_root, path) for path in paths or ()]
@@ -26,8 +26,6 @@ def resolve(ctx, tags=None, paths=None, text=None, standard=None, as_of=None):
         args.append("--text=" + text[:TEXT_LIMIT])
     if standard:
         args.append("--standard=" + standard)
-    if as_of:
-        args.append("--as-of=" + as_of)
     payload, _ = ctx.canon.call(args, cwd=ctx.workspace_root)
     return payload
 

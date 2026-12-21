@@ -19,7 +19,6 @@ from . import resolve as resolve_tool
 
 TAG = "standards"
 TERMINAL = ("done", "archived", "rejected")
-OPEN = ("proposed", "backlog", "in-progress", "review", "blocked", "someday")
 SOURCES = ("filer", "pilot", "review")
 TASK_FIELDS = ["id", "status", "title", "description", "acceptance_criteria", "tags",
                "context_files", "comments", "pilot_notes"]
@@ -107,20 +106,16 @@ def bind_one(ctx, pins, task_id, review=None):
         unchanged.append(_unchanged(task["id"], plan))
     else:
         unbound.append({"task_id": task["id"], "errors": plan["errors"]})
-    return _output("single", 1, written, unchanged, unbound, [], [], False, None)
-
-
-def _output(mode, limit, written, unchanged, unbound, waiting, failed, truncated, report):
     return {
-        "mode": mode,
-        "limit": limit,
+        "mode": "single",
+        "limit": 1,
         "written": written,
         "unchanged": unchanged,
         "unbound": unbound,
-        "waiting": waiting,
-        "failed": failed,
-        "list_truncated": truncated,
-        "report": report,
+        "waiting": [],
+        "failed": [],
+        "list_truncated": False,
+        "report": None,
     }
 
 
