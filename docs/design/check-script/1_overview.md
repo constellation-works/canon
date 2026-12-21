@@ -1,8 +1,9 @@
 ---
 title: "Overview: check script"
+id: DS-04
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 status: Accepted
 feature: check-script
 type: design

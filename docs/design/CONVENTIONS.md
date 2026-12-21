@@ -5,7 +5,7 @@ status: Accepted
 type: design
 summary: How a feature's design docs under docs/design/ are laid out, what their frontmatter carries, and what earns a decision entry.
 created_date: 2026-09-26
-updated_date: 2026-12-17
+updated_date: 2026-12-21
 ---
 
 # Design Doc Conventions
@@ -62,8 +62,15 @@ above with these differences:
 A feature design adds `3_vision.md` when its shape is not settled, in the same form. No
 vision carries a Prior Work or What May Be Distinctive section.
 
-Feature designs are to carry ids `DS-01` onward in the order they began. Those ids are
-not assigned yet.
+### Design ids
+
+Every entry doc carries `id`, a permanent `DS-nn` number given in the order designs begin
+(STD-06 R18). A new design takes the next number after the highest one on the
+[feature board](FEATURES.md#by-id). An id is never changed or reused, so an archived design
+keeps its own, and it stays out of the folder's name. Archive a design rather than delete it:
+once the highest design is deleted, the board no longer shows that its number was used.
+`make feature-board` refuses a missing, malformed, repeated or duplicate id, an id in the
+folder's name, and a project folder that is misnamed or has no `3_vision.md`.
 
 ## 2. Frontmatter and sections
 
