@@ -126,7 +126,9 @@ date documents on either side of UTC.
 
 Deviation from STD-09@8 §R29 and STD-06@8 §R4 for the date window only: a
 document whose body differs from the base may keep the base's
-`updated_date` when that date is yesterday, today or tomorrow in UTC.
+`updated_date` when that date is yesterday, today or tomorrow in UTC. The day
+on either side is for time zones only: a writer ahead of or behind UTC has a
+different date for the same moment.
 `CHECK_DOC_FRONTMATTER_TODAY` replaces today for a test. Where a base ref
 resolves, the content-edit check refuses an unchanged date outside the window,
 and a date earlier than the base's inside or outside it. The script refuses
@@ -142,6 +144,8 @@ catches every unchanged one.
   next, so an edit a day after the last one passes with yesterday's date.
 - Cost: inside the window, a writer who forgets to move the date is not
   told.
+- If a second repository needs the same window, the rule belongs in STD-09
+  and STD-06, and this deviation ends.
 
 ## Environment settings fall back rather than refuse
 
