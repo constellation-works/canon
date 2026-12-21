@@ -30,17 +30,6 @@ use crate::format::is_plain_segment;
 use error::classify;
 
 pub use error::Error;
-#[expect(
-    unused_imports,
-    reason = "kept at its path as before the split; no unit in the crate names it yet"
-)]
-pub(crate) use lock::RootLock;
-#[cfg(test)]
-#[expect(
-    unused_imports,
-    reason = "kept at its path as before the split; no unit in the crate names it yet"
-)]
-pub(crate) use probe::UndoCleanupProbe;
 #[cfg(test)]
 pub(crate) use probe::{
     clear_after_stamp, fail_dir_removal_when, fail_next_create_after_link, fail_sync_at,
@@ -66,42 +55,6 @@ impl Worktree {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self { root }
-    }
-
-    /// Resolve a destination, including missing components, against the current directory.
-    /// Existing links are followed before processing later parent components.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`] when an existing component cannot be resolved.
-    pub fn resolve_destination(path: &Path) -> Result<PathBuf, Error> {
-        let mut resolved = std::fs::canonicalize(".").map_err(|source| Error::Io {
-            path: ".".to_owned(),
-            source,
-        })?;
-        for component in path.components() {
-            match component {
-                Component::Prefix(_) | Component::RootDir => resolved.push(component.as_os_str()),
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    resolved.pop();
-                }
-                Component::Normal(name) => {
-                    resolved.push(name);
-                    match std::fs::canonicalize(&resolved) {
-                        Ok(found) => resolved = found,
-                        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(source) => {
-                            return Err(Error::Io {
-                                path: resolved.display().to_string(),
-                                source,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        Ok(resolved)
     }
 
     /// The root.
