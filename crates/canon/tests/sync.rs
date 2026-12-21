@@ -1703,6 +1703,9 @@ fn credentials_never_reach_git_or_reports() {
         "git@canary%40host:repo",
         "git:canary%40[::1]:repo",
         "[canary%40::1]:repo",
+        "[user:canary%40host:22/x]:y",
+        "[user:canary]:pw%40host:repo",
+        "[user]:canary%40host:repo",
     ];
     let refuse = || {
         for unsafe_url in unsafe_urls {

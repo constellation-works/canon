@@ -715,7 +715,11 @@ pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
             let first = url.split('/').next().unwrap_or_default();
             let decoded = first.replace("%40", "@");
             let scp = scp_split(url);
-            let ipv6 = scp.is_some_and(|(host, _)| host.starts_with('[') && host.contains(':'));
+            let ipv6 = scp.is_some_and(|(host, _)| {
+                host.strip_prefix('[')
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .is_some_and(|address| address.parse::<std::net::Ipv6Addr>().is_ok())
+            });
             if first
                 .split_once('@')
                 .is_some_and(|(login, _)| login.contains(':'))
