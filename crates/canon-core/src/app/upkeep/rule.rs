@@ -3,10 +3,11 @@
 //! since the last pass and which keep a rule skipped, which rule a command
 //! names, and what a closed pass counts and the line it writes. Pure.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{Counts, RuleRef};
 use crate::format::cite;
 use crate::format::index::{Check, Index, Origin, State};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The first line of a new `UPKEEP.md`.
 pub(crate) const HEADING: &str = "# Upkeep passes";

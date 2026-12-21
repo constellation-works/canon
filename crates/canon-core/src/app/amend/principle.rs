@@ -3,6 +3,8 @@
 //! principle its id, one past every id the principles ever held; every
 //! change takes the principles' next version and its changelog entry.
 
+use std::path::PathBuf;
+
 use super::canon::Canon;
 use super::change::{Change, Op};
 use super::draft::Draft;
@@ -11,7 +13,6 @@ use super::text::{self, changelog, standard};
 use super::{Amended, Error};
 use crate::composition::Ctx;
 use crate::format::principle::{self, CHANGELOG, DIRECTORY, FILE};
-use std::path::PathBuf;
 
 /// The name the principles are reported under.
 const NAME: &str = "principles";

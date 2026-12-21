@@ -1,5 +1,6 @@
-use crate::cli::Cli;
 use clap::CommandFactory;
+
+use crate::cli::Cli;
 
 #[test]
 fn no_subcommand_argument_shares_an_id_with_a_global_one() {

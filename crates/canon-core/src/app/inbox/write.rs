@@ -2,6 +2,9 @@
 //! app. The item does not change: `resolve --applied` records the change
 //! once it has landed.
 
+use canon_store::contract::ItemId;
+use std::path::PathBuf;
+
 use super::backend::Inbox;
 use super::file::canon_of;
 use super::redact::Redactor;
@@ -9,8 +12,6 @@ use super::rule;
 use super::{Error, Outcome};
 use crate::app::amend::{self, Input};
 use crate::composition::Ctx;
-use canon_store::contract::ItemId;
-use std::path::PathBuf;
 
 /// Read the item's draft, refusing a missing, bad, resolved or undrafted
 /// item, or one for a canon other than the one `dir` holds, then hand it to

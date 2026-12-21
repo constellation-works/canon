@@ -4,10 +4,11 @@
     reason = "integration-test helpers set up fixtures and run copied scripts"
 )]
 
-use super::{CommandDeadline, write_executable};
 use cw_testkit::TempRoot;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use super::{CommandDeadline, write_executable};
 
 /// The repository root containing the `scripts/` directory.
 pub(crate) fn repo_root() -> PathBuf {

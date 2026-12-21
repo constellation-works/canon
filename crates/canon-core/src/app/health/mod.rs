@@ -10,11 +10,13 @@
 mod read;
 mod rule;
 
-pub use crate::app::status::Error;
-pub use crate::app::status::Unread;
-use crate::composition::{Ctx, Runtime, State};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
+
+pub use crate::app::status::Error;
+pub use crate::app::status::Unread;
 
 /// What the `health` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

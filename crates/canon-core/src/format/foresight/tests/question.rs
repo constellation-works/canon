@@ -3,8 +3,9 @@
 //! one question that quotes no one, and a merged question pointing at one
 //! still asked.
 
-use crate::format::foresight::question::{TOPICS, every, questions};
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::format::foresight::question::{TOPICS, every, questions};
 
 #[test]
 fn every_shipped_question_keeps_the_contract() {

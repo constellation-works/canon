@@ -1,10 +1,11 @@
 //! The setup repository: the receipt `canon setup` keeps, as rows of the
 //! `setup` table. It holds the SQL and the row mapping, and decides nothing.
 
-use crate::contract::{Installed, PendingSetup};
-use crate::error::{Error, Result};
 use cw_sqlite::rusqlite::{Connection, Row, params};
 use std::path::Path;
+
+use crate::contract::{Installed, PendingSetup};
+use crate::error::{Error, Result};
 
 /// The schema version that added the `setup` table.
 pub(crate) const SINCE: u32 = 2;

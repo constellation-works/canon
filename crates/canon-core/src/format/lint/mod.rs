@@ -7,14 +7,15 @@
 pub mod adopter;
 mod structure;
 
-pub use structure::{Gone, PartSummary, Summary, View, view};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::format::adopt;
 use crate::format::config::{self, Canon};
 use crate::format::index::{self, Check, Dated, Entry, Index, Stamp, State};
 use crate::format::rule::{self, Bullet};
 use crate::format::{FileKind, Tree, date, frontmatter, wrap};
-use std::collections::{BTreeMap, BTreeSet};
+
+pub use structure::{Gone, PartSummary, Summary, View, view};
 
 /// The prose files every standard holds, the rules file aside.
 pub(crate) const PROSE_FILES: [&str; 4] = ["why.md", "checks.md", "exemplars.md", "CHANGELOG.md"];

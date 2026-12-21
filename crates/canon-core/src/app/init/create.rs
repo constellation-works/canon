@@ -1,11 +1,12 @@
 //! `init`: validate the declaration and every target in memory, then write
 //! the template and `canon.toml`, the declaration last.
 
+use std::path::PathBuf;
+
 use super::{Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::config;
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
-use std::path::PathBuf;
 
 /// The template a new standard starts from, by file name.
 const TEMPLATE: [(&str, &str); 5] = [

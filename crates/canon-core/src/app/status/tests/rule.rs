@@ -1,9 +1,10 @@
 //! Pin distance and the upkeep count, on fixed inputs.
 
+use std::collections::BTreeMap;
+
 use crate::app::status::Standard;
 use crate::app::status::rule::{Recorded, changes, pins};
 use crate::format::vendor::distance::Distance;
-use std::collections::BTreeMap;
 
 fn versions(pairs: &[(&str, u32)]) -> BTreeMap<String, u32> {
     pairs

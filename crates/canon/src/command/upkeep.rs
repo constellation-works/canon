@@ -3,16 +3,17 @@
 //! `Command`, calls `app::upkeep::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use crate::output::{
-    Output, Payload, UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind,
-    UpkeepPayload, UpkeepRule, UpkeepUnread,
-};
 use canon_core::app::upkeep::{self, Candidate, Outcome, RuleRef, Selection};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::{Args, Subcommand};
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{
+    Output, Payload, UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind,
+    UpkeepPayload, UpkeepRule, UpkeepUnread,
+};
 
 pub(super) const UPKEEP_EXAMPLES: &str = "\
 Examples:

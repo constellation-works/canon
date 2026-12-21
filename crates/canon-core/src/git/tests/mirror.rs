@@ -1,9 +1,10 @@
 //! STD-04 R23: Only direct calls exercise publication guards independently of mirror lookup.
 
-use crate::git::mirror::{Fetched, Mirror, key};
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+use crate::git::mirror::{Fetched, Mirror, key};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";

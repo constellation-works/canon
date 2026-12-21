@@ -1,12 +1,13 @@
 //! Overlap, rule ids and what a closed pass counts, on fixed inputs.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::app::upkeep::rule::{
     Filed, Held, Item, Overlap, Ruled, Signal, Via, Worded, co_cited, contested, counted, day,
     line, missed, overlapping, recent, reclosed, rule_id, still_kept, unproven, unused, words,
 };
 use crate::app::upkeep::{Counts, RuleRef};
 use crate::format::index::{self, Check, Index, Origin};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Noon UTC on 2026-12-05, in seconds since the epoch.
 const DEC_5: i64 = 1_796_472_000;

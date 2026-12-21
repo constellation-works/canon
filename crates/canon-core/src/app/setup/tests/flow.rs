@@ -11,17 +11,18 @@
     reason = "a test lays out a provider's home and reads what setup wrote"
 )]
 
+use canon_store::Store;
+use canon_store::contract::Kind;
+use cw_testkit::TempRoot;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
 use crate::app::inbox::{self, Filter, NewItem};
 use crate::app::setup::provider;
 use crate::app::setup::recovery::Decision;
 use crate::app::setup::rule::digest;
 use crate::app::setup::{self, Command, FileStatus, Outcome, Provider, ProviderState};
 use crate::{Env, Origin, Runtime, State, Surface};
-use canon_store::Store;
-use canon_store::contract::Kind;
-use cw_testkit::TempRoot;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
 
 /// The skill's entry file under Claude Code's directory.
 const SKILL: &str = "skills/canon/SKILL.md";

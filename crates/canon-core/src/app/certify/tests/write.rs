@@ -7,15 +7,16 @@
     reason = "a test sets up fixture repositories and files; production code may not"
 )]
 
+use canon_store::Store;
+use cw_testkit::TempRoot;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
 use crate::app::certify::{self, Command, Outcome};
 use crate::app::sync;
 use crate::format::{config, ledger};
 use crate::worktree::{clear_after_stamp, install_after_stamp};
 use crate::{Kind, Origin, Runtime, State, Surface};
-use canon_store::Store;
-use cw_testkit::TempRoot;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";

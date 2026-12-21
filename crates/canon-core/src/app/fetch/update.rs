@@ -1,11 +1,12 @@
 //! `fetch`: read the declared canon URL, then clone its mirror or bring it
 //! up to date. Nothing in the adopter is written.
 
+use std::path::Path;
+
 use super::{Error, Outcome, Refusal, declared};
 use crate::composition::Ctx;
 use crate::git::mirror::{DEFAULT_REV, Fetched, Mirror};
 use crate::worktree::Worktree;
-use std::path::Path;
 
 /// Fetch the canon `canon.toml` at `root` declares.
 pub(super) fn update(ctx: &Ctx<'_>, root: &Path) -> Result<Outcome, Error> {

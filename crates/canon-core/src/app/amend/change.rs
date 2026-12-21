@@ -2,10 +2,11 @@
 //! (docs/reference.md), and the checks of its shape made before anything is
 //! read.
 
-use super::Error;
-use crate::format::index::{Check, Origin};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+use super::Error;
+use crate::format::index::{Check, Origin};
 
 /// The part name `place` takes for the common part.
 pub(super) const COMMON: &str = "common";

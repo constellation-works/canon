@@ -22,6 +22,7 @@ mod support;
 
 use cw_testkit::Goldens;
 use std::fs;
+
 use support::Fixture;
 
 /// The settings reference page, whose variables table is generated.

@@ -3,6 +3,10 @@
 //! that keeps two amends of one canon apart, and the guarded write of the
 //! files a change produced.
 
+use canon_store::Hold;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use super::Error;
 use crate::composition::Ctx;
 use crate::format::config::{self, Refusal};
@@ -11,9 +15,6 @@ use crate::format::lint::Problem;
 use crate::format::{FileKind, Tree, standard_id};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
-use canon_store::Hold;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 /// A file to write: its path beneath the standards directory, the bytes it
 /// held when read (`None` for a new file), and its new bytes.

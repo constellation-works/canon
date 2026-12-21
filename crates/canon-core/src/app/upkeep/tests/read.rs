@@ -7,16 +7,17 @@
     reason = "a test sets up a repository with files and git; production code may not"
 )]
 
-use crate::app::upkeep::read::{item, unversioned};
-use crate::app::upkeep::rule::{Filed, Held};
-use crate::app::upkeep::{self, Command, Outcome};
-use crate::{Origin, Runtime, State, Surface};
 use canon_store::Store;
 use canon_store::contract::{Item, ItemId, Kind, Line, RuleRef, State as Stored, Text};
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::path::Path;
 use time::OffsetDateTime;
+
+use crate::app::upkeep::read::{item, unversioned};
+use crate::app::upkeep::rule::{Filed, Held};
+use crate::app::upkeep::{self, Command, Outcome};
+use crate::{Origin, Runtime, State, Surface};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";

@@ -1,7 +1,8 @@
 //! Citations and standard ids, on fixed texts.
 
-use crate::format::cite::{Kind, citations, read, renumbered, standard_id, unversioned};
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::format::cite::{Kind, citations, read, renumbered, standard_id, unversioned};
 
 #[test]
 fn a_standard_id_is_read_ignoring_case_as_two_digits_at_least() {

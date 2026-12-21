@@ -7,10 +7,11 @@
     reason = "a test writes the shim and its release files"
 )]
 
-use super::{ChildGuard, Fixture, text, write_executable};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use super::{ChildGuard, Fixture, text, write_executable};
 
 /// A bounded wait leaves time for fixture setup under the nextest deadline.
 pub(crate) const WAIT: Duration = Duration::from_secs(30);

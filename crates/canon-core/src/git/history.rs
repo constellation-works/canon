@@ -4,8 +4,9 @@
 //! a path, and when a commit, a file or a line was made. Each read is one
 //! bounded `git` call.
 
-use super::{Error, Repository, object, plain, translate};
 use cw_git::{Call, Rev};
+
+use super::{Error, Repository, object, plain, translate};
 
 /// POSIX `[[:space:]]`, or a Unicode space [`char::is_whitespace`] accepts
 /// that POSIX space does not. Each extra space is a literal, not a bracket

@@ -23,6 +23,7 @@ use cw_testkit::Goldens;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Output;
+
 use support::{CommandDeadline as _, Fixture, text};
 
 /// The goldens folder.

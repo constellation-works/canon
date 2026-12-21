@@ -17,9 +17,10 @@ pub(super) mod subgroup;
 pub(super) mod template;
 pub(super) mod why;
 
-use crate::format::rule;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+
+use crate::format::rule;
 
 /// The rule numbers of each cluster, `None` for rules under no `###`.
 pub(super) type Clusters = BTreeMap<Option<String>, BTreeSet<u32>>;

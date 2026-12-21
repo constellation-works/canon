@@ -2,6 +2,8 @@
 //! the principles at its root, each standard's parts and the facts that
 //! place and forward its rules, and the forwarding across the canon.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{
     Findings, PROSE_FILES, Report, RuleEntryContext, Standard, lint_budget, lint_changelog,
     lint_frontmatter, lint_rule_entry, lint_rule_gaps, stamp_problems,
@@ -13,7 +15,6 @@ use crate::format::part::{self, Part, STANDARD_STATUSES, SUBGROUP_FILES, SUBGROU
 use crate::format::principle::{self, Principles};
 use crate::format::vocabulary::{self, Vocabulary};
 use crate::format::{FileKind, Tree, date, frontmatter, listing, rule};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The name problems of the canon root are reported under.
 const ROOT: &str = "canon";

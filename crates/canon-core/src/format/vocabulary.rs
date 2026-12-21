@@ -2,9 +2,10 @@
 //! name subgroups and fill a repository's profile, and the topic keys that
 //! only help find standards.
 
-use super::toml_error_line;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::toml_error_line;
 
 /// The file at the canon root, and in an adopter's vendored copy.
 pub const FILE: &str = "vocabulary.toml";

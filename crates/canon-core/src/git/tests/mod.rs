@@ -2,9 +2,10 @@
 
 mod mirror;
 
-use crate::git::{Error, Repository};
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
+
+use crate::git::{Error, Repository};
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";

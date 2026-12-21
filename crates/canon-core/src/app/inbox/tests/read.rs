@@ -1,10 +1,11 @@
 //! A bad row is listed beside the valid items and refused by every command
 //! that names it (STD-02 R32).
 
+use canon_store::contract::{ItemId, Kind};
+
 use super::resolve::{CHANGE, file, fixture};
 use crate::app::amend::Input;
 use crate::app::inbox::{self, Command, Filter, Listed, Outcome, Resolution};
-use canon_store::contract::{ItemId, Kind};
 
 #[test]
 fn a_bad_row_is_listed_and_refused_by_id() {

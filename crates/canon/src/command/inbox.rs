@@ -2,12 +2,6 @@
 //! handler maps its arguments to the `inbox` app's `Command`, calls
 //! `app::inbox::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use super::change::{input, written};
-use crate::error::usage_error;
-use crate::output::{
-    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
-    InboxSkipped, InboxUnnoted, Output, Payload,
-};
 use canon_core::app::inbox::{self, Filter, Imported, Listed, Outcome, Resolution, Scribe};
 use canon_core::contract::{ItemId, Kind, StateName, WireItem};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -16,6 +10,13 @@ use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
+
+use super::change::{input, written};
+use crate::error::usage_error;
+use crate::output::{
+    InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
+    InboxSkipped, InboxUnnoted, Output, Payload,
+};
 
 pub(super) const INBOX_EXAMPLES: &str = "\
 Examples:

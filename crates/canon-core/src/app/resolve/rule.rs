@@ -3,12 +3,12 @@
 //! summary, and rule numbers as ranges. Citations are `format::cite`'s;
 //! the glob grammar and the summary are `format`'s, shared with its index.
 
-pub(super) use crate::format::rule::summary;
-
 use super::Problem;
 use crate::format::cite::{Cited, Reading};
 use crate::format::glob;
 use crate::format::vendor::lock::Renumbered;
+
+pub(super) use crate::format::rule::summary;
 
 /// The rules one response lists across every standard's index before each
 /// index collapses to its cluster headings.

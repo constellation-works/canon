@@ -4,8 +4,9 @@
 //! are cheaper and easier to localize on the private writer than through
 //! subprocesses.
 
-use crate::app::amend::text::{Clusters, changelog, check, join, lines, standard, why};
 use std::collections::BTreeSet;
+
+use crate::app::amend::text::{Clusters, changelog, check, join, lines, standard, why};
 
 /// Owned lines.
 fn owned(text: &[&str]) -> Vec<String> {

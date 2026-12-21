@@ -2,11 +2,12 @@
 //! (docs/design/certification-ledger/2_design.md §3), the order of the due
 //! files and the batch that fills the bounds.
 
+use std::collections::BTreeMap;
+
 use crate::app::due::Reason;
 use crate::app::due::rule::{Standing, fill, line_count, order, skipped, standing};
 use crate::app::resolve::RuleSet;
 use crate::format::ledger::{Outcome, Row};
-use std::collections::BTreeMap;
 
 const BLOB: &str = "3b18e512dba79e4c8300dd08aeb37f8e728b8dad";
 

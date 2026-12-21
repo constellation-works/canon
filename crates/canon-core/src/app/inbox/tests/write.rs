@@ -4,10 +4,11 @@
     reason = "test constructs a private checkout"
 )]
 
+use canon_store::contract::Kind;
+
 use super::resolve::{CHANGE, file, fixture};
 use crate::app::amend::Input;
 use crate::app::inbox::{self, Command};
-use canon_store::contract::Kind;
 
 #[test]
 fn changed_declaration_is_refused_before_writing() {

@@ -1,6 +1,9 @@
 //! `canon gap`: file an item under the next id, and the canon a directory
 //! names, which filing and listing both read.
 
+use canon_store::contract::{Item, ItemId};
+use std::path::Path;
+
 use super::backend::{self, Inbox};
 use super::redact::Redactor;
 use super::rule::{self, Named, NewItem};
@@ -12,8 +15,6 @@ use crate::format::vendor::LOCK;
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Worktree};
-use canon_store::contract::{Item, ItemId};
-use std::path::Path;
 
 /// Check the item and resolve its canon before any side effect, then
 /// assign the next id and store it in one write. `--repo` defaults to DIR's

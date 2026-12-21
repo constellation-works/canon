@@ -10,6 +10,10 @@
 //! Refused a second time, and the first time while an adopter the tool can
 //! read still cites, without a version, a number about to be given out.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
 use super::change::{Change, Op};
 use super::draft::Draft;
 use super::edit::{invalid, next_version, refused, version};
@@ -22,9 +26,6 @@ use crate::format::index::{self, Facts};
 use crate::format::{FileKind, cite, config, listing, part, retire, standard_id};
 use crate::git::Repository;
 use crate::worktree::Worktree;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
 
 /// The name canon-wide problems are reported under.
 const CANON: &str = "canon";

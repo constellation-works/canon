@@ -11,11 +11,12 @@ mod declare;
 #[cfg(test)]
 mod tests;
 
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::adopt::Refusal;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::adopt::Refusal;
 
 pub use crate::format::adopt::Change;
 

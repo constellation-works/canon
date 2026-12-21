@@ -1,8 +1,9 @@
-use crate::app::inbox::Error;
-use crate::app::inbox::rule::{self, Filter, NewItem, Resolution};
 use canon_store::contract::{Draft, Item, ItemId, Kind, State, StateName};
 use std::path::PathBuf;
 use time::OffsetDateTime;
+
+use crate::app::inbox::Error;
+use crate::app::inbox::rule::{self, Filter, NewItem, Resolution};
 
 fn new(kind: Kind) -> NewItem {
     NewItem {

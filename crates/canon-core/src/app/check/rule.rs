@@ -3,10 +3,11 @@
 //! `--by-rule` (§4) the finding line's grammar, the counts per rule and the
 //! bounded list.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{Finding, Raised, Rule};
 use crate::format::adopt::parse_citation;
 use crate::format::baseline::{Entry, key};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The prefix of the line `check.sh` prints for a script it could not run.
 const CANNOT_RUN: &str = "canon check: cannot run";

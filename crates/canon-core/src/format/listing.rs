@@ -3,11 +3,12 @@
 //! every retired number and where it went. The tool writes it; `lint`
 //! regenerates it and reports a copy that differs (`index_stale`).
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
 use super::index::Facts;
 use super::part::Part;
 use super::rule::{self, Bullet};
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 /// The file in a standard's directory.
 pub const FILE: &str = "INDEX.md";

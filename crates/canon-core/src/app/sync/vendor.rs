@@ -5,6 +5,9 @@
 //! the removal of what sync owns and no longer vendors, and the managed
 //! block. Unchanged files are left alone, so a second run changes nothing.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
 use super::{Error, Outcome, Pinned, Refusal};
 use crate::app::fetch::declared;
 use crate::composition::{Ctx, State};
@@ -15,8 +18,6 @@ use crate::format::{FileKind, Tree, config, standard_id};
 use crate::git::mirror::{DEFAULT_REV, Mirror};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 #[cfg(test)]
 thread_local! {

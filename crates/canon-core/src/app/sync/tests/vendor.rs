@@ -4,10 +4,11 @@
     reason = "the test creates an isolated repository"
 )]
 
-use crate::app::{adopt, sync};
-use crate::{Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
+
+use crate::app::{adopt, sync};
+use crate::{Origin, Runtime, State, Surface};
 
 #[test]
 fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {

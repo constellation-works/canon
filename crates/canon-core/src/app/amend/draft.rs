@@ -7,6 +7,9 @@
 //! the result, refuses what the change broke, and writes each file that
 //! differs through the guarded writer of `canon.rs`.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
 use super::canon::{self, Canon, Step};
 use super::change::Op;
 use super::edit::{budget, expect_head, invalid, next_version, pending_version, refused, version};
@@ -18,8 +21,6 @@ use crate::format::lint::{self, Problem, Severity};
 use crate::format::part::{self, Part};
 use crate::format::vocabulary::{self, Vocabulary};
 use crate::format::{File, FileKind, Tree, config, listing};
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 /// A canon as one change would leave it.
 pub(super) struct Draft {

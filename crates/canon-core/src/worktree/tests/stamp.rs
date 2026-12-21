@@ -6,8 +6,9 @@
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
+
+use crate::worktree::{Mode, Worktree};
 
 /// The paths a sync writes in [`fixture`].
 const PATHS: [&str; 3] = ["canon.toml", "docs/standards", "AGENTS.md"];

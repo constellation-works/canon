@@ -2,9 +2,10 @@
 //! §5): what a reader's label, an `--open` list and a path must be, the
 //! result a row records, and which earlier rows a write keeps.
 
+use std::collections::BTreeSet;
+
 use crate::format::is_plain_segment;
 use crate::format::ledger::{Outcome, Row};
-use std::collections::BTreeSet;
 
 /// Whether `reader` is a label a row can hold: not empty or blank, and no
 /// control character, which would break the row's line.

@@ -29,14 +29,15 @@ mod shape;
 mod subgroup;
 mod text;
 
-pub(crate) use canon::open as open_canon;
-pub use change::Op;
-
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::lint::Problem;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::{Path, PathBuf};
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::lint::Problem;
+
+pub(crate) use canon::open as open_canon;
+pub use change::Op;
 
 /// What the `amend` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -13,10 +13,11 @@
 mod rule;
 mod write;
 
-use crate::composition::{Ctx, Runtime, State};
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
 
 /// What the `certify` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

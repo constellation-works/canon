@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::{Fixture, text};
 
 /// The goldens folder.

@@ -19,6 +19,7 @@ mod support;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
 use support::{CommandDeadline, Fixture, copy_dir, text, tree};
 
 /// The format 2 fixture canon.

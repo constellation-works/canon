@@ -4,11 +4,6 @@
 //! calls `app::check::exec`, and turns the `Outcome` into a payload, with
 //! the script's exit as the command's (STD-02 R2).
 
-use crate::error;
-use crate::output::{
-    CheckBase, CheckByRulePayload, CheckCanon, CheckFinding, CheckPayload, CheckRaised, CheckRule,
-    CheckStandard, Failure, Output, Payload,
-};
 use canon_core::app::check::{self, ByRule, Outcome};
 use canon_core::format::vendor::distance::Distance;
 use canon_core::script::Ended;
@@ -17,6 +12,12 @@ use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::error;
+use crate::output::{
+    CheckBase, CheckByRulePayload, CheckCanon, CheckFinding, CheckPayload, CheckRaised, CheckRule,
+    CheckStandard, Failure, Output, Payload,
+};
 
 pub(super) const CHECK_EXAMPLES: &str = "\
 Examples:

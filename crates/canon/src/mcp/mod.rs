@@ -23,6 +23,13 @@
 //! To add a tool for a new command: give its `Args` the same derives as
 //! `LintArgs`, and add one line to [`tools`].
 
+use canon_core::{APP, Error, Origin, Runtime, State};
+use clap::CommandFactory;
+use cw_mcp::schemars::JsonSchema;
+use cw_mcp::{Access, Server, ServerInfo, Tool};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
 use crate::cli::Cli;
 use crate::command::{
     self, AdoptArgs, AmendArgs, BaselineArgs, CertifyArgs, CheckArgs, CloseArgs, Command, DueArgs,
@@ -32,12 +39,6 @@ use crate::command::{
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
-use canon_core::{APP, Error, Origin, Runtime, State};
-use clap::CommandFactory;
-use cw_mcp::schemars::JsonSchema;
-use cw_mcp::{Access, Server, ServerInfo, Tool};
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 /// Serve every tool on standard input and output until the input closes.
 pub(crate) fn serve(runtime: Runtime) -> Result<(), Error> {

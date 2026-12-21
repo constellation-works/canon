@@ -1,8 +1,9 @@
 //! `checks.md`: the `| Rule | Gate |` table, two columns or more, one row
 //! per rule or per span of rules.
 
-use super::{Clusters, insertion_point, numbers, splice};
 use std::collections::BTreeSet;
+
+use super::{Clusters, insertion_point, numbers, splice};
 
 /// `gate` as one table cell: each unescaped `|` escaped.
 pub(in crate::app::amend) fn cell(gate: &str) -> String {

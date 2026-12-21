@@ -4,6 +4,8 @@
 //! subgroup `retired`. Neither op changes a rule, so neither takes a
 //! version.
 
+use std::path::PathBuf;
+
 use super::change::{Change, Op};
 use super::draft::Draft;
 use super::edit::{invalid, refused};
@@ -14,7 +16,6 @@ use super::{Amended, Error};
 use crate::composition::Ctx;
 use crate::format::frontmatter;
 use crate::format::part::{SUBGROUP_RULES, SUBGROUP_STATUSES};
-use std::path::PathBuf;
 
 /// The refusal of a status that does not move forward.
 fn backward(what: &str, from: &str, to: &str) -> Error {

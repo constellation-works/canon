@@ -3,9 +3,10 @@
 //! items; with one, the command it names does, and the store is never read
 //! or written for items (design §7, one backend per deployment).
 
-use crate::format::toml_error_line;
 use serde::Deserialize;
 use std::time::Duration;
+
+use crate::format::toml_error_line;
 
 /// How long a backend call may run when `[inbox] timeout` says nothing.
 const DEFAULT_TIMEOUT: u64 = 30;

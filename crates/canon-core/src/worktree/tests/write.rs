@@ -8,11 +8,12 @@
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::{Mode, Worktree};
 use cw_testkit::TempRoot;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+
+use crate::worktree::{Mode, Worktree};
 
 /// Clears the thread-local probe, including when the test panics.
 struct ClearAfterLink;

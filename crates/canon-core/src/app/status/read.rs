@@ -4,6 +4,10 @@
 //! a run in that checkout neither changes the reading nor is changed by
 //! it; nothing is written or run.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
 use super::rule::{self, Recorded};
 use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
 use crate::app::lint::{answers, missing};
@@ -17,9 +21,6 @@ use crate::format::vendor::lock::{Lock, PrinciplesPin, Unreadable};
 use crate::format::vendor::{CHECK, LOCK, block, report};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
 
 /// The file whose last change marks the last upkeep pass, under the
 /// canon's `path`.

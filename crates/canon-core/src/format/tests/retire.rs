@@ -1,8 +1,9 @@
 //! The spliced edits of `[canon] retired` and `[canon.renumbering]`.
 
+use std::collections::BTreeMap;
+
 use crate::format::config::{self, Retired};
 use crate::format::retire::{renumber, set_retired};
-use std::collections::BTreeMap;
 
 /// A format 2 declaration with one retired standard and a budget table.
 const CANON: &str = "\

@@ -1,12 +1,13 @@
 //! `list`: read a canon's `foresight.toml` and pair each shipped question
 //! with its answer.
 
+use std::path::PathBuf;
+
 use super::{Error, Outcome};
 use crate::format::config;
 use crate::format::foresight::question as foresight;
 use crate::format::foresight::{self as answers, FILE};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::path::PathBuf;
 
 /// List every shipped question with the answer the canon in `dir` gives it,
 /// from the `foresight.toml` in the directory `[canon] path` names. A canon

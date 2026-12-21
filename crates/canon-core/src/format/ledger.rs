@@ -3,8 +3,9 @@
 //! and whose other lines are rows of six tab-separated fields. [`parse`] reads
 //! the text and names each fault with its line; [`render`] writes it.
 
-use super::{date, is_plain_segment};
 use std::collections::BTreeMap;
+
+use super::{date, is_plain_segment};
 
 /// The directory beside `canon.toml` that holds the ledger files.
 pub const DIRECTORY: &str = "canon.certified";
