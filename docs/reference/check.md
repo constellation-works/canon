@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 ---
 
 # Check
@@ -141,7 +141,11 @@ so. The MCP `check` tool with `by_rule: true` (and `standard`, an array of
 ids) returns that same JSON.
 
 Findings never fail it: it exits 0 whatever the scripts found, a finding
-over the baseline included. It fails only when the scripts did not run to a
+over the baseline included. It refuses with `concurrent_edit` (exit 1, no
+payload) when `canon.baseline` was created, changed or removed while it ran:
+it stamps and reads the file before the scripts run and compares the stamp
+after them, so `BASELINE` never comes from another file than the one
+`check.sh` compared. Its other failures are of scripts that did not run to a
 count: `check.sh` missing or not generated for this declaration, a lock of
 a format this tool does not read, or a write to the vendored files while it
 ran (the refusals of `check`, with its codes); a script or `check.sh` that
@@ -268,7 +272,7 @@ With `--json`, `check` returns one object:
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
 | 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
-| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, or stamped files changed while `check.sh` ran |
+| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran, or, with `--by-rule`, `canon.baseline` changed while it ran |
 | 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
 | 1 | `baseline_raised` | no | With `--base`, a `canon.baseline` entry new or higher than at the base while its standard's pinned tree is unchanged |
 | 1 | `base_unreadable` | no | With `--base`, the base commit's `canon.toml` or `canon.lock` does not parse |

@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
 
-use support::pause::{Release, WAIT, pausing_shim, within_wait};
+use support::pause::{Release, WAIT, pausing_shim, pausing_shim_when, within_wait};
 use support::{ChildGuard, Fixture, tree, write_executable, write_executable_with};
 
 /// A `true` at a path both Linux and macOS ship; macOS has no `/bin/true`.
@@ -1163,17 +1163,28 @@ fn pausing_checksum(
 /// `shasum`, whichever tool it was given) reaches the barrier: it has
 /// signaled `ready` and waits for `release`.
 fn paused_check(fx: &Fixture, dir: &Path, path: std::ffi::OsString, ready: &Path) -> ChildGuard {
-    use std::process::Stdio;
+    paused(fx, dir, &["check", "--json"], path, ready)
+}
 
-    let mut child = ChildGuard::new(
-        fx.cmd(&["check", "--json"])
-            .current_dir(dir)
-            .env("PATH", path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+/// The binary with `args`, started in `dir` with `path`, once a shim in
+/// `path` has signaled `ready`.
+fn paused(
+    fx: &Fixture,
+    dir: &Path,
+    args: &[&str],
+    path: std::ffi::OsString,
+    ready: &Path,
+) -> ChildGuard {
+    use std::process::Stdio;
+    use support::CommandDeadline as _;
+
+    let mut child = fx
+        .cmd(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .stderr(Stdio::piped())
+        .spawn_guarded()
+        .unwrap();
     within_wait(&mut child, ready).unwrap();
     child
 }
@@ -2006,6 +2017,67 @@ fn check_by_rule_counts_findings_per_rule_exits_0_and_writes_nothing() {
         log,
         "check --by-rule left an audit line"
     );
+}
+
+/// `canon.baseline` replaced, removed or created while `check --by-rule` runs
+/// is refused, so a report never pairs a scan with another baseline's totals
+/// or hides a line the script did not read. A `grep` shim pauses the script:
+/// with a baseline, at the first look at its comparison, after it read the
+/// file; without one, at its count of a script's finding lines.
+#[test]
+fn check_by_rule_refuses_a_baseline_changed_while_the_scripts_ran() {
+    use support::CommandDeadline as _;
+
+    const SEEN: &str = "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
+    const OTHER: &str = "STD-01 §R1\t9\tsrc/a.rs\n";
+    let cases = [
+        ("replaced", Some(SEEN), Some(OTHER)),
+        ("malformed", Some(SEEN), Some("not a baseline line\n")),
+        ("removed", Some(SEEN), None),
+        ("created", None, Some(OTHER)),
+    ];
+    for (case, before, after) in cases {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        let baseline = dir.join("canon.baseline");
+        if let Some(text) = before {
+            std::fs::write(&baseline, text).unwrap();
+        }
+        let ready = fx.elsewhere("ready");
+        let release = fx.elsewhere("release");
+        let mut release_guard = Release::new(&release);
+        let shim = fx.elsewhere("tools/grep");
+        let real = fx
+            .command("which")
+            .arg("grep")
+            .output_with_deadline()
+            .unwrap();
+        assert!(real.status.success(), "which grep failed");
+        let when = if before.is_some() {
+            r#"[ "$2" = "^M " ]"#
+        } else {
+            r#"[ "$1" = -c ]"#
+        };
+        pausing_shim_when(
+            &shim,
+            text(&real.stdout).trim(),
+            when,
+            &ready,
+            &release,
+            &fx.elsewhere("paused"),
+        );
+        let path = shim_path(&fx, shim.parent().unwrap());
+        let child = paused(&fx, &dir, &["check", "--by-rule", "--json"], path, &ready);
+        match after {
+            Some(text) => std::fs::write(&baseline, text).unwrap(),
+            None => std::fs::remove_file(&baseline).unwrap(),
+        }
+        release_guard.signal();
+        let out = child.finish();
+
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out.stdout));
+        assert_withheld(&out, "canon.baseline");
+    }
 }
 
 #[test]
