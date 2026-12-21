@@ -16,7 +16,7 @@ use std::time::Duration;
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::error::{Error, Result};
-use crate::prune::{self, ASIDE_EXT, Pruned, READ_CAP, hex_digest};
+use crate::prune::{self, ASIDE_EXT, CLAIM_EXT, Pruned, READ_CAP, hex_digest};
 
 /// The subdirectory under the data directory that holds saved diagnostics.
 pub const DIAGNOSTICS_DIR: &str = "diagnostics";
@@ -209,7 +209,11 @@ fn retain(root_dir: &Path, dir: &Path, fresh: &str, bytes: &[u8]) -> Vec<String>
                 kept_records.iter().map(|(name, _)| name.as_str()).collect();
             let unrecorded = names
                 .iter()
-                .map(|name| name.strip_suffix(ASIDE_EXT).unwrap_or(name))
+                .map(|name| {
+                    name.strip_suffix(CLAIM_EXT)
+                        .or_else(|| name.strip_suffix(ASIDE_EXT))
+                        .unwrap_or(name)
+                })
                 .filter(|name| is_diagnostic_name(name) && !recorded.contains(name))
                 .count();
             if unrecorded > 0 {

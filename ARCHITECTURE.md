@@ -134,7 +134,7 @@ Clippy exemptions always use a module-level `#![expect(..., reason = "...")]`, n
 ### Production and build-time exemptions
 
 - **Working-tree I/O (`crates/canon-core/src/worktree/`):** Exempt from the `std::fs` and `Path` I/O bans, because a repository's working tree is `canon-core`'s subject (STD-02 R47).
-- **Diagnostic removal (`crates/canon-store/src/prune.rs`):** The one `canon-store` module exempt from the `std::fs` bans. Deleting an old capture without losing a concurrent edit (STD-03 R29) needs a rename, a link that replaces nothing, and a held descriptor, which `cw-fs` 0.1.0 does not offer. Everything else in it goes through `cw-fs`.
+- **Diagnostic removal (`crates/canon-store/src/prune.rs`):** The one `canon-store` module exempt from the `std::fs` bans. Deleting an old capture without losing a concurrent edit (STD-03 R29) needs a rename, an exclusively created directory, a link that replaces nothing, file identity, and a held descriptor, which `cw-fs` 0.1.0 does not offer. Everything else in it goes through `cw-fs`.
 - **Environment and arguments:** `crates/canon-core/src/environment.rs` is the sole production exemption for `Env::capture()`, and `crates/canon/src/main.rs` is the sole production exemption for `std::env::args_os()`.
 - **Build script (`crates/canon/build.rs`):** Exempt from `clippy::disallowed_methods` at build time only, to read `CARGO_MANIFEST_DIR` and run `git` to embed `CANON_VERSION`; it is not part of the runtime binary.
 

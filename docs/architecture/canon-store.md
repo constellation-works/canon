@@ -31,7 +31,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 |---|---|
 | [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, `host_config_path`, `diagnostics_dir`, and `save_diagnostic` |
 | [diagnostic.rs](../../crates/canon-store/src/diagnostic.rs) | Private owner-only durable storage for truncated subprocess diagnostics (`DIAGNOSTICS_DIR`, `DIAGNOSTIC_RETENTION`) |
-| [prune.rs](../../crates/canon-store/src/prune.rs) | Removes one recorded file only while it holds what canon wrote: renames it aside, verifies it there, then unlinks it or puts it back; the crate's one `std::fs` module |
+| [prune.rs](../../crates/canon-store/src/prune.rs) | Removes one recorded file only while it holds what canon wrote: moves it into a new private directory, verifies it there, then unlinks it while the name still leads to the verified descriptor, or puts it back; the crate's one `std::fs` module |
 | [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/) | Database file name (`store.db`), `open()`, immutable damage probe (`damage.rs`), and `schema/` with `MIGRATIONS` |
 | [repository/](../../crates/canon-store/src/repository/) | Private module holding `Snapshot`, `Tx`, and one repository per record (`inbox`, `setup`), re-exported from the crate root |
 | [contract/](../../crates/canon-store/src/contract/) | Validated persisted record shapes (`inbox`, `setup`) and JSON wire shape (`wire`) |

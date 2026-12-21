@@ -383,6 +383,10 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
         } else {
             assert!(!aside.exists(), "case {case} leaves no second name");
         }
+        assert!(
+            !oldest.with_extension("log.pruning.d").exists(),
+            "case {case} leaves no private directory"
+        );
         assert_eq!(std::fs::read(&saved.path).unwrap(), b"fresh");
         let reason = saved
             .cleanup
@@ -397,36 +401,203 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
     }
 }
 
+/// The path below `dir` and contents of every file that is not an ordinary
+/// `capture`, sorted.
+fn contents_below(dir: &Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let bytes = std::fs::read_to_string(&path).unwrap();
+            if bytes != "capture" {
+                let name = path.strip_prefix(dir).unwrap().to_str().unwrap();
+                found.push((name.to_owned(), bytes));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A store whose next save prunes `capture 0`, and that capture's path.
+fn store_at_retention(root: &Path, base: OffsetDateTime) -> (Store, std::path::PathBuf) {
+    let store = Store::open(root);
+    let oldest = store
+        .save_diagnostic_at("scribe", base, b"capture 0")
+        .unwrap()
+        .path;
+    for offset in 1..DIAGNOSTIC_RETENTION {
+        let when = base + time::Duration::seconds(i64::try_from(offset).unwrap());
+        store
+            .save_diagnostic_at("scribe", when, b"capture")
+            .unwrap();
+    }
+    (store, oldest)
+}
+
 #[cfg(unix)]
 #[test]
-fn retention_finishes_a_prune_that_was_interrupted_after_the_rename() {
+fn retention_preserves_another_file_that_takes_a_private_name() {
+    /// The acts, the suffix each surviving file is found under with its
+    /// contents, and the report.
+    type Case = (
+        &'static [(Step, Act)],
+        &'static [(&'static str, &'static str)],
+        &'static str,
+    );
+    /// What is done at a step: `Aside` and `Own` create a file at the
+    /// `.pruning` and the original name, `Private` puts one over the name
+    /// canon acts on next, and `Edit` edits the file there.
+    #[derive(Clone, Copy)]
+    enum Act {
+        Aside,
+        Own,
+        Private,
+        Edit,
+    }
     let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
-    let at = |offset: usize| base + time::Duration::seconds(i64::try_from(offset).unwrap());
-    for edited in [false, true] {
+    let last = base + time::Duration::days(1);
+    let cases: [Case; 7] = [
+        (
+            &[(Step::Checked, Act::Aside)],
+            &[(".pruning", "aside note")],
+            "did not record",
+        ),
+        (
+            &[(Step::Claimed, Act::Aside)],
+            &[(".pruning", "aside note")],
+            "did not record",
+        ),
+        (
+            &[(Step::Claimed, Act::Private)],
+            &[("", "capture 0"), (".pruning.d/", "private note")],
+            "both kept",
+        ),
+        (
+            &[(Step::Moved, Act::Private)],
+            &[("", "private note")],
+            "changed since canon saved it; kept",
+        ),
+        (
+            &[(Step::Verified, Act::Private)],
+            &[("", "private note")],
+            "changed since canon saved it; kept",
+        ),
+        (
+            &[(Step::Verified, Act::Own), (Step::Verified, Act::Private)],
+            &[("", "own note"), (".pruning", "private note")],
+            "changed since canon saved it; kept as",
+        ),
+        (
+            &[(Step::Moved, Act::Edit), (Step::PutBack, Act::Private)],
+            &[("", "edited"), (".pruning.d/", "private note")],
+            "changed since canon saved it; kept",
+        ),
+    ];
+    for (case, (acts, survivors, report)) in cases.into_iter().enumerate() {
         let temp = private_tempdir();
-        let store = Store::open(temp.path().join("data"));
-        let oldest = store
-            .save_diagnostic_at("scribe", at(0), b"capture 0")
-            .unwrap()
-            .path;
-        for offset in 1..DIAGNOSTIC_RETENTION {
-            store
-                .save_diagnostic_at("scribe", at(offset), b"capture")
-                .unwrap();
-        }
-        let aside = oldest.with_extension("log.pruning");
-        std::fs::rename(&oldest, &aside).unwrap();
-        if edited {
-            plant(&aside, b"by hand");
-        }
+        let (store, oldest) = store_at_retention(&temp.path().join("data"), base);
+        let name = oldest.file_name().unwrap().to_str().unwrap().to_owned();
+        let spare = temp.path().join("spare");
+        install_probe(Some(Box::new(move |step, at| {
+            // A capture that is kept makes the next oldest one a candidate.
+            if !at.to_str().unwrap().starts_with(oldest.to_str().unwrap()) {
+                return;
+            }
+            for (_, act) in acts.iter().filter(|(when, _)| *when == step) {
+                match act {
+                    Act::Aside => plant(&oldest.with_extension("log.pruning"), b"aside note"),
+                    Act::Own => plant(&oldest, b"own note"),
+                    Act::Private => {
+                        plant(&spare, b"private note");
+                        std::fs::rename(&spare, at).unwrap();
+                    }
+                    Act::Edit => plant(at, b"edited"),
+                }
+            }
+        })));
         let saved = store
-            .save_diagnostic_at("scribe", at(DIAGNOSTIC_RETENTION), b"fresh")
+            .save_diagnostic_at("scribe", last, b"capture")
             .unwrap();
-        assert!(!aside.exists());
-        assert_eq!(oldest.exists(), edited);
-        assert_eq!(saved.cleanup.is_empty(), !edited, "{:?}", saved.cleanup);
-        if edited {
-            assert_eq!(std::fs::read(&oldest).unwrap(), b"by hand");
+        install_probe(None);
+
+        let expected: Vec<(String, String)> = survivors
+            .iter()
+            .map(|(suffix, bytes)| {
+                let inner = if suffix.ends_with('/') { &name } else { "" };
+                (format!("{name}{suffix}{inner}"), (*bytes).to_owned())
+            })
+            .collect();
+        assert_eq!(
+            contents_below(store.diagnostics_dir().as_ref()),
+            expected,
+            "case {case}"
+        );
+        assert!(
+            saved.cleanup.iter().any(|line| line.contains(report)),
+            "case {case}: {:?}",
+            saved.cleanup
+        );
+
+        // Nothing a later save does loses a file that survived this one.
+        let later = store
+            .save_diagnostic_at("scribe", last + time::Duration::DAY, b"capture")
+            .unwrap();
+        let kept: Vec<String> = contents_below(store.diagnostics_dir().as_ref())
+            .into_iter()
+            .map(|(_, bytes)| bytes)
+            .collect();
+        for (_, bytes) in expected {
+            assert!(kept.contains(&bytes), "case {case}: {bytes} in {kept:?}");
+        }
+        assert!(!later.cleanup.is_empty(), "case {case} is still reported");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn retention_finishes_a_prune_that_was_interrupted() {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    // Where the interrupted prune left the capture: at the name earlier
+    // versions used, inside the private directory, or not yet moved there.
+    for left in ["aside", "moved", "claimed"] {
+        for edited in [false, true] {
+            let temp = private_tempdir();
+            let (store, oldest) = store_at_retention(&temp.path().join("data"), base);
+            let aside = oldest.with_extension("log.pruning");
+            let claim = oldest.with_extension("log.pruning.d");
+            let capture = match left {
+                "aside" => aside.clone(),
+                "moved" => claim.join(oldest.file_name().unwrap()),
+                _ => oldest.clone(),
+            };
+            if left != "aside" {
+                std::fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(&claim)
+                    .unwrap();
+            }
+            std::fs::rename(&oldest, &capture).unwrap();
+            if edited {
+                plant(&capture, b"by hand");
+            }
+            let saved = store
+                .save_diagnostic_at("scribe", base + time::Duration::DAY, b"fresh")
+                .unwrap();
+            assert!(!aside.exists(), "{left}");
+            assert!(!claim.exists(), "{left}");
+            assert_eq!(oldest.exists(), edited, "{left}");
+            assert_eq!(saved.cleanup.is_empty(), !edited, "{:?}", saved.cleanup);
+            if edited {
+                assert_eq!(std::fs::read(&oldest).unwrap(), b"by hand", "{left}");
+            }
         }
     }
 }
