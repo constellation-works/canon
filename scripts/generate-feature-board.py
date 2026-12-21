@@ -11,6 +11,7 @@ DESIGN = ROOT / "docs" / "design"
 ARCHIVE = DESIGN / "_archived"
 STAGES = ("idea", "designing", "building", "shipped", "parked")
 DESIGN_ID = re.compile(r"DS-(?:0[0-9]|[1-9][0-9]+)")
+FOLDER_ID = re.compile(r"(?<![A-Za-z0-9])DS-(?:0[0-9]|[1-9][0-9]+)(?![A-Za-z0-9])", re.IGNORECASE)
 PROJECT_ID = "DS-00"
 
 
@@ -88,8 +89,9 @@ def render():
         path = entry_document(directory)
         fields = entry_fields(path)
         design_id, link = fields["id"], path.relative_to(DESIGN)
-        if design_id.lower() in directory.name.lower():
-            raise ValueError(f"{directory.name}: the id {design_id} stays out of the folder's name")
+        found = FOLDER_ID.search(directory.name)
+        if found:
+            raise ValueError(f"{directory.name}: the id {found.group(0).upper()} stays out of the folder's name")
         if design_id in designs:
             other = designs[design_id][0].parent.name
             raise ValueError(f"{directory.name}: id {design_id} is already {other}'s")
