@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DESIGN = ROOT / "docs" / "design"
 ARCHIVE = DESIGN / "_archived"
 STAGES = ("idea", "designing", "building", "shipped", "parked")
-DESIGN_ID = re.compile(r"DS-(?:0\d|[1-9]\d+)")
+DESIGN_ID = re.compile(r"DS-(?:0[0-9]|[1-9][0-9]+)")
 PROJECT_ID = "DS-00"
 
 
@@ -23,6 +23,8 @@ def entry_fields(path):
         match = re.fullmatch(r"(id|owner|next|stage|title):\s*(\S.*)", line)
         if match:
             key, value = match.groups()
+            if key in fields:
+                raise ValueError(f"{path.parent.name}/{path.name}: repeated {key}")
             value = value.strip()
             if value[0] in {"'", '"'} and value[0] == value[-1]:
                 value = value[1:-1]
@@ -86,6 +88,8 @@ def render():
         path = entry_document(directory)
         fields = entry_fields(path)
         design_id, link = fields["id"], path.relative_to(DESIGN)
+        if design_id.lower() in directory.name.lower():
+            raise ValueError(f"{directory.name}: the id {design_id} stays out of the folder's name")
         if design_id in designs:
             other = designs[design_id][0].parent.name
             raise ValueError(f"{directory.name}: id {design_id} is already {other}'s")

@@ -85,8 +85,8 @@ fn the_board_lists_designs_by_id_and_refuses_ids_and_project_folders_that_break_
         .board(
             &[
                 ("0-house", Some("DS-00")),
-                ("alpha", Some("DS-10")),
-                ("beta", Some("DS-02")),
+                ("alpha", Some("DS-100")),
+                ("beta", Some("DS-99")),
                 ("_archived/old", Some("DS-01")),
             ],
             true,
@@ -102,8 +102,8 @@ fn the_board_lists_designs_by_id_and_refuses_ids_and_project_folders_that_break_
         [
             "00 | [0-house](0-house/1_overview.md) | building |",
             "01 | [_archived/old](_archived/old/1_overview.md) | archived |",
-            "02 | [beta](beta/1_overview.md) | building |",
-            "10 | [alpha](alpha/1_overview.md) | building |",
+            "99 | [beta](beta/1_overview.md) | building |",
+            "100 | [alpha](alpha/1_overview.md) | building |",
         ],
         "every design once, in number order"
     );
@@ -118,6 +118,13 @@ fn the_board_lists_designs_by_id_and_refuses_ids_and_project_folders_that_break_
         (&[("alpha", Some("DS-1"))], true, "malformed id"),
         (&[("alpha", Some("DS-010"))], true, "malformed id"),
         (&[("alpha", Some("AD-01"))], true, "malformed id"),
+        (&[("alpha", Some("DS-0\u{ff11}"))], true, "malformed id"),
+        (&[("alpha", Some("DS-01\nid: DS-02"))], true, "repeated id"),
+        (
+            &[("ds-05-alpha", Some("DS-05"))],
+            true,
+            "stays out of the folder's name",
+        ),
         (
             &[("alpha", Some("DS-01")), ("beta", Some("DS-01"))],
             true,

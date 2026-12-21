@@ -67,8 +67,10 @@ vision carries a Prior Work or What May Be Distinctive section.
 Every entry doc carries `id`, a permanent `DS-nn` number given in the order designs begin
 (STD-06 R18). A new design takes the next number after the highest one on the
 [feature board](FEATURES.md#by-id). An id is never changed or reused, so an archived design
-keeps its own, and it stays out of the folder's name. `make feature-board` refuses a missing,
-malformed or duplicate id, and a project folder that is misnamed or has no `3_vision.md`.
+keeps its own, and it stays out of the folder's name. Archive a design rather than delete it:
+once the highest design is deleted, the board no longer shows that its number was used.
+`make feature-board` refuses a missing, malformed, repeated or duplicate id, an id in the
+folder's name, and a project folder that is misnamed or has no `3_vision.md`.
 
 ## 2. Frontmatter and sections
 
