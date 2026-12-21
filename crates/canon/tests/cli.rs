@@ -240,6 +240,49 @@ fn a_usage_error_the_surface_raises_itself_exits_two() {
 }
 
 #[test]
+fn completions_reject_conflicting_format_flags_on_either_side_of_the_subcommand() {
+    // The completions branch runs before the runtime, but the global
+    // --json/--format check still applies to it, wherever the flags sit.
+    let fx = Fixture::new();
+    for args in [
+        &["--json", "completions", "bash", "--format", "table"][..],
+        &["--json", "--format", "table", "completions", "bash"][..],
+        &["--format", "table", "completions", "bash", "--json"][..],
+        &["completions", "bash", "--json", "--format", "table"][..],
+        &["completions", "--json", "bash", "--format", "auto"][..],
+    ] {
+        let out = fx.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
+        let err = json(&out.stderr);
+        assert_eq!(err["code"], "usage_error", "{args:?}");
+        assert_eq!(
+            err["error"], "--json cannot be used with a --format other than json",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn valid_completions_write_the_script_verbatim() {
+    // A non-conflicting format flag does not wrap or alter the script.
+    let fx = Fixture::new();
+    let plain = fx.ok(&["completions", "bash"]);
+    assert!(support::text(&plain.stdout).contains("_canon()"));
+    assert!(plain.stderr.is_empty());
+    for args in [
+        &["--json", "completions", "bash"][..],
+        &["--format", "table", "completions", "bash"][..],
+        &["--json", "--format", "json", "completions", "bash"][..],
+        &["completions", "bash", "--json", "--format", "json"][..],
+    ] {
+        let out = fx.ok(args);
+        assert_eq!(out.stdout, plain.stdout, "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
 fn a_usage_error_is_reported_in_the_format_its_command_line_asked_for() {
     // STD-01 R19: the command line does not parse, so the format is read
     // from its raw words: the last --format wins, an unknown name is auto,

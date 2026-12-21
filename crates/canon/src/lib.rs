@@ -60,7 +60,11 @@ pub fn run(args: &[OsString], env: &Env) -> ExitCode {
 
     let cli = match cli::Cli::parse_args(args, help_width) {
         Ok(Parsed::Cli(cli)) => *cli,
-        Ok(Parsed::Completions(matches)) => {
+        Ok(Parsed::Completions(matches, global)) => {
+            let mut sink = output::sink(output::decide(env, probe, global.requested_format()));
+            if let Err(err) = global.check() {
+                return output::fail(&mut sink, &err);
+            }
             return output::completions(&matches, &cli::completion_root(), env, probe);
         }
         Err(err) => {
