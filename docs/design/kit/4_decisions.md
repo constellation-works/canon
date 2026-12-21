@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -353,7 +353,7 @@ STD-03@3:
   of the repository or network I/O. A scan of the vendored directory for the
   stamp, as in `sync`, is metadata only.
   `setup` (`app/setup/flow.rs:85` in `flow::install`, `:169` in `flow::remove`) holds `<root>/setup.lock` and `amend`
-  (`app/amend/canon.rs:375–380`, shared with `inbox::write`, `reindex::write`,
+  (`app/amend/canon.rs:388–393`, shared with `inbox::write`,
   `upkeep::keep` and `upkeep::close`) holds `<root>/amend-<16-hex>.lock` via
   `Store::try_hold` (`canon-store/src/store.rs:169–177`) with `Duration::ZERO`.
   Nothing waits on either gate (contenders on the same key fail at once with

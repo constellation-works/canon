@@ -109,7 +109,8 @@ impl Cli {
     ) -> Result<Parsed, clap::Error> {
         let matches = root(help_width).try_get_matches_from(args)?;
         if matches.subcommand_name() == Some(COMPLETIONS) {
-            return Ok(Parsed::Completions(matches));
+            let global = GlobalArgs::from_arg_matches(&matches)?;
+            return Ok(Parsed::Completions(matches, global));
         }
         Self::from_arg_matches(&matches).map(|cli| Parsed::Cli(Box::new(cli)))
     }
@@ -122,8 +123,9 @@ impl Cli {
 pub(crate) enum Parsed {
     /// A command and its global flags.
     Cli(Box<Cli>),
-    /// `completions <shell>`, with the matches the kit reads it from.
-    Completions(clap::ArgMatches),
+    /// `completions <shell>`, with the matches the kit reads it from and
+    /// the global flags, whose check still applies to it.
+    Completions(clap::ArgMatches, GlobalArgs),
 }
 
 /// Arguments to `mcp`: none of its own; `--root` picks the data directory

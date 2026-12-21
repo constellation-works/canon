@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 status: Accepted
 feature: 0-canon
 type: design
@@ -835,7 +835,6 @@ requiring a live Scribe process on a relay host.
 `crates/canon-core/src/app/amend/mod.rs` (`apply`, `lock_name`),
 `crates/canon-core/src/app/amend/draft.rs` (`Draft::open`),
 `crates/canon-core/src/app/inbox/write.rs` (`write`),
-`crates/canon-core/src/app/reindex/write.rs` (`write`),
 `crates/canon-core/src/app/upkeep/keep.rs` (`keep`),
 `crates/canon-core/src/app/upkeep/close.rs` (`close`),
 `crates/canon-core/src/worktree/lock.rs` (`Worktree::lock_key`)
@@ -922,9 +921,11 @@ transactions (`Store::write` / `store.db`).
        format 2 flows via `Draft::open` at `amend/draft.rs:46`);
     2. `inbox::write` (`canon amend --item`, `app/inbox/write.rs:47`, which reads the drafted
        item first and releases its snapshot before calling `amend::apply`);
-    3. `reindex::write` (`app/reindex/write.rs:20`, calling `open_canon_for`);
-    4. `upkeep::keep` (`app/upkeep/keep.rs:34`, calling `open_canon`);
-    5. `upkeep::close` (`app/upkeep/close.rs:20`, calling `open_canon`).
+    3. `upkeep::keep` (`app/upkeep/keep.rs:35`, calling `open_canon`);
+    4. `upkeep::close` (`app/upkeep/close.rs:21`, calling `open_canon`).
+  - **Stale index repair:** An `editorial` `canon amend` on a format 2 standard regenerates its
+    stale `INDEX.md` and takes this gate through `amend::apply` (holder 1). The separate
+    `canon reindex` command, also a holder of this gate, has been removed.
   - **Zero-wait contention path:** After checking `canon.toml` exists (`open_for`,
     `canon.rs:372–374`), `open_for` calls `store.try_hold(&lock)` (`canon.rs:379`). `None`
     immediately returns `Error::Refused { code: "concurrent_edit", .. }` (`Kind::Busy` at
@@ -961,11 +962,11 @@ transactions (`Store::write` / `store.db`).
 
 ### Consequences
 
-- `setup` (`install` and `remove`) and `amend` (plus `reindex`, `upkeep keep`, `upkeep close`,
+- `setup` (`install` and `remove`) and `amend` (plus `upkeep keep`, `upkeep close`,
   and `inbox amend --item`) satisfy STD-03@3 §R1 under its single-flight exception without
   blocking unrelated store or canon operations; `FR-0372` is closed.
 - Cost: a concurrent `canon setup` against another `canon setup` (even targeting a different
-  provider, since both share `<root>/setup.lock`) or a concurrent `amend` / `reindex` /
+  provider, since both share `<root>/setup.lock`) or a concurrent `amend` /
   `upkeep keep` / `upkeep close` against the same resolved canon root fails immediately with
   `concurrent_edit` until the active run completes, and must be retried. Any future caller that
   uses `Store::try_hold` must keep `Duration::ZERO`, separate from `store.db` transactions, and
