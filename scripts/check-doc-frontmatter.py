@@ -22,7 +22,9 @@ For each covered document whose body (everything after the closing `---` of
 the frontmatter) differs from the base, `updated_date` must differ from the
 base value and not precede it, with one exception: a base value within a day
 of today (UTC, or `CHECK_DOC_FRONTMATTER_TODAY`) may stay unchanged, since a
-second edit on the day of the last one already carries its date. No
+second edit on the day of the last one already carries its date. That
+exception is a recorded deviation from STD-09@8 §R29 and STD-06@8 §R4
+(`docs/design/kit/4_decisions.md`, declared in `canon.toml`). No
 `created_date` or `updated_date` may be later than tomorrow, so no edit passes
 on an invented date; a frontmatter-only change, unchecked here, can correct
 one. The base is the merge base of `HEAD` with

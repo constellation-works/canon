@@ -109,6 +109,40 @@ vendored files, breaks the vendoring check and the rule never to edit them.
 - Cost: the vendored files stay outside the frontmatter check until the
   canon either carries the frontmatter itself or exempts vendored copies.
 
+## A content edit may keep a date within a day of today
+
+**Recorded:** 2026-12
+**Code anchors:** `scripts/check-doc-frontmatter.py::check_content_edits`; `canon.toml` `[[adopt.deviation]]`
+
+### Context
+
+STD-09@8 §R29 and STD-06@8 §R4 require `updated_date` to change with every
+content edit. The date has no time of day, so a second edit on the day of
+the last one has no new true date to take. A gate that refused every
+unchanged date passed such an edit only with an invented one. Writers also
+date documents on either side of UTC.
+
+### Decision
+
+Deviation from STD-09@8 §R29 and STD-06@8 §R4 for the date window only: a
+document whose body differs from the base may keep the base's
+`updated_date` when that date is yesterday, today or tomorrow in UTC.
+`CHECK_DOC_FRONTMATTER_TODAY` replaces today for a test. Where a base ref
+resolves, the content-edit check refuses an unchanged date outside the window,
+and a date earlier than the base's inside or outside it. The script refuses
+any `created_date` or `updated_date` after tomorrow. The alternative,
+refusing every unchanged date, leaves a same-day edit no honest way to pass.
+
+**Principles:** CP-1 over CP-8: a true date matters more than a gate that
+catches every unchanged one.
+
+### Consequences
+
+- The script cannot tell a second edit on one day from a first edit on the
+  next, so an edit a day after the last one passes with yesterday's date.
+- Cost: inside the window, a writer who forgets to move the date is not
+  told.
+
 ## Environment settings fall back rather than refuse
 
 **Recorded:** 2026-09

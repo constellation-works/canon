@@ -24,6 +24,18 @@ decision = "docs/design/0-canon/4_decisions.md#a-running-canon-mcp-server-is-not
 
 [[adopt.deviation]]
 kind = "waiver"
+scope = "A content edit keeping a base updated_date within one day of UTC today."
+rule = "STD-09@8 §R29"
+decision = "docs/design/kit/4_decisions.md#a-content-edit-may-keep-a-date-within-a-day-of-today"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "A content edit keeping a base updated_date within one day of UTC today."
+rule = "STD-06@8 §R4"
+decision = "docs/design/kit/4_decisions.md#a-content-edit-may-keep-a-date-within-a-day-of-today"
+
+[[adopt.deviation]]
+kind = "waiver"
 scope = "Status, upkeep and health freshness readings of adopter clones."
 rule = "STD-03@3 §R32"
 decision = "docs/design/0-canon/4_decisions.md#status-reads-each-clone-as-of-its-last-fetch-and-says-when-that-was"
