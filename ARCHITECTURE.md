@@ -4,7 +4,7 @@ summary: The crates, their allowed and forbidden edges, the shared layering rule
 reader: "Someone about to change canon's code or add a crate, module or dependency"
 question: "Which crate owns each part of canon, which dependencies are allowed or banned, and what enforces those boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-10
+updated_date: 2026-12-21
 ---
 
 # Architecture
@@ -85,7 +85,7 @@ Three mechanisms enforce module and boundary rules, each where it is exact:
 
 `clippy::disallowed_methods` and `clippy::disallowed_types` are denied workspace-wide. Clippy resolves every call to its path, catching aliases (`use std::env;` then `env::var`), renamed imports, and re-exports in every target, including tests.
 
-- **Filesystem:** No `std::fs` functions, `std::path::Path` I/O methods, or `std::fs` file, directory, metadata, or permission types. Data-directory (local store and audit folder) I/O goes through `cw-fs` in `canon-store`; repository working-tree I/O goes through `crates/canon-core/src/worktree/`.
+- **Filesystem:** No `std::fs` functions, `std::path::Path` I/O methods, or `std::fs` file, directory, metadata, or permission types. Data-directory (local store and audit folder) I/O goes through `cw-fs` in `canon-store`, except the [diagnostic removal](#production-and-build-time-exemptions) in `prune.rs`; repository working-tree I/O goes through `crates/canon-core/src/worktree/`.
 - **Environment and arguments:** No `std::env` functions (`var`, `var_os`, `vars`, `vars_os`, `set_var`, `remove_var`, `current_dir`, `set_current_dir`, `home_dir`, `temp_dir`, `current_exe`, `args`, `args_os`) and no `cw_app::Env::capture`.
 - **Processes:** No `Command::output`, `status`, or `spawn`, no `CommandExt::exec`, and no `std::process::Child`, `exit`, or `abort`. Git runs through `cw-git` under `cw-supervise`; an adopter's (a repository adopting standards from a canon) `check.sh` and configured programs run through `cw-supervise`.
 - **Channels and streams:** No `std::sync::mpsc::channel` (use bounded channels, STD-03 R2), and no `std::io::stdout`, `std::io::stderr`, or `std::io::IsTerminal::is_terminal` outside `cw-cli`.
@@ -133,7 +133,8 @@ Clippy exemptions always use a module-level `#![expect(..., reason = "...")]`, n
 
 ### Production and build-time exemptions
 
-- **Working-tree I/O (`crates/canon-core/src/worktree/`):** The one production module exempt from the `std::fs` and `Path` I/O bans, because a repository's working tree is `canon-core`'s subject (STD-02 R47).
+- **Working-tree I/O (`crates/canon-core/src/worktree/`):** Exempt from the `std::fs` and `Path` I/O bans, because a repository's working tree is `canon-core`'s subject (STD-02 R47).
+- **Diagnostic removal (`crates/canon-store/src/prune.rs`):** The one `canon-store` module exempt from the `std::fs` bans. Deleting an old capture without losing a concurrent edit (STD-03 R29) needs a rename, a link that replaces nothing, and a held descriptor, which `cw-fs` 0.1.0 does not offer. Everything else in it goes through `cw-fs`.
 - **Environment and arguments:** `crates/canon-core/src/environment.rs` is the sole production exemption for `Env::capture()`, and `crates/canon/src/main.rs` is the sole production exemption for `std::env::args_os()`.
 - **Build script (`crates/canon/build.rs`):** Exempt from `clippy::disallowed_methods` at build time only, to read `CARGO_MANIFEST_DIR` and run `git` to embed `CANON_VERSION`; it is not part of the runtime binary.
 

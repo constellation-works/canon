@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 ---
 
 # canon-store
@@ -19,7 +19,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 - The data directory's database file (`store.db`), its owner-only permission checks, and named advisory locks (`try_hold`).
 - The deployment's host configuration file (`<root>/config.toml`), read-only with owner-only checks.
-- Private truncated subprocess diagnostics (`<root>/diagnostics/`), created owner-only (`0700`/`0600`) with bounded retention (20 recorded files, verified by SHA-256 in `<root>/.diagnostics.manifest` before removal) under `<root>/.diagnostics.lock`.
+- Private truncated subprocess diagnostics (`<root>/diagnostics/`), created owner-only (`0700`/`0600`) with bounded retention (20 recorded files, verified by SHA-256 in `<root>/.diagnostics.manifest` before removal, with concurrent edits kept) under `<root>/.diagnostics.lock`.
 - The schema: one module per table and the single append-only `MIGRATIONS` list.
 - One private repository per record holding its SQL queries and row mappings.
 - The record shapes (`contract`) and the invariants each type enforces on itself.
@@ -31,6 +31,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 |---|---|
 | [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, `host_config_path`, `diagnostics_dir`, and `save_diagnostic` |
 | [diagnostic.rs](../../crates/canon-store/src/diagnostic.rs) | Private owner-only durable storage for truncated subprocess diagnostics (`DIAGNOSTICS_DIR`, `DIAGNOSTIC_RETENTION`) |
+| [prune.rs](../../crates/canon-store/src/prune.rs) | Removes one recorded file only while it holds what canon wrote: renames it aside, verifies it there, then unlinks it or puts it back; the crate's one `std::fs` module |
 | [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/) | Database file name (`store.db`), `open()`, immutable damage probe (`damage.rs`), and `schema/` with `MIGRATIONS` |
 | [repository/](../../crates/canon-store/src/repository/) | Private module holding `Snapshot`, `Tx`, and one repository per record (`inbox`, `setup`), re-exported from the crate root |
 | [contract/](../../crates/canon-store/src/contract/) | Validated persisted record shapes (`inbox`, `setup`) and JSON wire shape (`wire`) |
@@ -39,7 +40,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 ## Dependencies
 
-`canon-store` depends on the kit's `cw-base`, `cw-fs` (every file operation), and `cw-sqlite` (the database, with `rusqlite` named only through `cw_sqlite::rusqlite`). It holds no app rules; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
+`canon-store` depends on the kit's `cw-base`, `cw-fs` (every file operation but the renames, links and held reads of `prune.rs`), and `cw-sqlite` (the database, with `rusqlite` named only through `cw_sqlite::rusqlite`). It holds no app rules; see [ARCHITECTURE.md](../../ARCHITECTURE.md#crates) for the full allowed and banned lists.
 
 ## Entry points
 
@@ -58,9 +59,10 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 ## `canon-store` (library)
 
 ```
-lib.rs               Exports store types; imports contract, diagnostic, driver, error, repository and store.
+lib.rs               Exports store types; imports contract, diagnostic, driver, error, prune, repository and store.
 store.rs             Opens store and coordinates I/O; imports diagnostic, driver, error and repository.
-diagnostic.rs        Saves private diagnostic files with bounded retention; imports error.
+diagnostic.rs        Saves private diagnostic files with bounded retention; imports error and prune.
+prune.rs             Removes a recorded file only while it holds what canon wrote; imports no sibling modules.
 driver/              Sets up each storage mechanism; imports no sibling modules.
   mod.rs             one module per storage mechanism
   sqlite/mod.rs      the database: STORE_FILE (store.db), open() -> cw_sqlite::Db; no record query, no schema statement

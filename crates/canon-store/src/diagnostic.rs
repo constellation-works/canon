@@ -1,4 +1,4 @@
-//! Saves private diagnostic files with bounded retention; imports error.
+//! Saves private diagnostic files with bounded retention; imports error and prune.
 //!
 //! Truncated subprocess diagnostics live under `<root>/diagnostics/` as
 //! owner-only (`0600`) files inside a verified private (`0700`) directory,
@@ -8,7 +8,6 @@
 //! contents still match, so a file canon did not write, or one edited since,
 //! is kept and reported, never deleted (STD-03 R29).
 
-use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io;
@@ -17,6 +16,7 @@ use std::time::Duration;
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::error::{Error, Result};
+use crate::prune::{self, ASIDE_EXT, Pruned, READ_CAP, hex_digest};
 
 /// The subdirectory under the data directory that holds saved diagnostics.
 pub const DIAGNOSTICS_DIR: &str = "diagnostics";
@@ -31,9 +31,6 @@ const DIAGNOSTICS_LOCK: &str = ".diagnostics.lock";
 /// The record of each file canon saved, `<name> <sha256>` per line, in the
 /// data directory beside the lock, so no diagnostic name can collide with it.
 const DIAGNOSTICS_MANIFEST: &str = ".diagnostics.manifest";
-
-/// The most bytes read back from the manifest or from a file being pruned.
-const READ_CAP: u64 = 4 * 1024 * 1024;
 
 /// Filename suffix for saved diagnostic captures.
 const DIAGNOSTIC_EXT: &str = ".log";
@@ -157,7 +154,8 @@ fn timestamp_prefix(now: OffsetDateTime) -> String {
 }
 
 /// Record the fresh save, then remove the oldest recorded files past
-/// [`DIAGNOSTIC_RETENTION`] whose contents still match their record. The
+/// [`DIAGNOSTIC_RETENTION`] whose contents still match their record, checked
+/// so that an edit made meanwhile survives ([`prune::remove_recorded`]). The
 /// fresh file is never a candidate, whatever its timestamp. A recorded file
 /// that changed is kept and dropped from the record; a file canon never
 /// recorded is kept. Every problem is returned, not swallowed.
@@ -183,23 +181,19 @@ fn retain(root_dir: &Path, dir: &Path, fresh: &str, bytes: &[u8]) -> Vec<String>
             continue;
         }
         let path = dir.join(&name);
-        match cw_fs::read(&path, cw_fs::Cap::bytes(READ_CAP)) {
-            Ok(current) if hex_digest(&current) == digest => match cw_fs::remove(&path) {
-                Ok(()) => remaining_excess -= 1,
-                Err(err) => {
-                    cleanup.push(format!("could not remove {name}: {err}"));
-                    kept_records.push((name, digest));
-                }
-            },
-            Ok(_) => {
-                cleanup.push(format!("{name} changed since canon saved it; kept"));
+        match prune::remove_recorded(&path, &digest) {
+            Ok(Pruned::Removed) => remaining_excess -= 1,
+            Ok(Pruned::Changed(kept)) => {
+                let place = if kept == path {
+                    String::new()
+                } else {
+                    format!(" as {}", kept.display())
+                };
+                cleanup.push(format!("{name} changed since canon saved it; kept{place}"));
                 remaining_excess -= 1;
             }
-            Err(cw_fs::Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                remaining_excess -= 1;
-            }
-            Err(err) => {
-                cleanup.push(format!("could not verify {name}: {err}; kept"));
+            Err(problem) => {
+                cleanup.push(format!("{name}: {problem}"));
                 kept_records.push((name, digest));
             }
         }
@@ -215,7 +209,8 @@ fn retain(root_dir: &Path, dir: &Path, fresh: &str, bytes: &[u8]) -> Vec<String>
                 kept_records.iter().map(|(name, _)| name.as_str()).collect();
             let unrecorded = names
                 .iter()
-                .filter(|name| is_diagnostic_name(name) && !recorded.contains(name.as_str()))
+                .map(|name| name.strip_suffix(ASIDE_EXT).unwrap_or(name))
+                .filter(|name| is_diagnostic_name(name) && !recorded.contains(name))
                 .count();
             if unrecorded > 0 {
                 cleanup.push(format!(
@@ -265,15 +260,6 @@ fn render_manifest(records: &[(String, String)]) -> String {
         let _infallible = writeln!(text, "{name} {digest}");
     }
     text
-}
-
-/// Lowercase hexadecimal SHA-256 of `bytes`.
-fn hex_digest(bytes: &[u8]) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        let _infallible = write!(hex, "{byte:02x}");
-    }
-    hex
 }
 
 /// Whether `name` matches canon's own diagnostic file naming scheme.
