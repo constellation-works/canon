@@ -272,9 +272,12 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
     and its entries would be filed as the owner's words.
   - `inbox_import` uses the server's local scribe. The CLI's `--scribe-source` selects
     the relay only when the operator supplies its spool root.
-- `check` and `audit` are annotated as ones that may write although they write nothing: each
-  runs the adopter's `check.sh`, which is code the client cannot see, so `readOnlyHint` would
-  promise more than canon can keep.
+- `check` is the only tool for the check command; there is no `audit` tool, since `canon audit`
+  became `canon check --by-rule`. It is annotated as one that may write although canon writes
+  nothing itself: it runs the adopter's `check.sh`, which is code the client cannot see, so
+  `readOnlyHint` would promise more than canon can keep. Its `by_rule` argument selects the
+  per-rule view, which runs the same script and refuses `to`, `canon` and `base` with it; its
+  `standard` argument narrows that view and is refused without `by_rule`.
 - No destructive, idempotent or open-world hint is set. The kit offers only the read-only
   one, and the kit is not changed for one tool (see "A repository's files are read and
   written in the core").
