@@ -23,7 +23,9 @@ mod report;
 mod rule;
 mod run;
 
-pub(crate) use report::scan;
+use cw_app::{App, AuditMeta, Finished, Origin};
+use cw_base::Kind;
+use std::path::PathBuf;
 
 use crate::app::fetch::Refusal as Declaration;
 use crate::app::sync::Refusal as CanonRefusal;
@@ -31,9 +33,8 @@ use crate::composition::{Ctx, Runtime, State};
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::lock::Unreadable;
 use crate::script::Ended;
-use cw_app::{App, AuditMeta, Finished, Origin};
-use cw_base::Kind;
-use std::path::PathBuf;
+
+pub(crate) use report::scan;
 
 /// The most findings a `--by-rule` outcome lists; the counts cover every
 /// finding.

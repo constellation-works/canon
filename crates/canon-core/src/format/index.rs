@@ -3,9 +3,10 @@
 //! that place a rule in a part and forward a retired one, and a table per
 //! principle ([`Facts`]).
 
-use super::{Tree, rule, standard_id, toml_error_line, toml_string as quoted};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+
+use super::{Tree, rule, standard_id, toml_error_line, toml_string as quoted};
 
 /// The file a standard holds its index in.
 pub const FILE: &str = "rules.toml";

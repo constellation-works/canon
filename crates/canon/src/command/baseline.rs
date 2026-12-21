@@ -4,13 +4,14 @@
 //! `app::baseline::exec`, and turns the `Outcome` into a payload (STD-02
 //! R2).
 
-use crate::output::{BaselineEntry, BaselinePayload, BaselineRemoved, Output, Payload};
 use canon_core::app::baseline::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{BaselineEntry, BaselinePayload, BaselineRemoved, Output, Payload};
 
 pub(super) const BASELINE_EXAMPLES: &str = "\
 Examples:

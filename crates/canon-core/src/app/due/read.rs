@@ -3,6 +3,9 @@
 //! then order the due files by the history and fill the batch. It writes
 //! nothing.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use super::rule::{self, Standing};
 use super::{Due, Error, File, Outcome, Owed, Refusal, Standard};
 use crate::app::resolve::{Line, RuleSet, RuleSets};
@@ -13,8 +16,6 @@ use crate::format::ledger::{self, Row};
 use crate::format::lint::adopter;
 use crate::git::Repository;
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// What the caller asks: the standards, the bounds and the skips.
 pub(super) struct Ask<'ask> {

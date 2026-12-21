@@ -1,11 +1,12 @@
 //! Reads of a working tree: a file's bytes, a directory's files, and whether
 //! a path exists or is a directory.
 
+use std::io::Read as _;
+use std::path::Path;
+
 use super::error::classify;
 use super::{Error, FILE_CAP, TREE_CAP, Worktree, join};
 use crate::format::{File, FileKind, Tree};
-use std::io::Read as _;
-use std::path::Path;
 
 impl Worktree {
     /// The bytes of the regular file at `path`.

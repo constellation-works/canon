@@ -2,6 +2,9 @@
 //! under the next free id (never a retired one), written whole or not at
 //! all.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use super::canon::{self, Canon};
 use super::change::{Change, NewRule, Op, canonical_id};
 use super::edit::budget;
@@ -13,8 +16,6 @@ use crate::format::index::{self, Dated, Entry, Index, Stamp, State};
 use crate::format::lint::{self, Problem, Severity};
 use crate::format::{FileKind, Tree};
 use crate::worktree::{Error as WorktreeError, FILE_CAP, Mode, TREE_CAP};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// The template's directory beneath the standards directory.
 const TEMPLATE: &str = "_template";

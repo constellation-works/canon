@@ -8,8 +8,9 @@
     reason = "a test sets up fixture files; production code may not"
 )]
 
-use crate::worktree::Worktree;
 use cw_testkit::TempRoot;
+
+use crate::worktree::Worktree;
 
 #[test]
 fn a_link_at_the_last_component_is_followed_within_the_root() {
@@ -96,8 +97,9 @@ fn a_link_the_user_owns_is_not_protected() {
 /// refused, since the second link's directories would go unread.
 #[test]
 fn only_a_direct_link_has_its_target_directories_collected() {
-    use crate::worktree::dir::link_chain;
     use std::os::unix::fs::{MetadataExt as _, symlink};
+
+    use crate::worktree::dir::link_chain;
     let temp = TempRoot::new("CANON").unwrap();
     let base = std::fs::canonicalize(temp.path()).unwrap();
     let real = base.join("real");

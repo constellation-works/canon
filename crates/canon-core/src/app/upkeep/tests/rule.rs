@@ -1,4 +1,8 @@
 //! Overlap, rule ids and what a closed pass counts, on fixed inputs.
+//!
+//! STD-04 R23: pure overlap thresholds, signal ages and counts impractical as history fixtures.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::upkeep::rule::{
     Filed, Held, Item, Overlap, Ruled, Signal, Via, Worded, co_cited, contested, counted, day,
@@ -6,7 +10,6 @@ use crate::app::upkeep::rule::{
 };
 use crate::app::upkeep::{Counts, RuleRef};
 use crate::format::index::{self, Check, Index, Origin};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Noon UTC on 2026-12-05, in seconds since the epoch.
 const DEC_5: i64 = 1_796_472_000;

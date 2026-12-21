@@ -26,6 +26,7 @@ use serde_json::Value;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+
 use support::{CommandDeadline as _, Fixture, text};
 
 /// An editorial change of the fixture's STD-01 §R2.

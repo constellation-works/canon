@@ -14,12 +14,12 @@
 pub(crate) mod inbox;
 pub(crate) mod setup;
 
-pub use inbox::{Inbox, InboxMut, Stored};
-pub use setup::{Setup, SetupMut};
-
 use cw_sqlite::Reader;
 use cw_sqlite::rusqlite::Connection;
 use std::path::{Path, PathBuf};
+
+pub use inbox::{Inbox, InboxMut, Stored};
+pub use setup::{Setup, SetupMut};
 
 /// The store as one read saw it: one read-only connection holding one read
 /// transaction, so every repository call on it sees the same version.

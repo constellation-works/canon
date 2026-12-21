@@ -10,8 +10,6 @@
 //! operator's profile and an allow-listed environment, so their credential
 //! helpers, ssh agent and proxies apply.
 
-use super::{Error, Repository, origin, translate};
-use crate::worktree::{Mode, Worktree};
 use cw_git::{Call, Git};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
@@ -19,6 +17,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+use super::{Error, Repository, origin, translate};
+use crate::worktree::{Mode, Worktree};
 
 /// The ref a mirror's default commit is read from.
 pub(crate) const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";

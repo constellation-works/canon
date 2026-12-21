@@ -2,6 +2,14 @@
 //! while unchanged, or created without replacing anything, with the rollback
 //! of a failed create, and the permissions a write keeps or gives.
 
+use sha2::{Digest as _, Sha256};
+#[cfg(test)]
+use std::cell::Cell;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::error::classify;
 #[cfg(test)]
 use super::probe::AFTER_COMPARE;
@@ -10,13 +18,6 @@ use super::probe::{
     undo_cleanup_failure,
 };
 use super::{Error, Mode, Worktree};
-use sha2::{Digest as _, Sha256};
-#[cfg(test)]
-use std::cell::Cell;
-use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Distinguishes the temporary files of concurrent writes in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);

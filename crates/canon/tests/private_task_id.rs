@@ -15,11 +15,11 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
 use std::path::Path;
 use std::process::Output;
+
+use support::CommandDeadline;
 use support::script::{copy_script, git};
 
 /// A task id, built at run time so that this file names none: the gate scans

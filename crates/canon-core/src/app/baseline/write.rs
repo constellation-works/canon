@@ -6,6 +6,8 @@
 //! and a declaration the scripts' own read finds gone is refused as a
 //! concurrent edit too.
 
+use std::path::PathBuf;
+
 use super::{Error, Outcome, Refusal, rule};
 use crate::app::check::{Error as CheckError, Refusal as CheckRefusal, scan};
 use crate::app::fetch::{Refusal as Declaration, declared};
@@ -13,7 +15,6 @@ use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry, Fault};
 use crate::format::config;
 use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
-use std::path::PathBuf;
 
 /// Rewrite the `canon.baseline` of the adopter at `root` from a fresh run of
 /// its scripts, recording the current counts of `admit` when it is given.

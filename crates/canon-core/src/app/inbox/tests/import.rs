@@ -10,6 +10,13 @@
     reason = "a test writes a fake scribe and its answers; production code may not"
 )]
 
+use canon_store::Store;
+use cw_testkit::TempRoot;
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use crate::app::amend::Input;
 use crate::app::inbox::import::{cli_pickup, relay_unnoted};
 use crate::app::inbox::relay::Relay;
@@ -17,12 +24,6 @@ use crate::app::inbox::{self, Command, Imported, Outcome, Scribe, Unnoted};
 use crate::redact::Redactor;
 use crate::script::{Call, DiagnosticSource, Diagnostics};
 use crate::{Env, Origin, Runtime, State, Surface};
-use canon_store::Store;
-use cw_testkit::TempRoot;
-use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// A scribe that logs each call and answers `entry list` from `list.json`
 /// in its root; `entry pickup` fails while `fail-pickup` exists, stalls

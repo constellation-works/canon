@@ -7,14 +7,15 @@
     reason = "unit tests inspect modes, create symlinks and verify saved diagnostic files"
 )]
 
-use crate::error::Error;
-use crate::{DIAGNOSTIC_RETENTION, Store};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use time::OffsetDateTime;
+
+use crate::error::Error;
+use crate::{DIAGNOSTIC_RETENTION, Store};
 
 /// A write held by another thread until this is dropped, as
 /// another process would hold it.

@@ -1,9 +1,10 @@
 //! `canon inbox resolve`: record an item's outcome.
 
+use canon_store::contract::ItemId;
+
 use super::rule::{self, Resolution};
 use super::{Error, Outcome, backend, transition};
 use crate::composition::Ctx;
-use canon_store::contract::ItemId;
 
 /// Check the transition before the store is created, then record it in one
 /// write, deciding it again against what the write sees. A command backend

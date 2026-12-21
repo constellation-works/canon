@@ -2,6 +2,8 @@
 //! the add, list, show, draft and resolve calls the store would, as protocol 1, and
 //! the store is never written (design §7). The fake answers each op from a
 //! file and logs each request and its environment.
+//!
+//! STD-04 R23: lost, slow and signaled backend replies across every inbox operation and error.
 
 #![expect(
     clippy::disallowed_methods,
@@ -9,16 +11,17 @@
     reason = "a test writes a fake backend and the data directory; production code may not"
 )]
 
-use super::resolve::{CHANGE, new};
-use crate::app::amend::Input;
-use crate::app::inbox::{self, Command, Filter, Outcome, Resolution};
-use crate::{Env, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use canon_store::contract::{ItemId, Kind, StateName};
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
+
+use super::resolve::{CHANGE, new};
+use crate::app::amend::Input;
+use crate::app::inbox::{self, Command, Filter, Outcome, Resolution};
+use crate::{Env, Origin, Runtime, State, Surface};
 
 /// Saves each request as `req.<n>` and its environment as `env.<n>`, then
 /// answers with `<op>.json`, exits as `exit` says, or self-signals after an

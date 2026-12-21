@@ -3,6 +3,9 @@
 //! compare them with the working tree's under the shared lock `check`
 //! already holds. A base that cannot be read is a refusal, never a pass.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use super::{Base, Error, Refusal, rule};
 use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry};
@@ -11,8 +14,6 @@ use crate::format::vendor::LOCK;
 use crate::format::vendor::lock::Lock;
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::collections::BTreeMap;
-use std::path::Path;
 
 /// The baseline and the pinned trees at the base commit.
 pub(super) struct Side {

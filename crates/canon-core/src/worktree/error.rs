@@ -1,9 +1,10 @@
 //! Why a working-tree access failed: the typed `Error`, its stable codes and
 //! kinds, and the translation of an operating-system error.
 
+use cw_base::Kind;
+
 #[cfg(doc)]
 use super::{FILE_CAP, TREE_CAP};
-use cw_base::Kind;
 
 /// Why a working-tree access failed.
 #[derive(Debug, thiserror::Error)]

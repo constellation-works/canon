@@ -1,5 +1,11 @@
 //! Writing a command's output and warnings through the kit's sink.
 
+use canon_core::Error;
+use cw_cli::Sink;
+use std::fmt::Display;
+use std::io::Write;
+use std::process::ExitCode;
+
 use super::error::{report, report_for};
 use super::payload::Failure;
 use super::payload::{Output, Payload};
@@ -21,11 +27,6 @@ use crate::output::setup;
 use crate::output::status;
 use crate::output::sync;
 use crate::output::upkeep;
-use canon_core::Error;
-use cw_cli::Sink;
-use std::fmt::Display;
-use std::io::Write;
-use std::process::ExitCode;
 
 /// Render the outcome of `command` (`None` before a command runs) and
 /// return the process exit code: 0, or the code the failure's kind calls

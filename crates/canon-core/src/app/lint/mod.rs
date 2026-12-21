@@ -7,13 +7,14 @@
 
 mod canon;
 
-pub(crate) use canon::{answers, missing};
-
-use crate::composition::{Ctx, Runtime, State};
-use crate::format::lint::Report;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
+
+use crate::composition::{Ctx, Runtime, State};
+use crate::format::lint::Report;
+
+pub(crate) use canon::{answers, missing};
 
 /// What the `lint` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

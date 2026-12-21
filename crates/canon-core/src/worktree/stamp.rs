@@ -1,10 +1,11 @@
 //! A stamp of paths in a working tree: each entry's kind, size and change
 //! identity, read without its bytes, so two stamps differ after any write.
 
-use super::error::classify;
-use super::{Error, Worktree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+use super::error::classify;
+use super::{Error, Worktree};
 
 /// What every entry at and beneath some paths was when stamped: its kind,
 /// its size and, on Unix, its device, inode and change time. Every write

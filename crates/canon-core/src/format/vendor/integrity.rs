@@ -8,9 +8,10 @@
 //! link: the judgement is stricter than the script's for such a copy,
 //! which `sync` never writes.
 
+use std::collections::BTreeSet;
+
 use super::{CHECK, LOCK, SUMS, checksum};
 use crate::format::{FileKind, Tree, standard_id};
-use std::collections::BTreeSet;
 
 /// What the check found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

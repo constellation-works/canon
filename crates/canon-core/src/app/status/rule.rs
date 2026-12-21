@@ -1,9 +1,10 @@
 //! What `status` decides from what it read: each pin's distance from the
 //! canon, and the normative changes since the last upkeep pass.
 
+use std::collections::BTreeMap;
+
 use super::{Pin, Standard};
 use crate::format::vendor::distance::{self, Found};
-use std::collections::BTreeMap;
 
 /// One pin as the adopter's copy records it.
 #[derive(Clone, Debug, PartialEq, Eq)]

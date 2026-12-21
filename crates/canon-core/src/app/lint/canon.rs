@@ -1,5 +1,7 @@
 //! `lint`: read a canon's `canon.toml` and standards, then lint them.
 
+use std::path::PathBuf;
+
 use super::{Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::baseline;
@@ -11,7 +13,6 @@ use crate::format::vocabulary;
 use crate::format::{File, FileKind, Tree};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
-use std::path::PathBuf;
 
 /// The repository files a format 2 adopter's record is checked against:
 /// read from the working tree or from one commit.

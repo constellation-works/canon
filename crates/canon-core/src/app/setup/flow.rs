@@ -1,5 +1,8 @@
 //! Install and remove under setup.lock, recovering before reading receipts.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use super::file::guarded;
 use super::provider;
 use super::recovery::{self, Decision};
@@ -7,8 +10,6 @@ use super::{Action, Error, FileReport, Outcome, Provider, ProviderReport, Provid
 use crate::composition::Ctx;
 use crate::contract::Installed;
 use crate::worktree::Worktree;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// The lock two setups of one data directory take in turn.
 const LOCK: &str = "setup";

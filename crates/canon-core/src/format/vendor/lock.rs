@@ -4,12 +4,13 @@
 //! commit, and each standard's id, version and git tree id. No date, so
 //! the same sync writes the same bytes.
 
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
 use super::{Source, Standard};
 use crate::format::config::FORMAT;
 use crate::format::toml_error_line;
 use crate::format::toml_string as quoted;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Live endpoints and places outside the canon reached from a retired citation.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

@@ -5,6 +5,8 @@
 //! again before that commit replaces the uncommitted line, so a pass gets
 //! one line; any other uncommitted change to the file is refused.
 
+use std::path::PathBuf;
+
 use super::{Closed, Counts, Error, refused, rule};
 use crate::app::amend::open_canon;
 use crate::app::status::{UPKEEP, changes};
@@ -13,7 +15,6 @@ use crate::format::Tree;
 use crate::format::index;
 use crate::format::vendor::report;
 use crate::git::Repository;
-use std::path::PathBuf;
 
 /// Close the pass of the canon in `dir`.
 pub(super) fn close(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Closed, Error> {

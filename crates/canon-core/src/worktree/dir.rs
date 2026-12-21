@@ -1,11 +1,12 @@
 //! Directory operations of a working tree: making and removing the root, and
 //! creating, renaming, removing and pruning a directory beneath it.
 
+use std::path::{Path, PathBuf};
+
 use super::error::classify;
 use super::probe::dir_removal_failure;
 use super::write::sync_dir;
 use super::{Error, Worktree, join};
-use std::path::{Path, PathBuf};
 
 /// A link's owner, its holder's owner and mode, and its target's directories.
 #[cfg(unix)]

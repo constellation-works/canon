@@ -3,17 +3,18 @@
 //! handler maps the arguments to the `health` app's `Command`, calls
 //! `app::health::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use crate::output::{
-    HealthAdopter, HealthAdopters, HealthAnswered, HealthChecks, HealthCount, HealthFiled,
-    HealthMonth, HealthOrigin, HealthPart, HealthPass, HealthPayload, HealthReading, HealthRepo,
-    HealthValue, Output, Payload,
-};
 use canon_core::app::health::{self, Adopter, Health, Outcome, Reading};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{
+    HealthAdopter, HealthAdopters, HealthAnswered, HealthChecks, HealthCount, HealthFiled,
+    HealthMonth, HealthOrigin, HealthPart, HealthPass, HealthPayload, HealthReading, HealthRepo,
+    HealthValue, Output, Payload,
+};
 
 pub(super) const HEALTH_EXAMPLES: &str = "\
 Examples:

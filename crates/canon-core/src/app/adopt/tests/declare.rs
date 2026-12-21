@@ -1,16 +1,19 @@
 //! Two cooperating declaration writers at the compare-to-rename boundary.
+//!
+//! STD-04 R23: the compare-to-rename race needs an in-process hook unavailable via CLI.
 #![expect(
     clippy::disallowed_methods,
     reason = "the test sets up the declaration and checks its resulting bytes"
 )]
 
-use crate::app::adopt::{self, Change, Command, Outcome};
-use crate::worktree::install_after_compare;
-use crate::{Error, Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+
+use crate::app::adopt::{self, Change, Command, Outcome};
+use crate::worktree::install_after_compare;
+use crate::{Error, Origin, Runtime, State, Surface};
 
 const BEFORE: &str = "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = []\n";
 

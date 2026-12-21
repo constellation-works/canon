@@ -5,6 +5,13 @@
 //! A kind with a source absent at run time, the adopters' clones, is not
 //! computed, never reported empty. Nothing is written and nothing is run.
 
+use canon_store::contract::{
+    Item as Stored, Kind as StoredKind, RuleRef as StoredRule, State as StoredState,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
 use super::rule::{self, Filed, Held, Item, Ruled, Signal, Via, Worded};
 use super::{Candidate, CandidateKind, Error, Pass, RuleRef, Selection, Source, Unread};
 use crate::app::inbox::{self, Filter};
@@ -17,12 +24,6 @@ use crate::format::index::{self, State};
 use crate::format::rule::bullets;
 use crate::format::standard_id;
 use crate::git::{Error as GitError, Repository};
-use canon_store::contract::{
-    Item as Stored, Kind as StoredKind, RuleRef as StoredRule, State as StoredState,
-};
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
 
 /// The code of an adopter whose `[adopt] path` is no plain path beneath
 /// its root, so its vendored copy cannot be told apart.

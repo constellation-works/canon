@@ -1,12 +1,13 @@
 //! `canon inbox` list and show: read-only, so they write nothing, not even
 //! an audit line (STD-01 R31).
 
+use canon_store::contract::ItemId;
+
 use super::backend::Inbox;
 use super::file::canon_of;
 use super::rule::{self, Filter};
 use super::{Error, Listed, Outcome};
 use crate::composition::Ctx;
-use canon_store::contract::ItemId;
 
 /// The items `filter` selects, lowest id first, with every bad row.
 pub(super) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {

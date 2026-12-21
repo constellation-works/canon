@@ -3,13 +3,14 @@
 //! `Command`, calls `app::foresight::exec`, and turns the `Outcome` into a
 //! payload (STD-02 R2).
 
-use crate::output::{ForesightPayload, Output, Payload};
 use canon_core::app::foresight::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{ForesightPayload, Output, Payload};
 
 pub(super) const FORESIGHT_EXAMPLES: &str = "\
 Examples:

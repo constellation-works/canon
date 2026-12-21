@@ -3,13 +3,14 @@
 //! app's `Command`, calls `app::adopt::exec`, and turns the `Outcome` into
 //! a payload (STD-02 R2).
 
-use crate::output::{AdoptPayload, Output, Payload};
 use canon_core::app::adopt::{self, Change, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{AdoptPayload, Output, Payload};
 
 pub(super) const ADOPT_EXAMPLES: &str = "\
 Examples:

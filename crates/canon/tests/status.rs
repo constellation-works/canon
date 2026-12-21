@@ -23,6 +23,7 @@ mod support;
 use cw_testkit::Goldens;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
 use support::{Fixture, text, tree};
 
 /// The format 2 fixture canon, which retired `STD-03` into `STD-01 §R1`

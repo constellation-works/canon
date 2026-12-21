@@ -1,13 +1,16 @@
 //! Filing through the app: the canon a directory names, and ids.
+//!
+//! STD-04 R23: declaration-format cases as direct calls without a process per case.
 
 #![expect(
     clippy::disallowed_methods,
     reason = "a test writes a canon.toml fixture; production code may not"
 )]
 
+use canon_store::contract::{ItemId, Kind};
+
 use super::resolve::{fixture, new};
 use crate::app::inbox::{self, Command, Outcome};
-use canon_store::contract::{ItemId, Kind};
 
 #[test]
 fn an_item_takes_its_canon_from_the_directory_or_is_refused() {

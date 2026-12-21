@@ -2,12 +2,13 @@
 //! directory files are written under, and the files, read from the captured
 //! environment. User scope, as formation's `init` writes.
 
-use super::Provider;
-use super::payload::{ANTIGRAVITY, SKILL};
-use crate::worktree::Worktree;
 use cw_app::{Env, EnvVar};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use super::Provider;
+use super::payload::{ANTIGRAVITY, SKILL};
+use crate::worktree::Worktree;
 
 /// Claude Code's configuration directory, when not `~/.claude`.
 pub const CLAUDE_CONFIG_DIR: EnvVar = EnvVar::global(

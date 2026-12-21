@@ -24,6 +24,11 @@ mod read;
 mod stamp;
 mod write;
 
+use std::path::{Component, Path, PathBuf};
+
+use crate::format::is_plain_segment;
+use error::classify;
+
 pub use error::Error;
 #[expect(
     unused_imports,
@@ -43,10 +48,6 @@ pub(crate) use probe::{
     install_after_stamp, install_before_compare,
 };
 pub(crate) use stamp::Stamp;
-
-use crate::format::is_plain_segment;
-use error::classify;
-use std::path::{Component, Path, PathBuf};
 
 /// The most bytes one file may hold when read.
 pub const FILE_CAP: u64 = 4 << 20;

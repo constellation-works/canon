@@ -16,10 +16,10 @@
 
 mod support;
 
-use support::CommandDeadline;
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
+use support::CommandDeadline;
 use support::script::repo_root;
 
 #[test]

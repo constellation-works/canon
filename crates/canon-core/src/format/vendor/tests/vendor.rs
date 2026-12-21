@@ -1,7 +1,10 @@
+//! STD-04 R23: ambiguous ids, links and missing versions as in-memory trees.
+
+use std::collections::BTreeMap;
+
 use crate::format::config::Adopt;
 use crate::format::vendor::{Refusal, Selected, Source, generate, select};
 use crate::format::{FileKind, Tree};
-use std::collections::BTreeMap;
 
 fn canon() -> Tree {
     Tree::default()

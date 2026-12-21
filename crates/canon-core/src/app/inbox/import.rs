@@ -7,6 +7,12 @@
 //! its source (`scribe:<entry id>`) is not filed again, only noted or
 //! queued, so a run that stopped between the two never files an entry twice.
 
+use canon_store::contract::ItemId;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use super::backend::Inbox;
 use super::file::{canon_of, filed};
 use super::relay::{Relay, RelayError};
@@ -16,11 +22,6 @@ use crate::composition::Ctx;
 use crate::redact::Redactor;
 use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
 use crate::worktree::Error as WorktreeError;
-use canon_store::contract::ItemId;
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// How long one scribe call may run.
 const SCRIBE_DEADLINE: Duration = Duration::from_secs(60);

@@ -3,13 +3,14 @@
 //! the `certify` app's `Command`, calls `app::certify::exec`, and turns the
 //! `Outcome` into a payload (STD-02 R2).
 
-use crate::output::{CertifyPayload, CertifyRow, Output, Payload};
 use canon_core::app::certify::{self, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
+
+use crate::output::{CertifyPayload, CertifyRow, Output, Payload};
 
 pub(super) const CERTIFY_EXAMPLES: &str = "\
 Examples:

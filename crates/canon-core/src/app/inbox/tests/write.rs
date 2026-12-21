@@ -1,13 +1,16 @@
 //! Deterministic declaration replacement during inbox amend.
+//!
+//! STD-04 R23: a declaration swapped mid-write needs an in-process hook unavailable via CLI.
 #![expect(
     clippy::disallowed_methods,
     reason = "test constructs a private checkout"
 )]
 
+use canon_store::contract::Kind;
+
 use super::resolve::{CHANGE, file, fixture};
 use crate::app::amend::Input;
 use crate::app::inbox::{self, Command};
-use canon_store::contract::Kind;
 
 #[test]
 fn changed_declaration_is_refused_before_writing() {

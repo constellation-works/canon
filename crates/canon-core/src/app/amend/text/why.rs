@@ -2,10 +2,11 @@
 //! paragraphs (`**Rn.** …`), maybe grouped under `##` cluster sections, and
 //! maybe followed by unindented addenda (such as `Changed in vN:`).
 
+use std::collections::BTreeSet;
+
 use super::{
     Clusters, block_end, cite, continued, insertion_point, numbers, section, splice, trim_back,
 };
-use std::collections::BTreeSet;
 
 /// What the reason is written for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

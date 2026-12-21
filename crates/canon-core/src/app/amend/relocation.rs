@@ -4,6 +4,9 @@
 //! and names where it went; the rule that takes over names where it came
 //! from.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
 use super::change::{COMMON, Change, Op};
 use super::draft::{Book, Draft};
 use super::edit::{invalid, refused};
@@ -13,8 +16,6 @@ use crate::composition::Ctx;
 use crate::format::index::{Dated, Entry, Facts, Stamp, State};
 use crate::format::part::{Part, SUBGROUP_RULES};
 use crate::format::rule;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 /// A live rule of a standard, found in one of its parts.
 pub(super) struct Found {

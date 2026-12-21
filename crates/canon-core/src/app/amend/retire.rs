@@ -5,6 +5,9 @@
 //! records the retired rule in `moved_from`, and its standard takes a
 //! version.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use super::change::{Change, Op};
 use super::draft::{Book, Draft};
 use super::edit::{invalid, refused};
@@ -13,8 +16,6 @@ use crate::composition::Ctx;
 use crate::format::config::Retired;
 use crate::format::part::Part;
 use crate::format::{FileKind, adopt, retire, rule};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// The directory, beneath the standards directory, that keeps the last
 /// text of each retired standard.

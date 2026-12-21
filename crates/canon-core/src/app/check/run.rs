@@ -6,6 +6,8 @@
 //! commit is refused before anything runs; it is read from git objects and
 //! never fetched.
 
+use std::path::Path;
+
 use super::{Canon, Error, Outcome, Refusal, Standard, base};
 use crate::app::fetch::{Declared, declared};
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
@@ -18,7 +20,6 @@ use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
 use crate::git::{Error as GitError, Repository};
 use crate::script::{Ran, Script};
 use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
-use std::path::Path;
 
 /// Why the canon could not be measured against.
 enum Unreachable {
