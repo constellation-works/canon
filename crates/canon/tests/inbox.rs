@@ -1789,6 +1789,10 @@ case "$mode" in
     printf 'single short line %s credential\n' "${GITHUB_TOKEN:-none}" >&2
     exit 7
     ;;
+  full-line)
+    awk 'BEGIN { for (idx = 0; idx < 256; idx++) printf "x"; printf "\n" }' >&2
+    exit 7
+    ;;
   multiline)
     printf 'first %s credential Bearer authentication\nsecond %s Authorization: Bearer tok123456789\n' "${GITHUB_TOKEN:-none}" "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB" >&2
     exit 7
@@ -1865,6 +1869,17 @@ esac
     assert!(
         !short_msg.contains("shortened") && !short_msg.contains("saved to"),
         "{short_msg}"
+    );
+    assert!(!fx.root().join("diagnostics").exists());
+
+    // 2b. A line of exactly the preview limit is complete: intact and unsaved.
+    set_mode("full-line");
+    let (code, full_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    assert_eq!(code, 1);
+    let full_msg = full_err["error"].as_str().unwrap();
+    assert!(
+        full_msg.ends_with(&format!("status 7: {}", "x".repeat(256))),
+        "{full_msg}"
     );
     assert!(!fx.root().join("diagnostics").exists());
 
@@ -1950,8 +1965,12 @@ esac
         run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
     assert_eq!(code, 1);
     let long_msg = long_err["error"].as_str().unwrap();
+    // The preview limit counts the ellipsis.
     assert!(
-        long_msg.contains("… [stderr shortened for display;"),
+        long_msg.contains(&format!(
+            "status 7: {}… [stderr shortened for display;",
+            "x".repeat(255)
+        )),
         "{long_msg}"
     );
     let long_path = extract_saved_path(long_msg);

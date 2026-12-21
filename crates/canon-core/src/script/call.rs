@@ -364,15 +364,14 @@ fn format_stderr(
     }
 }
 
-/// Shorten `line` to at most `max_chars` characters, appending `…` when cut.
+/// Shorten `line` to at most `max_chars` characters; a cut line ends in `…`,
+/// which counts toward the limit.
 fn bounded_line(line: &str, max_chars: usize) -> (String, bool) {
-    let mut chars = line.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        (format!("{head}…"), true)
-    } else {
-        (head, false)
+    if line.chars().nth(max_chars).is_none() {
+        return (line.to_owned(), false);
     }
+    let head: String = line.chars().take(max_chars.saturating_sub(1)).collect();
+    (format!("{head}…"), true)
 }
 
 /// Collapse whitespace/newlines into spaces and bound to `max_chars`.
