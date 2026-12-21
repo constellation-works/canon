@@ -1,6 +1,7 @@
-//! `check --by-rule`: run the generated `check.sh` as `check` runs it, read
-//! the finding lines it printed and the repository's baseline, and count them
-//! per rule. It writes nothing.
+//! `check --by-rule`: stamp and read the repository's baseline, run the
+//! generated `check.sh` as `check` runs it, read the finding lines it printed,
+//! refuse a baseline changed since its stamp, and count them per rule. It
+//! writes nothing.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use crate::composition::Ctx;
 use crate::format::baseline::{self, Entry};
 use crate::format::cite;
 use crate::script::{DEADLINE, Ended};
-use crate::worktree::{Error as WorktreeError, Worktree};
+use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
 
 /// What one run of `check.sh` printed, read as findings.
 pub(crate) struct Scanned {
@@ -50,13 +51,23 @@ pub(super) fn by_rule(
             return Err(refused(Refusal::NotAdopted(id.clone())));
         }
     }
+    // The baseline is stamped and read before the scripts read it, and the
+    // stamp compared after them, so its totals are those of the file the
+    // scripts compared and validated. A failed read is returned after the
+    // scan, whose own refusal comes first.
+    let worktree = Worktree::new(root.clone());
+    let seen = worktree.stamp(&[baseline::FILE])?;
+    let read = entries(&worktree, &seen);
     let scanned = scan(ctx, &root)?;
+    if let Some(path) = worktree.changed_since(&seen)? {
+        return Err(WorktreeError::Changed { path }.into());
+    }
     let scripted: Vec<(String, Vec<u32>)> = sets
         .adopted()
         .iter()
         .map(|id| (id.clone(), sets.scripted(id)))
         .collect();
-    let rules = rule::tally(&scanned.findings, &scripted, &entries(&root)?, &wanted);
+    let rules = rule::tally(&scanned.findings, &scripted, &read?, &wanted);
     let (findings, total, cut) = rule::bounded(scanned.findings, &wanted, FINDINGS);
     Ok(Outcome::ByRule(ByRule {
         root,
@@ -115,11 +126,13 @@ pub(crate) fn scan(ctx: &Ctx<'_>, root: &Path) -> Result<Scanned, Error> {
     })
 }
 
-/// The entries of the `canon.baseline` beside `canon.toml`; none when there
-/// is no file. A faulty line gives no entry: the script's own comparison
-/// has already refused a baseline it cannot read.
-fn entries(root: &Path) -> Result<Vec<Entry>, WorktreeError> {
-    let worktree = Worktree::new(root.to_path_buf());
+/// The entries of the `canon.baseline` beside `canon.toml`; none when `seen`
+/// stamped no file, even if one has appeared since. A faulty line gives no
+/// entry: the script's own comparison refuses a baseline it cannot read.
+fn entries(worktree: &Worktree, seen: &Stamp) -> Result<Vec<Entry>, WorktreeError> {
+    if seen.is_absent(baseline::FILE) {
+        return Ok(Vec::new());
+    }
     match worktree.read(baseline::FILE) {
         Ok(bytes) => Ok(baseline::parse(&String::from_utf8_lossy(&bytes)).0),
         Err(WorktreeError::NotFound { .. }) => Ok(Vec::new()),
