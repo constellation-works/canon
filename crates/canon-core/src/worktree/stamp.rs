@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::error::classify;
-use super::{Error, Worktree};
+use super::{Error, Worktree, is_skipped, metadata_if_present};
 
 /// What every entry at and beneath some paths was when stamped: its kind,
 /// its size and, on Unix, its device, inode and change time. Every write
@@ -134,18 +134,9 @@ impl Worktree {
         let mut stamp = Stamp::default();
         for path in paths {
             let full = self.located(path)?;
-            let meta = match std::fs::symlink_metadata(&full) {
-                Ok(meta) => meta,
-                Err(source)
-                    if matches!(
-                        source.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    stamp.absent.insert((*path).to_owned());
-                    continue;
-                }
-                Err(source) => return Err(classify(path, source)),
+            let Some(meta) = metadata_if_present(path, &full)? else {
+                stamp.absent.insert((*path).to_owned());
+                continue;
             };
             let directory = meta.is_dir();
             stamp.entries.insert((*path).to_owned(), Mark::of(&meta));
@@ -222,17 +213,9 @@ fn entry_state(worktree: &Worktree, path: &str) -> Result<EntryState, Error> {
         Err(Error::Link { .. } | Error::NotRegular { .. }) => return Ok(EntryState::Changed),
         Err(err) => return Err(err),
     };
-    match std::fs::symlink_metadata(&full) {
-        Ok(meta) => Ok(EntryState::Present(meta)),
-        Err(source)
-            if matches!(
-                source.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(EntryState::Absent)
-        }
-        Err(source) => Err(classify(path, source)),
+    match metadata_if_present(path, &full)? {
+        Some(meta) => Ok(EntryState::Present(meta)),
+        None => Ok(EntryState::Absent),
     }
 }
 
@@ -254,7 +237,7 @@ fn beneath(path: &str, full: PathBuf, stamp: &mut Stamp) -> Result<(), Error> {
             })?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.eq_ignore_ascii_case(".git") || name == ".DS_Store" {
+            if is_skipped(&name) {
                 continue;
             }
             let child = format!("{shown}/{name}");

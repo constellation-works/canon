@@ -174,19 +174,10 @@ impl Worktree {
         }
     }
 
-    /// [`Worktree::remove_unchanged`] with a stable aside path supplied by
-    /// the durable setup decision.
-    pub(crate) fn remove_unchanged_recoverable(
-        &self,
-        path: &str,
-        expected: &[u8],
-        aside: &str,
-    ) -> Result<(), Error> {
-        self.remove_unchanged_aside(path, expected, aside)
-    }
-
     /// Remove `path` only while it holds `expected`, using `aside` as the
-    /// same-directory temporary name.
+    /// same-directory temporary name. A caller with a durable decision
+    /// supplies a stable `aside` so an interrupted removal can finish
+    /// after restart.
     pub(crate) fn remove_unchanged_aside(
         &self,
         path: &str,
