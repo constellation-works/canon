@@ -5,7 +5,7 @@ Reads the shell blocks and inline code of the user and release documents. A
 `curl` of a URL must be HTTPS-only, redirects included, and must not feed a
 shell. A block that runs `install.sh` for a release must first verify the
 signature of the checksum list, then compare install.sh with that list, and stop
-at the first failure. `crates/canon/tests/install_docs.rs` runs the blocks.
+at the first failure. `crates/canon/tests/install_doc.rs` runs the blocks.
 """
 
 from pathlib import Path

@@ -38,6 +38,10 @@ if [ -n "${CANON_INSTALL_DIR:-}" ]; then
 fi
 "#;
 
+/// Writes the checksum list for the installer beside it.
+const LIST: &str = "sum=$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1); \
+                    echo \"$sum  install.sh\" > canon-checksums.txt";
+
 /// A signed release in a fixture directory, with a fake `curl` that serves it.
 struct Release {
     temp: cw_testkit::TempRoot,
@@ -51,7 +55,9 @@ impl Release {
         }
         write_executable(&temp.path().join("bin/curl"), CURL);
         let release = Self { temp };
-        release.shell("openssl genrsa -out key.pem 2048 && openssl rsa -in key.pem -pubout -out release-signing.pub && cp release-signing.pub canon-release-signing.pub");
+        release.shell("openssl genrsa -out key.pem 2048");
+        release.shell("openssl rsa -in key.pem -pubout -out release-signing.pub");
+        release.shell("cp release-signing.pub canon-release-signing.pub");
         release.publish();
         release
     }
@@ -63,12 +69,15 @@ impl Release {
     /// Write a good installer and its signed list over whatever a case left.
     fn publish(&self) {
         fs::write(self.path("assets/install.sh"), INSTALLER).unwrap();
-        self.shell("cd assets && printf '%s  install.sh\\n' \"$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1)\" > canon-checksums.txt");
+        self.shell(&format!("cd assets && {LIST}"));
         self.sign();
     }
 
     fn sign(&self) {
-        self.shell("openssl dgst -sha256 -sign key.pem -out assets/canon-checksums.txt.sig assets/canon-checksums.txt");
+        self.shell(
+            "cd assets && openssl dgst -sha256 -sign ../key.pem \
+             -out canon-checksums.txt.sig canon-checksums.txt",
+        );
     }
 
     /// Run `code` in the fixture; whether it succeeded.
@@ -110,6 +119,7 @@ fn documented_block(document: &str) -> String {
 #[test]
 fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
     let release = Release::new();
+    let altered_list = format!("echo '# more' >> install.sh; {LIST}");
     for document in ["docs/reference/install.md", "RELEASING.md"] {
         let block = documented_block(document);
         let ran = release.path("ran");
@@ -120,11 +130,7 @@ fn the_documented_install_runs_only_an_installer_the_signed_list_names() {
 
         for (case, change, signed) in [
             ("altered installer", "echo '# more' >> install.sh", false),
-            (
-                "altered list",
-                "echo '# more' >> install.sh; printf '%s  install.sh\\n' \"$(openssl dgst -sha256 -r install.sh | cut -d ' ' -f 1)\" > canon-checksums.txt",
-                false,
-            ),
+            ("altered list", altered_list.as_str(), false),
             ("no signature", "rm canon-checksums.txt.sig", false),
             ("no installer", "rm install.sh", false),
             ("installer not listed", "echo > canon-checksums.txt", true),
