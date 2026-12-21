@@ -14,13 +14,12 @@ use canon_store::contract::{Item, ItemId, StateName, WireItem};
 use canon_store::{BadRecord, BadRecordReason, RecordLocator, Store, Stored};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::Error;
 use super::host::{self, Backend};
 use crate::composition::State;
+use crate::format::vendor::digest;
 use crate::redact::Redactor;
 use crate::script::{CALL_VARS, Call, CallError, DiagnosticSource, Diagnostics, Why};
 
@@ -276,11 +275,7 @@ fn unknown_outcome(err: Error) -> Error {
 /// echoes the item whole).
 fn key(wire: &Value) -> Result<String, serde_json::Error> {
     let bytes = serde_json::to_vec(wire)?;
-    let mut key = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        let _infallible = write!(key, "{byte:02x}");
-    }
-    Ok(key)
+    Ok(digest(&bytes))
 }
 
 /// `list`: every item the command holds, each checked through the
