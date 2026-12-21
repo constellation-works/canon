@@ -1,5 +1,7 @@
 //! A bad row is listed beside the valid items and refused by every command
 //! that names it (STD-02 R32).
+//!
+//! STD-04 R23: corrupt rows need direct store writes that no command can make.
 
 use canon_store::contract::{ItemId, Kind};
 

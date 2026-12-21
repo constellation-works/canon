@@ -1,4 +1,6 @@
 //! Pin distance and the upkeep count, on fixed inputs.
+//!
+//! STD-04 R23: pure pin-distance and change-count combinations impractical as clone fixtures.
 
 use std::collections::BTreeMap;
 

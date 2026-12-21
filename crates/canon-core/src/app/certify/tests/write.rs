@@ -1,6 +1,8 @@
 //! Regression coverage for `certify` with absent paths at initial stamp
 //! and ordinary unchanged paths, synchronized deterministically through the
 //! worktree's post-stamp probe.
+//!
+//! STD-04 R23: races between stamp, read and commit need the in-process post-stamp probe.
 
 #![expect(
     clippy::disallowed_methods,

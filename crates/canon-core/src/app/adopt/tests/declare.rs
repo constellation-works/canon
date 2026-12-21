@@ -1,4 +1,6 @@
 //! Two cooperating declaration writers at the compare-to-rename boundary.
+//!
+//! STD-04 R23: the compare-to-rename race needs an in-process hook unavailable via CLI.
 #![expect(
     clippy::disallowed_methods,
     reason = "the test sets up the declaration and checks its resulting bytes"

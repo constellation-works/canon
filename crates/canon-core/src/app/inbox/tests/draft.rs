@@ -1,4 +1,6 @@
 //! Drafting through the app: the amend app's checks of a change's shape.
+//!
+//! STD-04 R23: malformed draft inputs as one table without a process per case.
 
 use canon_store::contract::{Kind, StateName};
 

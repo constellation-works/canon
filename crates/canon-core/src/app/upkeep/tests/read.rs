@@ -1,6 +1,8 @@
 //! How a pass reads its sources: an inbox item's state and rule as the
 //! kinds see them, a deviation's pattern at any version, and the inbox's
 //! bad rows counted, not lost.
+//!
+//! STD-04 R23: corrupt rows and escaped patterns need inputs that commands cannot write.
 
 #![expect(
     clippy::disallowed_methods,

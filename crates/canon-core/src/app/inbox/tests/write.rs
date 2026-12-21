@@ -1,4 +1,6 @@
 //! Deterministic declaration replacement during inbox amend.
+//!
+//! STD-04 R23: a declaration swapped mid-write needs an in-process hook unavailable via CLI.
 #![expect(
     clippy::disallowed_methods,
     reason = "test constructs a private checkout"

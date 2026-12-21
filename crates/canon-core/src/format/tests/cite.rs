@@ -1,4 +1,6 @@
 //! Citations and standard ids, on fixed texts.
+//!
+//! STD-04 R23: pure citation grammar edge cases, ranges and renumbering as text tables.
 
 use std::collections::{BTreeMap, BTreeSet};
 

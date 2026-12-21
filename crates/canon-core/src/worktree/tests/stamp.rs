@@ -1,5 +1,7 @@
 //! A stamp changes with every write, creation or removal at or beneath its
 //! paths, ABA included, and stays equal when nothing was written.
+//!
+//! STD-04 R23: ABA rewrites and entry changes between two stamps are invisible via CLI.
 
 #![expect(
     clippy::disallowed_methods,

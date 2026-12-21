@@ -1,3 +1,5 @@
+//! STD-04 R23: pure lock, changelog and drift combinations impractical as adopter repositories.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::format::Tree;

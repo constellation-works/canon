@@ -1,6 +1,8 @@
 //! `create` and `replace_unchanged`: a replacement during failed-create
 //! rollback survives and the failure is still reported, and a file changed
 //! after the read is refused. The probe is the interleaving seam (STD-04 R23).
+//!
+//! STD-04 R23: failed-create rollback and peer replacement need the in-process interleaving probe.
 
 #![expect(
     clippy::disallowed_methods,

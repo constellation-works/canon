@@ -1,6 +1,8 @@
 //! The four conditions under which a row holds
 //! (docs/design/certification-ledger/2_design.md §3), the order of the due
 //! files and the batch that fills the bounds.
+//!
+//! STD-04 R23: pure standing, order and batch-bound cases impractical as repository fixtures.
 
 use std::collections::BTreeMap;
 

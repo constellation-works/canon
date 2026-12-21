@@ -1,3 +1,5 @@
+//! STD-04 R23: clap argument ids shared with a global are not observable in help output.
+
 use clap::CommandFactory;
 
 use crate::cli::Cli;

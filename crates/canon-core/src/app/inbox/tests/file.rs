@@ -1,4 +1,6 @@
 //! Filing through the app: the canon a directory names, and ids.
+//!
+//! STD-04 R23: declaration-format cases as direct calls without a process per case.
 
 #![expect(
     clippy::disallowed_methods,

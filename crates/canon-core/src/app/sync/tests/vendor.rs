@@ -1,4 +1,6 @@
 //! The declaration appearing at sync startup cannot bypass its lock.
+//!
+//! STD-04 R23: a declaration appearing at sync startup needs an in-process race hook.
 #![expect(
     clippy::disallowed_methods,
     reason = "the test creates an isolated repository"

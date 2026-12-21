@@ -2,6 +2,8 @@
 //! the add, list, show, draft and resolve calls the store would, as protocol 1, and
 //! the store is never written (design §7). The fake answers each op from a
 //! file and logs each request and its environment.
+//!
+//! STD-04 R23: lost, slow and signaled backend replies across every inbox operation and error.
 
 #![expect(
     clippy::disallowed_methods,

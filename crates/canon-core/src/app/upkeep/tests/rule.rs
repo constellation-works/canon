@@ -1,4 +1,6 @@
 //! Overlap, rule ids and what a closed pass counts, on fixed inputs.
+//!
+//! STD-04 R23: pure overlap thresholds, signal ages and counts impractical as history fixtures.
 
 use std::collections::{BTreeMap, BTreeSet};
 

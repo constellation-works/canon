@@ -1,3 +1,5 @@
+//! STD-04 R23: corrupt rows and wrong column types need direct database writes.
+
 use time::macros::datetime;
 
 use crate::Store;

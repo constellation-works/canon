@@ -1,5 +1,7 @@
 //! The health counts on fixed inputs: the corrections window, the rows and
 //! waits by rule, the months of rule changes, the pass line and the gates.
+//!
+//! STD-04 R23: pure date-window, median and month arithmetic needs a fixed today.
 
 use canon_store::contract::{Item, ItemId, Kind, Line, Pin, State, Text};
 use std::collections::BTreeMap;

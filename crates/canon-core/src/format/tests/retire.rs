@@ -1,4 +1,6 @@
 //! The spliced edits of `[canon] retired` and `[canon.renumbering]`.
+//!
+//! STD-04 R23: pure text splices of declaration edge cases, checked against exact bytes.
 
 use std::collections::BTreeMap;
 
