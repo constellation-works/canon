@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations), i
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 ---
 
 # Amend
@@ -406,7 +406,7 @@ canon](#in-a-format-2-canon)). It also refuses a change that gives `subgroup`, `
 | Code | Cause |
 |---|---|
 | `concurrent_edit` | Another `amend` sharing both the resolved canon directory and the data directory holds the lock, a file it replaces changed while it ran, or a foresight answer it used changed |
-| `path_exists` | The hard-link attempt for a newly added file reported the destination as occupied; earlier writes roll back and the code is kept |
+| `path_exists` | The hard-link attempt for a newly added file reported the destination as occupied; earlier writes roll back and the code is kept when that rollback succeeds, otherwise the outer error is `rollback_failed` |
 | `create_undo_failed` | Cleaning up a linked new file failed; the error names the new file and any staged `.canon-*.tmp` file that may remain |
 | `rollback_failed` | A write failed, and putting back the files failed too; the error carries the original write failure and names the root-relative paths that may differ |
 
