@@ -1,3 +1,5 @@
+//! STD-04 R23: the parsers' full value tables; a command reaches only the forms a store holds.
+
 use crate::contract::{Cite, InboxError, ItemId, Pin, RuleRef, State, StateName};
 
 #[test]
