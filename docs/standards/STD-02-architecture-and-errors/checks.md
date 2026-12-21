@@ -28,6 +28,7 @@ The gate that enforces each common rule in [STD-02](STD-02.md), or `review-only`
 | R32 | A test with one poisoned item among good ones: the good items complete, the bad one is reported by identity, and the summary counts it as a failure |
 | R33 | A test per documented partial state that seeds it and asserts the recovery path completes or undoes it |
 | R34 | A test per rejected input asserting the fixture root is unchanged afterwards; dry-run/real-run code sharing is review-only |
+| R57 | review-only: a figure over grouped, filtered or joined records is checked for its stated population, its excluded count (including unmatched join keys) and that the groups plus the excluded count equal the population; a change to a grouping, pooling or join key ships a test with an overlapping key and a key with no join partner that asserts the parts still sum to the total. |
 | R16 | Round-trip tests on persisted fixtures (old document deserializes; removed key warns; write → read → write is byte-stable); grep ban on `serde(default = "…now")` |
 | R56 | review-only: a change that shortens a message must keep the full diagnostic in a field, and a change that drops a logged or audited field needs a stated reason. |
 

@@ -1,8 +1,9 @@
 ---
 title: scaffold — Overview
+id: DS-01
 owner: claude
 created_date: 2026-09-26
-updated_date: 2026-12-05
+updated_date: 2026-12-21
 last_validated: 2026-11-25
 status: Deprecated
 feature: scaffold

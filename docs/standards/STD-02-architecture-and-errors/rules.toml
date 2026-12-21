@@ -214,6 +214,14 @@ refs = ["ORB-12112", "ORB-12612", "F2026-07-014", "ORB-12337", "ORB-10683", "F20
 check = "local"
 partial = true
 
+[R57]
+state = "live"
+cluster = "Failure semantics"
+added = { version = 17, date = "2026-12-17" }
+origin = "incident"
+refs = ["ORB-23908", "ORB-23947", "ORB-23345", "ORB-23474", "ORB-23624", "ORB-23662", "F2026-12-007", "ORB-33319"]
+check = "review"
+
 [R16]
 state = "live"
 cluster = "Logging, contracts, and size"
@@ -323,10 +331,11 @@ subgroup = "rust"
 state = "live"
 cluster = "Layering and structure"
 added = { version = 13, date = "2026-12-08" }
+changed = { version = 18, date = "2026-12-19" }
 origin = "direction"
-refs = ["scribe standard-43"]
-check = "local"
-partial = true
+refs = ["scribe standard-43", "ORB-34196"]
+check = "portable"
+script = "checks/schema_mod.py"
 subgroup = "rust"
 
 [R8]

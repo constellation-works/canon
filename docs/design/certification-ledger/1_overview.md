@@ -1,8 +1,9 @@
 ---
 title: "Overview: certification ledger"
+id: DS-03
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-21
 status: Accepted
 feature: certification-ledger
 type: design

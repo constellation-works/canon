@@ -13,7 +13,7 @@ The gate that enforces each rule in the [`rust`](rules.md) subgroup of [STD-02](
 | R7 | Dependency-direction check bans surface crates (`clap`, terminal and log-subscriber crates) in the domain crate; the split decision itself is review-only |
 | R48 | review-only |
 | R49 | review-only |
-| R53 | Structure gate, copyable: `schema/mod.rs` defines no function, struct or enum, e.g. `! rg -n '^\s*(pub(\([a-z:]+\))?\s+)?(const\s+)?(unsafe\s+)?(async\s+)?(fn\|struct\|enum)\s' --glob '**/schema/mod.rs' src crates`; that every other file holds only table statements or step helpers is review-only |
+| R53 | `checks/schema_mod.py` reports any `fn`, `struct` or `enum` declared in a `schema/mod.rs`, ignoring comments and literals, and exits 2 when it cannot read the tree; that every other file holds only table statements or step helpers is review-only |
 | R8 | review-only (optionally `unreachable_pub = "warn"`, not in Orbit's baseline) |
 | R9 | review-only (Orbit does not gate it; see *Deviations* in [`STD-02.md`](../STD-02.md#deviations)) |
 | R11 | review-only |
