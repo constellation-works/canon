@@ -1,6 +1,6 @@
-use crate::format::vendor::block::{
-    BEGIN, END, LEGACY_BEGIN, LEGACY_END, Malformed, held, present, splice,
-};
+//! STD-04 R23: pure marker span and splice edge cases as in-memory byte tables.
+
+use crate::format::vendor::block::{BEGIN, END, LEGACY_BEGIN, LEGACY_END, Malformed, held, splice};
 
 const BLOCK: &str = "<!-- canon:begin -->\nnew\n<!-- canon:end -->\n";
 
@@ -52,14 +52,6 @@ fn malformed_markers_are_refused() {
     ] {
         assert_eq!(splice(Some(text), BLOCK), Err(Malformed), "{text}");
     }
-}
-
-#[test]
-fn present_needs_the_current_markers() {
-    assert!(present(&format!("x\n{BEGIN}\n{END}\n")));
-    assert!(!present(
-        "<!-- constellation-standards:begin -->\n<!-- constellation-standards:end -->\n"
-    ));
 }
 
 #[test]

@@ -111,13 +111,6 @@ pub fn splice(text: Option<&str>, block: &str) -> Result<String, Malformed> {
     Ok(out)
 }
 
-/// Whether `text` holds a block between the current markers.
-#[must_use]
-pub fn present(text: &str) -> bool {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    matches!(span(&lines, BEGIN, END), Ok(Some(_)))
-}
-
 /// Whether `bytes`, an instruction file, holds a block as the vendored
 /// `check.sh` reads it. Scripts with a block digest check its bytes as well.
 /// The markers are the ones that older scripts name: the
