@@ -1701,6 +1701,8 @@ fn credentials_never_reach_git_or_reports() {
         "git:canary@host:repo",
         "git%40canary@host:repo",
         "git@canary%40host:repo",
+        "git:canary%40[::1]:repo",
+        "[canary%40::1]:repo",
     ];
     let refuse = || {
         for unsafe_url in unsafe_urls {
@@ -1813,6 +1815,7 @@ fn an_ipv6_literal_canon_url_that_git_reads_fetches_and_syncs_and_a_helper_is_st
         ("scp", scp),
         ("scp-path-escape", "git@host:repo%40name.git"),
         ("scp-loginless-path-escape", "host:repo%40name.git"),
+        ("scp-ipv6-path-escape", "[2001:db8::1]:repo%40notes:old.git"),
         ("native", "git://host/canon"),
     ] {
         serve_as(&fx, url, &canon);

@@ -710,19 +710,24 @@ pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
             // An escaped `@` (`user:password%40host:path`) is the same
             // login shape once decoded; a `%40` in an ssh path
             // (`git@host:repo%40name.git`, `host:repo%40name.git`) is not.
+            // Nor is one after a bracketed IPv6 host, whose `]:` already
+            // marks where the path starts.
             let first = url.split('/').next().unwrap_or_default();
             let decoded = first.replace("%40", "@");
+            let scp = scp_split(url);
+            let ipv6 = scp.is_some_and(|(host, _)| host.starts_with('[') && host.contains(':'));
             if first
                 .split_once('@')
                 .is_some_and(|(login, _)| login.contains(':'))
-                || (!first.contains('@')
+                || (!ipv6
+                    && !first.contains('@')
                     && decoded
                         .split_once('@')
                         .is_some_and(|(login, rest)| login.contains(':') && rest.contains(':')))
             {
                 return Err(invalid_url());
             }
-            let Some((host, _)) = scp_split(url) else {
+            let Some((host, _)) = scp else {
                 return Ok(());
             };
             if host.contains('/') {
