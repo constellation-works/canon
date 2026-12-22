@@ -4,7 +4,7 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Using canon
@@ -101,7 +101,7 @@ canon inbox list --all
 
 Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.
 
-The output format comes from `--format`, or from `--json` (the same as `--format json`). When neither is given it comes from `CANON_FORMAT`, and failing that it is `auto`. `auto` prints a table when stdout is a terminal and tab-separated lines when stdout is piped. `table` prints an aligned table with a header row wherever stdout goes, and `json` prints one JSON document.
+The output format comes from `--format`, or from `--json` (the same as `--format json`). When neither is given it comes from `CANON_FORMAT`, and failing that it is `auto`. For a command whose human view is a table, `auto` prints a table when stdout is a terminal and tab-separated lines when stdout is piped, and `table` prints an aligned table with a header row wherever stdout goes — except that a table with no records prints nothing, so no header row. Detail views (`check` without `--by-rule`, `resolve`, `due`, `health`, `upkeep`, and inbox item views) print the same text under `auto` and `table`, with no header row and no tab-separated rows. `json` prints one JSON document, except that `canon completions <shell>` prints its script in every format.
 
 ## Install
 
