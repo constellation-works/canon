@@ -462,6 +462,15 @@ class ItemIds(unittest.TestCase):
                     inbox_backend._id(bad)
                 self.assertEqual(caught.exception.code, "item_not_found")
 
+    def test_the_amend_schema_refuses_an_item_outside_the_token(self):
+        request = schema.load("amend.request")
+        for bad in ("-", "-1", "-x", "--help", "--rejected", "", "a b", "a/b", "a" * 65):
+            with self.subTest(bad=bad):
+                self.assertTrue(schema.validate(request, {"item": bad}))
+        for good in ("FR-0001", "42", "a.b_c:d-", "a" * 64):
+            with self.subTest(good=good):
+                self.assertEqual(schema.validate(request, {"item": good}), [])
+
     def test_intake_files_nothing_for_an_id_outside_the_token(self):
         ctx = mock.Mock(config={"decision_crew": "owner"})
         for bad in self.REFUSED:

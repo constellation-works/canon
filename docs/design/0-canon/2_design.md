@@ -673,7 +673,7 @@ the quote guard included, and the command only stores; a write (`draft` or `reso
 the state and update time canon read, so a command shared by hosts refuses one another host
 overtook. The
 command assigns ids: a decimal, as the built-in store issues, or its own token of 1 to 64
-letters, digits and `.`, `_`, `:` or `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
+letters, digits and `.`, `_`, `:` or `-` that does not start with `-`. The command runs with a fixed argv, no shell, a deadline and only the variables
 the deployment allows. There is one backend per deployment, so an item is never recorded
 twice: with a command named, the store is not read for items, and unresolved items left in it
 are reported, not moved. The built-in store is local
