@@ -40,7 +40,8 @@ def commands(text):
 
 def problems(code):
     for line in code.splitlines():
-        if not re.search(r"\bcurl\s+-", line):
+        # Any `curl` with an argument, a flag, URL or quoted variable first.
+        if not re.search(r"\bcurl\s+\S", line):
             continue
         if any(flag not in line for flag in HTTPS_ONLY):
             yield "curl without " + " ".join(HTTPS_ONLY)

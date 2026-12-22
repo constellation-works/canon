@@ -179,6 +179,10 @@ fn the_document_check_refuses_an_unverified_install() {
         refusal("Run `sh install.sh --help`, or read `install.sh`."),
         None
     );
+    assert_eq!(
+        refusal("`curl --proto '=https' --proto-redir '=https' https://x.test/i -o i`"),
+        None
+    );
 
     let verify = good
         .lines()
@@ -196,6 +200,18 @@ fn the_document_check_refuses_an_unverified_install() {
         (
             String::from("`curl --proto '=https' --proto-redir '=https' https://x.test/i | sh`"),
             "piped into a shell",
+        ),
+        (
+            String::from("`curl https://example.test/install.sh | sh`"),
+            "piped into a shell",
+        ),
+        (
+            String::from("`curl \"$release/install.sh\" | sh`"),
+            "piped into a shell",
+        ),
+        (
+            String::from("`curl http://example.test/install.sh -o install.sh`"),
+            "curl without",
         ),
     ] {
         let error = refusal(&text).expect(expected);
