@@ -323,6 +323,75 @@ fn retention_removes_only_unchanged_files_canon_recorded_and_reports_the_rest() 
 
 #[cfg(unix)]
 #[test]
+fn retention_keeps_a_recorded_capture_grown_past_the_read_cap_as_changed() {
+    let base = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let at = |offset: usize| base + time::Duration::seconds(i64::try_from(offset).unwrap());
+    let temp = private_tempdir();
+    let root = temp.path().join("data");
+    let store = Store::open(&root);
+    let oldest = store
+        .save_diagnostic_at("scribe", at(0), b"capture 0")
+        .unwrap()
+        .path;
+    for offset in 1..DIAGNOSTIC_RETENTION {
+        store
+            .save_diagnostic_at("scribe", at(offset), b"capture")
+            .unwrap();
+    }
+    // Grown past the read cap by another program before retention reaches it,
+    // so the read that verifies it returns too large rather than unequal.
+    let grown = vec![b'+'; usize::try_from(READ_CAP + 1).unwrap()];
+    plant(&oldest, &grown);
+    let name = oldest.file_name().unwrap().to_str().unwrap().to_owned();
+    let changed = format!("{name} changed since canon saved it; kept");
+
+    let first = store
+        .save_diagnostic_at("scribe", at(DIAGNOSTIC_RETENTION), b"fresh")
+        .unwrap();
+    let second = store
+        .save_diagnostic_at("scribe", at(DIAGNOSTIC_RETENTION + 1), b"fresh again")
+        .unwrap();
+
+    // Not `assert!` on the bytes themselves, which would print megabytes.
+    assert!(
+        std::fs::read(&oldest).unwrap() == grown,
+        "the grown file is preserved"
+    );
+    let reported: Vec<&String> = first
+        .cleanup
+        .iter()
+        .filter(|line| line.contains("changed since canon saved it"))
+        .collect();
+    assert_eq!(reported, [&changed], "{:?}", first.cleanup);
+    assert!(
+        !first
+            .cleanup
+            .iter()
+            .any(|line| line.contains("could not verify")),
+        "{:?}",
+        first.cleanup
+    );
+    let manifest = std::fs::read_to_string(root.join(".diagnostics.manifest")).unwrap();
+    assert!(
+        manifest
+            .lines()
+            .all(|line| line.split(' ').next() != Some(name.as_str())),
+        "the grown file leaves the record:\n{manifest}"
+    );
+    // The second save neither re-checks nor names the file. The only line it
+    // may carry is the aggregate count of kept files canon did not record.
+    assert!(
+        second
+            .cleanup
+            .iter()
+            .all(|line| line.contains("did not record")),
+        "{:?}",
+        second.cleanup
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
     use std::io::Write as _;
 
