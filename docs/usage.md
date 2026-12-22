@@ -101,6 +101,8 @@ canon inbox list --all
 
 Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.
 
+The output format comes from `--format`, or from `--json` (the same as `--format json`). When neither is given it comes from `CANON_FORMAT`, and failing that it is `auto`. `auto` prints a table when stdout is a terminal and tab-separated lines when stdout is piped. `table` prints an aligned table with a header row wherever stdout goes, and `json` prints one JSON document.
+
 ## Install
 
 ```sh

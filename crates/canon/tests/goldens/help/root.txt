@@ -1,9 +1,14 @@
-A command-line tool with a private local store
+Keep versioned engineering rules, vendor pinned copies into adopting repositories, and report whether each rule is checked, used and worth keeping
 
 Usage: canon [OPTIONS] <COMMAND>
 
-Canon:
+Setup:
   init         Start a canon: canon.toml and the template for standards
+  setup        Install the canon skill for an agent harness, or remove it
+  completions  Print shell completions
+  help         Print this message or the help of the given subcommand(s)
+
+Canon:
   lint         Check that a canon follows the format
   status       Read each adopter's pins, integrity and block, and the upkeep due
   amend        Write one change to a standard in the working tree; commits nothing
@@ -26,12 +31,7 @@ Inbox:
   inbox        List, show, draft and resolve inbox items
 
 Agents:
-  setup        Install the canon skill for an agent harness, or remove it
   mcp          Serve most commands as MCP tools on stdin and stdout
-
-Help:
-  completions  Print shell completions
-  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
@@ -39,8 +39,8 @@ Options:
 
 Global options:
       --root <DIR>       Data directory [default: $CANON_ROOT, else ~/.canon]
-      --format <FORMAT>  Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto] [possible values: auto, table, json]
-      --json             Shorthand for --format json [default: false]
+      --format <FORMAT>  auto, table or json [default: $CANON_FORMAT, else auto]
+      --json             Same as --format json [default: false]
 
 Examples:
   canon init my-rules first-canon
