@@ -89,7 +89,10 @@ pub(crate) fn remove_recorded(path: &Path, digest: &str) -> Result<Pruned, Strin
         // A file already known to be kept is never moved.
         match cw_fs::read(path, cw_fs::Cap::bytes(READ_CAP)) {
             Ok(current) if hex_digest(&current) == digest => {}
-            Ok(_) => return Ok(Pruned::Changed(path.to_path_buf())),
+            // Past the cap it cannot hold what canon wrote, as `still_holds` judges it.
+            Ok(_) | Err(cw_fs::Error::TooLarge { .. }) => {
+                return Ok(Pruned::Changed(path.to_path_buf()));
+            }
             Err(cw_fs::Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(Pruned::Removed);
             }
