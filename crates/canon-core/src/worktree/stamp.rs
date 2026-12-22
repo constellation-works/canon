@@ -133,21 +133,26 @@ impl Worktree {
     pub(crate) fn stamp(&self, paths: &[&str]) -> Result<Stamp, Error> {
         let mut stamp = Stamp::default();
         for path in paths {
-            let full = self.located(path)?;
-            let Some(meta) = metadata_if_present(path, &full)? else {
-                stamp.absent.insert((*path).to_owned());
-                continue;
-            };
-            let directory = meta.is_dir();
-            stamp.entries.insert((*path).to_owned(), Mark::of(&meta));
-            if directory {
-                stamp
-                    .directories
-                    .insert((*path).to_owned(), DirectoryMark::of(&meta));
-                beneath(path, full, &mut stamp)?;
-            }
+            self.mark(path, &mut stamp, true)?;
         }
         super::probe::after_stamp(&self.root, paths);
+        Ok(stamp)
+    }
+
+    /// A stamp of the entry at `path` alone: a directory there is marked but
+    /// not read, so one whose contents cannot be listed stamps without error.
+    /// Its own kind and change identity compare as in [`Self::stamp`], but a
+    /// change beneath it is not seen, so a caller uses this only for an entry
+    /// it refuses to read as a directory.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `path` leaves the root, crosses a link on the way, or
+    /// its own entry cannot be read.
+    pub(crate) fn stamp_entry(&self, path: &str) -> Result<Stamp, Error> {
+        let mut stamp = Stamp::default();
+        self.mark(path, &mut stamp, false)?;
+        super::probe::after_stamp(&self.root, &[path]);
         Ok(stamp)
     }
 
@@ -195,6 +200,27 @@ impl Worktree {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Record the entry at `path` in `stamp`, and with `descend` every entry
+    /// beneath it when it is a directory.
+    fn mark(&self, path: &str, stamp: &mut Stamp, descend: bool) -> Result<(), Error> {
+        let full = self.located(path)?;
+        let Some(meta) = metadata_if_present(path, &full)? else {
+            stamp.absent.insert(path.to_owned());
+            return Ok(());
+        };
+        let directory = meta.is_dir();
+        stamp.entries.insert(path.to_owned(), Mark::of(&meta));
+        if directory {
+            stamp
+                .directories
+                .insert(path.to_owned(), DirectoryMark::of(&meta));
+            if descend {
+                beneath(path, full, stamp)?;
+            }
+        }
+        Ok(())
     }
 }
 

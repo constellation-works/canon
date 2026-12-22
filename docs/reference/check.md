@@ -161,6 +161,11 @@ present in between, is not detected: the scripts may have compared that file
 while `BASELINE` counts 0. Detecting it would take a further read during the
 run, which the report does not make.
 
+The stamp covers the `canon.baseline` entry alone: when that entry is a
+directory, its contents are not read before the scripts run. An unreadable
+directory there is therefore refused by `check.sh` as not a regular file, with
+`check_cannot_run` (exit 2) and no payload, before any comparison.
+
 Its other failures are of scripts that did not run to a
 count: `check.sh` missing or not generated for this declaration, a lock of
 a format this tool does not read, or a write to the vendored files while it

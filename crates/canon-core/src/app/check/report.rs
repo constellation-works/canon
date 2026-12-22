@@ -58,9 +58,11 @@ pub(super) fn by_rule(
     // file created, changed or removed since its stamp; a file absent at the
     // stamp and at the comparison is not seen, even if the scripts compared one
     // that existed in between. A failed read is returned after the comparison,
-    // and the scan's own refusal comes before both.
+    // and the scan's own refusal comes before both. The stamp covers the
+    // baseline entry alone, so a directory there is refused by the script as
+    // not a regular file, not by a read beneath it here.
     let worktree = Worktree::new(root.clone());
-    let seen = worktree.stamp(&[baseline::FILE])?;
+    let seen = worktree.stamp_entry(baseline::FILE)?;
     let read = entries(&worktree, &seen);
     let scanned = scan(ctx, &root)?;
     if let Some(path) = worktree.changed_since(&seen)? {
