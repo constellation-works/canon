@@ -15,7 +15,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::error::Error;
-use crate::prune::{Step, install_probe};
+use crate::prune::{READ_CAP, Step, fail_next_read, install_probe};
 use crate::{DIAGNOSTIC_RETENTION, Store};
 
 /// What another process does to the oldest capture while it is pruned.
@@ -28,6 +28,12 @@ enum Meddling {
     HeldWrite,
     /// Edits through a held descriptor, and saves a new file under the name.
     HeldWriteAndNewFile,
+    /// Grows the file past the read cap through a held descriptor.
+    Grow,
+    /// Grows it so, and saves a new file under the name.
+    GrowAndNewFile,
+    /// Edits through a held descriptor, and the next read of the file fails.
+    HeldWriteAndFailedRead,
 }
 
 /// A write held by another thread until this is dropped, as
@@ -329,6 +335,14 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
         (Step::Moved, Meddling::HeldWriteAndNewFile),
         (Step::Verified, Meddling::HeldWrite),
         (Step::Verified, Meddling::HeldWriteAndNewFile),
+        (Step::Rechecked, Meddling::HeldWrite),
+        (Step::Rechecked, Meddling::HeldWriteAndNewFile),
+        (Step::Moved, Meddling::Grow),
+        (Step::Verified, Meddling::Grow),
+        (Step::Rechecked, Meddling::Grow),
+        (Step::Rechecked, Meddling::GrowAndNewFile),
+        (Step::Moved, Meddling::HeldWriteAndFailedRead),
+        (Step::Verified, Meddling::HeldWriteAndFailedRead),
     ];
     for (case, (when, meddling)) in cases.into_iter().enumerate() {
         let temp = private_tempdir();
@@ -342,15 +356,32 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
                 .save_diagnostic_at("scribe", at(offset), b"capture")
                 .unwrap();
         }
-        let new_file = matches!(meddling, Meddling::HeldWriteAndNewFile);
+        let new_file = matches!(
+            meddling,
+            Meddling::HeldWriteAndNewFile | Meddling::GrowAndNewFile
+        );
+        let grown = vec![b'+'; usize::try_from(READ_CAP).unwrap()];
+        let grows = matches!(meddling, Meddling::Grow | Meddling::GrowAndNewFile);
+        let expected = if grows {
+            [b"capture 0".as_slice(), &grown].concat()
+        } else {
+            b"capture 0, by hand".to_vec()
+        };
+        let report = if matches!(meddling, Meddling::HeldWriteAndFailedRead) {
+            "could not verify: injected read failure; kept"
+        } else {
+            "changed since canon saved it; kept"
+        };
         let mut held = std::fs::OpenOptions::new()
             .append(true)
             .open(&oldest)
             .unwrap();
         let target = oldest.clone();
         let spare = temp.path().join("spare");
+        let mut meddled = false;
         install_probe(Some(Box::new(move |step, _| {
-            if step != when {
+            // Once: a failed read sends retention on to the next capture.
+            if step != when || std::mem::replace(&mut meddled, true) {
                 return;
             }
             match meddling {
@@ -364,6 +395,15 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
                     held.write_all(b", by hand").unwrap();
                     plant(&target, b"a new note");
                 }
+                Meddling::Grow => held.write_all(&grown).unwrap(),
+                Meddling::GrowAndNewFile => {
+                    held.write_all(&grown).unwrap();
+                    plant(&target, b"a new note");
+                }
+                Meddling::HeldWriteAndFailedRead => {
+                    held.write_all(b", by hand").unwrap();
+                    fail_next_read();
+                }
             }
         })));
         let saved = store
@@ -373,11 +413,8 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
 
         let aside = oldest.with_extension("log.pruning");
         let edited = if new_file { &aside } else { &oldest };
-        assert_eq!(
-            std::fs::read(edited).unwrap(),
-            b"capture 0, by hand",
-            "case {case}"
-        );
+        // Not `assert_eq`, which would print megabytes.
+        assert!(std::fs::read(edited).unwrap() == expected, "case {case}");
         if new_file {
             assert_eq!(std::fs::read(&oldest).unwrap(), b"a new note");
         } else {
@@ -387,7 +424,7 @@ fn retention_preserves_a_capture_changed_while_it_is_being_pruned() {
         let reason = saved
             .cleanup
             .iter()
-            .find(|line| line.contains("changed since canon saved it; kept"))
+            .find(|line| line.contains(report))
             .unwrap_or_else(|| panic!("case {case}: {:?}", saved.cleanup));
         assert_eq!(
             reason.contains(aside.to_str().unwrap()),
