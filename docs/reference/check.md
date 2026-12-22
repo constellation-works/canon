@@ -114,7 +114,7 @@ For each rule it prints, one row per rule that has a script or a finding:
 | `RULE` | `STD-nn §Rn` |
 | `FINDINGS` | the finding lines printed for the rule |
 | `FILES` | the distinct paths among them, a trailing `:<line>` dropped |
-| `BASELINE` | the sum of the counts `canon.baseline` holds for the rule, over every path; 0 with no entry or no file |
+| `BASELINE` | the sum of the counts `canon.baseline` holds for the rule, over every path, as read before the scripts ran; 0 with no entry, or with no file when the report stamped it |
 
 A rule has a script when it is live, `check = "portable"` with a `script`
 in the vendored `rules.toml`, and the profile in effect applies its part,
@@ -141,11 +141,27 @@ so. The MCP `check` tool with `by_rule: true` (and `standard`, an array of
 ids) returns that same JSON.
 
 Findings never fail it: it exits 0 whatever the scripts found, a finding
-over the baseline included. It refuses with `concurrent_edit` (exit 1, no
-payload) when `canon.baseline` was created, changed or removed while it ran:
-it stamps and reads the file before the scripts run and compares the stamp
-after them, so `BASELINE` never comes from another file than the one
-`check.sh` compared. Its other failures are of scripts that did not run to a
+over the baseline included.
+
+The report stamps `canon.baseline` and reads it before the scripts run, then
+compares the stamp after they finish, without taking the repository lock. The
+stamp holds the file's kind, size and modification time and, on Unix, its
+device, inode and change time. The comparison is therefore of file metadata,
+not of bytes, and a rewrite that keeps the same bytes can also be refused.
+`BASELINE` is the total of the file as read before the scripts ran; a file
+stamped absent counts as 0.
+
+It refuses with `concurrent_edit` (exit 1, no payload) when the comparison
+finds `canon.baseline` created, changed or removed since its stamp. That
+refusal comes only once the scripts ran to a count: a refusal of the run
+itself, described next, comes first. A `canon.baseline` that cannot be read is
+reported after the comparison, so it is returned only when the comparison
+passes. A file absent at the stamp and absent again at the comparison, but
+present in between, is not detected: the scripts may have compared that file
+while `BASELINE` counts 0. Detecting it would take a further read during the
+run, which the report does not make.
+
+Its other failures are of scripts that did not run to a
 count: `check.sh` missing or not generated for this declaration, a lock of
 a format this tool does not read, or a write to the vendored files while it
 ran (the refusals of `check`, with its codes); a script or `check.sh` that
@@ -273,7 +289,7 @@ With `--json`, `check` returns one object:
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
 | 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
-| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran, or, with `--by-rule`, `canon.baseline` changed while it ran |
+| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran, or, with `--by-rule`, `canon.baseline` differs from its stamp when the scripts finish (not seen if absent at both points) |
 | 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
 | 1 | `baseline_raised` | no | With `--base`, a `canon.baseline` entry new or higher than at the base while its standard's pinned tree is unchanged |
 | 1 | `base_unreadable` | no | With `--base`, the base commit's `canon.toml` or `canon.lock` does not parse |
