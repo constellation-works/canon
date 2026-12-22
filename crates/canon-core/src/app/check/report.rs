@@ -1,7 +1,8 @@
-//! `check --by-rule`: stamp and read the repository's baseline, run the
+//! `check --by-rule`: stamp and read the repository's `canon.baseline`, run the
 //! generated `check.sh` as `check` runs it, read the finding lines it printed,
-//! refuse a baseline changed since its stamp, and count them per rule. It
-//! writes nothing.
+//! refuse with `concurrent_edit` when the file differs from its stamp after the
+//! scripts run, and count them per rule. It writes nothing. A file absent at
+//! both the stamp and the comparison is not seen, even if it existed between.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -51,10 +52,13 @@ pub(super) fn by_rule(
             return Err(refused(Refusal::NotAdopted(id.clone())));
         }
     }
-    // The baseline is stamped and read before the scripts read it, and the
-    // stamp compared after them, so its totals are those of the file the
-    // scripts compared and validated. A failed read is returned after the
-    // scan, whose own refusal comes first.
+    // The baseline is stamped and read before the scripts run, and the stamp
+    // compared after them. The totals are those of the file as read before the
+    // scripts ran (none when it was stamped absent). The comparison refuses a
+    // file created, changed or removed since its stamp; a file absent at the
+    // stamp and at the comparison is not seen, even if the scripts compared one
+    // that existed in between. A failed read is returned after the comparison,
+    // and the scan's own refusal comes before both.
     let worktree = Worktree::new(root.clone());
     let seen = worktree.stamp(&[baseline::FILE])?;
     let read = entries(&worktree, &seen);
