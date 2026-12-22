@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Check
@@ -152,12 +152,22 @@ not of bytes, and a rewrite that keeps the same bytes can also be refused.
 stamped absent counts as 0.
 
 It refuses with `concurrent_edit` (exit 1, no payload) when the comparison
-finds `canon.baseline` created, changed or removed since its stamp. That
-refusal comes only once the scripts ran to a count: a refusal of the run
-itself, described next, comes first. A `canon.baseline` that cannot be read is
-reported after the comparison, so it is returned only when the comparison
-passes. A file absent at the stamp and absent again at the comparison, but
-present in between, is not detected: the scripts may have compared that file
+finds `canon.baseline` created, changed or removed since its stamp, but only
+once the scripts ran to a count: a refusal of the run itself, described next,
+comes first, whenever the file changed. `check.sh` tests the baseline's kind
+before the scripts run and parses it at its comparison after them. A
+baseline that is not a regular file at that test, or that is missing at the
+parse (when the start test found one) or malformed there — including a
+readable baseline removed or made malformed while the scripts ran, before
+the parse — is therefore refused as `check_cannot_run` (exit 2), not
+`concurrent_edit`, even though the stamp differs. A baseline already invalid when the command started and unchanged
+receives that same `check_cannot_run`. `concurrent_edit` covers a stamped
+change the checker did not itself refuse: a change after its parse, or a
+removal before its start test that leaves it running with no baseline. A
+`canon.baseline` the report itself cannot read is reported after the
+comparison, so it is returned only when the comparison passes. A file absent
+at the stamp and absent again at the comparison, but present in between, is
+not detected: the scripts may have compared that file
 while `BASELINE` counts 0. Detecting it would take a further read during the
 run, which the report does not make.
 
@@ -172,8 +182,11 @@ a format this tool does not read, or a write to the vendored files while it
 ran (the refusals of `check`, with its codes); a script or `check.sh` that
 could not run (exit 2, a signal or the deadline), including a script that
 could not run while another printed findings (in that mixed case, `check.sh`
-exits 1); a script that exits 1 without a finding line, which `check.sh`
-marks with a `canon check: cannot run` line (`check_cannot_run`, exit 2)
+exits 1); `check.sh` finding `canon.baseline` missing, not a regular file or
+malformed at its comparison, which it marks with a `canon check: cannot run`
+line (`check_cannot_run`, exit 2); a script that exits 1 without a finding
+line, which `check.sh` marks with a `canon check: cannot run` line
+(`check_cannot_run`, exit 2)
 even when another script printed findings and `check.sh` itself exits 1; or
 `check.sh` refusing the run before any script ran, which prints a
 `canon check: FAIL:` line, as for a vendored file changed by hand or a
@@ -294,7 +307,7 @@ With `--json`, `check` returns one object:
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
 | 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
-| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran, or, with `--by-rule`, `canon.baseline` differs from its stamp when the scripts finish (not seen if absent at both points) |
+| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran, or, with `--by-rule`, `canon.baseline` differs from its stamp when the scripts finish and the scan ran to a count (not seen if absent at both points; a baseline the checker cannot read or parse, including one made unreadable during the run, is `check_cannot_run` first) |
 | 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
 | 1 | `baseline_raised` | no | With `--base`, a `canon.baseline` entry new or higher than at the base while its standard's pinned tree is unchanged |
 | 1 | `base_unreadable` | no | With `--base`, the base commit's `canon.toml` or `canon.lock` does not parse |

@@ -493,7 +493,8 @@ onto an item.
   for one to take.
 - `draft` is a protocol operation beside `resolve`, carrying `expect_state`: canon checks
   the change and the quote guard, and the command stores the drafted item. A backend's ids
-  are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}`, so a backend that
+  are its own: an id is a decimal or a token of `[A-Za-z0-9._:-]{1,64}` that does not start
+  with `-`, so a backend that
   keys items by its own records needs no mapping; the built-in store keeps issuing decimals.
   Digits are a number only in its one spelling (no leading zero, up to `i64::MAX`); other
   digits, such as `007`, are a token, so no backend id is refused for looking numeric. On

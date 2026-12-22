@@ -2117,6 +2117,85 @@ fn check_by_rule_refuses_a_baseline_changed_while_the_scripts_ran() {
     }
 }
 
+/// A readable `canon.baseline` made malformed or removed after `check.sh`
+/// tested it at the start of its run but before its comparison reads it is
+/// refused by the checker itself. The scan's refusal comes before the
+/// report's stamp comparison, so the result is `check_cannot_run`, not
+/// `concurrent_edit`, even though the stamp differs. A `grep` shim pauses
+/// the todo script, which runs after the start test and before the
+/// comparison read; the mutation happens only while it is paused.
+#[test]
+fn check_by_rule_refuses_a_baseline_made_unreadable_before_the_checker_reads_it() {
+    use support::CommandDeadline as _;
+
+    const SEEN: &str = "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n";
+    let cases = [
+        (
+            "malformed",
+            Some("not a baseline line\n"),
+            "canon.baseline line 1: not",
+        ),
+        ("removed", None, "canon.baseline could not be read"),
+    ];
+    for (case, after, says) in cases {
+        let fx = Fixture::new();
+        let dir = adopter_for_by_rule(&fx, false);
+        let baseline = dir.join("canon.baseline");
+        std::fs::write(&baseline, SEEN).unwrap();
+        let ready = fx.elsewhere("ready");
+        let release = fx.elsewhere("release");
+        let mut release_guard = Release::new(&release);
+        let shim = fx.elsewhere("tools/grep");
+        let real = fx
+            .command("which")
+            .arg("grep")
+            .output_with_deadline()
+            .unwrap();
+        assert!(real.status.success(), "which grep failed");
+        pausing_shim_when(
+            &shim,
+            text(&real.stdout).trim(),
+            r#"[ "$1" = "-rn" ]"#,
+            &ready,
+            &release,
+            &fx.elsewhere("paused"),
+        );
+        let path = shim_path(&fx, shim.parent().unwrap());
+        let child = paused(&fx, &dir, &["check", "--by-rule", "--json"], path, &ready);
+        match after {
+            Some(text) => std::fs::write(&baseline, text).unwrap(),
+            None => std::fs::remove_file(&baseline).unwrap(),
+        }
+        release_guard.signal();
+        let out = child.finish();
+
+        assert_eq!(out.status.code(), Some(2), "{case}: {}", text(&out.stdout));
+        assert!(out.stdout.is_empty(), "{case}: {}", text(&out.stdout));
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "check_cannot_run", "{case}: {error}");
+        assert!(error.to_string().contains(says), "{case}: {error}");
+    }
+}
+
+/// A `canon.baseline` already malformed when `canon check --by-rule` starts
+/// keeps the checker's own refusal, `check_cannot_run`, with no payload.
+#[test]
+fn check_by_rule_refuses_a_baseline_already_malformed_at_start_as_cannot_run() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    std::fs::write(dir.join("canon.baseline"), "not a baseline line\n").unwrap();
+
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(error["code"], "check_cannot_run", "{error}");
+    assert!(
+        error.to_string().contains("canon.baseline line 1: not"),
+        "{error}"
+    );
+}
+
 /// A `canon.baseline` that is a directory the process cannot read is refused
 /// by the script as not a regular file, before any scan finds anything: the
 /// report's stamp looks at the baseline entry alone, so the directory's
