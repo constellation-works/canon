@@ -11,6 +11,8 @@ inbox backend command, so every item canon files, lists or resolves is kept as a
 import json
 import os
 import shutil
+import socket
+import stat
 
 from . import process
 from .errors import ToolError
@@ -40,6 +42,9 @@ INBOX_ENV = [
     "CANON_ORBIT_INBOX_SCOPE",
 ]
 INBOX_TIMEOUT_SECONDS = 60
+# Where Orbit puts the socket to the host that started the backend. Orbit fixes the number and
+# names it in no variable.
+HOST_ROUTE_FD = 4
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
@@ -123,14 +128,33 @@ def inbox_config():
 
 
 def callback_fds():
-    """The descriptor Orbit hands the backend for its callback session, when it has one."""
+    """The descriptors a child needs to call Orbit as this backend, those of them it was handed.
+
+    They are the callback session and, from Orbit 0.62.0, the route to the host that runs the
+    call. Python closes every descriptor not named here in the child.
+    """
     raw = os.environ.get("ORBIT_PLUGIN_CALLBACK_FD", "3")
     try:
-        fd = int(raw)
-        os.fstat(fd)
+        session = int(raw)
+        os.fstat(session)
     except (ValueError, OSError):
         return ()
-    return (fd,)
+    return (session, HOST_ROUTE_FD) if _is_host_route(HOST_ROUTE_FD) else (session,)
+
+
+def _is_host_route(fd):
+    """Whether `fd` is a datagram Unix socket, as the route is.
+
+    Being open is not enough: an Orbit without the route leaves the number free, and this process
+    may since have opened a file of its own there, which no child should get.
+    """
+    try:
+        if not stat.S_ISSOCK(os.fstat(fd).st_mode):
+            return False
+        with socket.socket(fileno=os.dup(fd)) as route:
+            return route.family == socket.AF_UNIX and route.type == socket.SOCK_DGRAM
+    except OSError:
+        return False
 
 
 def _payload(out):

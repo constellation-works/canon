@@ -5,18 +5,27 @@ It keeps its tasks, frictions and artifacts in `db.json` beside itself, so the i
 (whose environment canon narrows to the listed names) reaches the same store through ORBIT_BIN.
 Every call is appended to `calls.jsonl` there. It answers only what the adapter calls.
 
+Like Orbit, it answers only a process that still holds what the host handed the backend: the
+callback session on descriptor 3 and the host route, a datagram socket, on descriptor 4.
+`db["host_route"]` false stands for an Orbit before 0.62.0, which hands over no route; the fake
+then refuses a call that carries anything on descriptor 4, since only the adapter can have put it
+there.
+
 `db["lose_friction_replies"]`, a count, makes that many friction adds store their friction and
 then fail with no answer, as a call whose reply is lost after Orbit wrote does.
 """
 
 import json
 import os
+import socket
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, "db.json")
 TERMINAL = ("done", "archived", "rejected")
 FRICTION_TITLE_LIMIT = 120
+SESSION_FD, ROUTE_FD = 3, 4
+SESSION = b"callback session\n"
 
 
 def load():
@@ -33,6 +42,39 @@ def save(db):
 def fail(message):
     print("error: " + message, file=sys.stderr)
     sys.exit(1)
+
+
+def is_open(fd):
+    try:
+        os.fstat(fd)
+    except OSError:
+        return False
+    return True
+
+
+def is_datagram_socket(fd):
+    try:
+        with socket.socket(fileno=os.dup(fd)) as held:
+            return held.type == socket.SOCK_DGRAM
+    except OSError:
+        return False
+
+
+def check_descriptors(tool, route_open, host_route):
+    """Refuse a caller that lost a descriptor the host handed the backend."""
+    try:
+        session = os.pread(SESSION_FD, len(SESSION) + 1, 0)
+    except OSError:
+        session = b""
+    if session != SESSION:
+        fail("policy denied: '%s' needs the callback session on descriptor %d"
+             % (tool, SESSION_FD))
+    if host_route and not is_datagram_socket(ROUTE_FD):
+        fail("policy denied: '%s' runs only on the host that started this plugin backend, and "
+             "this process holds no route to it (descriptor %d is closed or is not the host "
+             "route)" % (tool, ROUTE_FD))
+    if not host_route and route_open:
+        fail("descriptor %d reached orbit although the host handed over no route" % ROUTE_FD)
 
 
 def pick(task, fields):
@@ -139,6 +181,8 @@ TOOLS = {
 
 
 def main(argv):
+    # Read before this process opens a file of its own, which could take the number.
+    route_open = is_open(ROUTE_FD)
     if argv[:2] != ["tool", "run"] or "--input-file" not in argv:
         fail("unexpected arguments %r" % argv)
     tool = argv[2]
@@ -153,6 +197,7 @@ def main(argv):
     if tool not in TOOLS:
         fail("tool %s is not granted" % tool)
     db = load()
+    check_descriptors(tool, route_open, db.get("host_route", True))
     result = TOOLS[tool](db, request)
     lost = tool == "orbit.friction" and request.get("action") == "add" \
         and db.get("lose_friction_replies", 0) > 0
