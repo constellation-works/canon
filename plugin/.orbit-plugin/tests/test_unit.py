@@ -464,7 +464,7 @@ class ItemIds(unittest.TestCase):
 
     def test_the_amend_schema_refuses_an_item_outside_the_token(self):
         request = schema.load("amend.request")
-        for bad in ("-", "-1", "-x", "--help", "--rejected", "", "a b", "a/b", "a" * 65):
+        for bad in self.REFUSED:
             with self.subTest(bad=bad):
                 self.assertTrue(schema.validate(request, {"item": bad}))
         for good in ("FR-0001", "42", "a.b_c:d-", "a" * 64):
