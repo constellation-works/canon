@@ -3,10 +3,12 @@
 //! `cw_fs::remove` unlinks by name, so a file edited or replaced after a
 //! check of that name would go with it. Here the file is first renamed to a
 //! private name beside it, checked there against its recorded SHA-256, and
-//! unlinked only on a match. The checked descriptor stays open across the
-//! unlink and is read once more, so a write through a descriptor opened
-//! before the rename is saved too. Anything else goes back to its own name,
-//! never over a file written there since (STD-03 R29).
+//! unlinked only on a match of a second read, so an edit or a failed read
+//! before the unlink keeps the file itself. The checked descriptor stays open
+//! across the unlink and is read a last time, so a write through a descriptor
+//! opened before the rename is copied back. Anything else goes back to its own
+//! name, never over a file written there since (STD-03 R29). Every read and
+//! copy holds a bounded amount in memory, however large the file has grown.
 //!
 //! The private name itself is trusted: a file another program puts there
 //! during a removal can be lost. That is a recorded deviation from R29
@@ -35,10 +37,15 @@ use std::path::{Path, PathBuf};
 thread_local! {
     /// The hook a test on this thread runs at each [`Step`] (STD-04 R6).
     static PROBE: Cell<Option<Probe>> = const { Cell::new(None) };
+    /// Whether the next read of a held file on this thread fails.
+    static FAIL_READ: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The most bytes read back to verify a file.
 pub(crate) const READ_CAP: u64 = 4 * 1024 * 1024;
+
+/// The most bytes of a late edit held in memory while it is copied back.
+const COPY_CHUNK: u64 = 64 * 1024;
 
 /// Suffix of the private name a file holds while it is verified and removed.
 /// One left behind marks an interrupted removal, which the next call for the
@@ -56,8 +63,10 @@ pub(crate) enum Step {
     Checked,
     /// Renamed aside and not yet verified there.
     Moved,
-    /// Verified aside and not yet unlinked.
+    /// Verified aside and not yet read again.
     Verified,
+    /// Read again aside and not yet unlinked.
+    Rechecked,
 }
 
 /// What became of the file.
@@ -106,6 +115,20 @@ pub(crate) fn remove_recorded(path: &Path, digest: &str) -> Result<Pruned, Strin
         }
     };
     reached(Step::Verified, &aside);
+    // Read again while the file still has a name: from here a failed read
+    // or an edit, however large, keeps the file itself.
+    match still_holds(&mut held, digest) {
+        Ok(true) => {}
+        Ok(false) => return Ok(Pruned::Changed(put_back(&aside, path))),
+        Err(err) => {
+            let kept = put_back(&aside, path);
+            return Err(format!(
+                "could not verify: {err}; kept as {}",
+                kept.display()
+            ));
+        }
+    }
+    reached(Step::Rechecked, &aside);
     let removal = cw_fs::remove(&aside);
     if let Err(err) = &removal
         && occupied(&aside).unwrap_or(true)
@@ -116,9 +139,10 @@ pub(crate) fn remove_recorded(path: &Path, digest: &str) -> Result<Pruned, Strin
             kept.display()
         ));
     }
-    let last = read_held(&mut held).map_err(|err| format!("could not verify removal: {err}"))?;
-    if hex_digest(&last) != digest {
-        return save_late_edit(path, &aside, &last).map(Pruned::Changed);
+    let unchanged =
+        still_holds(&mut held, digest).map_err(|err| format!("could not verify removal: {err}"))?;
+    if !unchanged {
+        return save_late_edit(path, &aside, &mut held).map(Pruned::Changed);
     }
     removal
         .map(|()| Pruned::Removed)
@@ -148,21 +172,23 @@ fn open_verified(aside: &Path, digest: &str) -> Result<Option<File>, String> {
     // Refuses a link, a device or an open mode before anything is opened.
     cw_fs::inspect_file(aside).map_err(|err| err.to_string())?;
     let mut file = File::open(aside).map_err(|err| err.to_string())?;
-    let length = file.metadata().map_err(|err| err.to_string())?.len();
-    if length > READ_CAP {
-        return Ok(None);
-    }
-    let bytes = read_held(&mut file).map_err(|err| err.to_string())?;
-    Ok((hex_digest(&bytes) == digest).then_some(file))
+    let unchanged = still_holds(&mut file, digest).map_err(|err| err.to_string())?;
+    Ok(unchanged.then_some(file))
 }
 
-/// Everything `file` holds now, bounded by its length at the call.
-fn read_held(file: &mut File) -> io::Result<Vec<u8>> {
+/// Whether `file` now holds at most [`READ_CAP`] bytes whose SHA-256 is
+/// `digest`. It reads no more than one byte past the cap, however fast the
+/// file grows.
+fn still_holds(file: &mut File, digest: &str) -> io::Result<bool> {
+    #[cfg(test)]
+    if FAIL_READ.with(Cell::take) {
+        return Err(io::Error::other("injected read failure"));
+    }
     file.rewind()?;
-    let length = file.metadata()?.len();
     let mut bytes = Vec::new();
-    file.take(length).read_to_end(&mut bytes)?;
-    Ok(bytes)
+    file.take(READ_CAP + 1).read_to_end(&mut bytes)?;
+    let within = u64::try_from(bytes.len()).is_ok_and(|length| length <= READ_CAP);
+    Ok(within && hex_digest(&bytes) == digest)
 }
 
 /// Give the file at `aside` its name `path` back without replacing anything
@@ -177,15 +203,36 @@ fn put_back(aside: &Path, path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Write back `bytes`, which reached the file between its verification and
-/// its unlink, at `path`, or at `aside` when `path` is taken.
-fn save_late_edit(path: &Path, aside: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    if cw_fs::create_new(path, bytes).is_ok() {
-        return Ok(path.to_path_buf());
+/// Copy back what `held` holds, edited between its last read and its unlink:
+/// to `path`, or to `aside` when `path` is taken.
+fn save_late_edit(path: &Path, aside: &Path, held: &mut File) -> Result<PathBuf, String> {
+    copy_held(held, aside)
+        .map_err(|err| format!("could not restore an edit made during removal: {err}"))?;
+    Ok(put_back(aside, path))
+}
+
+/// Create `to` holding what `held` holds, up to its length at the call so
+/// that a file still growing ends the copy, one [`COPY_CHUNK`] at a time. A
+/// failure after the first chunk leaves the part copied at `to`.
+fn copy_held(held: &mut File, to: &Path) -> Result<(), String> {
+    held.rewind().map_err(|err| err.to_string())?;
+    let length = held.metadata().map_err(|err| err.to_string())?.len();
+    let mut rest = held.take(length);
+    let mut chunk = Vec::new();
+    let mut next = |chunk: &mut Vec<u8>| {
+        chunk.clear();
+        (&mut rest)
+            .take(COPY_CHUNK)
+            .read_to_end(chunk)
+            .map_err(|err| err.to_string())
+    };
+    next(&mut chunk)?;
+    cw_fs::create_new(to, &chunk).map_err(|err| err.to_string())?;
+    let partial = |err: String| format!("{err}; part of it is at {}", to.display());
+    while next(&mut chunk).map_err(partial)? > 0 {
+        cw_fs::append(to, &chunk).map_err(|err| partial(err.to_string()))?;
     }
-    cw_fs::create_new(aside, bytes)
-        .map(|()| aside.to_path_buf())
-        .map_err(|err| format!("could not restore an edit made during removal: {err}"))
+    Ok(())
 }
 
 /// Run this thread's probe, if a test installed one. Empty in production.
@@ -197,6 +244,12 @@ fn reached(step: Step, path: &Path) {
     }
     #[cfg(not(test))]
     let _ = (step, path);
+}
+
+/// Make the next read of a held file on this thread fail.
+#[cfg(test)]
+pub(crate) fn fail_next_read() {
+    FAIL_READ.with(|slot| slot.set(true));
 }
 
 /// Install `probe` on this thread; `None` clears it.
