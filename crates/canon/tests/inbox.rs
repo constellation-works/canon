@@ -45,6 +45,23 @@ const UNNOTED: &str = concat!(
     "a later import retries it while the entry is active and not yet picked up:",
 );
 
+/// Sets one stored row's `filed` text. The store's own writes always hold
+/// UTC, so no public command can file the times these tests need; the test
+/// writes the row itself, through Python's SQLite module.
+const SET_FILED: &str = r#"import sqlite3, sys
+store, row, filed = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+con = sqlite3.connect(store)
+with con:
+    changed = con.execute("UPDATE inbox SET filed = ? WHERE id = ?", (filed, row)).rowcount
+con.close()
+sys.exit(0 if changed == 1 else f"no inbox row {row}")
+"#;
+
+/// Times whose UTC year RFC 3339 cannot carry as written: at 23:59 in UTC-1
+/// on 9999-12-31 is year 10000 in UTC, and at 00:00 in UTC+1 on 0000-01-01
+/// is year -1.
+const OUT_OF_RANGE: [&str; 2] = ["9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"];
+
 /// The fixture's canon, committed, with the change written beside it.
 fn canon(fx: &Fixture) -> PathBuf {
     let dir = fx.canon("example");
@@ -336,6 +353,137 @@ fn illegal_transitions_and_bad_input_are_refused_with_stable_codes() {
     std::fs::create_dir_all(&elsewhere).unwrap();
     let (_, value) = json(&fx, &elsewhere, &["gap", "--rule", "new", "--text", "x"]);
     assert_eq!(value["code"], "canon_unknown");
+}
+
+/// Sets the stored `filed` of row `id` to `filed` through [`SET_FILED`], then
+/// runs one canon write in `dir`. Closing the Python connection removes the
+/// store's `-wal` and `-shm`, which a strict read refuses; canon's own write
+/// keeps them (`cw-sqlite` persists the log), so the write restores reads.
+fn set_stored_filed(fx: &Fixture, dir: &PathBuf, id: u32, filed: &str) {
+    let out = fx
+        .command("python3")
+        .args(["-I", "-c", SET_FILED])
+        .arg(fx.root().join("store.db"))
+        .arg(id.to_string())
+        .arg(filed)
+        .output_with_deadline()
+        .unwrap();
+    assert!(out.status.success(), "{filed}: {}", text(&out.stderr));
+    let (code, _) = json(fx, dir, &["gap", "--rule", "new", "--text", "after"]);
+    assert_eq!(code, 0, "{filed}: the write after the edit failed");
+}
+
+#[test]
+fn a_stored_filed_whose_utc_year_is_out_of_range_is_a_bad_row_not_a_panic() {
+    for filed in OUT_OF_RANGE {
+        let fx = Fixture::new();
+        let dir = canon(&fx);
+        let (_, correction) = json(
+            &fx,
+            &dir,
+            &[
+                "gap",
+                "--correction",
+                "--rule",
+                "new",
+                "--text",
+                "one ask",
+                "--quote",
+                "ask once",
+                "--source",
+                "s-1",
+            ],
+        );
+        assert_eq!(correction["id"], "1", "{correction}");
+        let (_, gap) = json(&fx, &dir, &["gap", "--rule", "new", "--text", "two"]);
+        assert_eq!(gap["id"], "2", "{gap}");
+        set_stored_filed(&fx, &dir, 1, filed);
+
+        let out = fx
+            .cmd(&["inbox", "list"])
+            .current_dir(&dir)
+            .output_with_deadline()
+            .unwrap();
+        let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{filed}: {stderr}");
+        assert!(
+            stderr.contains("inbox row 1 is bad: invalid field 'filed'"),
+            "{filed}: {stderr}"
+        );
+        assert!(
+            stdout.contains("two") && stdout.contains("after") && !stdout.contains("one ask"),
+            "{filed}: {stdout}"
+        );
+
+        let (code, listed) = json(&fx, &dir, &["inbox", "list"]);
+        assert_eq!(code, 0, "{filed}: {listed}");
+        assert_eq!(listed["items"][0]["id"], "2", "{filed}: {listed}");
+        assert_eq!(listed["items"][1]["id"], "3", "{filed}: {listed}");
+        assert_eq!(listed["items"].as_array().unwrap().len(), 2, "{filed}");
+
+        let (code, health) = json(&fx, &dir, &["health"]);
+        assert_eq!(code, 0, "{filed}: {health}");
+        assert_eq!(health["inbox_bad"], 1, "{filed}: {health}");
+    }
+}
+
+#[test]
+fn a_backend_item_whose_utc_year_is_out_of_range_is_refused_as_an_invalid_time() {
+    for filed in OUT_OF_RANGE {
+        let fx = Fixture::new();
+        let dir = canon(&fx);
+        let item = |id: &str, filed: &str| {
+            serde_json::json!({
+                "id": id, "canon": "example", "kind": "gap", "rule": "new",
+                "repo": null, "at": null, "text": "t", "quote": null, "source": null,
+                "state": "open", "outcome": null, "draft": null,
+                "filed": filed, "updated": "2026-01-05T00:00:00Z"
+            })
+        };
+        let listing = serde_json::json!({"items": [
+            item("tok-1", filed),
+            item("tok-2", "2026-01-05T00:00:00Z"),
+        ]});
+        let list = fx.elsewhere("answers/list.json");
+        std::fs::write(&list, listing.to_string()).unwrap();
+        let program = fx.elsewhere("answers/backend");
+        support::write_executable(
+            &program,
+            format!("#!/bin/sh\ncat > /dev/null\ncat '{}'\n", list.display()),
+        );
+        configure_backend(&fx, &program, 30, &[]);
+
+        let (code, listed) = json(&fx, &dir, &["inbox", "list"]);
+        assert_eq!(code, 0, "{filed}: {listed}");
+        assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{filed}");
+        assert_eq!(listed["items"][0]["id"], "tok-2", "{filed}: {listed}");
+        let reason = listed["bad"][0]["reason"].as_str().unwrap();
+        assert!(
+            reason.contains(&format!("filed \"{filed}\" is not an RFC 3339 time")),
+            "{filed}: {reason}"
+        );
+    }
+}
+
+#[test]
+fn a_stored_filed_with_an_offset_reads_and_prints_as_the_same_instant_in_utc() {
+    for (stored, utc) in [
+        ("2026-12-05T11:00:00+01:00", "2026-12-05T10:00:00Z"),
+        // The last instant of year 9999 in UTC, and the first of year 0.
+        ("9999-12-31T22:59:59-01:00", "9999-12-31T23:59:59Z"),
+        ("0000-01-01T01:00:00+01:00", "0000-01-01T00:00:00Z"),
+    ] {
+        let fx = Fixture::new();
+        let dir = canon(&fx);
+        json(&fx, &dir, &["gap", "--rule", "new", "--text", "one"]);
+        set_stored_filed(&fx, &dir, 1, stored);
+        let (code, shown) = json(&fx, &dir, &["inbox", "show", "1"]);
+        assert_eq!(
+            (code, &shown["filed"]),
+            (0, &utc.into()),
+            "{stored}: {shown}"
+        );
+    }
 }
 
 #[test]

@@ -117,8 +117,10 @@ impl From<&Item> for WireItem {
     }
 }
 
-/// An item's time as RFC 3339 in UTC, the text every surface shows; a time
-/// the format cannot carry as its Unix seconds, which no item reaches.
+/// An item's time as RFC 3339 in UTC, the text every surface shows. `at` must
+/// be an item's time or the clock's: [`parse_item_time`] refuses a time whose
+/// UTC year is outside 0 to 9999 before an item holds it, so the UTC
+/// conversion here cannot panic for either.
 #[must_use]
 pub fn item_time(at: OffsetDateTime) -> String {
     at.to_offset(time::UtcOffset::UTC)
@@ -126,8 +128,20 @@ pub fn item_time(at: OffsetDateTime) -> String {
         .unwrap_or_else(|_| at.unix_timestamp().to_string())
 }
 
+/// An item's time read from RFC 3339 text and converted to UTC once. The
+/// UTC year must be 0 to 9999, the years RFC 3339 carries as written, so a
+/// time outside them (such as `9999-12-31T23:59:59-01:00`, whose UTC year
+/// is 10000) is refused as `None`, as text that is not RFC 3339 is.
+#[must_use]
+pub(crate) fn parse_item_time(text: &str) -> Option<OffsetDateTime> {
+    let at = OffsetDateTime::parse(text, &Rfc3339)
+        .ok()?
+        .checked_to_offset(time::UtcOffset::UTC)?;
+    (0..=9999).contains(&at.year()).then_some(at)
+}
+
 fn time(field: &'static str, text: &str) -> Result<OffsetDateTime, InboxError> {
-    OffsetDateTime::parse(text, &Rfc3339).map_err(|_| InboxError::InvalidTime {
+    parse_item_time(text).ok_or_else(|| InboxError::InvalidTime {
         field,
         value: text.to_owned(),
     })

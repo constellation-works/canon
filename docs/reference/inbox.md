@@ -244,7 +244,7 @@ With `--json`, one item is:
 - `id` is always a string.
 - `outcome` is an end state's `STD-nn@version`, rejection reason, or `STD-nn §Rn` (`null` while open or drafted).
 - `draft` is the attached change object (`null` when none).
-- `filed` and `updated` are RFC 3339 UTC timestamps.
+- `filed` and `updated` are RFC 3339 UTC timestamps. A stored row or a command backend's item may carry any offset from UTC; `canon` reads it as the same instant in UTC. A time whose UTC year is outside 0 to 9999 (such as `9999-12-31T23:59:59-01:00`, year 10000 in UTC) is not a valid time: its row is a bad row, and the bad-row reason names the field.
 
 A listing (`inbox list --json`) is `{"canon", "items", "bad"}`.
 
