@@ -10,6 +10,9 @@ local `agent-main`, counting committed, staged, unstaged and untracked files;
 with neither ref the check prints one `skip` line and passes. Any other Git
 failure (a missing executable, a timeout, a nonzero exit) prints an `error`
 line and fails: a gate that could not look at the change has not passed it.
+Git runs through `scripts/bounded_run/`, which stops its whole process group at
+the deadline; SIGTERM, SIGHUP or SIGINT while Git runs exits 128 plus the
+signal number without a verdict.
 
 This is a proxy: it makes the justification visible in the diff, and cannot
 decide whether the reason is true or the coverage duplicated.
@@ -17,8 +20,15 @@ decide whether the reason is true or the coverage duplicated.
 from pathlib import Path
 import os
 import re
-import subprocess
 import sys
+
+# `python3 -I` leaves the script's directory off sys.path, so add it for the package,
+# and write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bounded_run  # noqa: E402
+from bounded_run import GitError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 UNIT_TEST = re.compile(r"^crates/[^/]+/src/(?:.+/)?tests/.+\.rs$")
@@ -44,26 +54,17 @@ def _git_timeout():
 GIT_TIMEOUT = _git_timeout()
 
 
-class GitError(Exception):
-    """Git could not answer a question the gate needs answered."""
-
-
 def git(*args):
-    """Run git in the repository and return the finished process.
+    """Run git in the repository and return the finished process, its streams as text.
 
-    A missing executable or a timed-out command raises GitError; the caller
-    judges the exit status.
+    A missing executable, a timed-out command or oversized output raises
+    GitError; the caller judges the exit status.
     """
-    command = " ".join(["git", *args])
-    try:
-        return subprocess.run(
-            ["git", "-C", str(ROOT), *args],
-            capture_output=True, text=True, timeout=GIT_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
-    except OSError as error:
-        raise GitError(f"could not run `{command}`: {error}")
+    done = bounded_run.git_run(*args, root=ROOT, timeout=GIT_TIMEOUT)
+    # `fsdecode` keeps a path that is not UTF-8 openable.
+    done.stdout = os.fsdecode(done.stdout)
+    done.stderr = done.stderr.decode("utf-8", "replace")
+    return done
 
 
 def git_output(*args):
@@ -171,4 +172,11 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except bounded_run.Cancelled as cancelled:
+        print(
+            f"error: the unit-test reason gate was cancelled by signal {cancelled.signum}",
+            file=sys.stderr,
+        )
+        sys.exit(128 + cancelled.signum)

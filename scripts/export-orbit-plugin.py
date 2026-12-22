@@ -14,8 +14,10 @@ everything else in the repository; a parity runner brings its own goldens. The m
 the commit, the adapter's git tree id, the binary revision (the same commit) and how to build
 it, the archive's SHA-256, what was left out, and every exported file with its blob id.
 
-Refuses with exit 1 when the commit has no adapter, or when an exported file names a private
-task id.
+Refuses with exit 1 when the commit has no adapter, when an exported file names a private
+task id, or when Git fails. Git runs through `scripts/bounded_run/`, which stops its whole
+process group after `GIT_TIMEOUT` seconds per command; SIGTERM, SIGHUP or SIGINT while Git
+runs exits 128 plus the signal number.
 """
 
 import argparse
@@ -23,8 +25,16 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
+from pathlib import Path
+
+# `python3 -I` leaves the script's directory off sys.path, so add it for the package,
+# and write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bounded_run  # noqa: E402
+from bounded_run import GitError  # noqa: E402
 
 ARCHIVE = "canon-adapter-export.tar.gz"
 MANIFEST = "canon-adapter-export.json"
@@ -35,10 +45,14 @@ EXCLUDED = ["plugin/.orbit-plugin/tests/"]
 GOLDENS = "canon-adapter/plugin/.orbit-plugin/tests/conformance/*.yaml"
 REPOSITORY = "https://github.com/constellation-works/canon"
 PRIVATE_ID = re.compile(rb"ORB-[0-9]+")
+GIT_TIMEOUT = 60  # seconds for each Git command (STD-03 R22)
 
 
 def git(*args, raw=False):
-    done = subprocess.run(["git", *args], capture_output=True, check=False)
+    try:
+        done = bounded_run.git_run(*args, root=os.getcwd(), timeout=GIT_TIMEOUT)
+    except GitError as error:
+        sys.exit("export-orbit-plugin: %s" % error)
     if done.returncode != 0:
         sys.exit("export-orbit-plugin: git %s: %s"
                  % (" ".join(args), done.stderr.decode(errors="replace").strip()))
@@ -112,4 +126,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except bounded_run.Cancelled as cancelled:
+        print("export-orbit-plugin: cancelled by signal %d" % cancelled.signum, file=sys.stderr)
+        sys.exit(128 + cancelled.signum)

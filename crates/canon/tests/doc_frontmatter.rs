@@ -1200,7 +1200,9 @@ finally:
         else:
             raise AssertionError('leader remains waitable after the cleanup error escaped')
 "#;
-    let original = fs::read_to_string(&script).unwrap();
+    // The sweep lives in the runner package the checker imports.
+    let runner = temp.path().join("scripts/bounded_run/__init__.py");
+    let original = fs::read_to_string(&runner).unwrap();
     let sweep = concat!(
         "                    _signal_git_group(process, signal.SIGKILL)\n",
         "                except OSError:"
@@ -1222,7 +1224,7 @@ finally:
             vec![false, true]
         };
         for mutated in mutations {
-            fs::write(&script, if mutated { &mutant } else { &original }).unwrap();
+            fs::write(&runner, if mutated { &mutant } else { &original }).unwrap();
             let out = temp
                 .command("python3")
                 .args(["-c", recorder])
