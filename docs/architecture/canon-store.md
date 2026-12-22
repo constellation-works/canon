@@ -81,7 +81,7 @@ contract/            Defines persisted record shapes; imports no sibling modules
   mod.rs             re-exports the inbox and setup shapes
   inbox.rs           Item, ItemId, Kind, RuleRef, Pin, Cite, State, StateName, StdId, Said, Draft, Text, Line, InboxError
   setup.rs           Installed and PendingSetup: receipt rows and unpublished decisions
-  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks; item_time: an item's time as RFC 3339 UTC text
+  wire.rs            WireItem: an item as JSON, the shape inbox show prints and a command backend speaks; item_time: an item's time as RFC 3339 UTC text; parse_item_time: an item's time read from RFC 3339 and converted to UTC, refused outside UTC years 0 to 9999
   tests/             mod.rs and inbox.rs: the parsers and the state's outcome rule
 error.rs             Defines store errors and bad-record reports; imports contract.
 test_support.rs      Provides raw SQL for tests behind a feature; imports driver, error and store.

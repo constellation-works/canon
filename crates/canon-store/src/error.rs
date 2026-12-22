@@ -39,8 +39,9 @@ impl fmt::Display for RecordLocator {
 #[non_exhaustive]
 pub enum BadRecordReason {
     /// A field held a value that does not decode or parse: invalid UTF-8
-    /// bytes, a timestamp that is not RFC 3339, a draft that is not JSON, or
-    /// a correction's quote without its source.
+    /// bytes, a timestamp that is not RFC 3339 with a UTC year from 0 to
+    /// 9999, a draft that is not JSON, or a correction's quote without its
+    /// source.
     #[error("invalid field '{field}': {detail}")]
     InvalidField {
         /// The offending field name.
