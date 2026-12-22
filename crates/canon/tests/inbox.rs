@@ -23,6 +23,7 @@ mod support;
 
 use cw_testkit::Goldens;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -1848,6 +1849,10 @@ esac
         ("OPENAI_API_KEY", "credential"),
     ];
     let set_mode = |mode: &str| std::fs::write(state_dir.join("mode"), mode).unwrap();
+    // A writing command, which saves what it shortens, its backend read
+    // included.
+    let change = fx.elsewhere("change.json");
+    let draft = ["inbox", "draft", "1", "--input", change.to_str().unwrap()];
 
     // 1. Success stays successful and writes no diagnostic file.
     set_mode("ok");
@@ -1885,7 +1890,7 @@ esac
 
     // 3. Multiline nonzero failure (F2026-12-043) marks shortening, redacts, and saves.
     set_mode("multiline");
-    let (code, multi_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    let (code, multi_err) = run_json_with_env(&fx, &dir, &draft, &backend_env);
     assert_eq!(code, 1);
     assert_eq!(multi_err["code"], "inbox_backend_failed");
     let multi_msg = multi_err["error"].as_str().unwrap();
@@ -1927,7 +1932,7 @@ esac
         .join("20200101T000000-000000000Z-scribe-123-0000.log");
     std::fs::write(&note, b"operator note").unwrap();
     std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let (code, kept_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &backend_env);
+    let (code, kept_err) = run_json_with_env(&fx, &dir, &draft, &backend_env);
     assert_eq!(code, 1);
     assert_eq!(kept_err["code"], "inbox_backend_failed");
     let kept_msg = kept_err["error"].as_str().unwrap();
@@ -1961,8 +1966,7 @@ esac
 
     // 5. Single long line within 64 KiB is shortened and saved whole.
     set_mode("long-line");
-    let (code, long_err) =
-        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    let (code, long_err) = run_json_with_env(&fx, &dir, &draft, &[("BACKEND_DIR", env_dir)]);
     assert_eq!(code, 1);
     let long_msg = long_err["error"].as_str().unwrap();
     // The preview limit counts the ellipsis.
@@ -1980,8 +1984,7 @@ esac
     // 6. Cap overflow (> 64 KiB) drains concurrently, distinguishes capture overflow,
     //    never implies bytes beyond the cap were saved, and retains later lines within the cap.
     set_mode("overflow");
-    let (code, over_err) =
-        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    let (code, over_err) = run_json_with_env(&fx, &dir, &draft, &[("BACKEND_DIR", env_dir)]);
     assert_eq!(code, 1);
     assert_eq!(over_err["code"], "inbox_backend_failed");
     let over_msg = over_err["error"].as_str().unwrap();
@@ -2014,8 +2017,7 @@ esac
 
     // 7. Invalid UTF-8 bytes in stderr decode lossily into both error and durable file.
     set_mode("invalid-utf8");
-    let (code, utf8_err) =
-        run_json_with_env(&fx, &dir, &["inbox", "list"], &[("BACKEND_DIR", env_dir)]);
+    let (code, utf8_err) = run_json_with_env(&fx, &dir, &draft, &[("BACKEND_DIR", env_dir)]);
     assert_eq!(code, 1);
     let utf8_msg = utf8_err["error"].as_str().unwrap();
     assert!(
@@ -2354,6 +2356,99 @@ esac
     assert_eq!(ok_import["already"][0]["unnoted"], Value::Null);
 }
 
+/// Every entry beneath `dir`, by path: its mode, and a file's bytes.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (u32, Option<Vec<u8>>)> {
+    let mut found = BTreeMap::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(path) = left.pop() {
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        let bytes = if meta.is_dir() {
+            left.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+            None
+        } else {
+            Some(std::fs::read(&path).unwrap())
+        };
+        found.insert(path, (meta.permissions().mode(), bytes));
+    }
+    found
+}
+
+/// Give the data directory and its `config.toml` these modes.
+fn data_modes(fx: &Fixture, dir: u32, config: u32) {
+    let root = fx.root();
+    std::fs::set_permissions(
+        root.join("config.toml"),
+        std::fs::Permissions::from_mode(config),
+    )
+    .unwrap();
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(dir)).unwrap();
+}
+
+#[test]
+fn reading_commands_save_no_diagnostic_and_change_nothing_in_the_data_directory() {
+    let fx = Fixture::new();
+    let dir = canon(&fx);
+    let backend = fx.elsewhere("read-backend");
+    support::write_executable(
+        &backend,
+        "#!/bin/sh\ncat >/dev/null\ncat \"$0.stderr\" >&2\nexit 7\n",
+    );
+    configure_backend(&fx, &backend, 30, &[]);
+    let before = snapshot(&fx.root());
+
+    let cases = [
+        (
+            "multiple lines",
+            "first ghp_0123456789abcdefghijklmnopqrstuvwxyzAB\nsecond\n".to_owned(),
+            "first ***".to_owned(),
+            "stderr shortened for display",
+        ),
+        (
+            "a long line",
+            "x".repeat(400),
+            format!("{}…", "x".repeat(255)),
+            "stderr shortened for display",
+        ),
+        (
+            "over the capture cap",
+            "y\n".repeat(40_000),
+            "y".to_owned(),
+            "stderr exceeded 64 KiB capture cap and was shortened for display",
+        ),
+    ];
+    for (case, stderr, preview, label) in cases {
+        std::fs::write(fx.elsewhere("read-backend.stderr"), stderr).unwrap();
+        let want = format!(
+            ": {preview} [{label}; the rest was not saved because this command only reads]"
+        );
+        let results = [(0o700, 0o600), (0o500, 0o400)].map(|(dir_mode, config_mode)| {
+            data_modes(&fx, dir_mode, config_mode);
+            let commands = [&["inbox", "list"][..], &["inbox", "show", "1"], &["upkeep"]];
+            let errors = commands.map(|args| {
+                let (code, value) = run_json_with_env(&fx, &dir, args, &[]);
+                assert_eq!(code, 1, "{case} {args:?}: {value}");
+                assert_eq!(value["code"], "inbox_backend_failed", "{case} {args:?}");
+                let message = value["error"].as_str().unwrap();
+                assert!(message.ends_with(&want), "{case} {args:?}: {message}");
+                value
+            });
+            let (code, status) = run_json_with_env(&fx, &dir, &["status"], &[]);
+            assert_eq!(code, 0, "{case}: {status}");
+            assert_eq!(status["inbox"]["error"], "inbox_backend_failed", "{case}");
+            let (code, health) = run_json_with_env(&fx, &dir, &["health"], &[]);
+            assert_eq!(code, 0, "{case}: {health}");
+            data_modes(&fx, 0o700, 0o600);
+            assert_eq!(snapshot(&fx.root()), before, "{case}, mode {dir_mode:o}");
+            (errors, status, health)
+        });
+        assert_eq!(results[0], results[1], "{case}: read-only changes a result");
+    }
+}
+
 #[test]
 fn unsafe_diagnostic_destinations_refuse_writes_without_hiding_the_original_failure() {
     let fx = Fixture::new();
@@ -2364,6 +2459,7 @@ fn unsafe_diagnostic_destinations_refuse_writes_without_hiding_the_original_fail
         "#!/bin/sh\ncat >/dev/null\nprintf 'orig-first\norig-second\n' >&2\nexit 7\n",
     );
     configure_backend(&fx, &backend, 30, &[]);
+    let gap = ["gap", "--rule", "new", "--text", "unsaved"];
 
     let diag_dir = fx.root().join("diagnostics");
     let outside = fx.elsewhere("outside-target");
@@ -2372,7 +2468,7 @@ fn unsafe_diagnostic_destinations_refuse_writes_without_hiding_the_original_fail
 
     // 1. Symlink at <root>/diagnostics is refused; outside stays empty and original error stands.
     std::os::unix::fs::symlink(&outside, &diag_dir).unwrap();
-    let (code, sym_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &[]);
+    let (code, sym_err) = run_json_with_env(&fx, &dir, &gap, &[]);
     assert_eq!(code, 1);
     assert_eq!(sym_err["code"], "inbox_backend_failed");
     let sym_msg = sym_err["error"].as_str().unwrap();
@@ -2395,7 +2491,7 @@ fn unsafe_diagnostic_destinations_refuse_writes_without_hiding_the_original_fail
     // 2. Group/world-readable <root>/diagnostics (0755) is refused without writing into it.
     std::fs::create_dir(&diag_dir).unwrap();
     std::fs::set_permissions(&diag_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (code, perm_err) = run_json_with_env(&fx, &dir, &["inbox", "list"], &[]);
+    let (code, perm_err) = run_json_with_env(&fx, &dir, &gap, &[]);
     assert_eq!(code, 1);
     assert_eq!(perm_err["code"], "inbox_backend_failed");
     let perm_msg = perm_err["error"].as_str().unwrap();

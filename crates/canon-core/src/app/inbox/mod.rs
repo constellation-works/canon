@@ -515,7 +515,7 @@ pub(crate) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
 ///
 /// The data directory's `config.toml` or the store cannot be read.
 pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
-    match backend::Inbox::open(state)? {
+    match backend::Inbox::open(state, backend::Access::Read)? {
         backend::Inbox::Command(_) => Ok(false),
         backend::Inbox::Store(store) => Ok(store.read()?.format().is_none()),
     }
@@ -529,7 +529,7 @@ pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
 ///
 /// The store's or the command backend's error when it cannot be read.
 pub(crate) fn unresolved(state: &State, canon: &str) -> Result<Unresolved, cw_base::Error> {
-    let inbox = backend::Inbox::open(state)?;
+    let inbox = backend::Inbox::open(state, backend::Access::Read)?;
     let mut unresolved = rule::unresolved(inbox.all()?, canon);
     unresolved.shadowed = inbox.shadowed(state);
     Ok(unresolved)
@@ -555,7 +555,7 @@ fn transition(
 ) -> Result<(Item, PathBuf), Error> {
     let redactor = redact::Redactor::from_env(ctx.state().env());
     let apply = |item| apply(item).and_then(|changed| redactor.item(changed));
-    let inbox = backend::Inbox::open(ctx.state())?;
+    let inbox = backend::Inbox::open(ctx.state(), backend::Access::Write)?;
     if let Some(call) = inbox.command() {
         let (item, expect) = backend::for_write(call, id, inbox.path())?;
         return Ok((send(call, &apply(item)?, &expect)?, inbox.path()));

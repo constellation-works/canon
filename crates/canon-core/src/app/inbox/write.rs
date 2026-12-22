@@ -5,7 +5,7 @@
 use canon_store::contract::ItemId;
 use std::path::PathBuf;
 
-use super::backend::Inbox;
+use super::backend::{Access, Inbox};
 use super::file::canon_of;
 use super::redact::Redactor;
 use super::rule;
@@ -17,7 +17,7 @@ use crate::composition::Ctx;
 /// item, or one for a canon other than the one `dir` holds, then hand it to
 /// the amend app as its input.
 pub(super) fn write(ctx: &Ctx<'_>, id: ItemId, dir: PathBuf) -> Result<Outcome, Error> {
-    let inbox = Inbox::open(ctx.state())?;
+    let inbox = Inbox::open(ctx.state(), Access::Write)?;
     let redactor = Redactor::from_env(ctx.state().env());
     let (input, expected) = {
         let item = rule::found(inbox.get(&id)?, &id, inbox.path())?;

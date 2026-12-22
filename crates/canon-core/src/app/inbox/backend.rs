@@ -35,6 +35,16 @@ const PASSED_CODES: [&str; 4] = [
     "item_changed",
 ];
 
+/// What the command opening the inbox does, which decides whether a failed
+/// backend call may save its stderr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    /// It only reads, so it writes nothing, on failure too (STD-01 R31).
+    Read,
+    /// It writes, so it saves diagnostics, those of its reads included.
+    Write,
+}
+
 /// The deployment's inbox.
 #[derive(Clone, Debug)]
 pub(super) enum Inbox<'a> {
@@ -46,8 +56,8 @@ pub(super) enum Inbox<'a> {
 
 impl<'a> Inbox<'a> {
     /// The inbox `state`'s deployment names: the command in the data
-    /// directory's `config.toml`, else the store.
-    pub(super) fn open(state: &'a State) -> Result<Self, Error> {
+    /// directory's `config.toml`, else the store, opened for `access`.
+    pub(super) fn open(state: &'a State, access: Access) -> Result<Self, Error> {
         let store = state.store();
         let Some(bytes) = store.host_config()? else {
             return Ok(Self::Store(store));
@@ -58,10 +68,12 @@ impl<'a> Inbox<'a> {
         })?;
         Ok(match host.inbox {
             Some(backend) => {
-                Self::Command(call(state, backend).ok_or_else(|| Error::HostConfig {
-                    path: store.host_config_path(),
-                    reason: String::from("[inbox] command must name a program"),
-                })?)
+                Self::Command(
+                    call(state, backend, access).ok_or_else(|| Error::HostConfig {
+                        path: store.host_config_path(),
+                        reason: String::from("[inbox] command must name a program"),
+                    })?,
+                )
             }
             None => Self::Store(store),
         })
@@ -214,18 +226,19 @@ enum Sent {
 
 /// The command's call: its argv, its deadline, and `PATH`, `HOME` and the
 /// names `[inbox] env` allows; `None` for an empty command.
-fn call(state: &State, backend: Backend) -> Option<Call> {
+fn call(state: &State, backend: Backend, access: Access) -> Option<Call> {
     let deadline = backend.deadline();
     let names: Vec<&str> = CALL_VARS
         .into_iter()
         .chain(backend.env.iter().map(String::as_str))
         .collect();
     let vars = state.vars(names);
-    let diagnostics = Diagnostics::new(
-        DiagnosticSource::InboxBackend,
-        state.store().clone(),
-        Redactor::from_env(state.env()),
-    );
+    let source = DiagnosticSource::InboxBackend;
+    let redactor = Redactor::from_env(state.env());
+    let diagnostics = match access {
+        Access::Read => Diagnostics::unsaved(source, redactor),
+        Access::Write => Diagnostics::new(source, state.store().clone(), redactor),
+    };
     Call::new(backend.command, deadline, vars, diagnostics)
 }
 
