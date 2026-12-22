@@ -180,13 +180,15 @@ orbit-plugin-test:
 
 # Source-only structure checks: the architecture map (STD-02 R43), dependency
 # direction and no import cycle (STD-02 R1-R6, R39), unit-test module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
-# a recorded STD-04 R23 reason in each touched unit-test file, singular names
+# a recorded STD-04 R23 reason in each touched unit-test file, process creation
+# in gate scripts only through scripts/bounded_run/, singular names
 # (STD-12 R1) and the source style rustfmt cannot check
 # (STD-12 R12, R13, R16, R19, R21, R22, R26).
 structure:
 	python3 -I .github/test_ci_docs.py
 	python3 scripts/check-test-children.py
 	python3 scripts/check-unit-test-reasons.py
+	python3 -I scripts/check-script-spawns.py
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	./scripts/check-test-modules.sh

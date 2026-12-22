@@ -1,0 +1,203 @@
+"""Run Git as a bounded child: the one place a gate script creates a process.
+
+`git_run` starts `git -C <root> <args>` as the leader of its own session, with
+no stdin and both streams captured in temporary files. It holds the child to a
+wall-clock deadline and a byte limit per stream. Every exit path sweeps the
+process group with SIGKILL while the leader is still unreaped, then reaps it, so
+no helper Git started in its group outlives the call and no signal reaches a
+reused group ID. A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep;
+output past a limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or
+SIGINT while Git runs stops the group the same way and raises `Cancelled`; the
+calling script exits 128 plus the signal number.
+
+`scripts/check-script-spawns.py` rejects process creation in the other gate
+scripts. A script adds its own directory to `sys.path` before importing this
+package, because `python3 -I` leaves it off.
+"""
+import contextlib
+import ctypes
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+GIT_GRACE = 0.5  # seconds between SIGTERM and SIGKILL for the Git group
+STDOUT_LIMIT = 16 * 1024 * 1024
+STDERR_LIMIT = 64 * 1024
+
+
+class GitError(Exception):
+    """Git could not answer a question the calling gate needs answered."""
+
+
+def _signal_git_group(process, sig):
+    """Signal the isolated Git group, including any hook still running."""
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # Darwin can refuse a group containing only zombies. An exited
+        # leader alone says nothing about surviving helpers.
+        if not (sys.platform == "darwin" and _git_exited(process.pid)
+                and _darwin_group_only_zombies(process.pid)):
+            raise
+
+
+def _darwin_group_only_zombies(pgid):
+    """Accept a refused sweep only when a complete process snapshot proves it harmless."""
+    try:
+        snapshot = subprocess.run(
+            ["/bin/ps", "-axo", "pid=,pgid=,stat="],
+            capture_output=True, text=True, timeout=2, check=True,
+            env={"LC_ALL": "C"},
+        )
+        leader_seen = False
+        for line in snapshot.stdout.splitlines():
+            fields = line.split()
+            if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit() or not fields[2]:
+                return False
+            pid, group = int(fields[0]), int(fields[1])
+            if group == pgid:
+                if not fields[2].startswith("Z"):
+                    return False
+                leader_seen |= pid == pgid
+        return leader_seen
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False
+
+
+def _git_exited(pid):
+    """Observe exit without releasing the child's process-group ID."""
+    if hasattr(os, "waitid"):
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    if sys.platform != "darwin":
+        raise OSError("waitid is unavailable")
+    # Python before 3.13 omits os.waitid on macOS, though Darwin provides it.
+    # The first four siginfo_t fields are int, int, int, pid_t; reserve more
+    # than the entire structure and use Darwin's sys/wait.h constants.
+    info = (ctypes.c_long * 32)()
+    waitid = ctypes.CDLL(None, use_errno=True).waitid
+    if waitid(1, pid, ctypes.byref(info), 0x04 | 0x01 | 0x20) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return ctypes.cast(info, ctypes.POINTER(ctypes.c_int))[3] != 0
+
+
+class Cancelled(BaseException):
+    """The calling gate was told to stop (SIGTERM, SIGHUP or SIGINT) while Git ran.
+
+    A `BaseException` so no `except GitError` or `except Exception` turns a
+    cancellation into a breach report or, worse, a clean pass.
+    """
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+CANCEL_SIGNALS = tuple(
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)
+)
+
+
+@contextlib.contextmanager
+def _cancellation():
+    """Record a cancellation signal in `pending` instead of dying on the spot.
+
+    Git runs in its own session, so the gate's foreground group no longer
+    reaches it; the run loop must see the request, stop the Git group and only
+    then give up. A signal that was ignored on entry stays ignored, and
+    handlers cannot be installed off the main thread.
+    """
+    pending = []
+    saved = {}
+    for sig in CANCEL_SIGNALS:
+        try:
+            if signal.getsignal(sig) == signal.SIG_IGN:
+                continue
+            saved[sig] = signal.signal(sig, lambda signum, frame: pending.append(signum))
+        except ValueError:
+            break
+    try:
+        yield pending
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+def _check_output_limits(command, stdout, stderr, stdout_limit, stderr_limit):
+    """Raise on oversized output and let the caller kill the group once in finally.
+
+    A second SIGKILL can race group exit on Darwin and obscure the limit
+    error with EPERM. Read the excerpt without moving the writer's offset.
+    """
+    if os.fstat(stdout.fileno()).st_size > stdout_limit:
+        raise GitError(f"`{command}` wrote more than {stdout_limit} bytes to stdout")
+    if os.fstat(stderr.fileno()).st_size > stderr_limit:
+        excerpt = os.pread(stderr.fileno(), stderr_limit, 0).decode("utf-8", "replace").strip()
+        raise GitError(
+            f"`{command}` wrote more than {stderr_limit} bytes to stderr; "
+            f"first {stderr_limit} bytes (truncated): {excerpt}"
+        )
+
+
+def git_run(*args, root, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_limit=STDERR_LIMIT):
+    """Run git in `root` with a bounded lifetime for its process group.
+
+    Returns a `subprocess.CompletedProcess` with bytes streams; the caller
+    judges the exit status. A timeout, a stream past its limit or a failure to
+    run Git raises `GitError`; a cancellation signal raises `Cancelled`.
+    """
+    command = " ".join(["git", *args])
+    try:
+        # Files avoid a full pipe blocking Git while we observe its exit without
+        # reaping it. The unreaped leader reserves the process group ID until
+        # the final sweep has stopped any inherited helpers.
+        with _cancellation() as pending, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            process = subprocess.Popen(
+                ["git", "-C", os.fspath(root), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                env=env,
+                start_new_session=True,
+            )
+            try:
+                deadline = time.monotonic() + timeout
+                while not pending and not _git_exited(process.pid):
+                    _check_output_limits(command, stdout, stderr, stdout_limit, stderr_limit)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        _signal_git_group(process, signal.SIGTERM)
+                        time.sleep(GIT_GRACE)
+                        raise GitError(f"`{command}` did not finish within {timeout} seconds")
+                    time.sleep(min(0.01, remaining))
+                if pending:
+                    # Ask politely, give the group a moment, then the sweep
+                    # below kills the survivors and reaps the leader.
+                    _signal_git_group(process, signal.SIGTERM)
+                    time.sleep(GIT_GRACE)
+                else:
+                    _check_output_limits(command, stdout, stderr, stdout_limit, stderr_limit)
+            finally:
+                try:
+                    _signal_git_group(process, signal.SIGKILL)
+                except OSError:
+                    # Never block indefinitely on a leader that survived a
+                    # refused signal; an exited leader is safe to reap.
+                    if _git_exited(process.pid):
+                        process.wait()
+                    raise
+                process.wait()
+            if pending:
+                raise Cancelled(pending[0])
+            stdout.seek(0)
+            stderr.seek(0)
+            return subprocess.CompletedProcess(
+                process.args, process.returncode, stdout.read(stdout_limit), stderr.read(stderr_limit)
+            )
+    except OSError as err:
+        raise GitError(f"could not run `{command}`: {err}")

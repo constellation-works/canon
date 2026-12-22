@@ -36,14 +36,14 @@ executable, a command past `CHECK_DOC_FRONTMATTER_GIT_TIMEOUT` seconds, default
 60, a command whose stdout passes `CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT`
 bytes, default 16 MiB, one whose stderr passes 8 KiB, or a nonzero exit) is a
 breach, so an unreadable base never passes as a new document and a partial
-base blob is never compared. Output past a limit stops Git's process group
-with SIGKILL directly, unlike a timeout (SIGTERM, a GIT_GRACE wait, then
-SIGKILL in the final sweep) (STD-03 R15); an oversized stderr diagnostic
-carries the first stderr bytes and says it is truncated, while oversized
-stdout fails closed with a byte-limit message. SIGTERM, SIGHUP or SIGINT
-while Git runs stops Git's isolated
-process group (SIGTERM, a short grace, then SIGKILL, then reap) and exits
-128 plus the signal number without a verdict. A frontmatter-only change, a
+base blob is never compared. Git runs through `scripts/bounded_run/`, which
+owns its process group. Output past a limit stops that group with SIGKILL
+directly, unlike a timeout (SIGTERM, a GIT_GRACE wait, then SIGKILL in the
+final sweep) (STD-03 R15); an oversized stderr diagnostic carries the first
+stderr bytes and says it is truncated, while oversized stdout fails closed
+with a byte-limit message. SIGTERM, SIGHUP or SIGINT while Git runs stops the
+group (SIGTERM, a short grace, then SIGKILL, then reap) and exits 128 plus the
+signal number without a verdict. A frontmatter-only change, a
 document new against the base and a body equal to the base's are not checked.
 Limit: the check requires a changed or current date, not the correct one: a
 date in the past that differs from the base passes, and the one-day slack lets
@@ -55,22 +55,25 @@ returns and newlines in breach paths or diagnostics are shown as `\\r` and
 """
 
 from pathlib import Path
-import contextlib
-import ctypes
 import datetime
 import re
 import os
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
-import time
 
 try:
     import yaml  # type: ignore[import-not-found]
 except ImportError:
     yaml = None
+
+# `python3 -I` leaves the script's directory off sys.path, so add it for the package,
+# and write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bounded_run  # noqa: E402
+from bounded_run import Cancelled, GitError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -110,7 +113,6 @@ GIT_TIMEOUT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_TIMEOUT", 60, "second
 # diagnostics, has a small fixed limit.
 GIT_STDOUT_LIMIT = _positive_int_env("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", 16 * 1024 * 1024, "bytes")
 GIT_STDERR_LIMIT = 8 * 1024
-GIT_GRACE = 0.5  # seconds between SIGTERM and SIGKILL for the Git group
 EXEMPT_ROOT = {"README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 EXEMPT_DOCS = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEX.md"}
 NUMBERED_FIELDS = (
@@ -434,174 +436,16 @@ def body_of(data):
     return None
 
 
-class GitError(Exception):
-    """Git could not answer a question the content-edit check needs answered."""
-
-
-def _signal_git_group(process, sig):
-    """Signal the isolated Git group, including any hook still running."""
-    try:
-        os.killpg(process.pid, sig)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        # Darwin can refuse a group containing only zombies. An exited
-        # leader alone says nothing about surviving helpers.
-        if not (sys.platform == "darwin" and _git_exited(process.pid)
-                and _darwin_group_only_zombies(process.pid)):
-            raise
-
-
-def _darwin_group_only_zombies(pgid):
-    """Accept a refused sweep only when a complete process snapshot proves it harmless."""
-    try:
-        snapshot = subprocess.run(
-            ["/bin/ps", "-axo", "pid=,pgid=,stat="],
-            capture_output=True, text=True, timeout=2, check=True,
-            env={"LC_ALL": "C"},
-        )
-        leader_seen = False
-        for line in snapshot.stdout.splitlines():
-            fields = line.split()
-            if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit() or not fields[2]:
-                return False
-            pid, group = int(fields[0]), int(fields[1])
-            if group == pgid:
-                if not fields[2].startswith("Z"):
-                    return False
-                leader_seen |= pid == pgid
-        return leader_seen
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return False
-
-
-def _git_exited(pid):
-    """Observe exit without releasing the child's process-group ID."""
-    if hasattr(os, "waitid"):
-        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-    if sys.platform != "darwin":
-        raise OSError("waitid is unavailable")
-    # Python before 3.13 omits os.waitid on macOS, though Darwin provides it.
-    # The first four siginfo_t fields are int, int, int, pid_t; reserve more
-    # than the entire structure and use Darwin's sys/wait.h constants.
-    info = (ctypes.c_long * 32)()
-    waitid = ctypes.CDLL(None, use_errno=True).waitid
-    if waitid(1, pid, ctypes.byref(info), 0x04 | 0x01 | 0x20) != 0:
-        err = ctypes.get_errno()
-        raise OSError(err, os.strerror(err))
-    return ctypes.cast(info, ctypes.POINTER(ctypes.c_int))[3] != 0
-
-
-class Cancelled(BaseException):
-    """The checker was told to stop (SIGTERM, SIGHUP or SIGINT) while Git ran.
-
-    A `BaseException` so no `except GitError` or `except Exception` turns a
-    cancellation into a breach report or, worse, a clean comparison.
-    """
-
-    def __init__(self, signum):
-        super().__init__(signum)
-        self.signum = signum
-
-
-CANCEL_SIGNALS = tuple(
-    getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)
-)
-
-
-@contextlib.contextmanager
-def _cancellation():
-    """Record a cancellation signal in `pending` instead of dying on the spot.
-
-    Git runs in its own session, so the checker's foreground group no longer
-    reaches it; the run loop must see the request, stop the Git group and only
-    then give up. A signal that was ignored on entry stays ignored, and
-    handlers cannot be installed off the main thread.
-    """
-    pending = []
-    saved = {}
-    for sig in CANCEL_SIGNALS:
-        try:
-            if signal.getsignal(sig) == signal.SIG_IGN:
-                continue
-            saved[sig] = signal.signal(sig, lambda signum, frame: pending.append(signum))
-        except ValueError:
-            break
-    try:
-        yield pending
-    finally:
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
-
-
-def _check_output_limits(command, stdout, stderr):
-    """Raise on oversized output and let the caller kill the group once in finally.
-
-    A second SIGKILL can race group exit on Darwin and obscure the limit
-    error with EPERM. Read the excerpt without moving the writer's offset.
-    """
-    if os.fstat(stdout.fileno()).st_size > GIT_STDOUT_LIMIT:
-        raise GitError(f"`{command}` wrote more than {GIT_STDOUT_LIMIT} bytes to stdout")
-    if os.fstat(stderr.fileno()).st_size > GIT_STDERR_LIMIT:
-        excerpt = os.pread(stderr.fileno(), GIT_STDERR_LIMIT, 0).decode("utf-8", "replace").strip()
-        raise GitError(
-            f"`{command}` wrote more than {GIT_STDERR_LIMIT} bytes to stderr; "
-            f"first {GIT_STDERR_LIMIT} bytes (truncated): {excerpt}"
-        )
-
-
 def _git_run(*args, env=None):
-    """Run git in the root with a bounded lifetime for its process group."""
-    command = " ".join(["git", *args])
-    try:
-        # Files avoid a full pipe blocking Git while we observe its exit without
-        # reaping it. The unreaped leader reserves the process group ID until
-        # the final sweep has stopped any inherited helpers.
-        with _cancellation() as pending, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-            process = subprocess.Popen(
-                ["git", "-C", str(ROOT), *args],
-                stdin=subprocess.DEVNULL,
-                stdout=stdout,
-                stderr=stderr,
-                env=env,
-                start_new_session=True,
-            )
-            try:
-                deadline = time.monotonic() + GIT_TIMEOUT
-                while not pending and not _git_exited(process.pid):
-                    _check_output_limits(command, stdout, stderr)
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        _signal_git_group(process, signal.SIGTERM)
-                        time.sleep(GIT_GRACE)
-                        raise GitError(f"`{command}` did not finish within {GIT_TIMEOUT} seconds")
-                    time.sleep(min(0.01, remaining))
-                if pending:
-                    # Ask politely, give the group a moment, then the sweep
-                    # below kills the survivors and reaps the leader.
-                    _signal_git_group(process, signal.SIGTERM)
-                    time.sleep(GIT_GRACE)
-                else:
-                    _check_output_limits(command, stdout, stderr)
-            finally:
-                try:
-                    _signal_git_group(process, signal.SIGKILL)
-                except OSError:
-                    # Never block indefinitely on a leader that survived a
-                    # refused signal; an exited leader is safe to reap.
-                    if _git_exited(process.pid):
-                        process.wait()
-                    raise
-                process.wait()
-            if pending:
-                raise Cancelled(pending[0])
-            stdout.seek(0)
-            stderr.seek(0)
-            return subprocess.CompletedProcess(
-                process.args, process.returncode, stdout.read(GIT_STDOUT_LIMIT), stderr.read(GIT_STDERR_LIMIT)
-            )
-    except OSError as err:
-        raise GitError(f"could not run `{command}`: {err}")
+    """Run git in the root under this check's deadline and output limits."""
+    return bounded_run.git_run(
+        *args,
+        root=ROOT,
+        timeout=GIT_TIMEOUT,
+        env=env,
+        stdout_limit=GIT_STDOUT_LIMIT,
+        stderr_limit=GIT_STDERR_LIMIT,
+    )
 
 
 def _git(*args, env=None):

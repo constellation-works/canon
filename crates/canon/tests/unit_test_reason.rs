@@ -112,6 +112,10 @@ fn repository(fixture: &Fixture, main_branch: &str) -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/check-unit-test-reasons.py");
     std::fs::create_dir_all(root.join("scripts")).unwrap();
     std::fs::copy(script, root.join("scripts/check-unit-test-reasons.py")).unwrap();
+    let runner =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/bounded_run/__init__.py");
+    std::fs::create_dir_all(root.join("scripts/bounded_run")).unwrap();
+    std::fs::copy(runner, root.join("scripts/bounded_run/__init__.py")).unwrap();
     write(&root, UNTOUCHED, "//! Old tests.\nfn old() {}\n");
     fixture.git(&root, &["init", "-b", main_branch]);
     fixture.git(&root, &["add", "-A"]);
@@ -318,6 +322,45 @@ fn fails_when_git_times_out() {
         errors.contains("did not finish within 1 seconds"),
         "{errors}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn leaves_no_git_helper_alive_after_a_timeout() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    // The helper ignores SIGTERM and holds none of the guard's streams, so only
+    // a sweep of Git's process group stops it. Its `sleep` bounds a failed run.
+    let survivor = fixture.elsewhere("survivor/pid");
+    std::fs::create_dir_all(survivor.parent().unwrap()).unwrap();
+    let action = format!(
+        "(trap '' TERM; exec sleep 20) </dev/null >/dev/null 2>&1 & echo $! >{survivor:?}; wait"
+    );
+    let path = git_that(&fixture, "diff", &action);
+    let python = find(&fixture, "python3");
+    let env = [("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", "2")];
+    let errors = failed_on_git(&guard_with(&fixture, &root, python, Some(&path), &env));
+    assert!(
+        errors.contains("did not finish within 2 seconds"),
+        "{errors}"
+    );
+
+    let pid = std::fs::read_to_string(&survivor).expect("git started its helper");
+    let alive = || {
+        let out = fixture
+            .command("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output_with_deadline()
+            .unwrap();
+        let state = text(&out.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    };
+    // The kernel may take a moment to finish a killed process.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!alive(), "helper {pid} outlived the guard");
 }
 
 #[test]

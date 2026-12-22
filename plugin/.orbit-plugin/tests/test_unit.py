@@ -571,6 +571,9 @@ class Export(unittest.TestCase):
         os.makedirs(os.path.join(repo, "scripts"))
         shutil.copy(os.path.join(support.REPO, "scripts", "export-orbit-plugin.py"),
                     os.path.join(repo, "scripts"))
+        shutil.copytree(os.path.join(support.REPO, "scripts", "bounded_run"),
+                        os.path.join(repo, "scripts", "bounded_run"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(support.PLUGIN, os.path.join(repo, "plugin", ".orbit-plugin"),
                         ignore=shutil.ignore_patterns("__pycache__"))
         with open(os.path.join(repo, "other.txt"), "w") as handle:
