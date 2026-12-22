@@ -9,7 +9,7 @@ Loaded as both `AGENTS.md` and `CLAUDE.md` (a symlink). canon is a git-only CLI 
 - Before a new command's first commit, trace it against [ARCHITECTURE.md](ARCHITECTURE.md) and run the template gates. The template evolves upstream: the integrated revision you generated from is the baseline, and its design decisions settle a layout in transition.
 - Before changing anything under `crates/`, read the [development rules](docs/development.md): layers, the kit, lints, boundaries, commands and MCP tools, auditing, output, environment variables, errors, contracts, store writes and tests.
 - Don't add a crate, or a dependency between crates, without updating [`ARCHITECTURE.md`](ARCHITECTURE.md) and `scripts/check-dependency-direction.sh` in the same change (STD-02 R6). Every crate and top-level module has its place in `docs/architecture/<crate>.md` and a first-line `//!` doc, and `scripts/check-architecture-map.sh` (in `make structure`) fails on a unit the map misses, a path it names that does not exist, or a unit without that doc (STD-02 R43).
-- Update affected docs in the same PR as the code; stale docs are a review blocker. Edit `AGENTS.md` only when a rule, a command or a pointer in it changes; a new feature is described in its own docs.
+- In the code's PR, also update affected docs, help, errors and docstrings. State every exception to what they claim; stale text blocks review. Edit `AGENTS.md` only when a rule, command or pointer in it changes; features get their own docs.
 - Don't touch `CHANGELOG.md` during tasks; it is compiled at release time.
 - Outside the constellation umbrella the standards are plain vendored files that `docs/standards/check.sh` only verifies.
 - Never commit secrets: not in code, docs, records, commit messages or filenames.
