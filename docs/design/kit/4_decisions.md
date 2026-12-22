@@ -428,8 +428,10 @@ STD-03@3:
   `crate::redact::Redactor` before onward shortening or persistence. Complete
   short single-line stderr (at most 256 characters, no overflow, complete pipe)
   passes unadorned without writing a file. On multiline stderr, a line past 256
-  characters, 64 KiB capture overflow, or incomplete capture, `script/call.rs`
-  persists the full redacted capture with capture metadata via
+  characters, 64 KiB capture overflow, or incomplete capture, a command that
+  only reads saves nothing (STD-01 §R31): its bounded error says the rest was
+  not saved because the command only reads. For a command that writes,
+  `script/call.rs` persists the full redacted capture with capture metadata via
   `canon_store::Store::save_diagnostic` to owner-only (`0600`) files in
   verified `0700` `<root>/diagnostics/` (recording each save with its SHA-256 in
   `<root>/.diagnostics.manifest` and pruning only the oldest recorded files

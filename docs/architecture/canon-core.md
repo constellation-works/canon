@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 ---
 
 # canon-core
@@ -38,7 +38,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 | [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links, and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, index, blob ids, history walks) plus crate-private `mirror::Mirror` (operator-profile canon clones under the data dir) and `mirror::published` (operator-profile sync provenance check); outside the crate only `Repository::{new, commit, tree}` and `Error` are public |
-| [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (fixed-argv JSON stdin/stdout for inbox backends and scribe, redacting and persisting truncated stderr diagnostics); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
+| [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (fixed-argv JSON stdin/stdout for inbox backends and scribe, redacting truncated stderr diagnostics, and persisting them for commands that write); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
 | [redact.rs](../../crates/canon-core/src/redact.rs) | Pure single redactor (`Redactor`, `SECRET_VARS`) shared by inbox persistence and subprocess diagnostics |
 | [composition.rs](../../crates/canon-core/src/composition.rs) | `start`, `Runtime`, `State`, and data-directory resolution (`--root` > `CANON_ROOT` > `$HOME/.canon`) |
 | [environment.rs](../../crates/canon-core/src/environment.rs) | `capture_env`, the single process-environment snapshot |

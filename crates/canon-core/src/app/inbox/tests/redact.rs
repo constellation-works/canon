@@ -285,17 +285,15 @@ fn diagnostic_writers_mask_secrets_and_keep_ordinary_words_in_public_and_durable
     let runtime = Runtime::new(&data, State::new(Store::open(&data)).with_env(env));
     let origin = Origin::new(crate::Surface::CLI, None);
 
-    // 1. Configured inbox backend diagnostic writer.
+    // 1. Configured inbox backend diagnostic writer: a command that writes,
+    // as one that only reads saves nothing (STD-01 R31).
     let inbox_err = inbox::exec(
         &runtime,
         &origin,
-        Command::List(Filter {
-            canon: Some(String::from("house")),
-            dir: canon.clone(),
-            kind: None,
-            state: None,
-            all: true,
-        }),
+        Command::Draft {
+            id: ItemId::FIRST,
+            input: Input::Json(CHANGE.as_bytes().to_vec()),
+        },
     )
     .into_parts()
     .0

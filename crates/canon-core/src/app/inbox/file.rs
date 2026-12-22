@@ -4,7 +4,7 @@
 use canon_store::contract::{Item, ItemId};
 use std::path::Path;
 
-use super::backend::{self, Inbox};
+use super::backend::{self, Access, Inbox};
 use super::redact::Redactor;
 use super::rule::{self, Named, NewItem};
 use super::{Error, Outcome};
@@ -30,7 +30,7 @@ pub(super) fn file(ctx: &Ctx<'_>, new: NewItem) -> Result<Outcome, Error> {
     if new.repo.is_none() {
         new.repo = repo_of(ctx, &new.dir);
     }
-    let inbox = Inbox::open(ctx.state())?;
+    let inbox = Inbox::open(ctx.state(), Access::Write)?;
     let item = filed(ctx, &inbox, new, &canon)?;
     Ok(Outcome::Changed {
         item,

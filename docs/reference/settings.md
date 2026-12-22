@@ -51,7 +51,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 
 ### Data directory
 
-`canon` creates its data directory with mode `0700` on Unix. The SQLite database, audit log, and lock files it creates use mode `0600`; `canons/` holds Git mirrors whose internal files use Git's modes. Reading commands create and change no file there.
+`canon` creates its data directory with mode `0700` on Unix. The SQLite database, audit log, and lock files it creates use mode `0600`; `canons/` holds Git mirrors whose internal files use Git's modes. Reading commands create and change no file there, even when they fail.
 
 | Path | Role |
 |---|---|
@@ -62,7 +62,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `canons/` | Bare git mirrors created by `canon fetch`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31).
+Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
 
 ## Audit log
 

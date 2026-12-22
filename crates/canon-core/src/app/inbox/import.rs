@@ -13,7 +13,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::backend::Inbox;
+use super::backend::{Access, Inbox};
 use super::file::{canon_of, filed};
 use super::relay::{Relay, RelayError};
 use super::scribe::{self, Listing};
@@ -100,7 +100,7 @@ fn file_entries(
     listing: &Listing,
     note: impl Fn(&str) -> Result<(), Unnoted>,
 ) -> Result<Outcome, Error> {
-    let inbox = Inbox::open(ctx.state())?;
+    let inbox = Inbox::open(ctx.state(), Access::Write)?;
     let mut known = sources(&inbox)?;
     let mut imported = Imported {
         canon,
