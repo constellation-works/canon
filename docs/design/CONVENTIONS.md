@@ -77,11 +77,12 @@ folder's name, and a project folder that is misnamed or has no `3_vision.md`.
 Every numbered doc keeps the frontmatter from `_templates/` (`title` equals
 the H1, `status` is `Draft` until reviewed, then `Accepted`; `doc_role`
 matches the filename; `created_date` stays as first written and
-`updated_date` changes with every content edit, STD-06 R4). The entry document
-also carries the delivery `stage` and `next` step. Run `make feature-board`
-after changing either field. Every numbered design doc ends with a **Task
-References** list; cite each public task ID as plain text with a verb phrase
-saying what it did (STD-06 R13).
+`updated_date` changes with every content edit, STD-06 R4, except within the
+[recorded date window](kit/4_decisions.md#a-content-edit-may-keep-a-date-within-a-day-of-today)).
+The entry document also carries the delivery `stage` and `next` step. Run
+`make feature-board` after changing either field. Every numbered design doc ends
+with a **Task References** list; cite each public task ID as plain text with a
+verb phrase saying what it did (STD-06 R13).
 
 ## 3. What earns a decision entry
 

@@ -2,7 +2,7 @@
 title: Kit — Design
 owner: claude
 created_date: 2026-12-17
-updated_date: 2026-12-17
+updated_date: 2026-12-21
 last_validated: 2026-12-17
 status: Accepted
 feature: kit
@@ -76,8 +76,9 @@ In `canon`, the `kit` feature governs three active surfaces:
   Clippy lints and `cargo deny` in `make ci-lint`.
 - **Decisions and rule-coverage audit:** [4_decisions.md](4_decisions.md)
   records kit-level deviations (local missing-tool fallbacks, `docs/standards/`
-  frontmatter exemption, `cw_base::Error` wrapping, non-Unix ownership checks,
-  and upstream `cw-supervise` unbounded channels cited in [canon.toml](../../../canon.toml)),
+  frontmatter exemption, the content-edit date window, `cw_base::Error`
+  wrapping, non-Unix ownership checks, and upstream `cw-supervise` unbounded
+  channels cited in [canon.toml](../../../canon.toml)),
   tracks rules the codebase does not exercise, and audits exercised rules with
   their call sites and open gaps.
 

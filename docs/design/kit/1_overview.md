@@ -63,7 +63,7 @@ template-inherited gates, pinned `cw-kit` crates, and standards compliance.
 | Layering and kit dependency table | [ARCHITECTURE.md](../../../ARCHITECTURE.md) | Enforced by `scripts/check-dependency-direction.sh` |
 | Gate targets and pre-handoff checks | [Makefile](../../../Makefile) | Runs `ci-fast`, `ci-lint`, `test`, and `goldens` |
 | Structure and documentation gates | [scripts/](../../../scripts/) | Source-style, module, link, frontmatter, and index checks |
-| Adopter deviation registry | [canon.toml](../../../canon.toml) | Links `STD-03@3 §R2` waiver to `4_decisions.md` |
+| Adopter deviation registry | [canon.toml](../../../canon.toml) | Links the `STD-03@3 §R2`, `STD-09@8 §R29` and `STD-06@8 §R4` waivers to `4_decisions.md` |
 | Current `canon init` implementation | [create.rs](../../../crates/canon-core/src/app/init/create.rs) | Replaced upstream `scripts/init.sh` per-kind copies |
 | Current `canon init` integration tests | [init.rs](../../../crates/canon/tests/init.rs) | Verifies `canon.toml` and `<path>/_template/` output |
 | Legacy template-copy context and current design | [2_design.md](2_design.md) | Preserves the original scope's per-kind design and current behavior |

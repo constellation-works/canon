@@ -309,8 +309,9 @@ fn check_doc_frontmatter_requires_updated_date_with_a_content_edit() {
     assert!(!stdout.contains("skip"), "{stdout}");
 }
 
-/// A second edit on the day of the last one keeps its date, a future date
-/// never passes, and only a frontmatter-only change moves one back.
+/// A body edit keeps a date within a day of today (the recorded deviation from
+/// STD-09@8 §R29 and STD-06@8 §R4 in `docs/design/kit/4_decisions.md`), a
+/// future date never passes, and only a frontmatter-only change moves one back.
 #[test]
 fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
     let (temp, script) = base_repo();
@@ -333,6 +334,7 @@ fn check_doc_frontmatter_accepts_a_same_day_edit_and_refuses_a_future_date() {
         ("2026-02-02", true, ""),
         ("2026-01-31", true, ""),
         ("2026-02-03", false, "updated_date unchanged"),
+        ("2026-01-30", false, "updated_date unchanged"),
     ] {
         fs::write(&guide, edited("2026-02-01")).unwrap();
         let (code, _, stderr) = on(today);
