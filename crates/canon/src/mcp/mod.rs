@@ -1,7 +1,8 @@
 //! Serves commands as MCP tools; imports cli, command, error and output.
 //!
-//! The MCP surface: every command is also a tool, served by the kit's
-//! `cw-mcp` on standard input and output from `canon mcp`.
+//! The MCP surface: most commands as tools, all but `setup`, `completions`
+//! and `mcp` itself, served by the kit's `cw-mcp` on standard input and
+//! output from `canon mcp`.
 //!
 //! A tool is a second mapping onto the same command, not a second command:
 //! its input is the command's own clap `Args` struct (which also derives
@@ -56,7 +57,8 @@ pub fn server(runtime: Runtime) -> Result<Server<State>, Error> {
     Server::new(info, runtime, tools()).map_err(error::mcp_error)
 }
 
-/// Every tool, one per command, in the order `tools/list` gives them.
+/// Every tool, one per registered command that runs, in the order `tools/list`
+/// gives them.
 fn tools() -> Vec<Tool<State>> {
     vec![
         tool::<InitArgs>(&["init"], Access::Mutating, Command::Init),
