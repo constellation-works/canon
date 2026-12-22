@@ -25,12 +25,10 @@ Global options:
           Data directory [default: $CANON_ROOT, else ~/.canon]
 
       --format <FORMAT>
-          Output format; auto is a table on a terminal, tab-separated lines otherwise, and json is one JSON document [default: $CANON_FORMAT, else auto]
-          
-          [possible values: auto, table, json]
+          auto, table or json [default: $CANON_FORMAT, else auto]
 
       --json
-          Shorthand for --format json [default: false]
+          Same as --format json [default: false]
 
 Examples:
   canon setup

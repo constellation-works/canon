@@ -33,16 +33,12 @@ const ROOT_EXAMPLES: &str = concat!(
 /// under its heading with its one-line summary.
 const GROUPS: &[Group<'_>] = &[
     Group {
+        heading: "Setup",
+        commands: &["init", "setup", "completions", "help"],
+    },
+    Group {
         heading: "Canon",
-        commands: &[
-            "init",
-            "lint",
-            "status",
-            "amend",
-            "foresight",
-            "upkeep",
-            "health",
-        ],
+        commands: &["lint", "status", "amend", "foresight", "upkeep", "health"],
     },
     Group {
         heading: "Adopter",
@@ -56,11 +52,7 @@ const GROUPS: &[Group<'_>] = &[
     },
     Group {
         heading: "Agents",
-        commands: &["setup", "mcp"],
-    },
-    Group {
-        heading: "Help",
-        commands: &["completions", "help"],
+        commands: &["mcp"],
     },
 ];
 
@@ -83,7 +75,8 @@ Examples:
 Point an MCP client at the command. It serves until its input closes.
 `setup`, `completions` and `mcp` are not served as tools.";
 
-/// A command-line tool with a private local store.
+/// Keep versioned engineering rules, vendor pinned copies into adopting
+/// repositories, and report whether each rule is checked, used and worth keeping.
 #[derive(Debug, Parser)]
 #[command(
     name = "canon",
@@ -160,18 +153,20 @@ pub(crate) struct GlobalArgs {
     )]
     pub(crate) root: Option<PathBuf>,
 
-    // The output format; its help is derived the same way.
+    // The output format; its help is derived the same way. Its allowed values
+    // are named in that help, so clap's own list is hidden.
     #[arg(
         long,
         global = true,
         value_enum,
         value_name = "FORMAT",
+        hide_possible_values = true,
         help = format_help(),
         help_heading = GLOBAL
     )]
     pub(crate) format: Option<Format>,
 
-    /// Shorthand for --format json [default: false]
+    /// Same as --format json [default: false]
     #[arg(long, global = true, help_heading = GLOBAL)]
     pub(crate) json: bool,
 }
@@ -240,11 +235,12 @@ fn root_help() -> String {
     )
 }
 
-/// `--format`'s help, its variable named from `canon_core::env::FORMAT`.
+/// `--format`'s help: its allowed values, and its default with the variable
+/// named from `canon_core::env::FORMAT`. What each value prints is in
+/// `docs/usage.md`.
 fn format_help() -> String {
     format!(
-        "Output format; auto is a table on a terminal, tab-separated lines otherwise, \
-         and json is one JSON document [default: ${}, else auto]",
+        "auto, table or json [default: ${}, else auto]",
         FORMAT.name_for(APP)
     )
 }
