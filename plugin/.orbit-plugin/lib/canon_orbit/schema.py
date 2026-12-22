@@ -68,9 +68,17 @@ def _string(schema, value, path):
         problems.append("%s: shorter than %d" % (path, schema["minLength"]))
     if len(value) > schema.get("maxLength", len(value)):
         problems.append("%s: longer than %d" % (path, schema["maxLength"]))
-    if "pattern" in schema and not re.search(schema["pattern"], value):
+    if "pattern" in schema and not _matches(schema["pattern"], value):
         problems.append("%s: does not match %s" % (path, schema["pattern"]))
     return problems
+
+
+def _matches(pattern, value):
+    """Search `value` with a final `$` meaning its very end, as in JSON Schema; Python's own
+    `$` also matches before a last line break."""
+    if pattern.endswith("$") and not pattern.endswith("\\$"):
+        pattern = pattern[:-1] + r"\Z"
+    return re.search(pattern, value) is not None
 
 
 def _object(schema, value, path):

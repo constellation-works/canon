@@ -9,7 +9,7 @@
     },
     "item": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+      "pattern": "^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,63}$",
       "description": "An inbox item whose drafted change to write instead."
     }
   },
