@@ -1743,7 +1743,7 @@ fn a_crlf_baseline_line_is_a_check_that_cannot_run_with_or_without_findings() {
 }
 
 #[test]
-fn an_unstructured_child_failure_precedes_a_malformed_baseline_and_keeps_its_diagnostic() {
+fn a_malformed_baseline_outranks_an_unstructured_child_failure_and_keeps_its_diagnostic() {
     let fx = Fixture::new();
     let dir = adopter_with_todos(&fx);
     let relative = "STD-01-todo-comments/checks/todo-item.sh";
@@ -1784,6 +1784,43 @@ fn a_child_exiting_1_without_a_finding_line_cannot_run_with_or_without_a_baselin
     let (with, stdout, stderr) = run_script(&fx, &dir);
     assert_eq!(with, Some(2), "{stdout}{stderr}");
     assert!(stderr.contains(silent), "{stderr}");
+}
+
+/// A script that exits 1 without a finding line is a check that cannot run,
+/// unless another script's findings fail the run: then `check.sh` and plain
+/// `canon check` exit 1 and report those findings. Findings that stay within
+/// `canon.baseline` do not fail the run, so the same silent script exits 2.
+#[test]
+fn a_silent_script_yields_to_findings_that_fail_the_run() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, true);
+    let silent = "canon check: cannot run docs/standards/STD-01-todo-comments/checks/silent.sh \
+                  (exit 1 without a finding line)";
+
+    let (failing, stdout, stderr) = run_script(&fx, &dir);
+    let (code, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(failing, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("STD-01 §R1 src/a.rs:1: TODO names no tracked item"),
+        "{stdout}"
+    );
+    assert!(stderr.contains(silent), "{stderr}");
+    assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error["code"], "check_failed", "{error}");
+
+    std::fs::write(
+        dir.join("canon.baseline"),
+        "STD-01 §R1\t2\tsrc/a.rs\nSTD-01 §R1\t1\tsrc/b.rs\n",
+    )
+    .unwrap();
+    let (within, stdout, stderr) = run_script(&fx, &dir);
+    let (code, _, error) = check(&fx, &dir, &[]);
+
+    assert_eq!(within, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains(silent), "{stderr}");
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(error["code"], "check_cannot_run", "{error}");
 }
 
 #[test]
