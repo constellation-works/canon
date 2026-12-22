@@ -974,3 +974,44 @@ transactions (`Store::write` / `store.db`).
   `concurrent_edit` until the active run completes, and must be retried. Any future caller that
   uses `Store::try_hold` must keep `Duration::ZERO`, separate from `store.db` transactions, and
   name its lock key and holders here.
+
+## Pruning an old diagnostic trusts its private name
+
+**Recorded:** 2026-12
+**Code anchors:** `crates/canon-store/src/prune.rs::remove_recorded`; `canon.toml` `[[adopt.deviation]]`
+
+### Context
+
+After each save, `canon` deletes recorded diagnostics past the 20 newest. It
+renames each one to `<name>.log.pruning`, checks its digest there and deletes
+that name. STD-03@3 §R29 requires proof of ownership of the very object being
+deleted. The digest gives that proof for the file `canon` moved, but both the
+rename and the delete go by name. A file that another program puts at the
+private name before the rename is replaced, and one put there after the check
+is deleted.
+
+### Decision
+
+Deviation from STD-03@3 §R29 for that private name only: `canon` treats
+`<name>.log.pruning` as its own while it removes a diagnostic, and
+[the inbox reference](../../reference/inbox.md#backend-and-scribe-diagnostics)
+says what can be lost.
+
+- Only a program that writes to canon's own temporary file name, during one
+  removal, can trigger it. An edit to the diagnostic under its ordinary name
+  is still kept.
+- What can be lost is a file in the diagnostics directory, which holds copies
+  of old command output.
+
+**Rejected alternative:** moving the file into a new private directory and
+comparing file identity before each delete
+([closed pull request 645](https://github.com/constellation-works/canon/pull/645)).
+It was larger than the problem, and because no system call deletes by
+descriptor it still left a smaller gap of the same kind.
+
+### Consequences
+
+- Cost: such a file can be lost without a report.
+- This holds only because old diagnostics can be lost without harm. If this
+  removal ever guards something that cannot be, the deviation ends and the
+  private name must be protected as well.
