@@ -2117,6 +2117,31 @@ fn check_by_rule_refuses_a_baseline_changed_while_the_scripts_ran() {
     }
 }
 
+/// A `canon.baseline` that is a directory the process cannot read is refused
+/// by the script as not a regular file, before any scan finds anything: the
+/// report's stamp looks at the baseline entry alone, so the directory's
+/// unreadable contents do not fail it first as an I/O error.
+#[test]
+fn check_by_rule_refuses_an_unreadable_baseline_directory_as_a_check_that_cannot_run() {
+    let fx = Fixture::new();
+    let dir = adopter_for_by_rule(&fx, false);
+    let baseline = dir.join("canon.baseline");
+    std::fs::create_dir(&baseline).unwrap();
+    chmod(&fx, "000", &baseline);
+    let (code, payload, error) = check_by_rule(&fx, &dir);
+    chmod(&fx, "755", &baseline);
+
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(payload, serde_json::Value::Null);
+    assert_eq!(error["code"], "check_cannot_run", "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("canon.baseline is not a regular file"),
+        "{error}"
+    );
+}
+
 #[test]
 fn check_by_rule_lists_a_rule_with_a_script_and_no_finding_as_zero() {
     let fx = Fixture::new();
