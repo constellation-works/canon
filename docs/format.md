@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # The canon format, versions 1 and 2
@@ -366,7 +366,8 @@ deadline. So a script relies on nothing else.
 
 `-I` isolates Python from `PYTHON*` variables, the user's site directory and the script's own
 directory. `-B` keeps it from writing bytecode beside a vendored file. A missing `python3` is a
-check that cannot run, exit 2, never findings.
+check that cannot run: the run exits 2 only when no finding fails the run, and it is never a
+finding.
 
 ### Scripts of a seeded standard
 
