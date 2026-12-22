@@ -220,6 +220,7 @@ docs-check:
 	python3 scripts/check-doc-frontmatter.py
 	python3 scripts/generate-feature-board.py --check
 	python3 scripts/check-doc-links.py
+	python3 scripts/check-doc-line-citations.py
 	python3 scripts/generate-doc-index.py --check
 
 # The skill's one source is skills/canon/; the plugin carries a byte-identical

@@ -20,6 +20,7 @@ Read this page before changing anything under `crates/`. The [agent guide](../AG
 - [Commands, MCP tools, and output](#commands-mcp-tools-and-output)
 - [Errors, contracts, and the store](#errors-contracts-and-the-store)
 - [Tests](#tests)
+- [Citing code in docs](#citing-code-in-docs)
 
 ## Code
 
@@ -139,3 +140,11 @@ A schema change adds a named step to its table's module under [`crates/canon-sto
 - Publish executable test fixtures with `support::write_executable`; its isolated copy process creates the executable inode without a writable descriptor in the multithreaded test process. Launch errors fail the test at once, with no retry. The copy is owned by a `ChildGuard` and polled to `CHILD_TIMEOUT` (120 seconds), which starts after its spawn; a copy still running at that deadline panics with `executable copy did not finish within`, and the guard kills it and waits at most 5 seconds to reap it.
 - `scripts/check-test-children.py` runs in `make structure` and guards direct test child calls against a shrinking baseline. It scans Rust integration tests under `crates/*/tests/` and Rust unit tests under `crates/*/src/**/tests/`, and Python plugin tests. Python imports are resolved in their lexical scope, with parameters and other local assignments shadowing outer imports; the guard does not track the order of reassignments. Baseline identities use the path, method and a hash of the normalized Rust statement or Python call AST, with repeated entries for identical sites; diagnostics report current source lines for new calls. Editing a call requires resolving its stale baseline entry. Rust method matching is conservative; it cannot verify reaping, descendant cleanup, or helper correctness.
 - Child waits through `CommandDeadline::output_with_deadline`, `ChildGuard::finish` and the fixture's `run`, `ok` and `git` share one 120-second budget (`CHILD_TIMEOUT`) that starts after the spawn: the child's exit and its pipe drain must both finish within it, or the test panics. The spawn itself has no deadline. It makes one attempt and returns the error at once, `ExecutableFileBusy` included, so no helper retries a launch. A direct `Command::output()` or `status()` in a test waits with no deadline.
+
+## Citing code in docs
+
+Cite code as `path#symbol` (such as `crates/canon-store/src/store.rs#try_hold`), never by line number: a line number is wrong as soon as the source above it moves.
+
+`scripts/check-doc-line-citations.py` runs in `make docs-check`. In `docs/**/*.md` outside `docs/standards/`, it refuses a source path followed by `:<line>` or a line range, and a backticked `:<line>` follow-on.
+
+Older citations are listed in `scripts/doc-line-citations.baseline`, keyed by document and citation text, so changing a number counts as a new citation. Replace such a citation with `path#symbol` and remove its entry; an entry with no matching citation fails, and none is added. The guard does not check that a cited line or symbol exists.
