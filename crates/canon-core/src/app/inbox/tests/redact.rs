@@ -100,6 +100,18 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
             )
         );
     }
+    // A repeat that no space or tab follows is the token itself, whether a
+    // line break, punctuation, token characters or the end of the text follows.
+    assert_eq!(
+        redactor().text(
+            "Authorization: Bearer bearer\nHost: example.invalid; \
+             Authorization: Bearer bearer; next; 'Authorization: Bearer bearer'; \
+             Authorization: Bearer bearer99999 next; Authorization: Bearer bearer"
+        ),
+        "Authorization: Bearer ***\nHost: example.invalid; \
+         Authorization: Bearer ***; next; 'Authorization: Bearer ***'; \
+         Authorization: Bearer *** next; Authorization: Bearer ***"
+    );
 }
 
 #[test]
@@ -122,6 +134,13 @@ fn ordinary_words_and_identifiers_are_left_alone() {
         let text = format!(
             "Bearer{separator}token, a bearer{separator}authentication, \
              Bearer{separator}[REDACTED_AUTH]"
+        );
+        assert_eq!(redactor().text(&text), text);
+        // A repeat that a space or tab follows is part of the scheme, so with
+        // no token run after those spaces or tabs, nothing is masked.
+        let text = format!(
+            "Authorization: Bearer{separator}bearer{separator}[REDACTED]; \
+             Authorization: Bearer{separator}bearer{separator}"
         );
         assert_eq!(redactor().text(&text), text);
     }
