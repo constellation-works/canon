@@ -1333,6 +1333,83 @@ runpy.run_path(sys.argv[1], run_name='__main__')
 }
 
 #[test]
+fn check_doc_frontmatter_keeps_the_limit_error_when_darwin_refuses_the_sweep() {
+    let (temp, script) = base_repo();
+    fs::write(
+        temp.path().join("docs/guide.md"),
+        DOC_OLD.replace("Old body.", "New body."),
+    )
+    .unwrap();
+    // The leader of `git show` outlives the output limit, so the first sweep
+    // finds it not yet exited. Except under `alive`, the second sweep really
+    // kills it; every sweep is reported as refused.
+    let recorder = r#"
+import errno, os, runpy, signal, subprocess, sys
+scenario = sys.argv[2]
+real_killpg = os.killpg
+real_popen = subprocess.Popen
+shows = {}
+sweeps = []
+def spawn(*args, **kwargs):
+    child = real_popen(*args, **kwargs)
+    if 'show' in child.args:
+        shows[child.pid] = child
+    return child
+def killpg(pid, sig):
+    if pid not in shows or sig != signal.SIGKILL:
+        return real_killpg(pid, sig)
+    assert shows[pid].returncode is None, 'signal after reap'
+    sweeps.append(pid)
+    if len(sweeps) == 2 and scenario != 'alive':
+        real_killpg(pid, sig)
+    raise PermissionError(errno.EPERM, 'synthetic sweep denial')
+def ps(args, **kwargs):
+    pid, = shows
+    helper = f'{pid + 1} {pid} S\n' if scenario == 'helper' else ''
+    return subprocess.CompletedProcess(args, 0, f'{pid} {pid} Z\n{helper}', '')
+subprocess.Popen = spawn
+subprocess.run = ps
+os.killpg = killpg
+sys.platform = 'darwin'
+try:
+    runpy.run_path(sys.argv[1], run_name='__main__')
+finally:
+    assert shows, 'git show never ran'
+    for pid, child in shows.items():
+        if child.returncode is None:
+            real_killpg(pid, signal.SIGKILL)
+            child.wait()
+"#;
+    let action = "head -c 20000 /dev/zero; exec sleep 30";
+    let (_wrapper, path) = git_that(&temp, "show", action);
+    for (scenario, refused) in [("exiting", false), ("helper", true), ("alive", true)] {
+        let out = temp
+            .command("python3")
+            .args(["-c", recorder])
+            .arg(&script)
+            .arg(scenario)
+            .env("PATH", &path)
+            .env("CHECK_DOC_FRONTMATTER_GIT_OUTPUT_LIMIT", "4096")
+            .output_with_deadline()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{scenario}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("docs/guide.md: git cannot read the base version")
+                && stderr.contains("more than 4096 bytes to stdout"),
+            "{scenario}: {stderr}"
+        );
+        assert_eq!(
+            stderr.contains("the final kill of its process group was refused")
+                && stderr.contains("synthetic sweep denial"),
+            refused,
+            "{scenario}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn check_doc_frontmatter_stops_and_reaps_git_when_cancelled() {
     let (temp, script) = base_repo();
     fs::write(
