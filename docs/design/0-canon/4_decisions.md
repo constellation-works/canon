@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 status: Accepted
 feature: 0-canon
 type: design
@@ -1034,3 +1034,41 @@ descriptor it still left a smaller gap of the same kind.
 - This holds only because old diagnostics can be lost without harm. If this
   removal ever guards something that cannot be, the deviation ends and the
   private name must be protected as well.
+
+## The shape of canon's units predates the unit rules
+
+**Recorded:** 2026-12-23 · STD-02@21, which adds R58 to R61. It binds new and restructured units
+and asks a repository that adopts it to record where it stands until then.
+
+**Code anchors:** `crates/canon-core/src/app/`; `crates/canon-core/src/format/`;
+`scripts/check-dependency-direction.sh`
+
+### Context
+
+canon's core was laid out before these rules. An app keeps its submodules private, and its
+`mod.rs` re-exports what another app needs. The gate enforces that. The format module holds many
+small public functions, most of them pure readers and writers of one text format.
+
+### Decision
+
+Keep the layout, and take waivers for the units as they are:
+
+- **STD-02@21 §R58, not met.** Parents forward functions of their private children, such as
+  `app/status`, `app/sync`, `app/lint` and `format/vendor`. `app/amend/text` uses `pub(in …)`.
+- **STD-02@21 §R59, partly met.** The rule allows a pure decision, an app's one entry point and a
+  utility leaf as free functions. Some functions shared between apps are none of these, such as
+  `locate` in `app/sync` and `app/status`.
+- **STD-02@21 §R61, not met.** The apps do not declare which apps they may import, and no check
+  refuses a new import. A search of the imports found no cycle between them.
+
+**STD-02@21 §R60** has no waiver. Apps are application units, which it leaves out, and a search
+of the fields of the other units found none that keeps the runtime's state or context.
+
+Rejected: restructuring now, which the standard does not ask for and which would move most of the
+core for no change in behaviour.
+
+### Consequences
+
+- A new unit, and any unit being restructured, follows R58 to R61. A reviewer holds it to them.
+- A waiver ends for a unit when that unit is restructured, and for §R61 when the apps' imports are
+  declared and checked.
