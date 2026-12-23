@@ -171,8 +171,8 @@ def _file_all(ctx, items, state):
             waiting.append(item_id)
             continue
         record = state.setdefault(item_id, {})
-        record.setdefault("decision", _known(known, item_id, "decide"))
-        record.setdefault("amend", _known(known, item_id, "amend"))
+        record["decision"] = record.get("decision") or _known(known, item_id, "decide")
+        record["amend"] = record.get("amend") or _known(known, item_id, "amend")
         if not record["decision"]:
             record["decision"] = _add(ctx, decision_payload(item, crew))
         if not record["amend"]:
