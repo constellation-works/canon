@@ -4,7 +4,7 @@ summary: "The code and test rules a change to canon follows beyond the adopted s
 reader: "A contributor or coding agent changing Rust code or tests under crates/"
 question: "Which architecture, lint, surface, store, and test rules must a change under crates/ follow?"
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Development rules
@@ -54,7 +54,7 @@ Boundaries have one enforcement mechanism each ([`ARCHITECTURE.md`](../ARCHITECT
 
 ## Crates and the cw-kit
 
-The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, pinned to version `0.1.0` from crates.io in the root `Cargo.toml`.
+The workspace has three crates — `canon -> canon-core -> canon-store` — built over the `cw-kit` crates from `constellation-works/satellites`, each pinned to an exact crates.io version in the root `Cargo.toml`.
 
 | Kit crate | Allowed in | Role |
 | --- | --- | --- |
