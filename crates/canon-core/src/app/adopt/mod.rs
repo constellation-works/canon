@@ -77,6 +77,9 @@ pub enum Error {
         /// Why.
         refusal: Refusal,
     },
+    /// The canon URL for a new `[adopt]` table is one `sync` would refuse.
+    #[error(transparent)]
+    Url(#[from] crate::git::Error),
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
@@ -88,6 +91,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Refused { refusal, .. } => refusal.code(),
+            Self::Url(err) => err.code(),
             Self::Worktree(err) => err.code(),
         }
     }
@@ -103,16 +107,18 @@ impl Error {
                     Kind::Refused
                 }
             },
+            Self::Url(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
         }
     }
 }
 
 /// The `adopt` app's one translator into the workspace's error type
-/// (STD-02 R12): a working-tree failure crosses as its own error.
+/// (STD-02 R12): a working-tree or URL failure crosses as its own error.
 impl From<Error> for cw_base::Error {
     fn from(err: Error) -> Self {
         match err {
+            Error::Url(url) => url.into(),
             Error::Worktree(write) => write.into(),
             Error::Refused { .. } => Self::new(err.kind(), err.code(), err),
         }

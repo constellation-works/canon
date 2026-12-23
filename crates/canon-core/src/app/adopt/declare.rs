@@ -7,6 +7,7 @@ use super::{Change, Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::adopt::{self, Refusal};
 use crate::format::config;
+use crate::git::mirror::validate_publication;
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
 /// Change `ids` in the declaration at `root`. The new text is computed and
@@ -36,10 +37,16 @@ pub(super) fn declare(
         Err(other) => return Err(other.into()),
     };
     let text = adopt::change(source.as_deref(), change, &ids, canon).map_err(refused)?;
-    let standards = config::parse(&text)
-        .ok()
-        .and_then(|parsed| parsed.adopt)
-        .map(|declared| declared.standards)
+    let declared = |text: &str| config::parse(text).ok().and_then(|parsed| parsed.adopt);
+    // Only a new table takes the URL. It meets the rules `sync` holds the
+    // declared one to before it reaches a file that is committed.
+    if let Some(url) = canon
+        && source.as_deref().and_then(declared).is_none()
+    {
+        validate_publication(url)?;
+    }
+    let standards = declared(&text)
+        .map(|adopt| adopt.standards)
         .unwrap_or_default();
     // Check again for edits from writers that do not take the lock.
     let created = source.is_none();
