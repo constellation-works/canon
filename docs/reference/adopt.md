@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-18
+updated_date: 2026-12-22
 ---
 
 # Adopt, fetch and sync
@@ -33,6 +33,8 @@ canon adopt --remove STD-03 STD-04
 
 `adopt` edits only `canon.toml` and vendors nothing; run `canon sync` afterwards to copy the standards into your repository.
 
+`adopt` reads format 1 only. It refuses a `canon.toml` whose `[adopt]` or `[canon]` table declares `format = 2` (`format_unsupported`); edit `[adopt] standards` in that file by hand.
+
 ### Adopt flags and MCP input
 
 | Flag or argument | Default | Effect |
@@ -42,19 +44,19 @@ canon adopt --remove STD-03 STD-04
 | `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing. Without an `[adopt]` table, adding ids without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
+When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing. When it starts a table, `adopt` checks only that the URL is not blank and holds no control character. The [URL rules](#fetch-mirroring-a-canon) apply later, at `fetch` and `sync`, so a URL with embedded credentials is written as given. Without an `[adopt]` table, adding ids without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
 
-Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`.
+Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`. On the command line, both are usage errors (`usage_error`, exit 2).
 
 ### How adopt edits canon.toml
 
-All requested ids change or none do. Only the bytes inside `[adopt] standards` change: added ids append after the last element, and removed ids leave along with their comma.
+All requested ids change or none do. In an existing `[adopt]` table, only the bytes inside `standards` change: added ids append after the last element, and removed ids leave along with their comma. Without a table, `--canon-url` appends a new one, creating `canon.toml` if it is missing.
 
 Comments, key order and layout everywhere else stay untouched, including comments inside the `standards` array. `adopt` parses the new text back before replacing `canon.toml` whole by staging and renaming it, preserving its file mode.
 
 `adopt` checks each id's form (`STD-nn`), that no id is repeated in the request, and that an existing `canon.toml` parses. Adding an id that is already declared fails with `standard_duplicate`; removing an id that is not declared fails with `standard_not_adopted`. It reads no canon, so it does not check an id against one. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
 
-`canon sync` resolves each id against the canon commit it vendors and refuses an unknown id (`standard_unknown`) or a retired format 1 id (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
+`canon sync` resolves each id against the canon commit it vendors and refuses an unknown id (`standard_unknown`) or an id that a format 1 canon retired (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
 
 ### Adopt locking and concurrent edits
 
@@ -93,7 +95,9 @@ Every refusal below leaves `canon.toml` unchanged:
 | `adopt_remove_canon_url_conflict` | 2 | MCP `adopt` tool received `remove: true` with a non-null `canon_url` |
 | `path_link` | 1 | `canon.toml` is a symbolic link |
 | `concurrent_edit` | 1 | Repository lock is held or `canon.toml` changed before rename |
-| Lint code (`config_invalid`, `format_unsupported`) | 1 | Existing `canon.toml` does not parse or uses an unsupported format |
+| `config_invalid` | 1 | Existing `canon.toml` does not parse, its `standards` cannot be edited in place, or a new table's `--canon-url` is blank or holds a control character |
+| `format_unsupported` | 1 | `[adopt]` or `[canon]` declares a format other than 1 |
+| `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl` |
 
 ## Fetch and sync
 
@@ -117,15 +121,17 @@ canon sync --canon . --to HEAD --json
 
 `fetch` runs `git` with your own git configuration and an allow-listed environment so your credential helpers and SSH keys work: `PATH`, `HOME`, `USER`, `LOGNAME`, the SSH agent and askpass variables (`SSH_AUTH_SOCK`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`), the proxy variables, and the certificate variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`).
 
-Accepted URL forms are `https://`, `ssh://`, `git://` and the SSH shorthand `[user@]host:path`, where `host` may be a bracketed IPv6 address such as `[::1]`. A local path, `file://` URL or remote helper is refused (`canon_url_unsupported`, exit 2); read a local clone with `canon sync --canon <dir>` instead.
+Accepted URL forms are `https://`, `ssh://`, `git://` and the SSH shorthand `[user@]host:path`, where `host` may be a bracketed IPv6 address such as `[::1]`. `fetch`, and `sync` without `--canon`, refuse a local path, `file://` URL or remote helper (`canon_url_unsupported`, exit 2); read a local clone with `canon sync --canon <dir>` instead.
 
-Keep credentials out of `[adopt] canon`. Use a Git credential helper for HTTPS and omit even a username from the URL. SSH accepts login names such as `git@host:org/canon.git`. Passwords and percent escapes in the authority (the login, host and port) are refused with `canon_url_invalid`, including when `sync --canon` checks publication. Git receives accepted URLs as arguments and stores the clone URL in the mirror.
+Keep credentials out of `[adopt] canon`. Use a Git credential helper for HTTPS and omit even a username from the URL. SSH accepts login names such as `git@host:org/canon.git`. Passwords and percent escapes in the authority (the login, host and port) are refused with `canon_url_invalid`, including with `sync --canon`. Git receives accepted URLs as arguments and stores the clone URL in the mirror.
 
-An empty URL, one starting with `-`, one containing a control character or one that yields no directory name is refused with `canon_url_invalid` (exit 2). A mirror without exactly one `remote.origin.url` matching `[adopt] canon` is refused by both `fetch` and `sync` (`mirror_mismatch`).
+A URL starting with `-` or containing a control character is refused with `canon_url_invalid` (exit 2), as is, when a mirror is used, one that yields no directory name. An empty or blank URL is refused earlier, as a declaration error (`config_invalid`, exit 1). A mirror without exactly one `remote.origin.url` matching `[adopt] canon` is refused (`mirror_mismatch`) by both `fetch` and `sync`, except `sync --canon`, which reads no mirror.
 
 The default commit a sync vendors is the remote's `HEAD`: a symbolic `HEAD`, or a detached `HEAD` at the tip of exactly one branch, which Git infers. When the remote has none (empty, unborn, dangling, or detached at zero or multiple branch tips), initial fetches and updates succeed with `commit: null` and clear any earlier default until the remote has one again.
 
-Transport failures still fail the fetch. During an initial fetch, the mirror stays unavailable to `sync` until default discovery completes; an interrupted first fetch remains unavailable.
+Transport failures still fail the fetch. During an initial fetch, the mirror stays unavailable to `sync` until default discovery completes.
+
+A first fetch interrupted after the mirror directory is in place remains unavailable: `sync` reports `canon_not_fetched`, and another `fetch` fails with `git_failed` (`already exists`). Once no fetch is running, move that directory out of `<data dir>/canons/`, then fetch again.
 
 With `--json`, `fetch` returns one object:
 
@@ -148,18 +154,18 @@ With `--json`, `fetch` returns one object:
 
 `sync` never updates a mirror's refs; only `canon fetch` does. Its publication check may add objects to a mirror (see above). Without a mirror (and without `--canon`), it fails with `canon_not_fetched`.
 
-It writes the files listed in [format.md §7](../format.md#7-an-adopters-vendored-copy) and rewrites the managed block in `[adopt] instruction_file` (default `AGENTS.md`; a symlink is followed and kept). It removes only files and directories it owns and no longer vendors, before writing new files, so a path changing between file and directory is replaced cleanly.
+It writes the files listed in [format.md §7](../format.md#7-an-adopters-vendored-copy) and rewrites the managed block in `[adopt] instruction_file` (default `AGENTS.md`; a symlink is followed and kept). Before writing new files, it removes the files and directories it owns and no longer vendors. Under `[adopt] path`, it also removes whatever stands where a vendored path must go, whether or not it owns it: a file where a directory goes, or a directory, **with all its contents**, where a file goes.
 
-Unchanged files are not rewritten, while a file whose executable mode changed is rewritten, so repeating `sync` at the same commit changes nothing.
+Unchanged files are not rewritten, while a file whose executable mode changed is rewritten, so repeating `sync` at the same commit, with the same `canon` version and an unchanged repository, changes nothing.
 
 With a format 2 canon, `sync` also:
 
 - Copies the vocabulary and active principles even when `[adopt] standards` is empty.
 - Generates each standard's index and includes every subgroup in the vendored copy.
 - Names the effective profile and links to the principles in the managed block.
-- Removes any retired standard from `[adopt] standards` — including a reissued number when your pin is at or below its `until` version — and reports each rule's destination in `retirements`.
+- Removes any retired standard from `[adopt] standards` — including a reissued number when your pin is at or below its `until` version — and reports each rule's destination in `retirements`. With no pin for a reissued number, the id names its new holder.
 
-A script's bytes can change with no version change, and an adopter approves canon code by merging a sync, so the warnings name each script that differs. Treat a sync diff like a dependency bump. `sync` prints warnings for each changelog entry between the old and new pins, each added, changed or removed check script, each `[[adopt.deviation]]` whose rule changed after the version it cites, and each removed retired standard.
+A script's bytes can change with no version change, and an adopter approves canon code by merging a sync, so the warnings name each script that differs. Treat a sync diff like a dependency bump. `sync` prints warnings for each changelog entry between the old and new pins, each added, changed or removed check script, each `[[adopt.deviation]]` whose rule changed after the version it cites, and each removed retired standard. The MCP tool returns these facts in the fields below.
 
 After reviewing the diff, run `sh docs/standards/check.sh` (or your configured `<path>/check.sh`); [format.md §7](../format.md#7-an-adopters-vendored-copy) describes what it checks and how it exits.
 
@@ -180,20 +186,20 @@ With `--json`, `sync` returns one object:
 | `removed` | Paths removed relative to root |
 | `written` | Count of files written |
 | `changelog` | Array of `{"id", "version", "text"}` entries between old and new pins |
-| `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`), one per file under a standard's `checks/` whose bytes differ between the old pin and the new; the array is empty, and no warning prints, when no script differs |
+| `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`), one per `.sh` or `.py` file directly under a standard's `checks/` whose bytes differ between the old pin and the new; the array is empty, and no warning prints, when no script differs |
 | `deviations` | Array of `{"rule", "decision", "version"}` needing re-review |
 
 ## Publication check and worktree locking
 
 ### Confirming the commit is published
 
-`sync` never writes a `canon.lock` that pins a commit absent from `[adopt] canon`. This check runs after every refusal below except `concurrent_edit`, and before `sync` takes the repository lock or writes to your working tree.
+`sync` never writes a `canon.lock` that pins a commit absent from `[adopt] canon`. This check runs after `sync` has read the canon and computed every output file, so declaration, mirror, canon and working-tree refusals come first. It runs before `sync` takes the repository lock or writes to your working tree.
 
 It asks the `[adopt] canon` URL whether the commit is advertised by a branch (`refs/heads/*`) or tag (`refs/tags/*`), or is an ancestor of one. A commit reachable only from another ref, such as a pull request ref, is not accepted.
 
-The check runs `git` with your git configuration and the same allow-listed environment as `fetch`, under a 300-second deadline per call. It runs `git ls-remote`, and when the mirror or `--canon` clone lacks an advertised tip, it fetches those refs' objects without writing any ref, tag or `FETCH_HEAD`.
+The check runs `git` with your git configuration and the same allow-listed environment as `fetch`, under a 300-second deadline per call. It runs `git ls-remote`. When the commit is not itself an advertised tip and the mirror or `--canon` clone lacks one, it fetches those refs' objects without writing any ref, tag or `FETCH_HEAD`.
 
-This check applies with `--canon` and `--to` as well, so an unpushed commit in a local canon clone is refused. With `--canon`, a local path URL is read like any other URL; without `--canon`, the mirror refuses unsupported URL forms earlier as `canon_url_unsupported`. A remote helper (`<helper>::`, where `::` appears before any `/` or `[`) is never read.
+This check applies with `--canon` and `--to` as well, so an unpushed commit in a local canon clone is refused. With `--canon`, a local path URL is read like any other URL, and a relative one resolves from the `--canon` directory; without `--canon`, the mirror refuses unsupported URL forms earlier as `canon_url_unsupported`. A remote helper (`<helper>::`, where `::` appears before any `/` or `[`) is never read.
 
 | Outcome | Code | Effect on adopter and clone |
 |---|---|---|
@@ -213,34 +219,39 @@ After computing every output file and passing the publication check, `sync` take
 
 If the lock is busy or anything stamped changed, `sync` fails with `concurrent_edit` and writes nothing; run it again once the other operation finishes. On Linux, `sync`'s lock-busy error includes one shared or exclusive holder's process ID when the kernel exposes it; that identity is diagnostic and may be unavailable or change as the lock releases.
 
+An editor that ignores the lock can still change the instruction file, or `canon.toml` when a retired standard is being removed, after that comparison. `sync` then does not overwrite the edit and fails with `concurrent_edit`, but it has already written the vendored files, although the error says nothing was written. Review the diff and run `sync` again.
+
 Because `canon check` holds the lock shared only while reading and stamping, a `sync` can write while `check.sh` is running, and that `check` is then refused with `concurrent_edit`.
 
 ## Audit log
 
 Each `adopt`, `fetch` and `sync` writes two lines to `audit.jsonl` in the [data directory](settings.md): a `started` line before running and an `outcome` line after finishing, sharing one id.
 
-If the `started` line cannot be written, the command runs nothing and fails with `audit_start_failed`. If the `outcome` line cannot be written, the command has already run, succeeds or fails on its own, and prints a warning on stderr after its output.
+If the `started` line cannot be written, the command runs nothing and fails with `audit_start_failed`. If the `outcome` line cannot be written, the command has already run, succeeds or fails on its own, and prints a warning on stderr after its output. For the MCP tools, see [errors, warnings and auditing](mcp.md#errors-warnings-and-auditing).
 
 ## Sync refusal codes
 
-Every refusal below leaves your repository unchanged (for publication-check failures, `git` may still have fetched source objects into the mirror or `--canon` clone without changing its refs):
+Every refusal below leaves your repository unchanged, except a `concurrent_edit` raised during the writes ([Sync worktree lock](#sync-worktree-lock)). For publication-check failures, `git` may still have fetched source objects into the mirror or `--canon` clone without changing its refs.
 
 | Code | Exit | Cause |
 |---|---|---|
 | Lint code (`adopt_not_declared`, `config_invalid`, etc.) | 1 | `[adopt]` declaration is missing or rejected by `canon lint` |
 | `canon_not_fetched` | 1 | No mirror exists for `[adopt] canon` and `--canon` was not passed |
 | `canon_url_unsupported` | 2 | Mirror URL is not `https://`, `ssh://`, `git://` or `[user@]host:path` |
-| `canon_url_invalid` | 2 | Invalid URL, embedded credentials, escaped authority, remote helper with `--canon` or missing mirror name |
+| `canon_url_invalid` | 2 | Invalid URL, embedded credentials, escaped authority, remote helper with `--canon`, or no mirror directory name |
 | `mirror_mismatch` | 1 | Mirror has no single `remote.origin.url` matching `[adopt] canon` (missing, multiple entries, or a different URL) |
-| `canon_invalid` | 1 | Canon commit lacks `canon.toml` or `[canon]`, or holds an unreadable standard |
+| `canon_invalid` | 1 | Canon commit lacks `canon.toml`, `[canon]` or its standards directory, or holds a standard or format 2 vocabulary that cannot be read |
+| `rev_unknown` | 1 | `--to` names no commit, or the mirror has no default branch and `--to` was not passed |
+| `rev_invalid` | 1 | `--to` is empty or starts with `-` |
 | `format_unsupported` | 1 | Canon, adopter `[adopt] format`, or `canon.lock` uses a format this tool does not read |
 | `standard_unknown` | 1 | A declared standard id does not exist at the selected canon commit |
 | `standard_retired` | 1 | Format 1 canon retired the standard (names its successor or says it has none) |
 | `standard_ambiguous` | 1 | More than one directory in the canon matches the standard id |
 | `config_invalid` | 1 | `[adopt] instruction_file` overlaps a vendored file, directly or through a symlink |
-| `block_malformed` | 1 | Instruction file has malformed managed-block markers |
+| `block_malformed` | 1 | Instruction file has malformed managed-block markers or is not UTF-8 |
 | `vendored_link` | 1 | A symlink, special file or unsafe name sits where `sync` writes or removes |
-| `path_outside_root` | 1 | A canon file name is not plain, such as one holding a control character |
+| `path_outside_root` | 1 | A canon file name is not plain, such as one holding a control character, or the instruction file's link leaves the repository |
+| `path_link` | 1 | `canon.toml` or `[adopt] path` is a symbolic link, or a directory above `[adopt] path` or the instruction file is one |
 | `canon_commit_unpublished` | 1 | Commit is not on any branch or tag of `[adopt] canon` |
 | `shallow_clone` | 1 | Shallow canon clone cannot confirm an advertised branch or tag reaches the commit |
 | `canon_source_unreadable` | 1 | `[adopt] canon` could not be reached or read to verify the commit |
