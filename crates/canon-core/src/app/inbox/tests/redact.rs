@@ -81,6 +81,21 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
         masked,
         "curl -H 'Authorization: Bearer ***' and ***; ***; Authorization: Bearer ***"
     );
+    for separator in ["  ", "\t", " \t "] {
+        let text = format!(
+            "Authorization: Bearer{separator}abc123.def456-ghi; \
+             a bearer{separator}abc123.def456-ghi; \
+             Authorization: Bearer{separator}alphabetic-token; \
+             Authorization: Bearer{separator}ab"
+        );
+        assert_eq!(
+            redactor().text(&text),
+            format!(
+                "Authorization: Bearer{separator}***; a bearer{separator}***; \
+                 Authorization: Bearer{separator}***; Authorization: Bearer{separator}**"
+            )
+        );
+    }
 }
 
 #[test]
@@ -88,6 +103,13 @@ fn ordinary_words_and_identifiers_are_left_alone() {
     let text = "Bearer authentication, task-ghp_0123456789abcdefghijklmnopqrstuvwxyzAB, \
                 sk-learn-pipeline, AKIA short, a bearer";
     assert_eq!(redactor().text(text), text);
+    for separator in ["  ", "\t"] {
+        let text = format!(
+            "Bearer{separator}token, a bearer{separator}authentication, \
+             Bearer{separator}[REDACTED_AUTH]"
+        );
+        assert_eq!(redactor().text(&text), text);
+    }
 }
 
 #[test]

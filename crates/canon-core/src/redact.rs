@@ -203,16 +203,20 @@ fn mask_for(len: usize) -> &'static str {
     &MASK[..len.min(MASK.len())]
 }
 
-/// `text` with the token of each `Bearer <token>` header masked. A token
-/// holds a digit: `Bearer authentication` is prose.
+/// `text` with the token of each `Bearer <token>` header masked. The token
+/// follows one or more spaces or tabs after `Bearer`, which are kept. A
+/// standalone token holds a digit: `Bearer authentication` is prose.
 fn mask_bearer(text: &str) -> String {
-    const SCHEME: &str = "bearer ";
+    const SCHEME: &str = "bearer";
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for (start, _) in lower.match_indices(SCHEME) {
-        let from = start + SCHEME.len();
-        if start < last || text[..start].chars().next_back().is_some_and(word) {
+        let scheme_end = start + SCHEME.len();
+        let rest = text[scheme_end..].trim_start_matches([' ', '\t']);
+        let from = text.len() - rest.len();
+        if from == scheme_end || start < last || text[..start].chars().next_back().is_some_and(word)
+        {
             continue;
         }
         let authorization_header = lower[..start]
