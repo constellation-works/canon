@@ -2,7 +2,8 @@
 
 The host hands the backend an open descriptor on its session record; the child inherits it, and
 that descriptor is what makes Orbit treat the call as this plugin's, bound to the workspace the
-backend was spawned for. Nothing here names another workspace.
+backend was spawned for. From Orbit 0.62.0 the host runs the call itself and hands the backend a
+second descriptor, a socket the child sends the call over. Nothing here names another workspace.
 """
 
 import json

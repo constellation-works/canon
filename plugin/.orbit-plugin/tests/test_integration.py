@@ -422,14 +422,25 @@ class Adapter(support.Sandbox):
         self.assertIn(text, friction["body"])
         self.assertEqual(self.canon_inbox("show", friction["canonical_id"])["text"], text)
 
+    def test_without_a_host_route_every_callback_still_works_and_nothing_takes_its_number(self):
+        # An Orbit before 0.62.0. The adapter calls orbit itself for a miss, and canon's inbox
+        # backend calls it to file the item; the fake refuses either if descriptor 4 is open.
+        task_id = self.add_task(status="review", context_files=["file:src/main.rs"])
+        self.db["host_route"] = False
+        self.save_db()
+        out = self.ok(self.app, "gap", {"rule": "STD-01@1 §R2", "text": "left a bare TODO",
+                                        "miss": {"task_id": task_id}})
+        self.assertTrue(out["item"]["id"])
+        self.assertEqual({call["tool"] for call in self.calls()} & {"orbit.friction",
+                                                                    "orbit.task.update"},
+                         {"orbit.friction", "orbit.task.update"})
+
     def file_gap(self, text):
         """`canon gap` through the adapter's data directory; the finished process."""
         data = os.path.join(self.state, "data")
         canon_cli.prepare_data_root(data)
-        return subprocess.run([CANON, "--root", data, "--json", "gap", self.app,
-                               "--rule=new", "--text=" + text], capture_output=True, text=True,
-                              check=False, env=self.env(), cwd=self.app,
-                              timeout=support.CHILD_TIMEOUT)
+        return self.run_hosted([CANON, "--root", data, "--json", "gap", self.app,
+                                "--rule=new", "--text=" + text], cwd=self.app)
 
     def test_a_retried_add_after_a_lost_reply_returns_the_first_friction(self):
         # Orbit stores the friction, then the first reply is lost: canon cannot tell, and files
@@ -497,9 +508,8 @@ class Adapter(support.Sandbox):
         self.assertNotIn("Add key:", self.load_db()["frictions"][0]["body"])
 
     def backend_call(self, request):
-        done = subprocess.run([support.BACKEND, "inbox-backend"], input=json.dumps(request),
-                              capture_output=True, text=True, env=self.env(), cwd=self.app,
-                              timeout=support.CHILD_TIMEOUT, check=False)
+        done = self.run_hosted([support.BACKEND, "inbox-backend"], input=json.dumps(request),
+                               cwd=self.app)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
@@ -543,9 +553,10 @@ class Adapter(support.Sandbox):
         # The child runs under the fixture's timeout, so a stalled canon fails this test instead of
         # holding the suite until the job timeout. A timeout stops canon with SIGTERM first, so
         # its supervisor sweeps the inbox backend it started in a group of its own.
-        done = support.run_native([CANON, "--root", data, "--json", "gap", self.app,
-                                   "--rule=" + rule, "--text=Nothing covers this rule."],
-                                  env=self.env(), cwd=self.app)
+        with support.as_host([CANON, "--root", data, "--json", "gap", self.app,
+                              "--rule=" + rule, "--text=Nothing covers this rule."]
+                             ) as (argv, fds):
+            done = support.run_native(argv, env=self.env(), cwd=self.app, pass_fds=fds)
         self.assertEqual(done.returncode, 0, done.stderr)
         [friction] = self.load_db()["frictions"]
         self.assertEqual(friction["title"], "[canon] gap…")
@@ -568,9 +579,8 @@ class Adapter(support.Sandbox):
         with open(request, "w", encoding="utf-8") as handle:
             json.dump({"action": "add", "title": "t" * 120, "body": "b", "tags": []}, handle)
         with mock.patch.dict(os.environ, startup):
-            accepted = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
-                                       "--input-file", request], capture_output=True, text=True,
-                                      check=False, env=self.env(), timeout=support.CHILD_TIMEOUT)
+            accepted = self.run_hosted([self.orbit_bin, "tool", "run", "orbit.friction",
+                                        "--input-file", request])
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         [friction] = self.load_db()["frictions"]
         self.assertEqual(len(friction["title"]), 120)
@@ -578,18 +588,16 @@ class Adapter(support.Sandbox):
         with open(request, "w", encoding="utf-8") as handle:
             json.dump({"action": "add", "title": "t" * 121, "body": "b", "tags": []}, handle)
         with mock.patch.dict(os.environ, startup):
-            done = subprocess.run([self.orbit_bin, "tool", "run", "orbit.friction",
-                                   "--input-file", request], capture_output=True, text=True,
-                                  check=False, env=self.env(), timeout=support.CHILD_TIMEOUT)
+            done = self.run_hosted([self.orbit_bin, "tool", "run", "orbit.friction",
+                                    "--input-file", request])
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("must be at most 120 characters, got 121", done.stderr)
         self.assertEqual(self.load_db()["frictions"], [friction])
 
     def canon_inbox(self, *args):
         """canon's own view of the adapter's inbox, through the adapter's data directory."""
-        done = subprocess.run([CANON, "--root", os.path.join(self.state, "data"), "--json",
-                               "inbox", *args], capture_output=True, text=True, check=False,
-                              env=self.env(), cwd=self.app)
+        done = self.run_hosted([CANON, "--root", os.path.join(self.state, "data"), "--json",
+                                "inbox", *args], cwd=self.app)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 

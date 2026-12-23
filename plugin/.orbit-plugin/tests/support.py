@@ -1,12 +1,15 @@
 """Shared helpers for the adapter's tests: the plugin's paths, a fake orbit and fixture repos."""
 
 import base64
+import contextlib
+import fcntl
 import http.server
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -31,6 +34,44 @@ STOP_GRACE = 10
 POLL = 0.05
 
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
+
+# Puts each inherited descriptor on the number Orbit uses, closes the original, then becomes the
+# program: `<from>:<to>,... <argv>`. An unlisted 3 or 4 stays closed.
+AS_HOST = """\
+import os, sys
+for pair in sys.argv[1].split(","):
+    source, target = map(int, pair.split(":"))
+    os.dup2(source, target)
+    os.close(source)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
+@contextlib.contextmanager
+def as_host(argv, host_route=True):
+    """`argv` as Orbit's host starts it, and the descriptors its `Popen` must pass.
+
+    The program gets the callback session on descriptor 3 and, with `host_route`, one end of a
+    datagram socket pair on 4, as Orbit does from 0.62.0.
+    """
+    with contextlib.ExitStack() as held:
+        session = held.enter_context(tempfile.TemporaryFile())
+        session.write(b"callback session\n")
+        session.flush()
+        handed = [(session, 3)]
+        if host_route:
+            host_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            held.enter_context(host_end)
+            handed.append((held.enter_context(child_end), 4))
+        pairs = []
+        for source, target in handed:
+            # Above the targets, so that placing one never closes another.
+            lifted = fcntl.fcntl(source.fileno(), fcntl.F_DUPFD_CLOEXEC, 10)
+            held.callback(os.close, lifted)
+            pairs.append((lifted, target))
+        yield ([sys.executable, "-I", "-c", AS_HOST,
+                ",".join("%d:%d" % pair for pair in pairs), *argv],
+               tuple(lifted for lifted, _ in pairs))
 
 
 def canon_program():
@@ -130,7 +171,8 @@ class Child:
     left in the group sends no signal at all.
     """
 
-    def __init__(self, argv, grace=STOP_GRACE, env=None, cwd=None, output_limit=OUTPUT_LIMIT):
+    def __init__(self, argv, grace=STOP_GRACE, env=None, cwd=None, output_limit=OUTPUT_LIMIT,
+                 pass_fds=()):
         self.argv, self.grace = list(argv), grace
         self.output_limit = output_limit
         self._capture_lock = threading.Lock()
@@ -138,6 +180,7 @@ class Child:
         self._output_overflow = threading.Event()
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, env=env, cwd=cwd,
+                                        pass_fds=pass_fds,
                                         start_new_session=True)
         self.pid = self.process.pid
         self.returncode = None
@@ -308,7 +351,8 @@ class Child:
 def run_native(argv, timeout=CHILD_TIMEOUT, grace=STOP_GRACE, **options):
     """`subprocess.run` for a native canon call, with its backend stopped on a timeout.
 
-    Returns the finished `CompletedProcess` with text output; `options` are `env` and `cwd`.
+    Returns the finished `CompletedProcess` with text output; `options` are `env`, `cwd` and
+    `pass_fds`.
     """
     with Child(argv, grace=grace, **options) as child:
         out, err = child.collect(timeout=timeout)
@@ -456,14 +500,19 @@ class Sandbox(unittest.TestCase):
                 "ORBIT_BIN": self.orbit_bin, "ORBIT_PLUGIN_ROOT": PLUGIN,
                 "LC_ALL": "C.UTF-8"}
 
+    def run_hosted(self, argv, cwd=None, **options):
+        """`subprocess.run` of `argv` with the descriptors Orbit hands a backend."""
+        with as_host(argv, self.db.get("host_route", True)) as (hosted, fds):
+            return subprocess.run(hosted, capture_output=True, text=True, check=False,
+                                  env=self.env(), cwd=cwd, pass_fds=fds, timeout=CHILD_TIMEOUT,
+                                  **options)
+
     def call(self, workspace, tool, request=None):
         """Run the backend once as Orbit does; return its response envelope."""
         envelope = {"schema_version": 1, "tool": "canon." + tool, "input": request or {},
                     "context": {"workspace_root": workspace, "config": self.config,
                                 "task_id": None, "job_run_id": None}}
-        done = subprocess.run([BACKEND], input=json.dumps(envelope), capture_output=True,
-                              text=True, env=self.env(), cwd=workspace,
-                              timeout=CHILD_TIMEOUT, check=False)
+        done = self.run_hosted([BACKEND], input=json.dumps(envelope), cwd=workspace)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
