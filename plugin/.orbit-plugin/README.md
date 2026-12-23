@@ -42,6 +42,7 @@ Under `[plugins.canon]`:
 |---|---|---|
 | `canon_root` | `""` | The canon's git checkout on this host. Unset, `status`, `drift`, `sync` and `intake` answer `not_configured` |
 | `canon_ref` | `origin/agent-main` | The ref the canon is read at |
+| `canon_mirrors` | `/var/tmp` (unset) | Absolute path of the `canons` directory that `canon fetch` fills on this host, such as `/home/<user>/.canon/canons`. `canon.sync` confirms commits there. Without it, `canon.sync` works only for a canon at a local path, because the plugin has no network |
 | `clones` | `/var/tmp` (unset) | The directory holding each adopter's clone at `<clones>/<name>`; `drift` needs it |
 | `decision_crew` | `""` | The human crew a correction's decision task is filed on; `intake` needs it |
 | `amend_approval` | `decision` | What the owner approves before a correction's amend task may run. `decision`: the answer on the decision task. `text`: the exact text; `intake` files each amend task on hold, tagged `no-auto-approve` and `no-drain`, so no automatic run starts it. `text` needs Orbit 0.61.0 or later |
@@ -68,7 +69,7 @@ imports and files nothing, and does not count as a failure of the routine.
 ## Grants
 
 `orbit plugin enable canon --grant fs,orbit_tools,agent_tools`. The manifest's comments say what
-each grant is for. In short, it reads the canon, the clones, the workspace and the scribe store
+each grant is for. In short, it reads the canon, the canon mirrors, the clones, the workspace and the scribe store
 or relay spool. It writes the workspace's `docs/standards/`, `canon.certified/`, its own state, the scribe store
 or relay spool, and the single file `AGENTS.md`. It calls `orbit.task.list`, `.show`,
 `.add`, `.update`, `.artifact` (get),
@@ -94,17 +95,33 @@ owner can run native `canon sync` to apply the declaration and managed files tog
 
 A canon on a private host is read with git credentials. They belong to the host account Orbit
 runs this plugin as, set up by its owner: a credential helper or SSH key in that account's git
-configuration. Agent work never gets them, and the plugin never asks for them, prints them or
+configuration, and only that owner's own `canon fetch` uses them. Agent work never gets them, and the plugin never asks for them, prints them or
 passes them on. Sandboxed agent work re-vendors only through `canon.sync`, never through `canon
 fetch`, `git ls-remote` or a canon clone of its own.
 
+The plugin has no network, so it cannot ask the source whether a commit is published. Set it up
+once on each host that syncs:
+
+1. In a checkout that adopts the canon, run `canon fetch` as the account Orbit runs this plugin
+   as. It fills `~/.canon/canons`. A mirror fetched only by an older canon must be fetched again.
+2. Set `[plugins.canon] canon_mirrors` to that directory, written in full. The plugin gets it
+   read only. `canon_mirrors` must name the `canons` directory itself: the data directory above it
+   holds canon's config and audit log.
+3. Run `canon fetch` again after each change published to the canon.
+
+`canon.sync` then accepts a commit only if one of the source's branches or tags reached it at the
+last `canon fetch`. It never trusts the refs of the `canon_root` checkout for this. A commit the
+source has since withdrawn still passes until the next fetch, so the answer names that fetch's
+time in `fetched`.
+
 `canon.sync` with `preflight: true` (and `canon_commit`, or the tip of `canon_ref`) runs the same
 staged `canon sync` as a real sync: the same program, data directory, environment and
-publication check against the declared source. It writes nothing to the workspace and runs no
+publication check. It writes nothing to the workspace and runs no
 check. It answers `{"preflight": {...}}`:
 
 - `ready: true`, with `commit` (the exact commit read, equal to `canon_commit` when given),
-  `url` (the declared source it was confirmed on), `checked_at`, `standards`, and the `changed`
+  `url` (the declared source it was confirmed on), `fetched` (when `canon fetch` last filled the
+  mirror that confirmed it, `null` when the source itself was asked), `checked_at`, `standards`, and the `changed`
   and `removed` files a sync would write.
 - `ready: false`, with `hold`: `code` (canon's or the adapter's refusal code), `reason` (one
   line, at most 300 characters, with a URL's user information, credential assignments and token
@@ -135,7 +152,9 @@ step then repeats the preflight and stops, editing nothing, on a hold.
 
 | Hold code | Owner's route |
 |---|---|
-| `canon_source_unreadable` | Make git read the declared source as the plugin's host account (`git ls-remote <url>` succeeds for it), or re-pin natively with `canon fetch` and `canon sync --to <commit>` |
+| `canon_not_fetched` | Run `canon fetch` on this host: `canon_mirrors` holds no mirror of the canon that says when it was fetched |
+| `canon_commit_not_fetched` | Land the commit on a branch or tag of the source, then run `canon fetch` on this host |
+| `canon_source_unreadable` | Run `canon fetch` on this host and set `canon_mirrors`, or re-pin natively with `canon fetch` and `canon sync --to <commit>` |
 | `program_timeout` | Check the host's network path and git access to the source |
 | `canon_commit_unpublished` | Land the commit on a branch or tag of the source, or point `canon_ref` at a published one |
 | `shallow_clone` | `git -C <canon_root> fetch --unshallow` |

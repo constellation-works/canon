@@ -13,6 +13,10 @@
       "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/@{}~^-]{0,199}$",
       "description": "The ref the canon is read at."
     },
+    "canon_mirrors": {
+      "type": "string",
+      "description": "Absolute path of the directory `canon fetch` fills on this host, such as /home/<user>/.canon/canons, read only. canon.sync confirms a commit there instead of asking the canon's URL; /var/tmp means unset."
+    },
     "clones": {
       "type": "string",
       "description": "Absolute path of the directory holding the adopters' clones, each at <clones>/<name>; /var/tmp means unset."

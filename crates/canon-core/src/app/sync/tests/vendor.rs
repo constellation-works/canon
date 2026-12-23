@@ -44,6 +44,7 @@ fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {
         root: root.clone(),
         to: None,
         canon: None,
+        mirrors: None,
     };
     let error = sync::exec(&runtime, &origin, command)
         .into_parts()

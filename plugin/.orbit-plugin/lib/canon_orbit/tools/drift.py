@@ -246,7 +246,10 @@ def render(commit, behind, check=None):
                  item["canon"]) for item in behind]
     if check and check.get("ready"):
         lines += ["", "Source proof: canon.sync preflight read %s from %s at %s, through this "
-                  "workspace's adapter, before this target was set; it would change %d file(s)."
+                  "workspace's adapter, before this target was set%s; it would change %d file(s)."
                   % (check["commit"], check.get("url") or "the declared source",
-                     check["checked_at"], len(check["changed"]) + len(check["removed"]))]
+                     check["checked_at"],
+                     ", as of the canon fetch of %s" % check["fetched"]
+                     if check.get("fetched") else "",
+                     len(check["changed"]) + len(check["removed"]))]
     return TITLE_PREFIX + ", ".join(parts), "\n".join(lines) + "\n"

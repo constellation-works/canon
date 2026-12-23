@@ -61,7 +61,7 @@ class Config(unittest.TestCase):
         self.assertEqual(config["inbox_scope"], "shared")
 
     def test_a_relative_root_or_a_bad_ref_is_not_configured(self):
-        for raw in ({"canon_root": "canon"}, {"canon_ref": "a b"}, {"inbox_scope": "all"},
+        for raw in ({"canon_mirrors": "/srv/.canon"}, {"canon_root": "canon"}, {"canon_ref": "a b"}, {"inbox_scope": "all"},
                     {"clones": 3}):
             with self.assertRaises(ToolError) as caught:
                 context.resolve_config(raw)

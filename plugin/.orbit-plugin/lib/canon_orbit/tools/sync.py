@@ -11,11 +11,15 @@ The vendored copy must exist already, at the default `docs/standards` with `AGEN
 vendoring of a repository is `canon sync` run by its owner.
 
 A preflight (`preflight: true`) runs the same staged `canon sync`: the same program, data
-directory, environment and publication check against the canon's declared source, as the
-account Orbit runs this plugin as. It writes nothing to the workspace and runs no check. It
-answers `ready` with the exact commit read and the files a sync would change, or a hold: the
-refusal's code, a reason with any credential removed, and the owner's route. A caller admits
-source work only on a ready preflight; the adapter never fetches, clones or passes credentials.
+directory, environment and publication check, as the account Orbit runs this plugin as. It writes
+nothing to the workspace and runs no check. It answers `ready` with the exact commit read and the
+files a sync would change, or a hold: the refusal's code, a reason with any credential removed,
+and the owner's route. A caller admits source work only on a ready preflight; the adapter never
+fetches, clones or passes credentials.
+
+The backend has no network. With `canon_mirrors` set, `canon sync` confirms the commit in the
+mirror that `canon fetch` last filled on this host, outside any task, and refuses one the mirror
+does not show. Without it, canon asks the declared source, which only a local one can answer here.
 """
 
 import datetime
@@ -29,7 +33,7 @@ from ..errors import ToolError
 VENDORED = "docs/standards"
 INSTRUCTION = "AGENTS.md"
 CHECK_LINES = 40
-# Seconds a preflight's `canon sync` may take, the publication check's ls-remote included. It
+# Seconds a preflight's `canon sync` may take, the publication check included. It
 # stays well inside the backend's 120 s call budget, beside canon.drift's `canon status` call.
 PREFLIGHT_TIMEOUT = 60
 REASON_WIDTH = 300
@@ -39,13 +43,17 @@ NEVER = (" Never hand credentials, a token, a local canon clone or wider filesys
 NATIVE = ("Owner: run `canon sync --to %(commit)s` natively, with your own credentials, in a "
           "checkout of this workspace and deliver that diff; canon.sync cannot write it.")
 # The owner's route for each refusal a preflight can meet; every other code gets DEFAULT_ROUTE.
+FETCH = ("Owner, on this host and outside any task: run `canon fetch` in a checkout that adopts "
+         "this canon, as the account whose data directory [plugins.canon] canon_mirrors names, "
+         "then run canon.drift again.")
 ROUTES = {
+    "canon_not_fetched": FETCH,
+    "canon_commit_not_fetched": "Land %(commit)s on a branch or tag of the canon first. " + FETCH,
     "canon_source_unreadable": (
-        "Owner, on this host and outside any task: make git read the canon's declared source "
-        "as the account Orbit runs this plugin as (its own credential helper or key; "
-        "`git ls-remote <url>` must succeed for that account), or re-pin natively with "
-        "`canon fetch`, then `canon sync --to %(commit)s`, and deliver that diff. Then run "
-        "canon.drift again."),
+        "The plugin has no network. Owner, on this host and outside any task: run `canon fetch` "
+        "as the account Orbit runs this plugin as and set [plugins.canon] canon_mirrors to "
+        "the canons directory it fills, as the plugin's README says, or re-pin natively with `canon fetch`, then `canon sync --to %(commit)s`, "
+        "and deliver that diff. Then run canon.drift again."),
     "program_timeout": (
         "The canon's declared source did not answer within %(seconds)d s. Owner: check this "
         "host's network path and git access to it, then run canon.drift again."),
@@ -107,9 +115,10 @@ def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
         with open(declaration, "rb") as handle:
             original_declaration = handle.read()
         try:
-            payload, warnings = ctx.canon.call(
-                ["sync", "--dir=" + staging, "--canon=" + canon_root, "--to=" + to],
-                cwd=staging, timeout=timeout)
+            args = ["sync", "--dir=" + staging, "--canon=" + canon_root, "--to=" + to]
+            if ctx.config["canon_mirrors"]:
+                args.append("--mirrors=" + ctx.config["canon_mirrors"])
+            payload, warnings = ctx.canon.call(args, cwd=staging, timeout=timeout)
         except ToolError as refused:
             # canon names the directory it ran in; the caller knows the workspace.
             refused.message = refused.message.replace(staging, root)
@@ -134,14 +143,15 @@ def staged_sync(ctx, root, canon_root, to, apply, timeout=None):
 
 
 def preflight(ctx, canon_root, to):
-    """Whether this adapter's own fetch path reads `to` from the canon's declared source.
+    """Whether this adapter's own sync confirms `to` as published by the canon's source.
 
     The answer is a record, never a refusal, except a held lock (retry): `ready` with the exact
-    commit, the declared source and the files a sync would change, or a `hold` with an owner's
-    route. Nothing is written to the workspace.
+    commit, the declared source, when its mirror was last fetched and the files a sync would
+    change, or a `hold` with an owner's route. Nothing is written to the workspace.
     """
     checked_at = _utc(ctx.now())
     record = {"ready": False, "requested": to, "commit": None, "url": None,
+              "fetched": None,
               "checked_at": checked_at, "standards": [], "changed": [], "removed": [],
               "hold": None}
     try:
@@ -165,6 +175,7 @@ def preflight(ctx, canon_root, to):
         "ready": True,
         "commit": commit,
         "url": redact(str(payload.get("url") or "")) or None,
+        "fetched": payload.get("fetched"),
         "standards": [{"id": item.get("id"), "version": item.get("version"),
                        "from": item.get("from")} for item in payload.get("standards") or ()],
         "changed": changed,

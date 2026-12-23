@@ -155,6 +155,7 @@ With `--json`, `fetch` returns one object:
 |---|---|---|
 | `--to <REV>` | Mirror's `origin/HEAD`, or `HEAD` of `--canon` | Canon commit, branch or tag to vendor |
 | `--canon <DIR>` | None (uses the mirror from `canon fetch`) | Local clone of the canon to read instead of the mirror |
+| `--mirrors <DIR>` | None (asks the canon's URL) | Confirm the commit in the mirrors `canon fetch` filled in `DIR`, such as `~/.canon/canons`; see [Without a network](#without-a-network) |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
 `sync` never updates a mirror's refs; only `canon fetch` does. Its publication check may add objects to a mirror (see above). Without a mirror (and without `--canon`), it fails with `canon_not_fetched`.
@@ -184,6 +185,7 @@ With `--json`, `sync` returns one object:
 | `url` | Declared canon URL |
 | `name` | Canon name from `[canon]` |
 | `commit` | Full canon commit id vendored |
+| `fetched` | With `--mirrors`, when `canon fetch` last filled the mirror that confirmed the commit (RFC 3339); otherwise `null` |
 | `path` | Vendored directory relative to root |
 | `instruction_file` | Instruction file holding the managed block (symlinks followed) |
 | `standards` | Array of `{"id", "version", "from"}` (`from` is `null` if newly vendored) |
@@ -214,6 +216,18 @@ This check applies with `--canon` and `--to` as well, so an unpushed commit in a
 
 A commit that an advertised branch or tag reaches is accepted from a shallow clone too.
 
+#### Without a network
+
+With `--mirrors <DIR>`, `sync` asks no URL. It finds the mirror of `[adopt] canon` in `DIR` and accepts the commit only if one of the source's branches or tags reached it at the last `canon fetch`. It only reads `DIR`. The refs of the `--canon` clone are never used for this.
+
+| Outcome | Code |
+|---|---|
+| No mirror of the canon in `DIR`, or one that does not say when it was fetched, such as one an older `canon` fetched | `canon_not_fetched` |
+| No branch or tag reached the commit at the last fetch | `canon_commit_not_fetched` |
+| A shallow mirror cannot prove reachability | `shallow_clone` |
+
+A commit the source has since withdrawn is accepted until the next `canon fetch`; `fetched` in the output says how old the answer is. Point `--mirrors` only at a directory you fetch into yourself: whoever can write it can vouch for any commit.
+
 The managed block gives agents the same rule: `"If a vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync from a local canon clone."` Use [canon status](status.md) to audit pins already written.
 
 ### Sync worktree lock
@@ -241,7 +255,7 @@ Every refusal below leaves your repository unchanged, except a `concurrent_edit`
 | Code | Exit | Cause |
 |---|---|---|
 | Lint code (`adopt_not_declared`, `config_invalid`, etc.) | 1 | `[adopt]` declaration is missing or rejected by `canon lint` |
-| `canon_not_fetched` | 1 | No mirror exists for `[adopt] canon` and `--canon` was not passed |
+| `canon_not_fetched` | 1 | No mirror exists for `[adopt] canon` and `--canon` was not passed, or `--mirrors` holds none that says when it was fetched |
 | `canon_url_unsupported` | 2 | Mirror URL is not `https://`, `ssh://`, `git://` or `[user@]host:path` |
 | `canon_url_invalid` | 2 | Invalid URL, embedded credentials, escaped authority, remote helper with `--canon`, or no mirror directory name |
 | `mirror_mismatch` | 1 | Mirror has no single `remote.origin.url` matching `[adopt] canon` (missing, multiple entries, or a different URL) |
@@ -257,6 +271,7 @@ Every refusal below leaves your repository unchanged, except a `concurrent_edit`
 | `vendored_link` | 1 | A symlink, special file or unsafe name sits where `sync` writes or removes |
 | `path_outside_root` | 1 | A canon file name is not plain, such as one holding a control character, or the instruction file's link leaves the repository |
 | `path_link` | 1 | `canon.toml` or `[adopt] path` is a symbolic link, or a directory above `[adopt] path` or the instruction file is one |
+| `canon_commit_not_fetched` | 1 | With `--mirrors`, no branch or tag of `[adopt] canon` reached the commit at the last `canon fetch` |
 | `canon_commit_unpublished` | 1 | Commit is not on any branch or tag of `[adopt] canon` |
 | `shallow_clone` | 1 | Shallow canon clone cannot confirm an advertised branch or tag reaches the commit |
 | `canon_source_unreadable` | 1 | `[adopt] canon` could not be reached or read to verify the commit |

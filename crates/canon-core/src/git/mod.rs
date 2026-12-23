@@ -625,29 +625,26 @@ impl Repository {
     ///
     /// [`Error`] when `commit` is not an object id or `git` fails.
     pub(crate) fn on_origin(&self, commit: &str) -> Result<Option<bool>, Error> {
-        const CALL: &str = "for-each-ref";
-        let git = self.git(CALL)?;
-        let reply = git
-            .run(
-                &Call::new(CALL)
-                    .flag("--format=%(objectname)")
-                    .flag("refs/remotes/origin/")
-                    .stdout_cap(LISTING_CAP.try_into().unwrap_or(usize::MAX)),
-            )
-            .map_err(|err| translate(err, ""))?;
-        let tips: Vec<String> = String::from_utf8(reply.stdout)
-            .map_err(|_| Error::Unreadable { call: CALL })?
-            .lines()
-            .map(ToOwned::to_owned)
-            .collect();
+        let git = self.git("for-each-ref")?;
+        let tips = tips(&git, &["refs/remotes/origin/"])?;
         if tips.is_empty() {
             return Ok(None);
         }
-        let types = object_types(&git, std::iter::once(commit.to_owned()))?;
-        if types.get(commit).map(String::as_str) != Some("commit") {
-            return Ok(if shallow(&git)? { None } else { Some(false) });
-        }
-        settles(&git, commit, &tips)
+        held(&git, commit, &tips)
+    }
+
+    /// Whether `commit` is reachable from one of `origin`'s branches or from a
+    /// tag, as of the repository's last fetch; `None` when it is a shallow
+    /// clone and none reaches the commit, as in [`Self::on_origin`]. With no
+    /// branch and no tag, no commit is. Reads nothing over the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when `commit` is not an object id or `git` fails.
+    pub(crate) fn on_branch_or_tag(&self, commit: &str) -> Result<Option<bool>, Error> {
+        let git = self.git("for-each-ref")?;
+        let tips = tips(&git, &["refs/remotes/origin/", "refs/tags/"])?;
+        held(&git, commit, &tips)
     }
 
     /// When the remote-tracking ref `reference` (`origin/main`, or
@@ -986,6 +983,39 @@ pub(super) fn reaches(git: &Git, commit: &str, tips: &[String]) -> Result<bool, 
         )
         .map_err(|err| translate(err, ""))?;
     Ok(reply.stdout.iter().all(u8::is_ascii_whitespace))
+}
+
+/// The commits the refs under `prefixes` name in the repository `git` runs
+/// in, annotated tags peeled once. A tag of anything else names none.
+fn tips(git: &Git, prefixes: &[&'static str]) -> Result<Vec<String>, Error> {
+    const CALL: &str = "for-each-ref";
+    let mut call = Call::new(CALL)
+        .flag("--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)")
+        .stdout_cap(LISTING_CAP.try_into().unwrap_or(usize::MAX));
+    for prefix in prefixes {
+        call = call.flag(prefix);
+    }
+    let reply = git.run(&call).map_err(|err| translate(err, ""))?;
+    let named: Vec<String> = String::from_utf8(reply.stdout)
+        .map_err(|_| Error::Unreadable { call: CALL })?
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect();
+    let types = object_types(git, named.iter().cloned())?;
+    Ok(named
+        .into_iter()
+        .filter(|id| types.get(id).is_some_and(|kind| kind == "commit"))
+        .collect())
+}
+
+/// [`settles`] for a `commit` the repository `git` runs in may not hold: in a
+/// full history, one it lacks is reached by no tip.
+fn held(git: &Git, commit: &str, tips: &[String]) -> Result<Option<bool>, Error> {
+    let types = object_types(git, std::iter::once(commit.to_owned()))?;
+    if types.get(commit).map(String::as_str) != Some("commit") {
+        return Ok(if shallow(git)? { None } else { Some(false) });
+    }
+    settles(git, commit, tips)
 }
 
 /// Whether `commit`, which the repository `git` runs in holds, is one of

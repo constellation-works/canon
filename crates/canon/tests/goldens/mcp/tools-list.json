@@ -352,6 +352,14 @@
           "description": "The repository's root, where canon.toml is [default: .]",
           "type": "string"
         },
+        "mirrors": {
+          "default": null,
+          "description": "Confirm the commit in DIR's mirrors, not at the canon's URL [default: none; ask the URL]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "to": {
           "default": null,
           "description": "The canon commit to vendor [default: the mirror's origin/HEAD, or\nHEAD of --canon]",

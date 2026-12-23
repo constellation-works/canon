@@ -3,7 +3,9 @@
 //! writes. It reads the canon from git objects, never a working tree, and
 //! runs nothing from it. Before it writes, it asks the canon's declared URL
 //! whether that commit is on it, and refuses one that is not, or a URL it
-//! cannot read, so no lock pins a commit only a local clone has.
+//! cannot read, so no lock pins a commit only a local clone has. Given a
+//! directory of mirrors, it asks the URL's mirror there instead, as of its last
+//! fetch, for a caller that has no network.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `vendor.rs`; what it writes is
@@ -39,6 +41,9 @@ pub enum Command {
         to: Option<String>,
         /// A local clone of the canon to read instead of the mirror.
         canon: Option<PathBuf>,
+        /// A directory of mirrors `fetch` filled, one of which says whether
+        /// the canon's URL has the commit; `None` to ask the URL.
+        mirrors: Option<PathBuf>,
     },
 }
 
@@ -76,6 +81,9 @@ pub enum Outcome {
         name: String,
         /// The commit vendored.
         commit: String,
+        /// When the mirror that confirmed the commit was last fetched, in
+        /// RFC 3339; `None` when the canon's URL was asked.
+        fetched: Option<String>,
         /// The vendored directory, relative to the root.
         path: String,
         /// The file the managed block is in, links followed.
@@ -136,6 +144,24 @@ pub enum Refusal {
         /// The commit.
         commit: String,
     },
+    /// The directory of mirrors has none of the canon that says when it was
+    /// fetched, so nothing there shows what the source has.
+    MirrorMissing {
+        /// The declared source.
+        url: String,
+        /// The directory of mirrors, as given.
+        mirrors: String,
+    },
+    /// No branch or tag of the source reached the commit at the mirror's last
+    /// fetch: it is not published, or was published since.
+    CommitNotFetched {
+        /// The declared source.
+        url: String,
+        /// The commit.
+        commit: String,
+        /// When the mirror was last fetched, in RFC 3339.
+        fetched: String,
+    },
     /// The source was read, but the canon repository is a shallow clone and
     /// none of the source's branches or tags reaches the commit in the
     /// history it holds: a graft can cut off the ancestry that would, so
@@ -167,7 +193,7 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Declaration(refusal) => refusal.code(),
-            Self::NotFetched { .. } => "canon_not_fetched",
+            Self::NotFetched { .. } | Self::MirrorMissing { .. } => "canon_not_fetched",
             Self::Canon(_) => "canon_invalid",
             Self::Format(refusal) => match refusal {
                 config::Refusal::FormatUnsupported(_)
@@ -179,6 +205,7 @@ impl Refusal {
             Self::Block { .. } => "block_malformed",
             Self::Link { .. } => "vendored_link",
             Self::Unpublished { .. } => "canon_commit_unpublished",
+            Self::CommitNotFetched { .. } => "canon_commit_not_fetched",
             Self::Shallow { .. } => "shallow_clone",
             Self::SourceUnreadable { .. } => "canon_source_unreadable",
             Self::Busy { .. } => "concurrent_edit",
@@ -214,6 +241,21 @@ impl Refusal {
                  to this repository, though the check may have fetched the source's objects \
                  into the canon clone"
             ),
+            Self::MirrorMissing { url, mirrors } => format!(
+                "{mirrors} has no mirror of the canon {url} that says when it was fetched; run \
+                 canon fetch on the host that keeps it, then run canon sync again; nothing was \
+                 written to this repository"
+            ),
+            Self::CommitNotFetched {
+                url,
+                commit,
+                fetched,
+            } => format!(
+                "commit {commit} was on no branch or tag of the canon's source {url} at the last \
+                 canon fetch, {fetched}, so no lock may pin it; if it was published since, run \
+                 canon fetch on the host that keeps the mirror, then run canon sync again; \
+                 nothing was written to this repository"
+            ),
             Self::Shallow { url, commit } => format!(
                 "the canon clone is shallow, so no branch or tag of the canon's source {url} \
                  can be shown to reach commit {commit}, nor shown not to; fetch the clone's \
@@ -240,7 +282,7 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Declaration(refusal) => refusal.kind(),
-            Self::NotFetched { .. } => Kind::NotFound,
+            Self::NotFetched { .. } | Self::MirrorMissing { .. } => Kind::NotFound,
             Self::Canon(_)
             | Self::Format(_)
             | Self::LockFormat(_)
@@ -248,6 +290,7 @@ impl Refusal {
             | Self::Block { .. }
             | Self::Link { .. }
             | Self::Unpublished { .. }
+            | Self::CommitNotFetched { .. }
             | Self::Shallow { .. } => Kind::Refused,
             Self::SourceUnreadable { .. } => Kind::Io,
             Self::Busy { .. } => Kind::Busy,
@@ -334,9 +377,18 @@ impl App for SyncApp {
     /// chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Vendor { root, to, canon } => {
-                vendor::vendor(ctx, &root, to.as_deref(), canon.as_deref())
-            }
+            Command::Vendor {
+                root,
+                to,
+                canon,
+                mirrors,
+            } => vendor::vendor(
+                ctx,
+                &root,
+                to.as_deref(),
+                canon.as_deref(),
+                mirrors.as_deref(),
+            ),
         }
     }
 

@@ -881,6 +881,116 @@ fn fetch_leaves_the_mirror_only_the_branches_and_tags_the_source_has() {
 }
 
 #[test]
+fn a_sync_given_mirrors_confirms_the_commit_there_and_asks_no_url() {
+    let fx = Fixture::new();
+    let (upstream, first) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "-B", "trunk"]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let clone = fx.elsewhere("clone");
+    fx.git(&upstream, &["clone", "-q", ".", clone.to_str().unwrap()]);
+    let mirrors = fx.root().join("canons");
+    let sync = |to: &str| {
+        run_in(
+            &fx,
+            &dir,
+            &[
+                "sync",
+                "--json",
+                "--canon",
+                clone.to_str().unwrap(),
+                "--mirrors",
+                mirrors.to_str().unwrap(),
+                "--to",
+                to,
+            ],
+        )
+    };
+    let refusal = |to: &str| {
+        let out = sync(to);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        assert!(!dir.join("docs").exists(), "{to} was vendored");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert!(
+            error["error"].as_str().unwrap().contains("canon fetch"),
+            "{error}"
+        );
+        error["code"].as_str().unwrap().to_owned()
+    };
+
+    assert_eq!(refusal(&first), "canon_not_fetched");
+    let mirror = PathBuf::from(fetched(&fx, &dir)["mirror"].as_str().unwrap());
+    // From here on the source cannot be read.
+    let away = fx.elsewhere("away");
+    std::fs::rename(&upstream, &away).unwrap();
+
+    // A commit only the clone has, whatever the clone's own refs claim.
+    fx.git(&clone, &["config", "user.name", "test"]);
+    fx.git(&clone, &["config", "user.email", "test@example.invalid"]);
+    std::fs::write(clone.join("NOTES.md"), "local\n").unwrap();
+    let local = commit(&fx, &clone, "local");
+    fx.git(&clone, &["update-ref", "refs/remotes/origin/trunk", &local]);
+    fx.git(&clone, &["tag", "claimed", &local]);
+    assert_eq!(refusal(&local), "canon_commit_not_fetched");
+
+    // A mirror an older canon fetched does not say when.
+    let stamp = mirror.join(".canon-fetched");
+    let at = std::fs::read_to_string(&stamp).unwrap();
+    for unstated in [None, Some("yesterday\n")] {
+        std::fs::remove_file(&stamp).unwrap();
+        if let Some(unstated) = unstated {
+            std::fs::write(&stamp, unstated).unwrap();
+        }
+        assert_eq!(refusal(&first), "canon_not_fetched");
+        std::fs::write(&stamp, &at).unwrap();
+    }
+
+    // A mirror cloned from another URL.
+    let point = |at: &str| fx.git(&mirror, &["config", "remote.origin.url", at]);
+    point("https://example.invalid/other");
+    let out = sync(&first);
+    assert_eq!(out.status.code(), Some(1));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "mirror_mismatch", "{error}");
+    assert!(!dir.join("docs").exists());
+    point(&url);
+
+    // A sandboxed caller may only read the mirrors.
+    let chmod = |mode: &str| {
+        let changed = fx
+            .command("chmod")
+            .args(["-R", mode])
+            .arg(&mirrors)
+            .output_with_deadline()
+            .unwrap();
+        assert!(changed.status.success(), "{}", text(&changed.stderr));
+    };
+    chmod("a-w");
+    let out = sync(&first);
+    chmod("u+w");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(synced["commit"], first);
+    assert_eq!(synced["fetched"], at.trim_end());
+
+    // Published, but not fetched yet; then on a tag alone, and withdrawn.
+    std::fs::rename(&away, &upstream).unwrap();
+    std::fs::remove_dir_all(dir.join("docs")).unwrap();
+    std::fs::write(upstream.join("NOTES.md"), "second\n").unwrap();
+    let second = commit(&fx, &upstream, "second");
+    fx.git(&upstream, &["tag", "-a", "-m", "v2", "v2"]);
+    fx.git(&upstream, &["reset", "-q", "--hard", &first]);
+    fx.git(&clone, &["fetch", "-q", "--tags", "origin"]);
+    assert_eq!(refusal(&second), "canon_commit_not_fetched");
+    fetched(&fx, &dir);
+    assert_eq!(sync(&second).status.code(), Some(0));
+    std::fs::remove_dir_all(dir.join("docs")).unwrap();
+    fx.git(&upstream, &["tag", "-d", "v2"]);
+    fetched(&fx, &dir);
+    assert_eq!(refusal(&second), "canon_commit_not_fetched");
+}
+
+#[test]
 fn a_name_under_origin_is_always_the_sources_branch() {
     let fx = Fixture::new();
     let (upstream, first) = canon(&fx);

@@ -189,6 +189,7 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
         root: adopter.clone(),
         to: Some(to.to_owned()),
         canon: Some(canon.clone()),
+        mirrors: None,
     };
 
     // A sync at the first commit completes: the adopter is at one pin.
@@ -244,6 +245,7 @@ fn different_data_roots_cannot_sync_the_same_adopter_at_once() {
         root: adopter.clone(),
         to: Some(to.to_owned()),
         canon: Some(canon.clone()),
+        mirrors: None,
     };
     let (done, _) = sync::exec(&runtime(&data_a), &origin, command(&first)).into_parts();
     done.expect("initial sync");
@@ -280,6 +282,7 @@ fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
         root: root.to_path_buf(),
         to: Some(first.clone()),
         canon: Some(canon.clone()),
+        mirrors: None,
     };
 
     // While `one` holds its lock, a sync of `other` under the same data
@@ -327,6 +330,7 @@ fn alternate_spellings_of_one_non_utf8_adopter_share_one_sync_scope() {
             root: spelling.clone(),
             to: Some(first.clone()),
             canon: Some(canon.clone()),
+            mirrors: None,
         };
         let (refused, _) = sync::exec(&runtime, &origin, command).into_parts();
         let err = refused.expect_err("a sync under another spelling is refused");

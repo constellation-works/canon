@@ -28,11 +28,13 @@ spec:
 
   permissions:
     fs:
-      # The canon checkout (read at canon_ref from git objects by canon), the adopters' clones
+      # The canon checkout (read at canon_ref from git objects by canon), the mirrors `canon fetch`
+      # fills on the host (canon.sync confirms there that a commit is published), the adopters' clones
       # (canon.status and canon.drift read each at origin/<branch>), the calling workspace and the
       # scribe store or relay spool canon.intake imports from.
       read:
         - "{{config.canon_root}}"
+        - "{{config.canon_mirrors}}"
         - "{{config.clones}}"
         - "{{workspace}}"
         - "{{config.scribe_root}}"
@@ -65,6 +67,9 @@ spec:
       # canon.sync and canon.intake answer `not_configured` until it is set.
       canon_root: ""
       canon_ref: origin/agent-main
+      # The directory `canon fetch` fills on this host (<data dir>/canons), read only. The backend has
+      # no network, so canon.sync needs it for a canon at a remote URL. /var/tmp means unset.
+      canon_mirrors: /var/tmp
       # The directory holding the adopters' clones, each at <clones>/<adopter name>. /var/tmp means
       # not configured (a grant must name an existing directory); canon.drift needs it.
       clones: /var/tmp
