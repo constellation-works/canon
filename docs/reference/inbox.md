@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Inbox
@@ -91,14 +91,14 @@ The redactor replaces matched secrets with `***`:
 | Secret source | Matching rule |
 |---|---|
 | Credential environment variables | Live values of known credential variables (such as `GITHUB_TOKEN`, `GH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and AWS credentials). Values under 8 characters, common words such as `credential`, or matches glued inside a longer word are left alone. |
-| `Bearer` tokens | After `Authorization: Bearer`, any non-empty token is masked (1- or 2-character tokens become `*` or `**` so the field does not grow). Standalone `Bearer <token>` is masked when at least 8 characters with a digit. |
+| `Bearer` tokens | After `Authorization: Bearer`, any non-empty token is masked (1- or 2-character tokens become `*` or `**` so the field does not grow). Standalone `Bearer <token>` is masked when at least 8 characters with a digit. Both need exactly one space after `Bearer` (any letter case), so a second space or a tab leaves the token to the other rules. The token is the run of ASCII letters, digits and `._~+/=-` that follows; any other character ends it. |
 | Provider key shapes | Whole tokens matching shapes such as `ghp_`, `github_pat_`, `sk-ant-`, and `AKIA`. |
 
-A secret stored under an unlisted variable name is masked only if it matches a known shape, so never file secrets in inbox text.
+A secret stored under an unlisted variable name is masked only if it matches a known shape or follows `Bearer` as above, so never file secrets in inbox text.
 
-A correction's `quote` stays in the built-in store and never reaches a canon file. With a command backend, `canon` sends the quote in the item on `add`, `draft`, and `resolve`, but it still never reaches a canon file.
+A correction's `quote` stays in the built-in store. With a command backend, `canon` sends the quote in the item on `add`, `draft`, and `resolve`. In both cases `draft` is the only item field `amend --item` writes from, so a draft is the only way `canon` could carry the quote into a canon file.
 
-Both `inbox draft` and `amend --item` refuse any draft whose strings hold the item's quote, ignoring case and whitespace runs, with `item_quote_in_draft`. Restate the rule in your own words.
+Both `inbox draft` and `amend --item` refuse any draft whose strings hold the item's quote, ignoring case and whitespace runs, with `item_quote_in_draft`. Restate the rule in your own words. The guard looks for the whole quote within one string at a time: part of the quote, a rewording, or a quote split across two strings passes it.
 
 ## Importing from scribe
 
@@ -118,7 +118,7 @@ Each imported item is mapped as follows:
 ### Skipped, deferred and retried entries
 
 - **Skipped:** an agent or non-owner entry with no quote, an approved assistant claim (`author.kind == "agent"` and `author.name == "assistant"`), or an entry whose fields fail inbox validation is skipped and reported. Because it is never picked up, it is reported again on every import.
-- **Deferred:** an entry the owner can still cancel (or one whose cancel window status is missing) is neither filed nor picked up until its cancel window passes.
+- **Deferred:** an entry not yet filed that the owner can still cancel (or one whose cancel window status is missing) is neither filed nor picked up until its cancel window passes.
 - **Already filed:** an entry whose `scribe:<entry id>` source is already in the inbox is not filed again; only its pickup is noted or queued, so an interrupted import never files duplicates.
 
 If a pickup cannot be noted or queued, `canon` emits a warning and keeps the filed item. A later import retries the pickup while the entry stays active and unpicked up:
@@ -136,7 +136,7 @@ With the default `--scribe-source cli`, `canon` runs `--scribe-program` (default
 
 Each filed entry's pickup is noted directly with `scribe entry pickup <id> --author canon`.
 
-If listing fails, times out, or returns a truncated or malformed answer, import fails with `scribe_failed` or `scribe_timeout` and files nothing. If a pickup times out, is interrupted, exits by signal, or returns unreadable JSON, it is reported in `unnoted` as `outcome unknown` rather than a failure: Scribe may have noted it, and the next import lists it again only if Scribe did not. Truncated or overflowing Scribe stderr follows the same redaction, durable capture, and retention rules as command backends (see [Backend and Scribe diagnostics](#backend-and-scribe-diagnostics)).
+If listing fails, times out, or returns a truncated or malformed answer, import fails with `scribe_failed` or `scribe_timeout` and files nothing. If a pickup times out, is interrupted, exits by signal, answers with more than 16 MiB, or returns unreadable JSON, it is reported in `unnoted` as `outcome unknown` rather than a failure: Scribe may have noted it, and the next import lists it again only if Scribe did not. Truncated or overflowing Scribe stderr follows the same redaction, durable capture, and retention rules as command backends (see [Backend and Scribe diagnostics](#backend-and-scribe-diagnostics)).
 
 ### Relay spool mode (`--scribe-source relay`)
 
@@ -144,9 +144,9 @@ With `--scribe-source relay`, `--scribe-root` is required and must name the loca
 
 `canon` reads `relay.json`, `outbox/`, `sent/`, and `lists/standard.json`, skips entries whose pickup is already in the list, `outbox/`, or `sent/`, and queues new pickup notes atomically in `outbox/` for the relay to forward asynchronously.
 
-If queuing links a note and a later step fails while undoing the link also fails, the note may remain in `outbox/`: that pickup is reported in `unnoted` as `outcome unknown`, and the next import queues it again only if neither `outbox/` nor `sent/` holds it. Any other queue error leaves no note and reports it as not noted.
+If queuing links a note, a later step fails, and the cleanup fails too (removing the note or its temporary file, or syncing the directory), the note may remain in `outbox/`: that pickup is reported in `unnoted` as `outcome unknown`, and the next import queues it again only if neither `outbox/` nor `sent/` holds it. Any other queue error leaves no note and reports it as not noted.
 
-A missing, unreadable, malformed, wrong-tag, wrong-format, or truncated list, manifest, or pickup queue fails with `scribe_relay_unavailable` before any entry is filed.
+A missing, unreadable, malformed, wrong-tag, wrong-format, or truncated list or manifest, or an unreadable or malformed pickup queue, fails with `scribe_relay_unavailable` before any entry is filed. A missing `outbox/` or `sent/` is not an error: it reads as empty.
 
 A list whose `pulled_at` is more than 10 minutes old fails with `scribe_relay_stale`, naming its age (for example, `the snapshot is 3h 2m old, past the 10m limit`). Staleness is checked last, after reading and validating the manifest, queue, and list, so a broken old list still reports `scribe_relay_unavailable`.
 
@@ -171,9 +171,9 @@ timeout = 30            # seconds per call [default: 30; 1 to 3600]
 env = ["MY_INBOX_TOKEN"] # passed through beside PATH and HOME [default: none]
 ```
 
-There is one backend per deployment: once `[inbox]` is set, `canon` neither reads nor writes items in `store.db`. If `store.db` still holds unresolved items, `inbox list` and `status` report a warning and leave them unmoved.
+There is one backend per deployment: once `[inbox]` is set, items are filed, listed and changed only through the command. `canon` still reads `store.db` to count unresolved items left there; `inbox list` and `status` warn about them and leave them unmoved.
 
-`config.toml` is the operator's file: `canon` never writes it, caps reads at 64 KiB, and refuses it if it is a symbolic link, owned by another user, or open to group or others. A file that fails to parse, contains unknown keys, has an empty `command`, has `timeout` outside `1..3600`, or has an invalid variable name in `env` fails with `host_config_invalid`.
+`config.toml` is the operator's file: `canon` never writes it, caps reads at 64 KiB, and refuses it if it is a symbolic link, owned by another user, or open to group or others. A file that fails to parse, contains unknown keys, has an empty `command`, has `timeout` outside 1 to 3600, or has an invalid variable name in `env` fails with `host_config_invalid`.
 
 ### Process isolation and protocol 1
 
@@ -208,7 +208,7 @@ A backend signals a refusal by returning `{"error": {"code", "message"}}` with e
 
 A listed item that fails `canon`'s contract (including a `drafted` or `applied` item with `draft: null`) becomes a bad row. `show`, `draft`, `resolve`, and `amend --item` refuse it as `item_bad` without sending a write call.
 
-For `list`, `show`, `draft`, and `resolve`, a command that cannot start or exits non-zero (or returns malformed/oversized output) is `inbox_backend_failed`; hitting the deadline is `inbox_backend_timeout`. Every backend error names the command.
+For `list`, `show`, `draft`, and `resolve`, a command that cannot start, exits non-zero or by a signal, is interrupted, or returns malformed or oversized output is `inbox_backend_failed`; hitting the deadline is `inbox_backend_timeout`. Every backend error names the command.
 
 For `add`, inability to start or an explicit non-zero exit is `inbox_backend_failed`. Hitting the deadline, interruption, exit by signal, exceeding the 16 MiB cap, or an unreadable answer is `inbox_backend_outcome_unknown`: the item may or may not be stored, so check `canon inbox list` before retrying with the same `key`.
 
@@ -229,11 +229,11 @@ When a command exits non-zero or ends by signal:
 - **Retrieval and permissions:** Saved diagnostics are written atomically to `<root>/diagnostics/<YYYYMMDD>T<HHMMSS>-<nanos>Z-<source>-<pid>-<seq>.log` (where `<source>` is `inbox-backend` or `scribe`), with `0700` directory and `0600` file permissions verified through `cw-fs`. Each file opens with capture metadata (`source`, `program`, `outcome`, `captured_bytes`, `capture_cap_bytes`, `capture_overflow`, `capture_complete`, and an explicit cap-overflow note when bytes beyond 64 KiB were discarded) followed by the entire redacted capture within the 64 KiB cap.
 - **Unsafe destinations and persistence failures:** Symlinks, non-directories, foreign owners, unsafe ancestors, or group/world-accessible modes on `<root>` or `<root>/diagnostics` are refused without writing. If saving fails, `canon` preserves the original command failure and error code and reports the persistence failure inline without claiming a saved copy.
 - **Retention:** Writes are serialized on `<root>/.diagnostics.lock`. Each save is recorded with its SHA-256 in `<root>/.diagnostics.manifest`. After each save, `canon` keeps the 20 newest recorded files and removes older recorded ones whose contents still match their record. Each is renamed to `<name>.log.pruning` in the same directory, checked there, and only then deleted; the next save finishes a removal that was interrupted. The file just saved is never removed, even after a clock rollback.
-- **Files canon keeps and reports:** A file canon did not record, even one with a diagnostic name, is never removed. Neither is a recorded file edited or replaced since it was saved, even while retention is removing it; it leaves the record. It keeps its name, unless another file took that name meanwhile: then it stays as `<name>.log.pruning`, and the report gives that path. `canon` cannot keep three things: a write by a program that still holds the file open after `canon` has deleted it; an edit made during the removal, if `canon` crashes after the delete and before it writes that edit back; and a file that another program puts at `<name>.log.pruning` during the removal ([why](../design/0-canon/4_decisions.md#pruning-an-old-diagnostic-trusts-its-private-name)). `canon` also keeps every file when the record cannot be read. Each of these, and any listing or removal failure, is reported after the saved path as `retention: …`, beside the command's own failure.
+- **Files canon keeps and reports:** A file canon did not record, even one with a diagnostic name, is never removed. Neither is a recorded file edited or replaced since it was saved, even while retention is removing it; it leaves the record. It keeps its name, unless another file took that name meanwhile: then it stays as `<name>.log.pruning`, and the report gives that path. `canon` cannot keep three things: a write by a program that still holds the file open after `canon` has deleted it; an edit made during the removal, if `canon` crashes after the delete and before it writes that edit back; and a file that another program puts at `<name>.log.pruning` during the removal ([why](../design/0-canon/4_decisions.md#pruning-an-old-diagnostic-trusts-its-private-name)). `canon` also keeps every file when the record cannot be read. Each changed or unrecorded file it keeps, and any failure to read or update the record, list the directory or remove a file, is reported after the saved path as `retention: …` (one line of at most 256 characters), beside the command's own failure. The three losses above are not reported.
 
 ## Storage, output and refusal codes
 
-Without `[inbox]` in `config.toml`, items live in `store.db` inside the data directory, local to the host. The built-in store assigns decimal ids in order starting at `1` and never reuses them; command backends assign their own decimal or token ids.
+Without `[inbox]` in `config.toml`, items live in `store.db` inside the data directory, local to the host. The built-in store gives a new item the id after the highest one stored, starting at `1`. `canon` deletes no item, so it gives no id twice, but removing the highest row by hand frees its id; command backends assign their own decimal or token ids.
 
 ### JSON shapes and bad rows
 
@@ -248,7 +248,7 @@ With `--json`, one item is:
 
 A listing (`inbox list --json`) is `{"canon", "items", "bad"}`.
 
-A stored row that fails contract checks (such as one edited by hand, or a `drafted` or `applied` row with no draft) is isolated as a **bad row**: listed in `bad` as `{"id", "reason"}` and warned regardless of filters, and refused as `item_bad` by every command that names it while other items keep working.
+A stored row that fails contract checks (such as one edited by hand, or a `drafted` or `applied` row with no draft) is isolated as a **bad row**: listed in `bad` as `{"id", "reason"}` and warned regardless of filters, and refused as `item_bad` by every command that names it while other items keep working. The exception is `inbox import`, which refuses while any row is bad.
 
 ### Refusal codes
 
@@ -266,11 +266,13 @@ A stored row that fails contract checks (such as one edited by hand, or a `draft
 | `item_id_exhausted` | Built-in store reached the maximum decimal id (`2^63 - 1`). |
 | `inbox_import_blocked` | Inbox contains one or more bad rows, so import cannot check existing sources. |
 | `scribe_failed`, `scribe_timeout` | Local `scribe` failed, returned malformed/truncated JSON, or exceeded its 60-second deadline. |
-| `scribe_relay_unavailable` | Relay manifest, pickup queue, or list is missing, unreadable, malformed, wrong-tag, or truncated. |
+| `scribe_relay_unavailable` | Relay manifest or list is missing, unreadable, malformed, wrong-tag, wrong-format, or truncated, or a pickup queue is unreadable or malformed. |
 | `scribe_relay_stale` | Valid relay list is older than 10 minutes. |
 | `host_config_invalid` | Data directory `config.toml` failed parsing or `[inbox]` validation. |
 | `item_changed` | Command backend refused `draft` or `resolve` because `expect_state` or `expect_updated` changed. |
 | `inbox_backend_refused` | Command backend returned an unrecognized error code. |
-| `inbox_backend_failed` | Command backend failed to start, exited non-zero, or returned an invalid answer. |
+| `inbox_backend_failed` | Command backend failed to start or exited non-zero; on `list`, `show`, `draft`, or `resolve` also ended by a signal, was interrupted, or returned an invalid answer. |
 | `inbox_backend_timeout` | Command backend exceeded `[inbox] timeout` (on `list`, `show`, `draft`, or `resolve`). |
-| `inbox_backend_outcome_unknown` | Command backend `add` timed out, signaled, truncated, returned unreadable output, or echoed another quote. |
+| `inbox_backend_outcome_unknown` | Command backend `add` timed out, was interrupted or signaled, answered more than 16 MiB, returned unreadable output, or echoed another quote or source. |
+
+`inbox draft` can also refuse a change with the codes [`amend`](amend.md) gives its shape, such as `rule_incomplete`.
