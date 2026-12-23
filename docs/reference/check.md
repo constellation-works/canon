@@ -31,7 +31,7 @@ From the repository root, run `canon check` to check your working tree, or pass 
 
 ```sh
 canon check
-canon check --canon ../canon --to HEAD --json
+canon check --canon ../my-canon --to HEAD --json
 ```
 
 | Flag | Default | Effect |
