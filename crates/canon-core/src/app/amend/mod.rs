@@ -34,6 +34,7 @@ use cw_base::Kind;
 use std::path::{Path, PathBuf};
 
 use crate::composition::{Ctx, Runtime, State};
+use crate::format::foresight::FILE as FORESIGHT;
 use crate::format::lint::Problem;
 
 pub(crate) use canon::open as open_canon;
@@ -159,9 +160,9 @@ pub enum Error {
     },
     /// The amended standard would not pass `lint`. A surface reads the
     /// problems back from the error to show them.
-    #[error("the amended {standard} would fail the canon lint, so nothing was written: {first}")]
+    #[error("{} would fail the canon lint, so nothing was written: {first}", unclean(.standard))]
     Unclean {
-        /// `STD-nn`.
+        /// `STD-nn`, or `foresight.toml`.
         standard: String,
         /// The first problem's message.
         first: String,
@@ -293,6 +294,16 @@ impl App for AmendApp {
         match outcome {
             Outcome::Amended(amended) => Some(amended.standard.clone()),
         }
+    }
+}
+
+/// What [`Error::Unclean`] says would fail: the amended standard, or
+/// `foresight.toml`, which `amend` does not write.
+fn unclean(standard: &str) -> String {
+    if standard == FORESIGHT {
+        standard.to_owned()
+    } else {
+        format!("the amended {standard}")
     }
 }
 
