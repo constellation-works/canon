@@ -511,9 +511,10 @@ pub fn change(
         None => match (change, canon) {
             (Change::Add, Some(url)) => {
                 if url.trim().is_empty() || url.chars().any(char::is_control) {
-                    return Err(Refusal::Unsupported(format!(
-                        "--canon-url {url:?} must be a URL without control characters"
-                    )));
+                    // The address is not repeated: it may hold credentials.
+                    return Err(Refusal::Unsupported(
+                        "--canon-url must be a URL without control characters".to_owned(),
+                    ));
                 }
                 (start(source, url, ids), ids.to_vec())
             }

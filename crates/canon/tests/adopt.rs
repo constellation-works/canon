@@ -186,21 +186,32 @@ fn adopt_starts_no_table_with_a_url_sync_would_refuse() {
         let flag = format!("--canon-url={url}");
         run_in(&fx, dir, &["adopt", "STD-09", &flag, "--json"])
     };
-    for (index, url) in [
-        "https://user:canary@example.invalid/canon",
-        "https://canary@example.invalid/canon",
-        "git:canary@example.invalid:canon",
-        "ext::canary",
-        "-canary",
+    let invalid = ("canon_url_invalid", 2);
+    for (index, (url, (code, exit))) in [
+        ("https://user:canary@example.invalid/canon", invalid),
+        ("https://canary@example.invalid/canon", invalid),
+        ("git:canary@example.invalid:canon", invalid),
+        ("ext::canary", invalid),
+        ("-canary", invalid),
+        // A pasted line break is refused earlier, as a declaration error.
+        (
+            "https://user:canary@example.invalid/canon\n",
+            ("config_invalid", 1),
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         let dir = repo(&fx, &format!("refused-{index}"), None);
         let out = adopt(&dir, url);
-        assert_eq!(out.status.code(), Some(2), "{url}: {}", text(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(exit),
+            "{url}: {}",
+            text(&out.stderr)
+        );
         let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-        assert_eq!(error["code"], "canon_url_invalid", "{url}");
+        assert_eq!(error["code"], code, "{url}");
         assert!(!text(&out.stderr).contains("canary"), "{url} was printed");
         assert!(!dir.join("canon.toml").exists(), "{url} was written");
     }
