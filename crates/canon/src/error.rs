@@ -74,7 +74,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "canon_url_invalid",
-        "set [adopt] canon in canon.toml to the canon's repository URL",
+        "use the canon's repository URL, without credentials, as [adopt] canon in canon.toml or --canon-url",
     ),
     (
         "canon_url_unsupported",

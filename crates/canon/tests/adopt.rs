@@ -180,6 +180,62 @@ fn adopt_starts_the_table_only_when_given_the_canon_url() {
 }
 
 #[test]
+fn adopt_starts_no_table_with_a_url_sync_would_refuse() {
+    let fx = Fixture::new();
+    let adopt = |dir: &Path, url: &str| {
+        let flag = format!("--canon-url={url}");
+        run_in(&fx, dir, &["adopt", "STD-09", &flag, "--json"])
+    };
+    let invalid = ("canon_url_invalid", 2);
+    for (index, (url, (code, exit))) in [
+        ("https://user:canary@example.invalid/canon", invalid),
+        ("https://canary@example.invalid/canon", invalid),
+        ("git:canary@example.invalid:canon", invalid),
+        ("ext::canary", invalid),
+        ("-canary", invalid),
+        // A pasted line break is refused earlier, as a declaration error.
+        (
+            "https://user:canary@example.invalid/canon\n",
+            ("config_invalid", 1),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = repo(&fx, &format!("refused-{index}"), None);
+        let out = adopt(&dir, url);
+        assert_eq!(
+            out.status.code(),
+            Some(exit),
+            "{url}: {}",
+            text(&out.stderr)
+        );
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{url}");
+        assert!(!text(&out.stderr).contains("canary"), "{url} was printed");
+        assert!(!dir.join("canon.toml").exists(), "{url} was written");
+    }
+    for (index, url) in [
+        "git@example.invalid:canon.git",
+        "ssh://git@example.invalid/canon",
+        "../canon",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = repo(&fx, &format!("accepted-{index}"), None);
+        let out = adopt(&dir, url);
+        assert_eq!(out.status.code(), Some(0), "{url}: {}", text(&out.stderr));
+        assert!(config(&dir).contains(url), "{url}");
+    }
+    // A declared table keeps its own URL, so the flag's is not judged.
+    let declared = repo(&fx, "declared", Some(DECLARED));
+    let out = adopt(&declared, "ext::canary");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!config(&declared).contains("canary"));
+}
+
+#[test]
 fn adopt_refuses_a_duplicate_an_undeclared_or_a_malformed_id_writing_nothing() {
     let fx = Fixture::new();
     let dir = repo(&fx, "repo", Some(DECLARED));

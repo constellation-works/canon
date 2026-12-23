@@ -44,7 +44,7 @@ canon adopt --remove STD-03 STD-04
 | `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing. When it starts a table, `adopt` checks only that the URL is not blank and holds no control character. The [URL rules](#fetch-mirroring-a-canon) apply later, at `fetch` and `sync`, so a URL with embedded credentials is written as given. Without an `[adopt]` table, adding ids without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
+When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing. When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later. Without an `[adopt]` table, adding ids without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
 
 Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`. On the command line, both are usage errors (`usage_error`, exit 2).
 
@@ -96,6 +96,7 @@ Every refusal below leaves `canon.toml` unchanged:
 | `path_link` | 1 | `canon.toml` is a symbolic link |
 | `concurrent_edit` | 1 | Repository lock is held or `canon.toml` changed before rename |
 | `config_invalid` | 1 | Existing `canon.toml` does not parse, its `standards` cannot be edited in place, or a new table's `--canon-url` is blank or holds a control character |
+| `canon_url_invalid` | 2 | A new table's `--canon-url` starts with `-`, embeds credentials, escapes its authority or names a remote helper |
 | `format_unsupported` | 1 | `[adopt]` or `[canon]` declares a format other than 1 |
 | `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl` |
 
