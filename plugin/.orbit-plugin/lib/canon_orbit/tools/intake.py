@@ -11,7 +11,8 @@ in the canon's own words and writes it with the `canon amend` command in its own
 ordinary agent work that needs no plugin tool (RB-22 step 2b). With `amend_approval = "text"` that
 answer is not enough: the amend task is filed on hold until the owner approves the exact text, so
 no automatic run starts it. Filed pairs are recorded under plugin
-state, and the tasks are found again by title, so a lost reply files nothing twice.
+state, and the tasks are found again by the tag that carries the item's id, so a lost reply files
+nothing twice.
 
 A relay list whose `pulled_at` is older than its freshness limit is stale: the relay has
 published no fresh list in that time. A powered-off relay is one cause, expected when its owner is
@@ -29,6 +30,7 @@ from ..errors import ToolError
 from ..inbox_backend import is_item_id
 
 TAGS = ["standards", "canon-intake"]
+ITEM_TAG = "canon-item:"
 # Orbit's tags that keep automatic approval and automatic admission off a task.
 HOLD_TAGS = ["no-auto-approve", "no-drain"]
 AMEND_HOLD = {
@@ -44,6 +46,8 @@ STATE_DIRECTORY = "intake"
 STALE_RELAY = "scribe_relay_stale"
 DECIDE = "Canon correction %s: decide"
 AMEND = "Canon correction %s: amend"
+# A task filed before the item tag existed has only its title to go by. Drop this once every open
+# correction's tasks carry the tag.
 _TITLE = re.compile(r"^Canon correction (\S+): (decide|amend)$")
 
 DECISION_TEXT = """\
@@ -167,8 +171,8 @@ def _file_all(ctx, items, state):
             waiting.append(item_id)
             continue
         record = state.setdefault(item_id, {})
-        record.setdefault("decision", known.get((item_id, "decide")))
-        record.setdefault("amend", known.get((item_id, "amend")))
+        record["decision"] = record.get("decision") or _known(known, item_id, "decide")
+        record["amend"] = record.get("amend") or _known(known, item_id, "amend")
         if not record["decision"]:
             record["decision"] = _add(ctx, decision_payload(item, crew))
         if not record["amend"]:
@@ -191,15 +195,35 @@ def _complete(record):
 
 
 def _known_tasks(ctx):
-    """`{(item id, decide|amend): task id}` from the tasks this intake filed, any status."""
+    """`{item tag, or (item id, decide|amend) for a task without one: task id}` from the tasks this
+    intake filed, any status."""
     listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake"], "limit": LIST_LIMIT,
-                                                "fields": ["id", "title"]})
+                                                "fields": ["id", "title", "tags"]})
     known = {}
     for task in listed.get("tasks") or ():
+        if not task.get("id"):
+            continue
+        tags = [tag for tag in task.get("tags") or () if tag.startswith(ITEM_TAG)]
+        for tag in tags:
+            known.setdefault(tag, task["id"])
         match = _TITLE.match(task.get("title") or "")
-        if match and task.get("id"):
+        if match and not tags:
             known.setdefault((match.group(1), match.group(2)), task["id"])
     return known
+
+
+def _known(known, item_id, part):
+    return known.get(item_tag(item_id, part)) or known.get((item_id, part))
+
+
+def item_tag(item_id, part):
+    """The tag that names the item and which of its two tasks this is.
+
+    Orbit stores tags in lower case, so a digest of the exact id keeps ids that differ only in
+    case apart.
+    """
+    digest = hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:12]
+    return "%s%s:%s:%s" % (ITEM_TAG, part, item_id.lower(), digest)
 
 
 def _add(ctx, payload):
@@ -235,7 +259,7 @@ def decision_payload(item, crew):
         "title": DECIDE % item["id"],
         "description": DECISION_TEXT + "\n" + "\n".join(_facts(item)) + "\n",
         "acceptance_criteria": list(DECISION_CRITERIA),
-        "tags": TAGS + ["no-diff-expected"],
+        "tags": TAGS + [item_tag(item["id"], "decide"), "no-diff-expected"],
         "crew": crew,
         "type": "chore",
         "complexity": "low",
@@ -254,7 +278,7 @@ def amend_payload(item, decision_id, approval="decision"):
         "title": AMEND % item["id"],
         "description": AMEND_TEXT.format(item=item["id"]) + "\n" + "\n".join(facts[:4]) + "\n",
         "acceptance_criteria": list(AMEND_CRITERIA),
-        "tags": list(TAGS),
+        "tags": TAGS + [item_tag(item["id"], "amend")],
         "relations": [{"type": "blocked_by", "target": decision_id}],
         "context_files": ["file:canon.toml"],
         "type": "chore",

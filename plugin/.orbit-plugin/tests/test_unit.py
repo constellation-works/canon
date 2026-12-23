@@ -490,6 +490,39 @@ class ItemIds(unittest.TestCase):
             self.assertRegex(command, r"( -- |--item=)FR-0001$")
 
 
+    def test_a_lost_add_reply_files_nothing_twice(self):
+        """Orbit files the task and the reply is lost, once for each task of the pair."""
+        for lost in (1, 2):
+            with self.subTest(lost=lost):
+                tasks, state = [], {}
+
+                def call(tool, payload, tasks=tasks, lost=lost):
+                    if tool == "orbit.task.list":
+                        return {"tasks": list(tasks)}
+                    tasks.append(dict(payload, id="T-%d" % (len(tasks) + 1)))
+                    if len(tasks) == lost and not call.failed:
+                        call.failed = True
+                        raise ToolError("orbit_callback_failed", "no reply")
+                    return {"id": tasks[-1]["id"]}
+
+                call.failed = False
+                ctx = mock.Mock(config={"decision_crew": "owner", "amend_approval": "decision"})
+                ctx.orbit.call.side_effect = call
+                with self.assertRaises(ToolError):
+                    intake._file_all(ctx, [{"id": "FR-0001"}], state)
+                state = json.loads(json.dumps(state))
+                filed = intake._file_all(ctx, [{"id": "FR-0001"}], state)["filed"]
+                self.assertEqual(filed, [{"item": "FR-0001", "decision_task": "T-1",
+                                          "amend_task": "T-2"}])
+                self.assertEqual(len(tasks), 2)
+
+    def test_an_item_tag_keeps_ids_apart_that_differ_only_in_case(self):
+        tags = {intake.item_tag(item, part).lower()
+                for item in ("FR-0001", "fr-0001") for part in ("decide", "amend")}
+        self.assertEqual(len(tags), 4)
+        self.assertEqual(intake.item_tag("FR-0001", "amend"),
+                         intake.item_tag("FR-0001", "amend").lower())
+
     def test_amend_approval_is_decision_or_text(self):
         self.assertEqual(context.resolve_config({})["amend_approval"], "decision")
         self.assertEqual(context.resolve_config({"amend_approval": "text"})["amend_approval"], "text")
