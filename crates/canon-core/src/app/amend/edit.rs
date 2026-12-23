@@ -1005,7 +1005,7 @@ fn check_lint(
         .collect();
     // A live foresight answer that cites a rule this change retires or
     // merges away would leave the canon unlintable.
-    problems.extend(canon.broken_answers(&tree, &read.id));
+    problems.extend(canon.broken_answers(&tree, &canon.declaration, &read.id));
     let main = after.get(&read.part.rules).map_or("", String::as_str);
     let defined: Vec<standard::Rule> = part_names(read)
         .iter()

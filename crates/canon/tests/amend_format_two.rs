@@ -370,6 +370,37 @@ fn retire_standard_needs_every_number_the_standard_defined() {
     assert!(!taken.contains("changed"), "{taken}");
 }
 
+#[test]
+fn transfer_and_retire_standard_refuse_to_orphan_a_foresight_answer() {
+    let canon = Canon::new(|dir| {
+        std::fs::write(
+            dir.join("standards/foresight.toml"),
+            "[Q-secrets-1]\nrule = \"STD-02 §R2\"\n",
+        )
+        .unwrap();
+    });
+    let transfer = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2,
+        "rule": "R2", "to": "STD-01", "cluster": "Body", "changelog": "moved."});
+    let error = canon.refused("canon_invalid", &transfer);
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains("[Q-secrets-1] STD-02 §R2 is retired"),
+        "{message}"
+    );
+    let retire = json!({"op": "retire-standard", "standard": "STD-02", "expect_version": 2,
+        "successors": {"R1": [], "R2": [], "R3": []}, "changelog": "c."});
+    let error = canon.refused("canon_invalid", &retire);
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.contains("[Q-secrets-1] STD-02 §R2 names a rule of STD-02, which is retired"),
+        "{message}"
+    );
+    // A transfer that leaves the cited rule live is still written.
+    let keep = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2,
+        "rule": "R3", "to": "STD-01", "cluster": "Body", "changelog": "moved."});
+    canon.amend(&keep);
+}
+
 /// The fixture with `STD-02` standing as `STD-11`, and a retired `STD-08`
 /// whose last text, at version 4, is under `retired/`.
 fn before_the_renumbering(dir: &Path) {

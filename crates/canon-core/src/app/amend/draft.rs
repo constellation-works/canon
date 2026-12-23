@@ -173,9 +173,11 @@ impl Draft {
 
     /// Lint the draft and write it. An error the lint finds in a standard
     /// of `books` or under a name of `names` refuses the change, as does
-    /// any error the canon did not have before it, and a rule that `HEAD`
-    /// defines and the draft dropped or brought back. Returns each file
-    /// written, relative to the root.
+    /// any error the canon did not have before it, a rule that `HEAD`
+    /// defines and the draft dropped or brought back, and a foresight
+    /// answer the draft newly leaves citing a rule of an affected standard
+    /// that is retired or gone. Returns each file written, relative to the
+    /// root.
     pub(super) fn publish(&self, books: &[&Book], names: &[&str]) -> Result<Vec<String>, Error> {
         let before = lint::canon(&self.canon.config, &self.canon.tree).problems;
         let affected: BTreeSet<&str> = books
@@ -193,6 +195,21 @@ impl Draft {
             .collect();
         for book in books {
             problems.extend(self.dropped(book));
+        }
+        // A foresight answer citing a rule this change retires or removes
+        // would leave the canon unlintable. A name that was no live standard
+        // before (a renumbering's new id) has no citation to compare against.
+        let declaration = self
+            .declaration()
+            .unwrap_or_else(|_| self.canon.declaration.clone());
+        let live: BTreeSet<String> = self.canon.directories().0.keys().cloned().collect();
+        for standard in &affected {
+            if live.contains(*standard) {
+                problems.extend(
+                    self.canon
+                        .broken_answers(&self.tree, &declaration, standard),
+                );
+            }
         }
         if let Some(first) = problems.first() {
             return Err(Error::Unclean {
