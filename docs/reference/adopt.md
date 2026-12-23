@@ -126,11 +126,13 @@ In a mirror, `--to HEAD` and its alias `--to @` (with suffixes such as `--to @~1
 
 `fetch` runs `git` with your own git configuration and an allow-listed environment so your credential helpers and SSH keys work: `PATH`, `HOME`, `USER`, `LOGNAME`, the SSH agent and askpass variables (`SSH_AUTH_SOCK`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`), the proxy variables, and the certificate variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`).
 
-Accepted URL forms are `https://`, `ssh://`, `git://` and the SSH shorthand `[user@]host:path`, where `host` may be a bracketed IPv6 address such as `[::1]`. `fetch`, and `sync` without `--canon`, refuse a local path, `file://` URL or remote helper (`canon_url_unsupported`, exit 2); read a local clone with `canon sync --canon <dir>` instead.
+Accepted URL forms are `https://`, `ssh://`, `git://` and the SSH shorthand `[user@]host:path`, where `host` may be a bracketed IPv6 address such as `[::1]`. `fetch`, `sync` without `--canon`, and `sync` with `--mirrors` (even with `--canon`) refuse a local path or `file://` URL with `canon_url_unsupported` (exit 2). A remote helper is `canon_url_unsupported` in `fetch` and `sync` without `--canon`, and `canon_url_invalid` once `--canon` is given. To read a local clone, run `canon sync --canon <dir>` without `--mirrors`.
 
 Keep credentials out of `[adopt] canon`. Use a Git credential helper for HTTPS and omit even a username from the URL. SSH accepts login names such as `git@host:org/canon.git`. Passwords and percent escapes in the authority (the login, host and port) are refused with `canon_url_invalid`, including with `sync --canon`. Git receives accepted URLs as arguments and stores the clone URL in the mirror.
 
-A URL starting with `-` or containing a control character is refused with `canon_url_invalid` (exit 2), as is, when a mirror is used, one that yields no directory name. An empty or blank URL is refused earlier, as a declaration error (`config_invalid`, exit 1). A mirror without exactly one `remote.origin.url` matching `[adopt] canon` is refused (`mirror_mismatch`) by both `fetch` and `sync`, except `sync --canon`, which reads no mirror.
+A URL starting with `-` or containing a control character is refused with `canon_url_invalid` (exit 2), as is, when a mirror is used, one that yields no directory name. An empty or blank URL is refused earlier, as a declaration error (`config_invalid`, exit 1).
+
+A mirror without exactly one `remote.origin.url` matching `[adopt] canon` is refused (`mirror_mismatch`) by `fetch` and by every `sync` that reads a mirror: `sync` without `--canon`, and `sync` with `--mirrors` even when it also has `--canon`. `sync --canon` without `--mirrors` reads no mirror.
 
 The default commit a sync vendors is the remote's `HEAD`: a symbolic `HEAD`, or a detached `HEAD` at the tip of exactly one branch, which Git infers. When the remote has none (empty, unborn, dangling, or detached at zero or multiple branch tips), initial fetches and updates succeed with `commit: null` and clear any earlier default until the remote has one again.
 
@@ -206,7 +208,7 @@ It asks the `[adopt] canon` URL whether the commit is advertised by a branch (`r
 
 The check runs `git` with your git configuration and the same allow-listed environment as `fetch`, under a 300-second deadline per call. It runs `git ls-remote`. When the commit is not itself an advertised tip and the mirror or `--canon` clone lacks one, it fetches those refs' objects without writing any ref, tag or `FETCH_HEAD`.
 
-This check applies with `--canon` and `--to` as well, so an unpushed commit in a local canon clone is refused. With `--canon`, a local path URL is read like any other URL, and a relative one resolves from the `--canon` directory; without `--canon`, the mirror refuses unsupported URL forms earlier as `canon_url_unsupported`. A remote helper (`<helper>::`, where `::` appears before any `/` or `[`) is never read.
+This check applies with `--canon` and `--to` as well, so an unpushed commit in a local canon clone is refused. With `--canon` and no `--mirrors`, a local path URL is read like any other URL, and a relative one resolves from the `--canon` directory; without `--canon`, the mirror refuses unsupported URL forms earlier as `canon_url_unsupported`. With `--mirrors`, `sync` asks no URL, so this check does not run (see [Without a network](#without-a-network)). A remote helper (`<helper>::`, where `::` appears before any `/` or `[`) is never read.
 
 | Outcome | Code | Effect on adopter and clone |
 |---|---|---|
@@ -218,11 +220,13 @@ A commit that an advertised branch or tag reaches is accepted from a shallow clo
 
 #### Without a network
 
-With `--mirrors <DIR>`, `sync` asks no URL. It finds the mirror of `[adopt] canon` in `DIR` and accepts the commit only if one of the source's branches or tags reached it at the last `canon fetch`. It only reads `DIR`. The refs of the `--canon` clone are never used for this.
+With `--mirrors <DIR>`, `sync` asks no URL, with or without `--canon`. It finds the mirror of `[adopt] canon` in `DIR` and accepts the commit only if one of the source's branches or tags reached it at the last `canon fetch`. It only reads `DIR`. The refs of the `--canon` clone are never used for this; with `--canon`, the commit is still read from that clone.
 
 | Outcome | Code |
 |---|---|
+| `[adopt] canon` is a local path, `file://` URL or remote helper, which no mirror holds (with `--canon`, a remote helper is `canon_url_invalid`) | `canon_url_unsupported` |
 | No mirror of the canon in `DIR`, or one that does not say when it was fetched, such as one an older `canon` fetched | `canon_not_fetched` |
+| The mirror's `remote.origin.url` is not `[adopt] canon` | `mirror_mismatch` |
 | No branch or tag reached the commit at the last fetch | `canon_commit_not_fetched` |
 | A shallow mirror cannot prove reachability | `shallow_clone` |
 

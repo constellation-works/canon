@@ -376,10 +376,12 @@ pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it can
 check runs `git` in the operator's profile and, when the mirror or `--canon` clone lacks an
 advertised tip, fetches those objects into it, writing no ref, tag or `FETCH_HEAD`, so a refusal
 leaves the adopter untouched but may leave new objects in the source clone. A
-caller with no network passes `--mirrors <dir>`: the check then reads the URL's mirror there, as of
-the last `canon fetch`, and refuses `canon_not_fetched` without one and
-`canon_commit_not_fetched` for a commit it does not show on a branch or tag. A
-shallow clone whose history cannot show a branch or tag reaching the commit is refused as
+caller with no network passes `--mirrors <dir>`, with or without `--canon`: the check then asks no
+URL and reads the URL's mirror there, as of the last `canon fetch`. It refuses `canon_not_fetched`
+without one, `mirror_mismatch` for one cloned from another URL, `canon_url_unsupported` for a local
+path or `file://` URL, which no mirror holds, and `canon_commit_not_fetched` for a commit it does
+not show on a branch or tag. Without `--mirrors`, a sync with `--canon` reads no mirror and asks the
+URL. A shallow clone whose history cannot show a branch or tag reaching the commit is refused as
 undecided (`shallow_clone`), never as unpublished.
 
 Three properties are part of the design:
@@ -422,14 +424,18 @@ As built, settled by formation-0-capt:
   inferable default (empty, unborn, dangling, or detached at no branch tip or
   at several), it clears `origin/HEAD` instead of keeping an earlier default.
   Transport failures still fail the fetch.
-  `fetch` and `sync` refuse a mirror whose `remote.origin.url` is not the declared URL
+  `fetch`, and each `sync` that reads a mirror (without `--canon`, or with `--mirrors` even
+  with `--canon`), refuses a mirror whose `remote.origin.url` is not the declared URL
   (`mirror_mismatch`).
-- **Transports.** A canon URL that `fetch`, or a sync without `--canon`, reads must be
+- **Transports.** A canon URL that `fetch`, a sync without `--canon`, or a sync with `--mirrors` reads must be
   `https://`, `ssh://`, `git://` or the ssh form `[user@]host:path` (its host may be a bracketed IPv6 address, `[::1]`), checked before any
   `git` runs; a local path, `file://` or a remote helper
   (`fd::`, `<helper>::`) is refused (`canon_url_unsupported`). A local clone is read with
   `--canon <dir>`, which `fetch` never touches; the provenance check below may still add objects
-  to that clone. With `--canon`, publication also accepts local paths.
+  to that clone. With `--canon` and no `--mirrors`, publication also accepts local paths. With
+  `--mirrors`, the URL's mirror is read even with `--canon`, so a local path or `file://` URL is
+  refused as `canon_url_unsupported`, and a remote helper as `canon_url_invalid`, which the
+  `--canon` URL check refuses first.
   All declarations must omit passwords and HTTPS userinfo. Use Git credential
   helpers for HTTPS. SSH permits a login name. Percent escapes in the authority
   are refused. Invalid addresses, including remote helpers with `--canon`,
@@ -469,8 +475,8 @@ As built, settled by formation-0-capt:
 
 Four choices set new surface; the owner settled them in formation request
 req-g-11-9b22c144 (option a). The default commit is the mirror's
-`origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync with no mirror is refused
-(`canon_not_fetched`): a sync never fills a mirror or moves its refs; its provenance check may
+`origin/HEAD`, or `HEAD` of `--canon <dir>`, and a sync that must read a mirror with none is
+refused (`canon_not_fetched`): a sync never fills a mirror or moves its refs; its provenance check may
 add objects to one. A fetch's `git`, and the `git` of
 a sync's provenance check (which may fetch advertised objects into the mirror or `--canon`
 clone, never a ref), run in the operator's profile

@@ -42,7 +42,7 @@ Under `[plugins.canon]`:
 |---|---|---|
 | `canon_root` | `""` | The canon's git checkout on this host. Unset, `status`, `drift`, `sync` and `intake` answer `not_configured` |
 | `canon_ref` | `origin/agent-main` | The ref the canon is read at |
-| `canon_mirrors` | `/var/tmp` (unset) | Absolute path of the `canons` directory that `canon fetch` fills on this host, such as `/home/<user>/.canon/canons`. `canon.sync` confirms commits there. Without it, `canon.sync` works only for a canon at a local path, because the plugin has no network |
+| `canon_mirrors` | `/var/tmp` (unset) | Absolute path of the `canons` directory that `canon fetch` fills on this host, such as `/home/<user>/.canon/canons`. `canon.sync` confirms commits there. Without it, `canon.sync` works only for a canon at a local path, because the plugin has no network. Leave it unset for a canon declared at a local path: once it is set, the plugin passes `--mirrors` on every `canon.sync`, and canon refuses a local path under `--mirrors` with `canon_url_unsupported`, so each sync fails until it is unset |
 | `clones` | `/var/tmp` (unset) | The directory holding each adopter's clone at `<clones>/<name>`; `drift` needs it |
 | `decision_crew` | `""` | The human crew a correction's decision task is filed on; `intake` needs it |
 | `amend_approval` | `decision` | What the owner approves before a correction's amend task may run. `decision`: the answer on the decision task. `text`: the exact text; `intake` files each amend task on hold, tagged `no-auto-approve` and `no-drain`, so no automatic run starts it. `text` needs Orbit 0.61.0 or later |

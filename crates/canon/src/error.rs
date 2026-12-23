@@ -82,7 +82,7 @@ const HINTS: &[(&str, &str)] = &[
     ),
     (
         "canon_url_unsupported",
-        "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>'",
+        "set [adopt] canon in canon.toml to an https://, ssh:// or git:// URL, or host:path; to read a local clone, run 'canon sync --canon <dir>' without --mirrors",
     ),
     (
         "check_cannot_run",
