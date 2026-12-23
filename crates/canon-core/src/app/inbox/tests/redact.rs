@@ -152,11 +152,7 @@ fn a_header_credential_is_masked_however_the_header_is_written() {
         ("Authorization: token <>", "0123456789abcdef"),
         ("\"Authorization\": \"ApiKey <>\"", "abc123def456"),
         ("Authorization: Bearer token <>", "alphabetic-token"),
-        // A header without a credential before one that has it.
-        (
-            "Authorization: Bearer Authorization: Bearer <>",
-            "alphabetic-token",
-        ),
+        ("Authorization: Bearer <>", "secret-authorization"),
     ] {
         let mask = &"***"[..credential.len().min(3)];
         assert_eq!(
@@ -164,6 +160,24 @@ fn a_header_credential_is_masked_however_the_header_is_written() {
             form.replace("<>", mask)
         );
     }
+    // A header inside what the header before it masks still has its own.
+    for name in ["Authorization: ", "Proxy-Authorization: ", "Authorization="] {
+        let text = format!("Authorization: Bearer {name}Bearer alphabetic-token");
+        let masked = redactor().text(&text);
+        assert!(!masked.contains("alphabetic"), "{text}: {masked}");
+    }
+}
+
+#[test]
+fn a_long_run_of_headers_is_scanned_once() {
+    // Each header stands in the run of the one before it: a scan that reads
+    // the run again for each takes minutes at this size.
+    let basic = "-authorization=basic=".repeat(100_000);
+    assert_eq!(redactor().text(&basic), basic);
+    let bearer = "-authorization=bearer=".repeat(100_000);
+    assert_eq!(redactor().text(&bearer), "-authorization=bearer=***");
+    let spaced = "authorization: basic ".repeat(100_000);
+    assert_eq!(redactor().text(&spaced), spaced);
 }
 
 #[test]

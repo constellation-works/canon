@@ -126,6 +126,39 @@ impl Shape {
     }
 }
 
+/// The latest run of token characters read. Header names and separators can
+/// stand inside one run, so each header in it asks about a later part of the
+/// same run; remembering it keeps the scan linear.
+#[derive(Default)]
+struct Runs {
+    start: usize,
+    end: usize,
+    /// Where the run's last digit and last capital are.
+    digit: Option<usize>,
+    capital: Option<usize>,
+}
+
+impl Runs {
+    /// Where the run at `from` in `text` ends, and whether it looks generated
+    /// rather than written: at least [`MIN_VALUE_CHARS`] long, with a digit or
+    /// a capital after its first letter.
+    fn at(&mut self, text: &str, from: usize) -> (usize, bool) {
+        if !(self.start..self.end).contains(&from) {
+            let token = &text.as_bytes()[from..from + run(&text[from..])];
+            let last = |is: fn(&u8) -> bool| token.iter().rposition(is).map(|at| from + at);
+            *self = Self {
+                start: from,
+                end: from + token.len(),
+                digit: last(u8::is_ascii_digit),
+                capital: last(u8::is_ascii_uppercase),
+            };
+        }
+        let generated =
+            self.digit.is_some_and(|at| at >= from) || self.capital.is_some_and(|at| at > from);
+        (self.end, generated && self.end - from >= MIN_VALUE_CHARS)
+    }
+}
+
 /// The redactor: the live values it masks, and the shapes it always masks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Redactor {
@@ -220,13 +253,18 @@ fn mask_for(len: usize) -> &'static str {
 /// the header is quoted, spaced or folded (see [`credential`]).
 fn mask_authorization(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
+    let mut runs = Runs::default();
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for (start, _) in lower.match_indices(NAME) {
-        if start < last || text[..start].chars().next_back().is_some_and(word) {
+        if text[..start].chars().next_back().is_some_and(word) {
             continue;
         }
-        if let Some(secret) = credential(text, &lower, start + NAME.len()) {
+        // A name inside a run already masked still starts a header, whose
+        // credential may stand after that run.
+        if let Some(secret) = credential(text, &lower, start + NAME.len(), &mut runs)
+            .filter(|secret| secret.start >= last)
+        {
             out.push_str(&text[last..secret.start]);
             out.push_str(mask_for(secret.len()));
             last = secret.end;
@@ -243,8 +281,13 @@ fn mask_authorization(text: &str) -> String {
 /// the scheme, so the credential is the run after the last of them.
 ///
 /// After `Bearer` any run is the credential. After another scheme, or after a
-/// comma, the words can be prose, so the run must look like one ([`random`]).
-fn credential(text: &str, lower: &str, name_end: usize) -> Option<std::ops::Range<usize>> {
+/// comma, the words can be prose, so the run must look like one ([`Runs`]).
+fn credential(
+    text: &str,
+    lower: &str,
+    name_end: usize,
+    runs: &mut Runs,
+) -> Option<std::ops::Range<usize>> {
     let named = lower[name_end..].trim_start_matches(QUOTES);
     let quoted = named.len() < lower.len() - name_end;
     let value = named
@@ -265,18 +308,18 @@ fn credential(text: &str, lower: &str, name_end: usize) -> Option<std::ops::Rang
             // Nothing sets it off from what follows: it is the token itself.
             break;
         }
-        if next == end || run(&lower[next..]) == 0 {
+        if next == end || !lower[next..].starts_with(run_char) {
             return None;
         }
         certain = (certain || scheme == BEARER) && !lower[end..next].contains(',');
         from = next;
         first = false;
     }
-    let len = run(&lower[from..]);
-    // The next header's name is not this one's credential.
-    let named = lower[from..from + len].ends_with(NAME);
-    let found = !first && !named && len > 0 && (certain || random(&text[from..from + len]));
-    found.then_some(from..from + len)
+    if first {
+        return None;
+    }
+    let (end, random) = runs.at(text, from);
+    (end > from && (certain || random)).then_some(from..end)
 }
 
 /// Where the gap after a scheme word that ends at `end` ends: spaces, tabs,
@@ -303,16 +346,12 @@ fn gap_end(text: &str, end: usize) -> usize {
 
 /// How many bytes at the start of `text` can be part of a header's token.
 fn run(text: &str) -> usize {
-    text.find(|ch: char| !(ch.is_ascii_alphanumeric() || "._~+/=-".contains(ch)))
-        .unwrap_or(text.len())
+    text.find(|ch| !run_char(ch)).unwrap_or(text.len())
 }
 
-/// Whether `token` looks generated rather than written: at least
-/// [`MIN_VALUE_CHARS`] long, with a digit or a capital after its first letter.
-fn random(token: &str) -> bool {
-    token.len() >= MIN_VALUE_CHARS
-        && (token.bytes().any(|byte| byte.is_ascii_digit())
-            || token.bytes().skip(1).any(|byte| byte.is_ascii_uppercase()))
+/// Whether `ch` can be part of a header's token.
+fn run_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || "._~+/=-".contains(ch)
 }
 
 /// `text` with the token of each `Bearer <token>` outside a header masked. The
