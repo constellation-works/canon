@@ -4,7 +4,7 @@ reader: Developers and operators connecting an MCP client to canon.
 question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 ---
 
 # MCP server
@@ -57,7 +57,7 @@ The tools, in the order `tools/list` returns them:
 
 ## Parameters and responses
 
-Each tool accepts its command's arguments as JSON fields and returns the same JSON object that `--json` prints. Three tools differ from the CLI so a client cannot point the server at arbitrary local files or programs:
+Each tool accepts its command's arguments as JSON fields and returns the same JSON object that `--json` prints. For a call without arguments, leave `arguments` out or send `{}`: `null` is refused with the protocol error `-32602`, and no tool runs. Three tools differ from the CLI so a client cannot point the server at arbitrary local files or programs:
 
 | Tool | Difference from CLI |
 |---|---|
