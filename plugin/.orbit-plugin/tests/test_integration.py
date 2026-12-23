@@ -787,13 +787,34 @@ exec '%s' "$@"
         again = self.ok(self.canon_dir, "intake")
         self.assertEqual((again["filed"], again["already"]), ([], [pair["item"]]))
 
+    def test_intake_finds_its_tasks_without_its_record_or_their_titles(self):
+        self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
+                                  "correction": {"quote": "a URL is fine", "source": "chat"}})
+        [pair] = self.ok(self.canon_dir, "intake")["filed"]
+
+        def again(change):
+            db = self.load_db()
+            for task in db["tasks"]:
+                change(task)
+            self.save_db()
+            shutil.rmtree(os.path.join(self.state, "intake"))
+            self.assertEqual(self.ok(self.canon_dir, "intake")["filed"], [pair])
+            self.assertEqual(len(self.load_db()["tasks"]), 2)
+
+        titles = {task["id"]: task["title"] for task in self.load_db()["tasks"]}
+        again(lambda task: task.update(title="renamed by a person"))
+        # Tasks filed before the item tag existed carry only their title.
+        again(lambda task: task.update(title=titles[task["id"]],
+                                       tags=["standards", "canon-intake"]))
+
     def test_intake_holds_the_amend_task_when_the_owner_approves_the_text(self):
         correction = {"rule": "STD-01@1 §R1", "correction": {"quote": "a URL is fine",
                                                              "source": "chat"}}
         self.ok(self.app, "gap", dict(correction, text="Ids may be URLs."))
         [free] = self.ok(self.canon_dir, "intake")["filed"]
         free = self.task(free["amend_task"])
-        self.assertEqual(free["tags"], ["standards", "canon-intake"])
+        self.assertEqual(free["tags"][:2], ["standards", "canon-intake"])
+        self.assertFalse({"no-auto-approve", "no-drain"} & set(free["tags"]))
         self.assertNotIn("hold", free)
         self.assertNotIn("on hold", free["description"])
 
@@ -801,8 +822,7 @@ exec '%s' "$@"
         self.ok(self.app, "gap", dict(correction, text="Ids may be paths."))
         [pair] = self.ok(self.canon_dir, "intake")["filed"]
         held = self.task(pair["amend_task"])
-        self.assertEqual(held["tags"],
-                         ["standards", "canon-intake", "no-auto-approve", "no-drain"])
+        self.assertEqual(held["tags"][-2:], ["no-auto-approve", "no-drain"])
         self.assertIn("approve the exact text", held["hold"]["reason"])
         self.assertEqual(set(held["hold"]), {"reason", "until"})
         self.assertIn("show the owner the complete diff, and stop", held["description"])

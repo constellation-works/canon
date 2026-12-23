@@ -490,6 +490,13 @@ class ItemIds(unittest.TestCase):
             self.assertRegex(command, r"( -- |--item=)FR-0001$")
 
 
+    def test_an_item_tag_keeps_ids_apart_that_differ_only_in_case(self):
+        tags = {intake.item_tag(item, part).lower()
+                for item in ("FR-0001", "fr-0001") for part in ("decide", "amend")}
+        self.assertEqual(len(tags), 4)
+        self.assertEqual(intake.item_tag("FR-0001", "amend"),
+                         intake.item_tag("FR-0001", "amend").lower())
+
     def test_amend_approval_is_decision_or_text(self):
         self.assertEqual(context.resolve_config({})["amend_approval"], "decision")
         self.assertEqual(context.resolve_config({"amend_approval": "text"})["amend_approval"], "text")

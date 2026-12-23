@@ -107,7 +107,8 @@ def task_add(db, request):
                  "requires operator or runner capability and cannot be called by "
                  "agent_implement (invalid_input)" % tool)
     task = dict(request, id="T-%d" % (len(db["tasks"]) + 1), status="backlog", comments=[])
-    task.setdefault("tags", [])
+    # Orbit stores tags in lower case.
+    task["tags"] = [tag.lower() for tag in task.get("tags") or ()]
     db["tasks"].append(task)
     return {"id": task["id"], "title": task["title"], "status": task["status"]}
 
