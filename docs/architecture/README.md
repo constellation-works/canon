@@ -4,7 +4,7 @@ summary: How one canon invocation flows end to end through the three crates, wit
 reader: "Someone tracing a canon CLI or MCP invocation from entry to output"
 question: "How does one canon command flow through the three crates, and where is each crate documented?"
 created_date: 2026-11-25
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Architecture overview
@@ -33,7 +33,7 @@ One CLI invocation runs through seven stages, from process arguments to bytes on
 4. **Execute.** The command handler maps parsed arguments to its app's `Command` and calls `app::<app>::exec`, forwarding to the kit's chokepoint, `cw_app::exec`. The chokepoint writes the audit start line for a mutating command, runs the app's flow, and returns the outcome with its pending audit record.
 5. **Store work.** `inbox` uses either `canon-store` or a configured command backend; `setup` records installation receipts in `canon-store`. Store-backed flows read through `Store::read` (or `read_before_write`), decide with pure rules, and commit in one `Store::write` transaction using private record repositories, except `setup`: it commits its decision in one `Store::write` before file writes (`Decision::start` → `setup().decide`), then publishes the receipt rows and retires the decision in a second `Store::write` after file writes (`Decision::apply` → `setup().replace`).
 6. **Repository work.** Repository-focused flows read and write working trees, git objects, and scripts; they use `Store` for named locks or host config. `status`, `upkeep`, and `health` also read inbox data through the inbox app.
-7. **Render and settle.** The handler turns the outcome into a payload, renders it through the sink (a table, tab-separated lines, or JSON), and then settles the audit record (printing any `AuditWarning`). Failures go to stderr through the kit's error report, with the exit code their kind calls for.
+7. **Render and settle.** The handler turns the outcome into a payload, renders it through the sink (a table, tab-separated lines, a text view, or JSON), and then settles the audit record (printing any `AuditWarning`). Failures go to stderr through the kit's error report, with the exit code their kind calls for.
 
 ### MCP server invocations
 
