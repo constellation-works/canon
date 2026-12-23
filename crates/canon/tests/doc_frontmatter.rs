@@ -1348,25 +1348,33 @@ import errno, os, runpy, signal, subprocess, sys
 scenario = sys.argv[2]
 real_killpg = os.killpg
 real_popen = subprocess.Popen
+children = []
 shows = {}
 sweeps = []
 def spawn(*args, **kwargs):
     child = real_popen(*args, **kwargs)
+    children.append(child.pid)
     if 'show' in child.args:
         shows[child.pid] = child
     return child
 def killpg(pid, sig):
-    if pid not in shows or sig != signal.SIGKILL:
+    if sig != signal.SIGKILL:
         return real_killpg(pid, sig)
+    if pid not in shows:
+        # `rev-parse` runs before `show` and has exited; Darwin refuses its sweep.
+        raise PermissionError(errno.EPERM, 'denied')
     assert shows[pid].returncode is None, 'signal after reap'
     sweeps.append(pid)
     if len(sweeps) == 2 and scenario != 'alive':
         real_killpg(pid, sig)
     raise PermissionError(errno.EPERM, 'synthetic sweep denial')
 def ps(args, **kwargs):
-    pid, = shows
-    helper = f'{pid + 1} {pid} S\n' if scenario == 'helper' else ''
-    return subprocess.CompletedProcess(args, 0, f'{pid} {pid} Z\n{helper}', '')
+    # The runner asks only about a group whose leader has exited: report that
+    # leader as a zombie, and add a live helper to the `show` group under `helper`.
+    rows = ''.join(f'{pid} {pid} Z\n' for pid in children)
+    if scenario == 'helper':
+        rows += ''.join(f'{pid + 1} {pid} S\n' for pid in shows)
+    return subprocess.CompletedProcess(args, 0, rows, '')
 subprocess.Popen = spawn
 subprocess.run = ps
 os.killpg = killpg
