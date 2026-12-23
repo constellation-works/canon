@@ -224,10 +224,11 @@ it imports or files anything.
   filing one key at once can both file, and the lookup reads the same search results as `list`
   (at most 1000 frictions in the calling workspace).
 - From Orbit 0.62.0 a confined backend's callbacks run on the host that started it, over a socket
-  on descriptor 4 beside the callback session on descriptor 3. The adapter passes both to `canon`
-  and `orbit`; an Orbit without the socket gets the session alone. The tests run the inbox command
-  through canon with a fake `orbit` that refuses a call missing either descriptor. Only an
-  installed adapter exercises Orbit's real socket.
+  on descriptor 4 beside the callback session on descriptor 3. The adapter passes both to `orbit`
+  and to the `canon` commands that can reach the inbox, and neither to any other `canon` command;
+  an Orbit without the socket gets the session alone. The tests run the inbox command through
+  canon with a fake `orbit` that refuses a call missing either descriptor. Only an installed
+  adapter exercises Orbit's real socket.
 - The umbrella owns the scribe relay job and its other intakes, including `work-intake`.
 
 ## Tests

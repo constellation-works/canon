@@ -42,6 +42,9 @@ INBOX_ENV = [
     "CANON_ORBIT_INBOX_SCOPE",
 ]
 INBOX_TIMEOUT_SECONDS = 60
+# The canon commands that can start the inbox command, which alone calls Orbit; `amend` does so
+# only with `--item`. A canon command that starts to read or write the inbox belongs here.
+INBOX_COMMANDS = {"gap", "health", "inbox", "status", "upkeep"}
 # Where Orbit puts the socket to the host that started the backend. Orbit fixes the number and
 # names it in no variable.
 HOST_ROUTE_FD = 4
@@ -79,7 +82,7 @@ class Canon:
         argv = [self.program, "--root", self.data_root, "--json"] + list(args)
         code, out, err = process.run(argv, stdin=stdin, cwd=cwd, env=env,
                                      timeout=min(timeout or self.timeout, self.timeout),
-                                     pass_fds=callback_fds())
+                                     pass_fds=callback_fds() if reaches_inbox(args) else ())
         payload = _payload(out)
         error, warnings = _stderr(err)
         if code == 0:
@@ -125,6 +128,13 @@ def inbox_config():
         "timeout = %d\n"
         "env = %s\n"
     ) % (json.dumps(command), INBOX_TIMEOUT_SECONDS, json.dumps(INBOX_ENV))
+
+
+def reaches_inbox(args):
+    """Whether this canon call can start the inbox command, and so needs to call Orbit."""
+    if args[0] == "amend":
+        return any(arg.startswith("--item=") for arg in args[1:])
+    return args[0] in INBOX_COMMANDS
 
 
 def callback_fds():
