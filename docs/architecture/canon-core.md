@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # canon-core
@@ -152,7 +152,7 @@ app/                 Defines one app per subject; imports composition, format, g
     draft.rs         one flow: the change checked by amend's own checks, the item's transition checked, then stored
     resolve.rs       one flow: the transition checked before the store is created, then decided again inside the write
     write.rs         one flow: a drafted item's change handed to amend; the item does not change
-    redact.rs        pure: the one redactor every inbox write and inbox-to-amend draft passes through: live secret values, bearer tokens and provider key shapes masked in free text (STD-05 R13, R14)
+    redact.rs        pure: the one redactor every inbox write and inbox-to-amend draft passes through: live secret values, header credentials, bearer tokens and provider key shapes masked in free text (STD-05 R13, R14)
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (read-only, not audited)
@@ -224,7 +224,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory (clone and fetch) and `published` (is a commit on a canon's URL); the only networked git
   history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path
-redact.rs            Masks secret values, bearer tokens and key shapes in text; imports no sibling modules.
+redact.rs            Masks secret values, header credentials and key shapes in text; imports no sibling modules.
 script/              Runs check.sh and configured programs under the kit's supervisor; imports redact.
   call.rs            Call: a program and its arguments, the caller's bytes on stdin (an inbox backend's JSON request; nothing for scribe), a deadline, capped output, only the allowed variables, and redacted bounded diagnostics
 worktree/            Reads and writes a repository's working tree beneath a root; imports format.

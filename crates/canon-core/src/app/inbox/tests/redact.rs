@@ -115,6 +115,74 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
 }
 
 #[test]
+fn a_header_credential_is_masked_however_the_header_is_written() {
+    // Each `<>` holds the credential, which is what the mask replaces.
+    for (form, credential) in [
+        ("Authorization: Bearer <>", "alphabetic-token"),
+        ("authorization:bearer <>, next", "ab"),
+        ("Proxy-Authorization: Bearer <>", "alphabetic-token"),
+        // Quotes around the name, the value or the token.
+        ("{\"Authorization\": \"Bearer <>\"}", "alphabetic-token"),
+        (
+            "{\\\"Authorization\\\": \\\"Bearer <>\\\"}",
+            "alphabetic-token",
+        ),
+        ("'Authorization': 'Bearer <>'", "alphabetic-token"),
+        ("Authorization: \"Bearer <>\"", "alphabetic-token"),
+        ("Authorization: Bearer \"<>\"", "alphabetic-token"),
+        ("authorization = \"Bearer <>\"", "alphabetic-token"),
+        (
+            ".header(\"Authorization\", \"Bearer <>\")",
+            "alphabetic-token",
+        ),
+        // Punctuation after the scheme word or its repeat.
+        ("Authorization: Bearer: <>", "alphabetic-token"),
+        ("Authorization: Bearer=<>", "alphabetic-token"),
+        ("Authorization: Bearer : bearer: <>", "alphabetic-token"),
+        ("Authorization: Bearer, <>", "abc123.def456"),
+        // Folded before or after the scheme word.
+        (
+            "Authorization:\r\n Bearer <>\r\nHost: x",
+            "alphabetic-token",
+        ),
+        ("Authorization: Bearer\n\t<>\nHost: x", "alphabetic-token"),
+        ("Authorization: Bearer bearer\r\n  <>", "alphabetic-token"),
+        // The other schemes, and a scheme word before the token.
+        ("Authorization: Basic <>", "dXNlcjpwYXNz"),
+        ("Authorization: token <>", "0123456789abcdef"),
+        ("\"Authorization\": \"ApiKey <>\"", "abc123def456"),
+        ("Authorization: Bearer token <>", "alphabetic-token"),
+        // A header without a credential before one that has it.
+        (
+            "Authorization: Bearer Authorization: Bearer <>",
+            "alphabetic-token",
+        ),
+    ] {
+        let mask = &"***"[..credential.len().min(3)];
+        assert_eq!(
+            redactor().text(&form.replace("<>", credential)),
+            form.replace("<>", mask)
+        );
+    }
+}
+
+#[test]
+fn prose_about_a_header_stays_readable() {
+    for text in [
+        "Authorization: required; authorization, bearer tokens and keys",
+        "Authorization: Bearer [REDACTED]; Authorization: Bearer: [REDACTED]",
+        "Authorization: Bearer <token>; `Authorization: Bearer` is missing",
+        "Authorization: Bearer\nHost: example.invalid",
+        "Authorization:\nHost: example.invalid",
+        "Authorization: Basic authentication, Authorization: token expired today",
+        "Authorization: Bearer, then retry; no Authorization header",
+        "preauthorization: Bearer alphabetic-token",
+    ] {
+        assert_eq!(redactor().text(text), text);
+    }
+}
+
+#[test]
 fn a_long_run_of_the_scheme_word_is_scanned_once() {
     // A scan that starts again at each repeat takes minutes at this size.
     let run = "bearer ".repeat(150_000);

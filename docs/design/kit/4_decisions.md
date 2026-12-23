@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -552,7 +552,8 @@ STD-05@1:
   captures through `Store::save_diagnostic`). The redactor masks the live
   values of the variables in `SECRET_VARS` (read from the captured `Env`, 8
   characters or more, except common words such as `credential`, and never
-  inside a longer word), `Bearer` tokens and provider key shapes (`sk-`,
+  inside a longer word), the token of an `Authorization` header, `Bearer`
+  tokens and provider key shapes (`sk-`,
   `ghp_`, `github_pat_`, `AKIA`, `xoxb-` and the like), in the item's text,
   quote, source, canon, repository and place, a rejection's reason, every
   string of a draft, and captured backend or Scribe stderr. The inventory is
