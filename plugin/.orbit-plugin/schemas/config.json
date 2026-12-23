@@ -15,6 +15,7 @@
     },
     "canon_mirrors": {
       "type": "string",
+      "pattern": "^(|/var/tmp|(/([^/.][^/]*|[.][^/.][^/]*))*/canons)$",
       "description": "Absolute path of the directory `canon fetch` fills on this host, such as /home/<user>/.canon/canons, read only. canon.sync confirms a commit there instead of asking the canon's URL; /var/tmp means unset."
     },
     "clones": {

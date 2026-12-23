@@ -61,11 +61,21 @@ class Config(unittest.TestCase):
         self.assertEqual(config["inbox_scope"], "shared")
 
     def test_a_relative_root_or_a_bad_ref_is_not_configured(self):
-        for raw in ({"canon_mirrors": "/srv/.canon"}, {"canon_root": "canon"}, {"canon_ref": "a b"}, {"inbox_scope": "all"},
-                    {"clones": 3}):
+        for raw in ({"canon_mirrors": "/srv/.canon"}, {"canon_root": "canon"},
+                    {"canon_ref": "a b"}, {"inbox_scope": "all"}, {"clones": 3}):
             with self.assertRaises(ToolError) as caught:
                 context.resolve_config(raw)
             self.assertEqual(caught.exception.code, "not_configured", raw)
+
+    def test_the_config_schema_admits_only_a_canons_directory_as_mirrors(self):
+        # Orbit applies this schema before it grants the directory.
+        config = schema.load("config")
+        for path in ("", "/var/tmp", "/home/user/.canon/canons", "/srv/canon-data/canons"):
+            self.assertEqual(schema.validate(config, {"canon_mirrors": path}), [], path)
+        for path in ("/", "/home/user", "/home/user/.canon", "/home/user/.canon/canons/..",
+                     "/srv/../etc/canons", "/srv/./canons", "/srv//canons", "~/.canon/canons",
+                     "canons", "/srv/not-canons", "/home/user/.canon/canons/"):
+            self.assertTrue(schema.validate(config, {"canon_mirrors": path}), path)
 
 
 class Scope(unittest.TestCase):

@@ -105,7 +105,7 @@ once on each host that syncs:
 1. In a checkout that adopts the canon, run `canon fetch` as the account Orbit runs this plugin
    as. It fills `~/.canon/canons`. A mirror fetched only by an older canon must be fetched again.
 2. Set `[plugins.canon] canon_mirrors` to that directory, written in full. The plugin gets it
-   read only. `canon_mirrors` must name the `canons` directory itself: the data directory above it
+   read only. Orbit refuses a value that does not end in `/canons`: the data directory above it
    holds canon's config and audit log.
 3. Run `canon fetch` again after each change published to the canon.
 
