@@ -13,12 +13,14 @@
 )]
 #![expect(
     clippy::disallowed_methods,
-    reason = "a test writes canon.toml and reads what the binary wrote"
+    clippy::disallowed_types,
+    reason = "a test writes canon.toml and config.toml and reads what the binary wrote"
 )]
 
 mod support;
 
 use cw_testkit::Goldens;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -233,6 +235,63 @@ fn adopt_starts_no_table_with_a_url_sync_would_refuse() {
     let out = adopt(&declared, "ext::canary");
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(!config(&declared).contains("canary"));
+}
+
+#[test]
+fn no_command_prints_the_line_a_malformed_declaration_breaks_on() {
+    let fx = Fixture::new();
+    let url = "https://user:canary@example.invalid/canon";
+    for (name, declared) in [
+        (
+            "unclosed",
+            format!("[adopt]\ncanon = \"{url}\nstandards = []\n"),
+        ),
+        (
+            "mistyped",
+            format!("[adopt]\ncanon = [\"{url}\"]\nstandards = []\n"),
+        ),
+        (
+            "misplaced",
+            format!("[adopt]\nstandards = \"{url}\"\ncanon = \"x\"\n"),
+        ),
+    ] {
+        let dir = repo(&fx, name, Some(&declared));
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["config", "user.name", "test"]);
+        fx.git(&dir, &["config", "user.email", "test@example.invalid"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "a declaration"]);
+        for args in [
+            &["lint", "."][..],
+            &["adopt", "STD-09"],
+            &["sync"],
+            &["fetch"],
+            &["check"],
+            &["resolve"],
+            &["due"],
+            &["status", "."],
+            &["gap", "--rule", "new", "--text", "x"],
+            &["inbox", "list", "."],
+        ] {
+            for mode in [&["--json"][..], &[]] {
+                let out = run_in(&fx, &dir, &[args, mode].concat());
+                let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
+                assert_ne!(out.status.code(), Some(0), "{name} {args:?}: {shown}");
+                assert!(!shown.contains("canary"), "{name} {args:?}: {shown}");
+                assert!(shown.contains("line 2, column"), "{name} {args:?}: {shown}");
+            }
+        }
+    }
+    // The host's own file, whose inbox command may hold a token.
+    let dir = repo(&fx, "host", None);
+    let host = fx.root().join("config.toml");
+    std::fs::write(&host, "[inbox]\ncommand = \"canary\"\n").unwrap();
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let out = run_in(&fx, &dir, &["inbox", "list", ".", "--json"]);
+    let shown = text(&out.stderr);
+    assert_ne!(out.status.code(), Some(0), "{shown}");
+    assert!(!shown.contains("canary"), "{shown}");
+    assert!(shown.contains("line 2, column"), "{shown}");
 }
 
 #[test]

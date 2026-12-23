@@ -132,11 +132,49 @@ pub(crate) fn toml_string(text: &str) -> String {
     out
 }
 
-/// A TOML parser message as one line: each run of whitespace, line breaks
-/// included, becomes one space. Callers pass the message (`err.to_string()`,
-/// with any prefix already added) and wrap the result in their own error.
-pub(crate) fn toml_error_line(message: &str) -> String {
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Why the TOML document `text` does not parse, as one line: where, and the
+/// parser's reason. Never the line itself or a string value the reason names,
+/// since either may hold a credential (STD-05 R14).
+pub(crate) fn toml_error(text: &str, err: toml::de::Error) -> String {
+    let at = err.span().map(|span| {
+        let before = text.get(..span.start).unwrap_or(text);
+        let line = before.matches('\n').count() + 1;
+        let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+        let column = before[start..].chars().count() + 1;
+        format!("TOML parse error at line {line}, column {column}: ")
+    });
+    at.unwrap_or_default() + &toml_value_error(err)
+}
+
+/// Why a TOML value already parsed does not fit its type, as [`toml_error`]
+/// says it, without a place.
+pub(crate) fn toml_value_error(mut err: toml::de::Error) -> String {
+    // Without its input, the error does not quote the line it is on.
+    err.set_input(None);
+    let message = err.to_string();
+    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    unquoted(&line)
+}
+
+/// `message` with the text of each `string "<text>"` left out: how serde
+/// names a string value of the wrong type, its quotes and backslashes escaped.
+fn unquoted(message: &str) -> String {
+    const NAMED: &str = "string \"";
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(NAMED) {
+        out.push_str(&rest[..at]);
+        out.push_str("a string");
+        let mut escaped = false;
+        let end = rest[at + NAMED.len()..].find(|ch| {
+            let closes = ch == '"' && !escaped;
+            escaped = ch == '\\' && !escaped;
+            closes
+        });
+        rest = end.map_or("", |end| &rest[at + NAMED.len() + end + 1..]);
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]

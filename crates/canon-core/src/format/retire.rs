@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 use super::config::{self, Canon, Renumbering, Retired};
-use super::{rule, toml_error_line, toml_string as quoted};
+use super::{rule, toml_error, toml_string as quoted};
 
 /// The spans the edit of `retired` needs; every other key is ignored.
 #[derive(Deserialize)]
@@ -33,7 +33,7 @@ struct SpannedCanon {
 /// read back as `entries`.
 pub fn set_retired(text: &str, entries: &[Retired]) -> Result<String, String> {
     let before = declared(text)?;
-    let spanned: Spanned = toml::from_str(text).map_err(|err| toml_error_line(&err.to_string()))?;
+    let spanned: Spanned = toml::from_str(text).map_err(|err| toml_error(text, err))?;
     let list = list(entries);
     let edited = match spanned.canon.retired {
         Some(retired) => {

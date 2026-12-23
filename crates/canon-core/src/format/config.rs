@@ -121,7 +121,7 @@ mod one {
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use super::toml_error_line;
+use super::toml_error;
 
 /// The original format, used when an adopter omits its format and when starting a new canon.
 pub const FORMAT: u32 = 1;
@@ -477,7 +477,7 @@ pub fn read(text: &str) -> Result<Config, Refusal> {
 /// Parse `canon.toml`, each table in a format from 1 to `newest`.
 pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
     let table: toml::Table =
-        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error_line(&err.to_string())))?;
+        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     let known = |found: i64| (1..=i64::from(newest)).contains(&found);
     let canon_format = match table.get("canon").and_then(toml::Value::as_table) {
         Some(canon) => {
@@ -511,9 +511,9 @@ pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
         (false, true) => toml::from_str::<one::AdoptOnly>(text).map(drop),
         (false, false) => Ok(()),
     };
-    strict.map_err(|err| Refusal::Invalid(toml_error_line(&err.to_string())))?;
+    strict.map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     let config: Config =
-        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error_line(&err.to_string())))?;
+        toml::from_str(text).map_err(|err| Refusal::Invalid(toml_error(text, err)))?;
     if let Some(canon) = &config.canon {
         if !valid_name(&canon.name) {
             return Err(Refusal::Invalid(name_rule(&canon.name)));
