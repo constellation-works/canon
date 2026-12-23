@@ -404,14 +404,10 @@ the file.
 | `workspace_not_a_checkout` | DIR is not a git checkout with a commit at `HEAD` |
 | `format_unsupported` | The canon's format is one this build does not know, or lacks the op; see below |
 
-For `create`, `add`, `change`, `retire`, `merge` and `editorial`, `canon_invalid` also refuses
-a change that would leave a `foresight.toml` answer citing a rule of the amended standard that
-is retired or gone. The problem names the question and the rule. A citation already broken
+`canon_invalid` also refuses a change that would leave a `foresight.toml` answer citing a rule
+of the amended standard that is retired or gone, including a `transfer` or a `retire-standard`
+in a format 2 canon. The problem names the question and the rule. A citation already broken
 before the change is not held against it.
-
-`transfer` and `retire-standard` do not make this check. They write even when an answer cites a
-rule they retire, and `lint` then reports `foresight_rule_retired`, so update the answer before
-you commit.
 
 Lint findings outside the amended standard are not held against a change in a format 1
 canon. In a format 2 canon, an edit is also refused for an error elsewhere that the canon did
