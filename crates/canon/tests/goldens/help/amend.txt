@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --input <FILE>  JSON change file, or - for stdin [default: none; required unless --item]
-      --item <ID>     Write this inbox item's drafted change, not --input [default: none]
+      --item <ID>     Write this inbox item's drafted change, not an input [default: none]
   -h, --help          Print help
   -V, --version       Print version
 

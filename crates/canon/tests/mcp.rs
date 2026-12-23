@@ -150,6 +150,48 @@ fn the_usage_table_lists_every_tool_and_its_access() {
 }
 
 #[test]
+fn no_property_description_names_a_flag_the_tool_does_not_take() {
+    // STD-01 R36: an MCP client sees no flag. A description may name a `--flag`
+    // only when the tool takes that flag as a parameter (`--by-rule` is
+    // `by_rule`). `amend`'s `item` once named `--input`, which the tool skips,
+    // so its schema pointed clients at a parameter the tool does not have.
+    let fx = Fixture::new();
+    let mut session = Session::start(&fx);
+    let tools = session.tools();
+    session.close();
+    for tool in tools.as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let properties = tool["inputSchema"]["properties"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        for (property, schema) in &properties {
+            let description = schema["description"].as_str().unwrap_or_default();
+            for flag in named_flags(description) {
+                assert!(
+                    properties.contains_key(flag.replace('-', "_").as_str()),
+                    "{name}'s `{property}` names --{flag}, which the tool does not take: \
+                     {description}"
+                );
+            }
+        }
+    }
+}
+
+/// The `--flag` names written in `text`, without their dashes.
+fn named_flags(text: &str) -> Vec<String> {
+    text.split("--")
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|character| character.is_ascii_lowercase() || *character == '-')
+                .collect::<String>()
+        })
+        .filter(|flag| !flag.is_empty())
+        .collect()
+}
+
+#[test]
 fn a_call_the_server_cannot_route_runs_nothing() {
     let fx = Fixture::new();
     let mut session = Session::start(&fx);

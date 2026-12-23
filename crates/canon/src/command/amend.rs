@@ -47,7 +47,7 @@ pub(crate) struct AmendArgs {
     )]
     #[serde(skip)]
     pub(crate) input: Option<PathBuf>,
-    /// Write this inbox item's drafted change, not --input [default: none]
+    /// Write this inbox item's drafted change, not an input [default: none]
     #[arg(long, value_name = "ID")]
     #[serde(default)]
     pub(crate) item: Option<String>,
