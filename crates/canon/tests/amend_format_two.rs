@@ -205,6 +205,15 @@ fn edit(file: &Path, from: &str, to: &str) {
     std::fs::write(file, before.replacen(from, to, 1)).unwrap();
 }
 
+/// Write a `foresight.toml` whose one answer's `rule` is `rules`.
+fn answer(dir: &Path, rules: &str) {
+    std::fs::write(
+        dir.join("standards/foresight.toml"),
+        format!("[Q-secrets-1]\nrule = {rules}\n"),
+    )
+    .unwrap();
+}
+
 fn convert() -> Value {
     json!({"op": "convert", "standard": "STD-05", "expect_version": 1,
         "concern": CONCERN, "changelog": "converted to format 2."})
@@ -212,7 +221,11 @@ fn convert() -> Value {
 
 #[test]
 fn convert_splits_a_standard_along_its_applies_to_and_changes_no_rule() {
-    let canon = Canon::new(|dir| add_format_one(dir, WITH_PROFILE, &[1, 2, 3]));
+    let canon = Canon::new(|dir| {
+        add_format_one(dir, WITH_PROFILE, &[1, 2, 3]);
+        // R3 moves into a subgroup; the answer citing it still holds.
+        answer(dir, "\"STD-05 §R3\"");
+    });
     let out = canon.amend(&convert());
     assert_eq!(out["from_version"], 1);
     assert_eq!(out["to_version"], 2);
@@ -384,6 +397,10 @@ fn transfer_and_retire_standard_refuse_to_orphan_a_foresight_answer() {
     let error = canon.refused("canon_invalid", &transfer);
     let message = error["error"].as_str().unwrap();
     assert!(
+        message.starts_with("foresight.toml would fail the canon lint"),
+        "{message}"
+    );
+    assert!(
         message.contains("[Q-secrets-1] STD-02 §R2 is retired"),
         "{message}"
     );
@@ -399,6 +416,50 @@ fn transfer_and_retire_standard_refuse_to_orphan_a_foresight_answer() {
     let keep = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2,
         "rule": "R3", "to": "STD-01", "cluster": "Body", "changelog": "moved."});
     canon.amend(&keep);
+}
+
+#[test]
+fn a_foresight_answer_resolves_in_every_part_of_a_standard() {
+    let canon = Canon::new(|_| {});
+    let problems = || -> Vec<String> {
+        let out = canon.run(&["lint", "--json"]);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|problem| problem["standard"] == "foresight.toml")
+            .map(|problem| problem["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let undefined = "foresight.toml: [Q-secrets-1] STD-02 §R9 names a rule STD-02 lacks";
+
+    // R3 is live in the `rust` subgroup, whatever the subgroup's status.
+    answer(&canon.dir, "[\"STD-02 §R3\", \"STD-02 §R9\"]");
+    assert_eq!(problems(), [undefined]);
+    let rules = canon
+        .dir
+        .join("standards/STD-02-todo-comments/rust/rules.md");
+    edit(&rules, "status: active", "status: draft");
+    assert_eq!(problems(), [undefined]);
+    edit(&rules, "status: draft", "status: active");
+
+    // Retiring the subgroup rule is refused while it is cited.
+    answer(&canon.dir, "\"STD-02 §R3\"");
+    canon.commit();
+    let transfer = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2,
+        "rule": "R3", "to": "STD-01", "cluster": "Body", "changelog": "moved."});
+    let error = canon.refused("canon_invalid", &transfer);
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains("STD-02 §R3 is retired"), "{message}");
+
+    std::fs::remove_file(canon.dir.join("standards/foresight.toml")).unwrap();
+    canon.amend(&transfer);
+    answer(&canon.dir, "\"STD-02 §R3\"");
+    assert_eq!(
+        problems(),
+        ["foresight.toml: [Q-secrets-1] STD-02 §R3 is retired"]
+    );
 }
 
 /// The fixture with `STD-02` standing as `STD-11`, and a retired `STD-08`
@@ -854,7 +915,8 @@ fn sync_preserves_adopter_intent_when_a_reissued_number_is_pinned_to_its_former_
 
 #[test]
 fn place_moves_a_rule_between_parts_and_takes_a_version_only_then() {
-    let canon = Canon::new(|_| {});
+    // R2 moves into the subgroup and back; R3 is in it throughout.
+    let canon = Canon::new(|dir| answer(dir, "[\"STD-02 §R2\", \"STD-02 §R3\"]"));
     let out = canon.amend(
         &json!({"op": "place", "standard": "STD-02", "expect_version": 2,
         "rule": "R2", "subgroup": "rust", "changelog": "R2 binds Rust source only."}),

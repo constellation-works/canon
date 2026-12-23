@@ -407,7 +407,8 @@ the file.
 `canon_invalid` also refuses a change that would leave a `foresight.toml` answer citing a rule
 of the amended standard that is retired or gone, including a `transfer` or a `retire-standard`
 in a format 2 canon. The problem names the question and the rule. A citation already broken
-before the change is not held against it.
+before the change is not held against it. A rule that `place` or `convert` moves to another part
+of its standard keeps its number and is neither retired nor gone, so it is not refused.
 
 Lint findings outside the amended standard are not held against a change in a format 1
 canon. In a format 2 canon, an edit is also refused for an error elsewhere that the canon did

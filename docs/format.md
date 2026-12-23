@@ -435,7 +435,8 @@ accepted = "The release check calls home until a mirror exists."
 | `accepted` | string, one non-empty trimmed line without embedded LF or CR | The risk the owner knows of and takes, and why |
 
 A table holds exactly one of the three keys and nothing else, and the file holds nothing but
-tables. A rule is cited without a version, and a list names a rule once.
+tables. A rule is cited without a version, and a list names a rule once. In a format 2 canon a
+cited rule may be in the common part or in any subgroup, a `draft` one included (9.3).
 
 #### Unanswered and unknown questions
 

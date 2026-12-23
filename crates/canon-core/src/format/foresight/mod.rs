@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use self::question as foresight;
 use super::adopt::{self, Citation};
-use super::config::Canon;
+use super::config::{self, Canon};
 use super::lint::{Problem, Severity};
-use super::{Tree, index, rule, standard_id};
+use super::{Tree, index, part, rule, standard_id};
 
 /// The file's name in the canon's root (the directory `[canon] path`
 /// names), and the `standard` its problems are
@@ -315,10 +315,15 @@ fn resolve(canon: &Canon, tree: &Tree, citation: &Citation) -> Option<(&'static 
             "names a standard the canon lacks".to_owned(),
         ));
     };
-    let rules_file = format!("{directory}/STD-{}.md", &id[4..]);
-    let bullets = rule::bullets(&tree.text(&rules_file).unwrap_or_default());
     let number = citation.rule;
-    let bullet = bullets.iter().find(|bullet| bullet.number == number);
+    // Format 2 shares one rule sequence between the common part and every
+    // subgroup, so a rule that changes part keeps its citation.
+    let format_one = canon.format == config::FORMAT;
+    let bullet = part::parts(tree, directory, &format!("STD-{}.md", &id[4..]))
+        .into_iter()
+        .filter(|part| part.key.is_none() || !format_one)
+        .flat_map(|part| part.rules)
+        .find(|bullet| bullet.number == number);
     match bullet {
         None => Some(("foresight_rule_unknown", format!("names a rule {id} lacks"))),
         Some(bullet) if bullet.retired => {
