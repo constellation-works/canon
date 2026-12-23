@@ -91,7 +91,7 @@ The redactor replaces matched secrets with `***`:
 | Secret source | Matching rule |
 |---|---|
 | Credential environment variables | Live values of known credential variables (such as `GITHUB_TOKEN`, `GH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and AWS credentials). Values under 8 characters, common words such as `credential`, or matches glued inside a longer word are left alone. |
-| `Bearer` tokens | After `Authorization: Bearer`, any non-empty token is masked (1- or 2-character tokens become `*` or `**` so the field does not grow). Standalone `Bearer <token>` is masked when at least 8 characters with a digit. Both need exactly one space after `Bearer` (any letter case), so a second space or a tab leaves the token to the other rules. The token is the run of ASCII letters, digits and `._~+/=-` that follows; any other character ends it. |
+| `Bearer` tokens | After `Bearer` (any letter case) and one or more spaces or tabs, which are kept, the token is the run of ASCII letters, digits and `._~+/=-`; text that does not begin with that run, such as `[`, is left alone. After `Authorization: Bearer`, that token is masked; 1- or 2-character tokens become `*` or `**` so the field does not grow. A standalone `Bearer <token>` is masked when the token is at least 8 characters and holds a digit. |
 | Provider key shapes | Whole tokens matching shapes such as `ghp_`, `github_pat_`, `sk-ant-`, and `AKIA`. |
 
 A secret stored under an unlisted variable name is masked only if it matches a known shape or follows `Bearer` as above, so never file secrets in inbox text.
