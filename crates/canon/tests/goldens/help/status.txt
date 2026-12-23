@@ -6,9 +6,9 @@ Arguments:
   [DIR]  The canon repository's root [default: .]
 
 Options:
-      --rev <REV>         Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
-      --clones <DIR>      The directory holding the adopters' clones, each at <DIR>/<name> [default: none; every adopter is unread]
-      --closed-task <ID>  Task ids confirmed closed by the caller, for reviewing debts [default: none]
+      --rev <REV>         Read the canon at this branch, tag or commit id [default: HEAD]
+      --clones <DIR>      Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]
+      --closed-task <ID>  A task id confirmed closed, for debt checks; repeatable [default: none]
   -h, --help              Print help
   -V, --version           Print version
 

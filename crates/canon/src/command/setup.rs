@@ -24,12 +24,17 @@ the harness. canon must be on PATH for the MCP server to start.";
 /// Arguments to `setup`.
 #[derive(Debug, Args)]
 pub(crate) struct SetupArgs {
-    /// Install or remove only for this provider; repeatable [default: each
-    /// provider whose directory exists, or that setup installed for]
-    #[arg(long = "provider", value_name = "PROVIDER", value_enum)]
+    /// Repeatable: claude, codex or antigravity [default: found or installed]
+    // Shown in the words above: the parser's own list would push every
+    // option's text onto a second line (STD-01 R22).
+    #[arg(
+        long = "provider",
+        value_name = "PROVIDER",
+        value_enum,
+        hide_possible_values = true
+    )]
     pub(crate) providers: Vec<ProviderArg>,
-    /// Remove the files setup installed, keeping any changed since [default:
-    /// false]
+    /// Remove setup's files, keeping any changed since [default: false]
     #[arg(long)]
     pub(crate) remove: bool,
 }

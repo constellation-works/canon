@@ -40,17 +40,15 @@ pub(crate) struct StatusArgs {
     #[arg(value_name = "DIR", default_value = ".")]
     #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-    /// Read the canon at this commit: a branch, a tag or a commit id
-    /// [default: HEAD]
+    /// Read the canon at this branch, tag or commit id [default: HEAD]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,
-    /// The directory holding the adopters' clones, each at <DIR>/<name>
-    /// [default: none; every adopter is unread]
+    /// Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) clones: Option<PathBuf>,
-    /// Task ids confirmed closed by the caller, for reviewing debts [default: none]
+    /// A task id confirmed closed, for debt checks; repeatable [default: none]
     #[arg(long = "closed-task", value_name = "ID")]
     #[serde(default)]
     pub(crate) closed_tasks: Vec<String>,

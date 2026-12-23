@@ -3,10 +3,10 @@ List the files a reader still owes, with each standard's totals
 Usage: canon due [OPTIONS]
 
 Options:
-      --standard <STD-nn>  Only these standards, as STD-nn; on the command line a comma separates them, and in an MCP tool's array each element is one standard [default: every adopted standard]
+      --standard <STD-nn>  Only these standards [default: every adopted standard]
       --limit <FILES>      The most files the batch holds [default: 6]
-      --lines <LINES>      The most lines the batch holds; a file longer than this is returned alone [default: 1500]
-      --skip <GLOB>        Leave paths matching this glob out of the batch, not the totals; repeat it, or in an MCP tool's array give one glob per element [default: none]
+      --lines <LINES>      Most lines in a batch; a longer file comes alone [default: 1500]
+      --skip <GLOB>        Leave matching paths out of the batch, not the totals [default: none]
       --dir <DIR>          The repository's root, where canon.toml is [default: .]
   -h, --help               Print help
   -V, --version            Print version

@@ -35,8 +35,7 @@ nothing.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct BaselineArgs {
-    /// Record the current counts of this rule, as 'STD-nn §Rn'; it needs an
-    /// [[adopt.deviation]] in canon.toml [default: none; only lower]
+    /// Record a deviated rule's counts, 'STD-nn §Rn' [default: none; only lower]
     #[arg(long, value_name = "RULE")]
     #[serde(default)]
     pub(crate) admit: Option<String>,

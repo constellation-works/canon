@@ -3,7 +3,7 @@ Lower canon.baseline to current findings, or record one rule's counts
 Usage: canon baseline [OPTIONS]
 
 Options:
-      --admit <RULE>  Record the current counts of this rule, as 'STD-nn §Rn'; it needs an [[adopt.deviation]] in canon.toml [default: none; only lower]
+      --admit <RULE>  Record a deviated rule's counts, 'STD-nn §Rn' [default: none; only lower]
       --dir <DIR>     The repository's root, where canon.toml is [default: .]
   -h, --help          Print help
   -V, --version       Print version

@@ -44,8 +44,7 @@ pub(crate) struct AdoptArgs {
     #[arg(long)]
     #[serde(default)]
     pub(crate) remove: bool,
-    /// The canon's repository URL, to start [adopt] when canon.toml has none
-    /// [default: none; required to start it]
+    /// Canon repository URL, needed to start [adopt] [default: none]
     #[arg(long, value_name = "URL", conflicts_with = "remove")]
     #[serde(default)]
     pub(crate) canon_url: Option<String>,

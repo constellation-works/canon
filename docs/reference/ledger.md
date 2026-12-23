@@ -4,7 +4,7 @@ reader: Reviewers and agents recording file reviews in an adopting repository an
 question: How do you record reviewed files in the certification ledger with canon certify and pick the next batch with canon due?
 summary: Command reference for canon certify and canon due, recording file reviews in the certification ledger and selecting due batches.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-23
 ---
 
 # Certification ledger
@@ -67,7 +67,7 @@ canon due --standard STD-01 --limit 6 --lines 1500 --skip 'src/store/**' --json
 | `--standard <STD-nn>` | Limit to these adopted standards (comma-separated on CLI, array over MCP; `std-2` reads as `STD-02`). | Every adopted standard |
 | `--limit <FILES>` | Maximum number of files in the batch (at least 1). | `6` |
 | `--lines <LINES>` | Maximum total lines in the batch (at least 1). | `1500` |
-| `--skip <GLOB>` | Exclude matching paths from the batch, never from totals (repeatable; [format.md](../format.md) §3.1 glob grammar). | None |
+| `--skip <GLOB>` | Exclude matching paths from the batch, never from totals (repeatable on CLI, one glob per array element over MCP; [format.md](../format.md) §3.1 glob grammar). | None |
 | `--dir <DIR>` | Adopting repository root holding `canon.toml`. | `.` |
 
 ### When a row holds and why a file is due

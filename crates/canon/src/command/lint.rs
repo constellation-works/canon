@@ -32,8 +32,7 @@ pub(crate) struct LintArgs {
     #[arg(value_name = "DIR", default_value = ".")]
     #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-    /// Read the canon at this commit instead of the working tree: a branch,
-    /// a tag or a commit id [default: the working tree]
+    /// Read the canon at this branch, tag or commit id [default: the working tree]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,

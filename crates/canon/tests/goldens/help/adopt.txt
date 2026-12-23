@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --remove           Drop the ids from the declared set instead of adding them [default: add]
-      --canon-url <URL>  The canon's repository URL, to start [adopt] when canon.toml has none [default: none; required to start it]
+      --canon-url <URL>  Canon repository URL, needed to start [adopt] [default: none]
       --dir <DIR>        The repository's root, where canon.toml is [default: .]
   -h, --help             Print help
   -V, --version          Print version

@@ -39,17 +39,13 @@ pub(crate) struct CertifyArgs {
     #[arg(value_name = "PATH", required = true)]
     #[schemars(length(min = 1))]
     pub(crate) paths: Vec<String>,
-    /// The standard the files were read against, as STD-nn; std-2 reads as
-    /// STD-02 [default: none; required]
+    /// Standard the files were read against [default: none; required]
     #[arg(long, value_name = "STD-nn")]
     pub(crate) standard: String,
-    /// The reader's label: a model, a crew or a person; not empty, with no
-    /// control character [default: none; required]
+    /// Reader's label: a model, crew or person [default: none; required]
     #[arg(long, value_name = "READER")]
     pub(crate) by: String,
-    /// The rules found broken and left, as Rn; on the command line a comma
-    /// separates them, and in an MCP tool's array each element is one rule
-    /// [default: none; the result is clean]
+    /// Rules found broken and left, as Rn [default: none; the result is clean]
     #[arg(long, value_name = "RULES", value_delimiter = ',')]
     #[serde(default)]
     pub(crate) open: Vec<String>,

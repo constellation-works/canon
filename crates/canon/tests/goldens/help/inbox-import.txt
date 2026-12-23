@@ -6,11 +6,11 @@ Arguments:
   [DIR]  The directory whose canon.toml names the canon [default: .]
 
 Options:
-      --from <SOURCE>             Where the entries come from: scribe [default: none; required] [possible values: scribe]
+      --from <SOURCE>             Where the entries come from: scribe [default: none; required]
       --canon <NAME>              File them for this canon [default: the one DIR names]
-      --scribe-source <SOURCE>    Read scribe directly or through a local relay spool [default: cli] [possible values: cli, relay]
-      --scribe-program <PROGRAM>  For cli, the program, found on PATH unless a path [default: scribe]
-      --scribe-root <DIR>         Relay spool (required for relay) or scribe store [default: for cli, $SCRIBE_ROOT else ~/.scribe]
+      --scribe-source <SOURCE>    How to read scribe [default: cli] [possible values: cli, relay]
+      --scribe-program <PROGRAM>  For cli, the program to run [default: scribe]
+      --scribe-root <DIR>         Spool or store [default: for cli, $SCRIBE_ROOT else ~/.scribe]
   -h, --help                      Print help
   -V, --version                   Print version
 

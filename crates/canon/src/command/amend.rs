@@ -38,8 +38,7 @@ stays drafted until canon inbox resolve --applied records it.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct AmendArgs {
-    /// The change, as a JSON file, or - for standard input [default: none;
-    /// required unless --item]
+    /// JSON change file, or - for stdin [default: none; required unless --item]
     #[arg(
         long,
         value_name = "FILE",
@@ -48,8 +47,7 @@ pub(crate) struct AmendArgs {
     )]
     #[serde(skip)]
     pub(crate) input: Option<PathBuf>,
-    /// Write the change drafted on this inbox item instead of an input
-    /// [default: none]
+    /// Write this inbox item's drafted change, not --input [default: none]
     #[arg(long, value_name = "ID")]
     #[serde(default)]
     pub(crate) item: Option<String>,

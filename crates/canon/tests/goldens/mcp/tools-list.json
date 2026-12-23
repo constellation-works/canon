@@ -49,7 +49,7 @@
         },
         "rev": {
           "default": null,
-          "description": "Read the canon at this commit instead of the working tree: a branch,\na tag or a commit id [default: the working tree]",
+          "description": "Read the canon at this branch, tag or commit id [default: the working tree]",
           "type": [
             "string",
             "null"
@@ -71,7 +71,7 @@
       "properties": {
         "clones": {
           "default": null,
-          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; every adopter is unread]",
+          "description": "Adopters' clones, each at <DIR>/<name> [default: none; no adopter read]",
           "type": [
             "string",
             "null"
@@ -79,7 +79,7 @@
         },
         "closed_tasks": {
           "default": [],
-          "description": "Task ids confirmed closed by the caller, for reviewing debts [default: none]",
+          "description": "A task id confirmed closed, for debt checks; repeatable [default: none]",
           "items": {
             "type": "string"
           },
@@ -92,7 +92,7 @@
         },
         "rev": {
           "default": null,
-          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "description": "Read the canon at this branch, tag or commit id [default: HEAD]",
           "type": [
             "string",
             "null"
@@ -114,7 +114,7 @@
       "properties": {
         "clones": {
           "default": null,
-          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; the kinds that read adopters are not computed]",
+          "description": "Adopters' clones, each at <DIR>/<name> [default: none; adopter kinds skipped]",
           "type": [
             "string",
             "null"
@@ -127,7 +127,7 @@
         },
         "rev": {
           "default": null,
-          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "description": "Read the canon at this branch, tag or commit id [default: HEAD]",
           "type": [
             "string",
             "null"
@@ -199,7 +199,7 @@
       "properties": {
         "clones": {
           "default": null,
-          "description": "The directory holding the adopters' clones, each at <DIR>/<name>\n[default: none; the per-adopter coverage is unavailable]",
+          "description": "Adopters' clones, each at <DIR>/<name> [default: none; no adopter coverage]",
           "type": [
             "string",
             "null"
@@ -212,7 +212,7 @@
         },
         "rev": {
           "default": null,
-          "description": "Read the canon at this commit: a branch, a tag or a commit id\n[default: HEAD]",
+          "description": "Read the canon at this branch, tag or commit id [default: HEAD]",
           "type": [
             "string",
             "null"
@@ -248,7 +248,7 @@
       "properties": {
         "canon_url": {
           "default": null,
-          "description": "The canon's repository URL, to start [adopt] when canon.toml has none\n[default: none; required to start it]",
+          "description": "Canon repository URL, needed to start [adopt] [default: none]",
           "type": [
             "string",
             "null"
@@ -300,7 +300,7 @@
         },
         "item": {
           "default": null,
-          "description": "Write the change drafted on this inbox item instead of an input\n[default: none]",
+          "description": "Write this inbox item's drafted change, not --input [default: none]",
           "type": [
             "string",
             "null"
@@ -341,7 +341,7 @@
       "properties": {
         "canon": {
           "default": null,
-          "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
+          "description": "Local canon clone to read, not the mirror [default: none; the mirror]",
           "type": [
             "string",
             "null"
@@ -354,7 +354,7 @@
         },
         "mirrors": {
           "default": null,
-          "description": "Confirm the commit in DIR's mirrors, not at the canon's URL [default: none; ask the URL]",
+          "description": "Confirm the commit in DIR's mirrors, offline [default: none; ask the URL]",
           "type": [
             "string",
             "null"
@@ -362,7 +362,7 @@
         },
         "to": {
           "default": null,
-          "description": "The canon commit to vendor [default: the mirror's origin/HEAD, or\nHEAD of --canon]",
+          "description": "Canon commit to vendor [default: mirror's origin/HEAD, or HEAD of --canon]",
           "type": [
             "string",
             "null"
@@ -462,7 +462,7 @@
       "properties": {
         "base": {
           "default": null,
-          "description": "A commit of this repository whose canon.baseline may not be raised\nwhile a pin is unchanged [default: none; nothing is compared]",
+          "description": "Refuse a baseline raised since REV on an unchanged pin [default: none]",
           "type": [
             "string",
             "null"
@@ -470,12 +470,12 @@
         },
         "by_rule": {
           "default": false,
-          "description": "Count findings per rule with their files and baseline totals; findings\nnever fail it [default: false]",
+          "description": "Count findings per rule; findings never fail it [default: false]",
           "type": "boolean"
         },
         "canon": {
           "default": null,
-          "description": "A local clone of the canon to read instead of the mirror [default:\nnone; the mirror 'canon fetch' fills]",
+          "description": "Local canon clone to read, not the mirror [default: none; the mirror]",
           "type": [
             "string",
             "null"
@@ -488,7 +488,7 @@
         },
         "standard": {
           "default": [],
-          "description": "With --by-rule, only these standards' rows, as STD-nn; on the command\nline a comma separates them, and in an MCP tool's array each element\nis one standard [default: every adopted standard]",
+          "description": "With --by-rule, only these standards [default: all adopted]",
           "items": {
             "type": "string"
           },
@@ -496,7 +496,7 @@
         },
         "to": {
           "default": null,
-          "description": "The canon commit to measure the pins against [default: the mirror's\norigin/HEAD, or HEAD of --canon]",
+          "description": "Measure pins at [default: the mirror's origin/HEAD, or HEAD of --canon]",
           "type": [
             "string",
             "null"
@@ -528,7 +528,7 @@
       "properties": {
         "as_of": {
           "default": null,
-          "description": "Read each citation as it was written on this date, YYYY-MM-DD, so a\nstandard renumbered since is found under the number it had\n[default: today]",
+          "description": "Read citations as written on this date, YYYY-MM-DD [default: today]",
           "type": [
             "string",
             "null"
@@ -541,7 +541,7 @@
         },
         "paths": {
           "default": [],
-          "description": "Paths the change touches, from the repository's root: a bare path\n(a directory when it ends in /), file:<path>, dir:<path> or\nsymbol:<path>#<name>; on the command line a comma separates them, and\nin an MCP tool's array each element is one path [default: none]",
+          "description": "Paths: a file, dir/, file:, dir: or symbol:<path>#<name> [default: none]",
           "items": {
             "type": "string"
           },
@@ -549,7 +549,7 @@
         },
         "standard": {
           "default": null,
-          "description": "Only this standard, with its whole index; std-2 reads as STD-02\n[default: every binding standard]",
+          "description": "Only this standard, in full [default: every binding standard]",
           "type": [
             "string",
             "null"
@@ -557,7 +557,7 @@
         },
         "tags": {
           "default": [],
-          "description": "The change's tags; on the command line a comma separates them, and\nin an MCP tool's array each element is one tag [default: none]",
+          "description": "The change's tags [default: none]",
           "items": {
             "type": "string"
           },
@@ -565,7 +565,7 @@
         },
         "text": {
           "default": null,
-          "description": "The change's words, read for citations such as STD-01 §R12\n[default: none]",
+          "description": "The change's words, read for rule citations [default: none]",
           "type": [
             "string",
             "null"
@@ -593,7 +593,7 @@
       "additionalProperties": false,
       "properties": {
         "by": {
-          "description": "The reader's label: a model, a crew or a person; not empty, with no\ncontrol character [default: none; required]",
+          "description": "Reader's label: a model, crew or person [default: none; required]",
           "type": "string"
         },
         "dir": {
@@ -603,7 +603,7 @@
         },
         "open": {
           "default": [],
-          "description": "The rules found broken and left, as Rn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one rule\n[default: none; the result is clean]",
+          "description": "Rules found broken and left, as Rn [default: none; the result is clean]",
           "items": {
             "type": "string"
           },
@@ -618,7 +618,7 @@
           "type": "array"
         },
         "standard": {
-          "description": "The standard the files were read against, as STD-nn; std-2 reads as\nSTD-02 [default: none; required]",
+          "description": "Standard the files were read against [default: none; required]",
           "type": "string"
         }
       },
@@ -642,7 +642,7 @@
       "properties": {
         "admit": {
           "default": null,
-          "description": "Record the current counts of this rule, as 'STD-nn §Rn'; it needs an\n[[adopt.deviation]] in canon.toml [default: none; only lower]",
+          "description": "Record a deviated rule's counts, 'STD-nn §Rn' [default: none; only lower]",
           "type": [
             "string",
             "null"
@@ -681,14 +681,14 @@
         },
         "lines": {
           "default": 1500,
-          "description": "The most lines the batch holds; a file longer than this is returned\nalone [default: 1500]",
+          "description": "Most lines in a batch; a longer file comes alone [default: 1500]",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
         "skip": {
           "default": [],
-          "description": "Leave paths matching this glob out of the batch, not the totals;\nrepeat it, or in an MCP tool's array give one glob per element\n[default: none]",
+          "description": "Leave matching paths out of the batch, not the totals [default: none]",
           "items": {
             "type": "string"
           },
@@ -696,7 +696,7 @@
         },
         "standard": {
           "default": [],
-          "description": "Only these standards, as STD-nn; on the command line a comma\nseparates them, and in an MCP tool's array each element is one\nstandard [default: every adopted standard]",
+          "description": "Only these standards [default: every adopted standard]",
           "items": {
             "type": "string"
           },
@@ -734,7 +734,7 @@
         },
         "correction": {
           "default": false,
-          "description": "File a correction: the owner said something that amounts to a rule\n[default: a gap]",
+          "description": "File a correction: the owner's words amount to a rule [default: a gap]",
           "type": "boolean"
         },
         "dir": {
@@ -744,7 +744,7 @@
         },
         "miss": {
           "default": false,
-          "description": "File a miss: the rule was violated and the change was not pointed at\nit [default: a gap]",
+          "description": "File a miss: a violated rule the change was not pointed at [default: a gap]",
           "type": "boolean"
         },
         "quote": {
@@ -757,14 +757,14 @@
         },
         "repo": {
           "default": null,
-          "description": "The repository it surfaced in [default: DIR's name when DIR is a git\ncheckout's root, else unset]",
+          "description": "Repository it surfaced in [default: DIR's name at a git root, else unset]",
           "type": [
             "string",
             "null"
           ]
         },
         "rule": {
-          "description": "The rule: STD-nn@version §Rn, STD-nn@version new (a rule the\nstandard lacks), or new (no standard fits) [default: none; required]",
+          "description": "STD-nn@version §Rn, STD-nn@version new, or new [default: none; required]",
           "type": "string"
         },
         "source": {
@@ -776,7 +776,7 @@
           ]
         },
         "text": {
-          "description": "What happened: the case no rule covers, or how the rule failed\n[default: none; required]",
+          "description": "What happened, or how the rule failed [default: none; required]",
           "type": "string"
         }
       },
@@ -825,7 +825,7 @@
         },
         "state": {
           "default": null,
-          "description": "Only this state: open, drafted, applied, rejected or covered\n[default: open and drafted]",
+          "description": "open, drafted, applied, rejected or covered [default: open and drafted]",
           "type": [
             "string",
             "null"
@@ -927,7 +927,7 @@
       "properties": {
         "applied": {
           "default": null,
-          "description": "The drafted change landed as this version: STD-nn@version\n[default: none; one outcome required]",
+          "description": "Applied as this STD-nn@version [default: none; one outcome required]",
           "type": [
             "string",
             "null"

@@ -6,8 +6,8 @@ Arguments:
   [DIR]  The canon repository's root [default: .]
 
 Options:
-      --rev <REV>     Read the canon at this commit: a branch, a tag or a commit id [default: HEAD]
-      --clones <DIR>  The directory holding the adopters' clones, each at <DIR>/<name> [default: none; the per-adopter coverage is unavailable]
+      --rev <REV>     Read the canon at this branch, tag or commit id [default: HEAD]
+      --clones <DIR>  Adopters' clones, each at <DIR>/<name> [default: none; no adopter coverage]
   -h, --help          Print help
   -V, --version       Print version
 

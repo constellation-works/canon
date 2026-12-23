@@ -6,8 +6,8 @@ Arguments:
   [DIR]  The canon's root, which holds canon.toml and is a git checkout [default: .]
 
 Options:
-      --input <FILE>  The change, as a JSON file, or - for standard input [default: none; required unless --item]
-      --item <ID>     Write the change drafted on this inbox item instead of an input [default: none]
+      --input <FILE>  JSON change file, or - for stdin [default: none; required unless --item]
+      --item <ID>     Write this inbox item's drafted change, not --input [default: none]
   -h, --help          Print help
   -V, --version       Print version
 
