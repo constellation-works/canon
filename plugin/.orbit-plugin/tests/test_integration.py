@@ -435,6 +435,33 @@ class Adapter(support.Sandbox):
                                                                     "orbit.task.update"},
                          {"orbit.friction", "orbit.task.update"})
 
+    def test_only_canon_commands_that_reach_the_inbox_get_the_host_descriptors(self):
+        # A wrapper in canon's place notes each call and which of 3 and 4 it holds.
+        log = os.path.join(self.tmp, "canon-calls")
+        wrapper = os.path.join(self.bin_dir, "canon")
+        os.remove(wrapper)
+        self.write(self.bin_dir, "canon", """#!/bin/sh
+held=
+for fd in 3 4; do if [ -e /dev/fd/$fd ]; then held=$held$fd; fi; done
+item=
+for arg in "$@"; do case $arg in --item=*) item=" --item" ;; esac; done
+echo "$4$item:$held" >> '%s'
+exec '%s' "$@"
+""" % (log, CANON))
+        os.chmod(wrapper, 0o755)
+        self.bump_canon()
+        self.ok(self.app, "sync")
+        self.ok(self.app, "due")
+        self.ok(self.app, "gap", {"rule": "new", "text": "No rule covers this."})
+        self.ok(self.canon_dir, "intake")
+        self.ok(self.canon_dir, "status")
+        self.refused(self.canon_dir, "amend", {"change": R2_CHANGE})
+        self.refused(self.canon_dir, "amend", {"item": "FR-9999"})
+        with open(log, encoding="utf-8") as handle:
+            calls = set(handle.read().split("\n")) - {""}
+        self.assertEqual(calls, {"sync:", "check:", "due:", "amend:", "amend --item:34",
+                                 "gap:34", "inbox:34", "status:34"})
+
     def file_gap(self, text):
         """`canon gap` through the adapter's data directory; the finished process."""
         data = os.path.join(self.state, "data")
