@@ -458,7 +458,7 @@ pub(crate) fn published(
 /// when `rev` is not one `git` can be given or `git` fails.
 pub(crate) fn commit(repository: &Repository, rev: &str) -> Result<String, Error> {
     if let Some(suffix) = rev.strip_prefix("HEAD")
-        && !suffix.starts_with(|next: char| next.is_alphanumeric() || "-_./".contains(next))
+        && (suffix.is_empty() || suffix.starts_with(['~', '^', ':']) || suffix.starts_with("@{"))
     {
         return repository.commit(&format!("{DEFAULT_REV}{suffix}"));
     }
