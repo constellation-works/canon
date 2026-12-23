@@ -117,7 +117,9 @@ canon sync --canon . --to HEAD --json
 |---|---|---|
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-An update makes the mirror's branches and tags equal to the remote's: a moved one moves, and one the remote deleted is removed.
+An update makes the mirror's branches and tags equal to the remote's: a moved one moves, and one the remote deleted is removed. The mirror keeps no branch of its own.
+
+In a mirror, `--to HEAD` is the remote's default commit and `--to origin/<name>` is always the remote's branch. Any other name is read as Git reads it, so a tag comes before a branch of the same name.
 
 `fetch` is the only command that creates or updates a mirror. `sync` does ask the canon's URL whether it holds the commit being pinned, which may add objects to a mirror or local clone without changing its refs.
 

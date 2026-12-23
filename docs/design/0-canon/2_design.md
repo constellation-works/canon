@@ -410,7 +410,9 @@ As built, settled by formation-0-capt:
   `-`, a trailing `.git` dropped) and the first 8 hex digits of the URL's SHA-256, so two URLs
   that fold alike keep two mirrors. It is not a bare clone, so the `git/` module reads it like
   any clone. A later `fetch` makes the mirror's branches and tags equal to the remote's: it moves
-  what moved and drops what the remote no longer has. It then discovers the remote's
+  what moved and drops what the remote no longer has. Neither a clone nor an update leaves a
+  branch of the mirror's own, so `--to <name>` finds a branch only among `origin`'s, and
+  `origin/<name>` never means a tag or branch the remote gave that name. `fetch` then discovers the remote's
   default: when Git can infer one from the remote's symbolic `HEAD` or a
   detached `HEAD` at exactly one branch tip, it sets `origin/HEAD` with
   `git remote set-head origin --auto`. If the remote is reachable but has no
