@@ -1023,6 +1023,9 @@ fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
     fx.git(&upstream, &["branch", "@topic", &first]);
     fx.git(&upstream, &["branch", "@@", &first]);
     fx.git(&upstream, &["tag", "@v1", &first]);
+    fx.git(&upstream, &["tag", "HEAD+v1", &first]);
+    fx.git(&upstream, &["branch", "HEADx", &first]);
+    fx.git(&upstream, &["branch", "HEAD-x", &first]);
     // Punctuation Git allows after a leading `@` names a branch or tag too.
     for name in ["@+topic", "@#1", "@=x", "@,x", "@%x", "@!x"] {
         fx.git(&upstream, &["branch", name, &first]);
@@ -1038,6 +1041,10 @@ fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
             assert_eq!(synced_to(&fx, &dir, name), Ok(second.clone()), "{name}");
         }
         for name in ["@~1", "HEAD~1", "@^", "HEAD^"] {
+            assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
+        }
+        assert_eq!(synced_to(&fx, &dir, "HEAD@{0}"), Ok(second.clone()));
+        for name in ["HEADx", "HEAD-x", "HEAD+v1"] {
             assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
         }
         for name in [
@@ -1069,7 +1076,36 @@ fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
                 "{name}"
             );
         }
+        let head_tag = run_in(&fx, &dir, &["check", "--to", "HEAD+v1", "--json"]);
+        assert_eq!(
+            head_tag.status.code(),
+            Some(0),
+            "{}",
+            text(&head_tag.stderr)
+        );
+        let head_tag: serde_json::Value = serde_json::from_slice(&head_tag.stdout).unwrap();
+        assert_eq!(head_tag["canon"]["commit"], first);
     }
+
+    // With a branch and tag of the same name, Git's tag-before-branch
+    // resolution applies to this ref rather than treating `HEAD+v1` as an
+    // alias expression.
+    fx.git(&upstream, &["branch", "HEAD+v1", &second]);
+    fetched(&fx, &dir);
+    assert_eq!(synced_to(&fx, &dir, "HEAD+v1"), Ok(first.clone()));
+    let head_tag = run_in(&fx, &dir, &["check", "--to", "HEAD+v1", "--json"]);
+    assert_eq!(
+        head_tag.status.code(),
+        Some(0),
+        "{}",
+        text(&head_tag.stderr)
+    );
+    let head_tag: serde_json::Value = serde_json::from_slice(&head_tag.stdout).unwrap();
+    assert_eq!(head_tag["canon"]["commit"], first);
+    assert_eq!(
+        synced_to(&fx, &dir, "refs/remotes/origin/HEAD+v1"),
+        Ok(second)
+    );
 }
 
 /// The JSON payload of a successful `canon fetch --json` in `dir`.
