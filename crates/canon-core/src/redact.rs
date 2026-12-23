@@ -204,8 +204,10 @@ fn mask_for(len: usize) -> &'static str {
 }
 
 /// `text` with the token of each `Bearer <token>` header masked. The token
-/// follows one or more spaces or tabs after `Bearer`, which are kept. A
-/// standalone token holds a digit: `Bearer authentication` is prose.
+/// follows one or more spaces or tabs after `Bearer`, which are kept, and so
+/// does any repeat of the scheme word that such a run sets off from it:
+/// `Bearer bearer <token>` masks `<token>` (see [`token_start`]). A standalone
+/// token holds a digit: `Bearer authentication` is prose.
 fn mask_bearer(text: &str) -> String {
     const SCHEME: &str = "bearer";
     let lower = text.to_ascii_lowercase();
@@ -213,8 +215,7 @@ fn mask_bearer(text: &str) -> String {
     let mut last = 0;
     for (start, _) in lower.match_indices(SCHEME) {
         let scheme_end = start + SCHEME.len();
-        let rest = text[scheme_end..].trim_start_matches([' ', '\t']);
-        let from = text.len() - rest.len();
+        let from = token_start(text, scheme_end);
         if from == scheme_end || start < last || text[..start].chars().next_back().is_some_and(word)
         {
             continue;
@@ -238,6 +239,30 @@ fn mask_bearer(text: &str) -> String {
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// Where the bearer token after the scheme word that ends at `scheme_end`
+/// starts. A repeat of the scheme word is part of the scheme when a space or
+/// tab sets it off from what precedes it and a space or tab follows it, so the
+/// token starts after the repeat: `Bearer bearer <token>` names `<token>`. A
+/// repeat glued to what follows, such as `bearer99999`, is the token itself,
+/// and `scheme_end` is returned when no space or tab follows the scheme word.
+fn token_start(text: &str, scheme_end: usize) -> usize {
+    const SCHEME: &str = "bearer";
+    let mut end = scheme_end;
+    loop {
+        let rest = text[end..].trim_start_matches([' ', '\t']);
+        let from = text.len() - rest.len();
+        let repeat = from > end
+            && rest
+                .get(..SCHEME.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(SCHEME))
+            && rest[SCHEME.len()..].starts_with([' ', '\t']);
+        if !repeat {
+            return from;
+        }
+        end = from + SCHEME.len();
+    }
 }
 
 /// `text` with each whole token of a provider key shape masked. A token is a

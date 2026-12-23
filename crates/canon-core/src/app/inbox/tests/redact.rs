@@ -86,13 +86,17 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
             "Authorization: Bearer{separator}abc123.def456-ghi; \
              a bearer{separator}abc123.def456-ghi; \
              Authorization: Bearer{separator}alphabetic-token; \
-             Authorization: Bearer{separator}ab"
+             Authorization: Bearer{separator}ab; \
+             Authorization: BEARER{separator}bEaReR{separator}abc123.def456-ghi; \
+             Authorization: Bearer{separator}bearer{separator}alphabetic-token"
         );
         assert_eq!(
             redactor().text(&text),
             format!(
                 "Authorization: Bearer{separator}***; a bearer{separator}***; \
-                 Authorization: Bearer{separator}***; Authorization: Bearer{separator}**"
+                 Authorization: Bearer{separator}***; Authorization: Bearer{separator}**; \
+                 Authorization: BEARER{separator}bEaReR{separator}***; \
+                 Authorization: Bearer{separator}bearer{separator}***"
             )
         );
     }
