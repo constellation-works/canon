@@ -3,7 +3,7 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Start a canon: canon.toml and the template for standards",
+    "description": "Set up Canon: canon.toml and the template for standards",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

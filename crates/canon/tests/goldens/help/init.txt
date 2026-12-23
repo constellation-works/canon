@@ -1,4 +1,4 @@
-Start a canon: canon.toml and the template for standards
+Set up Canon: canon.toml and the template for standards
 
 Usage: canon init [OPTIONS] <NAME> [DIR]
 
