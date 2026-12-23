@@ -463,10 +463,12 @@ pub(crate) fn commit(repository: &Repository, rev: &str) -> Result<String, Error
         return repository.commit(&format!("{DEFAULT_REV}{suffix}"));
     }
     // Git's `@` is its alias for `HEAD`, and the mirror's own `HEAD` is
-    // unborn. A name that merely starts with `@` (a branch or tag such as
-    // `@topic` or `@@`) is no alias: an `@` after it continues the name.
+    // unborn. It is the alias alone or before a revision operator: `~`, `^`
+    // and `:` never occur in a ref name, nor does `@{`. Any other name that
+    // starts with `@` (a branch or tag such as `@topic`, `@+topic` or `@@`)
+    // is read as a ref.
     if let Some(suffix) = rev.strip_prefix('@')
-        && !suffix.starts_with(|next: char| next.is_alphanumeric() || "-_./@".contains(next))
+        && (suffix.is_empty() || suffix.starts_with(['~', '^', ':', '{']))
     {
         return repository.commit(&format!("{DEFAULT_REV}{suffix}"));
     }

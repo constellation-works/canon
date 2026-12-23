@@ -1023,6 +1023,11 @@ fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
     fx.git(&upstream, &["branch", "@topic", &first]);
     fx.git(&upstream, &["branch", "@@", &first]);
     fx.git(&upstream, &["tag", "@v1", &first]);
+    // Punctuation Git allows after a leading `@` names a branch or tag too.
+    for name in ["@+topic", "@#1", "@=x", "@,x", "@%x", "@!x"] {
+        fx.git(&upstream, &["branch", name, &first]);
+    }
+    fx.git(&upstream, &["tag", "@+v1", &first]);
     let url = served(&fx, "canon", &upstream);
     let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
 
@@ -1032,10 +1037,12 @@ fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
         for name in ["@", "@~0", "HEAD"] {
             assert_eq!(synced_to(&fx, &dir, name), Ok(second.clone()), "{name}");
         }
-        for name in ["@~1", "HEAD~1"] {
+        for name in ["@~1", "HEAD~1", "@^", "HEAD^"] {
             assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
         }
-        for name in ["@topic", "@@", "@v1"] {
+        for name in [
+            "@topic", "@@", "@v1", "@+topic", "@#1", "@=x", "@,x", "@%x", "@!x", "@+v1",
+        ] {
             assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
         }
         let at = run_in(&fx, &dir, &["check", "--to", "@", "--json"]);
@@ -1046,6 +1053,22 @@ fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
             serde_json::from_slice::<serde_json::Value>(&at.stdout).unwrap(),
             serde_json::from_slice::<serde_json::Value>(&head.stdout).unwrap()
         );
+        let topic = run_in(&fx, &dir, &["check", "--to", "@topic", "--json"]);
+        assert_eq!(topic.status.code(), Some(0), "{}", text(&topic.stderr));
+        for name in ["@+topic", "@+v1"] {
+            let named = run_in(&fx, &dir, &["check", "--to", name, "--json"]);
+            assert_eq!(
+                named.status.code(),
+                Some(0),
+                "{name}: {}",
+                text(&named.stderr)
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&named.stdout).unwrap(),
+                serde_json::from_slice::<serde_json::Value>(&topic.stdout).unwrap(),
+                "{name}"
+            );
+        }
     }
 }
 
