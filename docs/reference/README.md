@@ -2,7 +2,7 @@
 type: guide
 summary: Subject index of canon's command reference pages, with shared command-line output and error behaviour.
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-22
 ---
 
 # Command reference
@@ -46,8 +46,14 @@ canon lint team-canon --json
 ```
 
 The command line's behaviour is the cw-kit's (`cw-cli`), shared by every
-constellation CLI. A command displays a table on a terminal and
-tab-separated lines in a pipe, and writes only its result to stdout;
+constellation CLI. A command that prints a table displays it on a terminal
+and tab-separated lines in a pipe. Commands whose human view is text write
+that text on a terminal and in a pipe alike, with no table or tab-separated
+rows: `check` without `--by-rule`, `resolve`, `due`, `health`, `upkeep`,
+`gap`, and the `inbox` commands that print one item. `completions` prints a
+shell script, and `mcp` speaks the MCP protocol. The
+[output formats](../usage.md#looking-for-yourself) list in the guide says
+which view each command has. Every command writes only its result to stdout;
 notices, warnings and errors go to stderr. A failure is an `error:` line,
 followed by a `hint:` line when there is a known fix. With `--json`, a
 result is one JSON document on one line of stdout, and a failure is one
