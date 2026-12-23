@@ -6,7 +6,7 @@ Arguments:
   [DIR]  The directory holding the canon's canon.toml; with --rev, the repository's root [default: .]
 
 Options:
-      --rev <REV>  Read the canon at this commit instead of the working tree: a branch, a tag or a commit id [default: the working tree]
+      --rev <REV>  Read the canon at this branch, tag or commit id [default: the working tree]
   -h, --help       Print help
   -V, --version    Print version
 

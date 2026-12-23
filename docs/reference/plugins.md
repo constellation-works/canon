@@ -4,7 +4,7 @@ reader: Developers installing canon's agent skill and MCP server for Claude Code
 question: How do you install or remove the canon agent plugin and connect the Orbit plugin?
 summary: Command reference for canon setup, the agent plugin for Claude Code, Codex and Antigravity, and the Orbit plugin.
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 ---
 
 # Plugins
@@ -27,7 +27,7 @@ canon setup --provider claude --provider codex
 canon setup --remove
 ```
 
-`canon setup` writes the embedded skill at user scope for every provider whose directory exists. Pass `--provider claude|codex|antigravity` (repeatable) to target specific providers.
+`canon setup` writes the embedded skill at user scope for every provider whose directory exists. Pass `--provider claude|codex|antigravity` (repeatable) to install or remove only those. Without it, `canon setup --remove` covers each provider setup installed for.
 
 | Provider | Directory that must exist | What setup writes |
 |---|---|---|

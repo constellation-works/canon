@@ -31,21 +31,17 @@ deviation.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct GapArgs {
-    /// The rule: STD-nn@version §Rn, STD-nn@version new (a rule the
-    /// standard lacks), or new (no standard fits) [default: none; required]
+    /// STD-nn@version §Rn, STD-nn@version new, or new [default: none; required]
     #[arg(long, value_name = "RULE")]
     pub(crate) rule: String,
-    /// What happened: the case no rule covers, or how the rule failed
-    /// [default: none; required]
+    /// What happened, or how the rule failed [default: none; required]
     #[arg(long, value_name = "TEXT")]
     pub(crate) text: String,
-    /// File a miss: the rule was violated and the change was not pointed at
-    /// it [default: a gap]
+    /// File a miss: a violated rule the change was not pointed at [default: a gap]
     #[arg(long)]
     #[serde(default)]
     pub(crate) miss: bool,
-    /// File a correction: the owner said something that amounts to a rule
-    /// [default: a gap]
+    /// File a correction: the owner's words amount to a rule [default: a gap]
     #[arg(long)]
     #[serde(default)]
     pub(crate) correction: bool,
@@ -57,8 +53,7 @@ pub(crate) struct GapArgs {
     #[arg(long, value_name = "WHERE")]
     #[serde(default)]
     pub(crate) source: Option<String>,
-    /// The repository it surfaced in [default: DIR's name when DIR is a git
-    /// checkout's root, else unset]
+    /// Repository it surfaced in [default: DIR's name at a git root, else unset]
     #[arg(long, value_name = "NAME")]
     #[serde(default)]
     pub(crate) repo: Option<String>,

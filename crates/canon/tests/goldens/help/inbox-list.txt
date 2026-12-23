@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --kind <KIND>    Only this kind: gap, miss or correction [default: every kind]
-      --state <STATE>  Only this state: open, drafted, applied, rejected or covered [default: open and drafted]
+      --state <STATE>  open, drafted, applied, rejected or covered [default: open and drafted]
       --all            Resolved items too [default: open and drafted only]
       --canon <NAME>   Only this canon's items [default: the one DIR names, else every canon]
   -h, --help           Print help

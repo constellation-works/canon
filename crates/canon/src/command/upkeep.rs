@@ -82,13 +82,11 @@ pub(crate) struct PassArgs {
     #[arg(value_name = "DIR", default_value = ".")]
     #[serde(default = "super::here")]
     pub(crate) dir: PathBuf,
-    /// Read the canon at this commit: a branch, a tag or a commit id
-    /// [default: HEAD]
+    /// Read the canon at this branch, tag or commit id [default: HEAD]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) rev: Option<String>,
-    /// The directory holding the adopters' clones, each at <DIR>/<name>
-    /// [default: none; the kinds that read adopters are not computed]
+    /// Adopters' clones, each at <DIR>/<name> [default: none; adopter kinds skipped]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) clones: Option<PathBuf>,

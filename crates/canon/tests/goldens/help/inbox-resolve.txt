@@ -6,7 +6,7 @@ Arguments:
   <ID>  The item's id
 
 Options:
-      --applied <STD-nn@v>  The drafted change landed as this version: STD-nn@version [default: none; one outcome required]
+      --applied <STD-nn@v>  Applied as this STD-nn@version [default: none; one outcome required]
       --rejected <REASON>   Decided against, for this reason [default: none; one outcome required]
       --covered <RULE>      A rule already says it: STD-nn §Rn [default: none; one outcome required]
   -h, --help                Print help

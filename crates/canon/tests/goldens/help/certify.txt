@@ -6,9 +6,9 @@ Arguments:
   <PATH>...  The files read, from the repository's root; all get a row or none does
 
 Options:
-      --standard <STD-nn>  The standard the files were read against, as STD-nn; std-2 reads as STD-02 [default: none; required]
-      --by <READER>        The reader's label: a model, a crew or a person; not empty, with no control character [default: none; required]
-      --open <RULES>       The rules found broken and left, as Rn; on the command line a comma separates them, and in an MCP tool's array each element is one rule [default: none; the result is clean]
+      --standard <STD-nn>  Standard the files were read against [default: none; required]
+      --by <READER>        Reader's label: a model, crew or person [default: none; required]
+      --open <RULES>       Rules found broken and left, as Rn [default: none; the result is clean]
       --dir <DIR>          The repository's root, where canon.toml is [default: .]
   -h, --help               Print help
   -V, --version            Print version

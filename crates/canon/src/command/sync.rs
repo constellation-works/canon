@@ -39,17 +39,15 @@ the diff like a dependency bump, then run 'sh <path>/check.sh'.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct SyncArgs {
-    /// The canon commit to vendor [default: the mirror's origin/HEAD, or
-    /// HEAD of --canon]
+    /// Canon commit to vendor [default: mirror's origin/HEAD, or HEAD of --canon]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) to: Option<String>,
-    /// A local clone of the canon to read instead of the mirror [default:
-    /// none; the mirror 'canon fetch' fills]
+    /// Local canon clone to read, not the mirror [default: none; the mirror]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) canon: Option<PathBuf>,
-    /// Confirm the commit in DIR's mirrors, not at the canon's URL [default: none; ask the URL]
+    /// Confirm the commit in DIR's mirrors, offline [default: none; ask the URL]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) mirrors: Option<PathBuf>,

@@ -6,13 +6,13 @@ Arguments:
   [DIR]  The directory whose canon.toml names the canon [default: .]
 
 Options:
-      --rule <RULE>     The rule: STD-nn@version §Rn, STD-nn@version new (a rule the standard lacks), or new (no standard fits) [default: none; required]
-      --text <TEXT>     What happened: the case no rule covers, or how the rule failed [default: none; required]
-      --miss            File a miss: the rule was violated and the change was not pointed at it [default: a gap]
-      --correction      File a correction: the owner said something that amounts to a rule [default: a gap]
+      --rule <RULE>     STD-nn@version §Rn, STD-nn@version new, or new [default: none; required]
+      --text <TEXT>     What happened, or how the rule failed [default: none; required]
+      --miss            File a miss: a violated rule the change was not pointed at [default: a gap]
+      --correction      File a correction: the owner's words amount to a rule [default: a gap]
       --quote <TEXT>    The owner's words, for a correction [default: none]
       --source <WHERE>  Where the owner said them, for a correction [default: none]
-      --repo <NAME>     The repository it surfaced in [default: DIR's name when DIR is a git checkout's root, else unset]
+      --repo <NAME>     Repository it surfaced in [default: DIR's name at a git root, else unset]
       --at <WHERE>      Where in it: a task, a PR or file:line [default: none]
       --canon <NAME>    The canon it is for [default: the one DIR names]
   -h, --help            Print help

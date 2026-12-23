@@ -92,29 +92,23 @@ It writes and stores nothing and is not in the audit log.";
     })
 )]
 pub(crate) struct CheckArgs {
-    /// The canon commit to measure the pins against [default: the mirror's
-    /// origin/HEAD, or HEAD of --canon]
+    /// Measure pins at [default: the mirror's origin/HEAD, or HEAD of --canon]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) to: Option<String>,
-    /// A local clone of the canon to read instead of the mirror [default:
-    /// none; the mirror 'canon fetch' fills]
+    /// Local canon clone to read, not the mirror [default: none; the mirror]
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) canon: Option<PathBuf>,
-    /// A commit of this repository whose canon.baseline may not be raised
-    /// while a pin is unchanged [default: none; nothing is compared]
+    /// Refuse a baseline raised since REV on an unchanged pin [default: none]
     #[arg(long, value_name = "REV")]
     #[serde(default)]
     pub(crate) base: Option<String>,
-    /// Count findings per rule with their files and baseline totals; findings
-    /// never fail it [default: false]
+    /// Count findings per rule; findings never fail it [default: false]
     #[arg(long, conflicts_with_all = ["to", "canon", "base"])]
     #[serde(default)]
     pub(crate) by_rule: bool,
-    /// With --by-rule, only these standards' rows, as STD-nn; on the command
-    /// line a comma separates them, and in an MCP tool's array each element
-    /// is one standard [default: every adopted standard]
+    /// With --by-rule, only these standards [default: all adopted]
     #[arg(
         long,
         value_name = "STD-nn",

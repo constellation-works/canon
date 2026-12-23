@@ -3,11 +3,11 @@ Run the vendored check.sh and say how far each pin is from the canon
 Usage: canon check [OPTIONS]
 
 Options:
-      --to <REV>           The canon commit to measure the pins against [default: the mirror's origin/HEAD, or HEAD of --canon]
-      --canon <DIR>        A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
-      --base <REV>         A commit of this repository whose canon.baseline may not be raised while a pin is unchanged [default: none; nothing is compared]
-      --by-rule            Count findings per rule with their files and baseline totals; findings never fail it [default: false]
-      --standard <STD-nn>  With --by-rule, only these standards' rows, as STD-nn; on the command line a comma separates them, and in an MCP tool's array each element is one standard [default: every adopted standard]
+      --to <REV>           Measure pins at [default: the mirror's origin/HEAD, or HEAD of --canon]
+      --canon <DIR>        Local canon clone to read, not the mirror [default: none; the mirror]
+      --base <REV>         Refuse a baseline raised since REV on an unchanged pin [default: none]
+      --by-rule            Count findings per rule; findings never fail it [default: false]
+      --standard <STD-nn>  With --by-rule, only these standards [default: all adopted]
       --dir <DIR>          The repository's root, where canon.toml is [default: .]
   -h, --help               Print help
   -V, --version            Print version

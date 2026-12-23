@@ -3,9 +3,9 @@ Vendor the declared standards at one canon commit
 Usage: canon sync [OPTIONS]
 
 Options:
-      --to <REV>       The canon commit to vendor [default: the mirror's origin/HEAD, or HEAD of --canon]
-      --canon <DIR>    A local clone of the canon to read instead of the mirror [default: none; the mirror 'canon fetch' fills]
-      --mirrors <DIR>  Confirm the commit in DIR's mirrors, not at the canon's URL [default: none; ask the URL]
+      --to <REV>       Canon commit to vendor [default: mirror's origin/HEAD, or HEAD of --canon]
+      --canon <DIR>    Local canon clone to read, not the mirror [default: none; the mirror]
+      --mirrors <DIR>  Confirm the commit in DIR's mirrors, offline [default: none; ask the URL]
       --dir <DIR>      The repository's root, where canon.toml is [default: .]
   -h, --help           Print help
   -V, --version        Print version

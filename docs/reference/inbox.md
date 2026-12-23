@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 ---
 
 # Inbox
@@ -44,8 +44,8 @@ Run `canon gap [DIR] --rule <RULE> --text <TEXT>` to file an item.
 
 | Flag | Meaning | Rules and defaults |
 |---|---|---|
-| `--rule <RULE>` | Rule reference: `STD-nn@version §Rn` (`Rn` without `§` also parses), `STD-nn@version new`, or `new`. | Required. A `--miss` must name a specific rule (`STD-nn@version §Rn`), not `new`. |
-| `--text <TEXT>` | What happened or why a rule failed. | Required; non-blank, at most 8,000 characters. |
+| `--rule <RULE>` | Rule reference: `STD-nn@version §Rn` (`Rn` without `§` also parses), `STD-nn@version new` (a rule the standard lacks), or `new` (no standard fits). | Required. A `--miss` must name a specific rule (`STD-nn@version §Rn`), not `new`. |
+| `--text <TEXT>` | What happened: the case no rule covers, or how the rule failed. | Required; non-blank, at most 8,000 characters. |
 | `--miss`, `--correction` | Select item kind instead of `gap`. | Passing both is `invalid_input` on CLI and MCP alike. |
 | `--quote <TEXT>`, `--source <WHERE>` | The owner's verbatim words (at most 8,000 characters) and where they were said (single line, at most 500 characters). | Required together for `--correction`; refused on `gap` or `miss` (`invalid_input`). |
 | `--repo <NAME>` | Repository where the item surfaced (single line, at most 500 characters). | Defaults to `DIR`'s directory name when `DIR` is a git checkout root. |
@@ -74,7 +74,7 @@ open ─► drafted ─► applied (STD-nn@version)
 | `canon inbox list [DIR]` | Lists open and drafted items for `DIR`'s canon (or all canons if `DIR` names none). | Filters: `--canon`, `--kind`, `--state`, `--all` (adds resolved items). Writes nothing. |
 | `canon inbox show <ID>` | Shows one item regardless of its canon. | Writes nothing. |
 | `canon inbox draft <ID> --input <FILE>` | Attaches an [amend](amend.md) JSON change to an open or drafted item (`-` reads stdin). | Checked like `amend` before reading any canon. Can be re-drafted until resolved. |
-| `canon inbox resolve <ID>` | Records an end state: `--applied STD-nn@version`, `--rejected <REASON>`, or `--covered 'STD-nn §Rn'`. | Pass exactly one outcome flag. |
+| `canon inbox resolve <ID>` | Records an end state: `--applied STD-nn@version` (the version the drafted change landed as), `--rejected <REASON>`, or `--covered 'STD-nn §Rn'`. | Pass exactly one outcome flag. |
 
 `--applied` requires a drafted item (`item_not_drafted`). `--rejected` and `--covered` work from `open` or `drafted`. A resolved item never changes again (`item_closed`), and an unknown id is `item_not_found`.
 
@@ -135,7 +135,7 @@ While the inbox holds any bad row, its source cannot be read, so import refuses 
 
 ### Local Scribe CLI mode (`--scribe-source cli`)
 
-With the default `--scribe-source cli`, `canon` runs `--scribe-program` (default `scribe`, found on `PATH`) with `--root=DIR` when `--scribe-root` is given, `--json`, no stdin, a 60-second deadline, and only `PATH`, `HOME`, and `SCRIBE_ROOT` in its environment.
+With the default `--scribe-source cli`, `canon` runs `--scribe-program` (default `scribe`; found on `PATH` unless the value is a path) with `--root=DIR` when `--scribe-root` is given, `--json`, no stdin, a 60-second deadline, and only `PATH`, `HOME`, and `SCRIBE_ROOT` in its environment.
 
 Each filed entry's pickup is noted directly with `scribe entry pickup <id> --author canon`.
 

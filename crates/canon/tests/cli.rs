@@ -502,9 +502,22 @@ fn logs_go_to_stderr_and_leave_stdout_as_pure_payload() {
 #[test]
 fn every_command_and_flag_has_help_text_and_every_flag_its_default() {
     // STD-01 R22.
+    let fx = Fixture::new();
     for (path, cmd) in canon::every_command() {
         if path != "canon" {
             assert!(cmd.get_about().is_some(), "`{path}` has no help text");
+        }
+        // The page as it ships: the parser picks its layout when it runs.
+        let mut args: Vec<&str> = path.split(' ').skip(1).collect();
+        args.push("--help");
+        let out = fx.ok(&args);
+        let page = support::text(&out.stdout);
+        for line in page.lines().filter(|line| is_option_line(line)) {
+            let width = line.chars().count();
+            assert!(
+                width <= 100,
+                "`{path}` option line is {width} columns: {line:?}"
+            );
         }
         for arg in cmd.get_arguments() {
             let builtin = matches!(arg.get_id().as_str(), "help" | "version");
@@ -520,9 +533,34 @@ fn every_command_and_flag_has_help_text_and_every_flag_its_default() {
                     "`{path}` flag `--{}` help states no default: {help:?}",
                     arg.get_long().unwrap_or(arg.get_id().as_str())
                 );
+                // The text shares the flag's line: clap moves every option's
+                // text below its flag when one argument needs the long layout.
+                let flag = format!("--{}", arg.get_long().unwrap_or_default());
+                assert!(
+                    page.lines().any(|line| is_option_line(line)
+                        && line.split_whitespace().any(|word| word == flag)
+                        && line.contains("[default:")),
+                    "`{path}` flag `{flag}` and its help are not on one line:\n{page}"
+                );
+                // A list the parser does not print is in the words.
+                if arg.is_hide_possible_values_set() {
+                    for value in arg.get_possible_values() {
+                        assert!(
+                            help.contains(value.get_name()),
+                            "`{path}` flag `{flag}` hides the value `{}`",
+                            value.get_name()
+                        );
+                    }
+                }
             }
         }
     }
+}
+
+/// Whether a line of `--help` declares an option: indented, then `-x, --long`
+/// or `--long`.
+fn is_option_line(line: &str) -> bool {
+    line.starts_with("  ") && line.trim_start().starts_with('-')
 }
 
 /// The first word in `text` shaped like a tracker id: `ABC-123` or

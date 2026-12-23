@@ -35,9 +35,7 @@ ordered by path. It writes nothing.";
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "cw_mcp::schemars")]
 pub(crate) struct DueArgs {
-    /// Only these standards, as STD-nn; on the command line a comma
-    /// separates them, and in an MCP tool's array each element is one
-    /// standard [default: every adopted standard]
+    /// Only these standards [default: every adopted standard]
     #[arg(long, value_name = "STD-nn", value_delimiter = ',')]
     #[serde(default)]
     pub(crate) standard: Vec<String>,
@@ -50,8 +48,7 @@ pub(crate) struct DueArgs {
     )]
     #[serde(default = "limit")]
     pub(crate) limit: usize,
-    /// The most lines the batch holds; a file longer than this is returned
-    /// alone [default: 1500]
+    /// Most lines in a batch; a longer file comes alone [default: 1500]
     #[arg(
         long,
         value_name = "LINES",
@@ -60,9 +57,7 @@ pub(crate) struct DueArgs {
     )]
     #[serde(default = "lines")]
     pub(crate) lines: usize,
-    /// Leave paths matching this glob out of the batch, not the totals;
-    /// repeat it, or in an MCP tool's array give one glob per element
-    /// [default: none]
+    /// Leave matching paths out of the batch, not the totals [default: none]
     #[arg(long, value_name = "GLOB")]
     #[serde(default)]
     pub(crate) skip: Vec<String>,
