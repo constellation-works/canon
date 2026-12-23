@@ -59,7 +59,7 @@ pub(crate) use upkeep::{Action as UpkeepAction, CloseArgs, KeepArgs, PassArgs, U
 /// Top-level nouns.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Start a canon: canon.toml and the template for standards
+    /// Set up Canon: canon.toml and the template for standards
     #[command(after_help = init::INIT_EXAMPLES)]
     Init(InitArgs),
     /// Check that a canon follows the format

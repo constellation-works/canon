@@ -3,7 +3,7 @@ Keep versioned engineering rules, vendor pinned copies into adopting repositorie
 Usage: canon [OPTIONS] <COMMAND>
 
 Setup:
-  init         Start a canon: canon.toml and the template for standards
+  init         Set up Canon: canon.toml and the template for standards
   setup        Install the canon skill for an agent harness, or remove it
   completions  Print shell completions
   help         Print this message or the help of the given subcommand(s)
@@ -16,11 +16,13 @@ Canon:
   upkeep       Compute an upkeep pass's candidates, keep a rule, or close the pass
   health       Report the readings that say whether the canon is governing
 
-Adopter:
+Vendor:
   adopt        Add standards to, or remove them from, this repository's declared set
   fetch        Clone or update the mirror of the canon this repository declares
   sync         Vendor the declared standards at one canon commit
   check        Run the vendored check.sh and say how far each pin is from the canon
+
+Review:
   baseline     Lower canon.baseline to current findings, or record one rule's counts
   resolve      Say which adopted standards bind a change, with their rule indexes
   certify      Record in the ledger that a reader read files against a standard

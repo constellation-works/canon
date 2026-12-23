@@ -19,6 +19,8 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use support::CommandDeadline;
 use support::Fixture;
 
@@ -94,6 +96,93 @@ fn piped_root_help_groups_commands_and_ignores_terminal_settings() {
         "{rendered}"
     );
     assert!(rendered.contains(" Print this message"), "{rendered}");
+}
+
+/// A help page's headings in order, each with its `(name, description)` rows,
+/// read from a piped page, where every row is one line.
+fn help_groups(page: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
+    let mut groups: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    let after_usage = page
+        .lines()
+        .skip_while(|line| !line.starts_with("Usage:"))
+        .skip(1);
+    for line in after_usage.take_while(|line| *line != "Options:") {
+        if let Some(row) = line.strip_prefix("  ") {
+            let (name, about) = row.split_once("  ").expect("a command and its description");
+            let (_, rows) = groups.last_mut().expect("a heading above the command");
+            rows.push((name, about.trim_start()));
+        } else if let Some(heading) = line.strip_suffix(':') {
+            groups.push((heading, Vec::new()));
+        }
+    }
+    groups
+}
+
+#[test]
+fn a_page_with_more_than_seven_commands_groups_each_of_them() {
+    // STD-01 R41, at every level of the tree. `Setup` holds what R42 fixes,
+    // so it is exempt from the limit, and the generated `help` is not counted.
+    let fx = Fixture::new();
+    let mut long_pages = 0;
+    for (path, command) in canon::every_command() {
+        let visible: BTreeSet<&str> = command
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set())
+            .map(clap::Command::get_name)
+            .filter(|name| *name != "help")
+            .collect();
+        if visible.len() <= 7 {
+            continue;
+        }
+        long_pages += 1;
+        let mut args: Vec<&str> = path.split(' ').skip(1).collect();
+        args.push("--help");
+        let page = support::text(&fx.ok(&args).stdout);
+        let mut listed = BTreeSet::new();
+        for (heading, rows) in help_groups(&page) {
+            assert_ne!(heading, "Commands", "`{path}` lists its commands flat");
+            let names: Vec<&str> = rows
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|name| *name != "help")
+                .collect();
+            assert!(
+                heading == "Setup" || names.len() <= 7,
+                "`{path}` holds more than seven commands under {heading}: {names:?}"
+            );
+            listed.extend(names);
+        }
+        assert_eq!(listed, visible, "`{path}` must list every visible command");
+    }
+    assert!(long_pages > 0, "the root page has more than seven commands");
+}
+
+#[test]
+fn the_setup_group_comes_first_with_the_shared_descriptions() {
+    // STD-01 R42. `setup` is canon's own command, so its words are canon's.
+    let fx = Fixture::new();
+    let page = support::text(&fx.ok(&["--help"]).stdout);
+    assert_eq!(
+        help_groups(&page).first(),
+        Some(&(
+            "Setup",
+            vec![
+                (
+                    "init",
+                    "Set up Canon: canon.toml and the template for standards"
+                ),
+                (
+                    "setup",
+                    "Install the canon skill for an agent harness, or remove it"
+                ),
+                ("completions", "Print shell completions"),
+                (
+                    "help",
+                    "Print this message or the help of the given subcommand(s)"
+                ),
+            ]
+        ))
+    );
 }
 
 #[test]
