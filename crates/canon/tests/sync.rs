@@ -812,6 +812,54 @@ fn fetch_clears_a_stale_default_and_recovers_when_it_returns() {
     assert_eq!(payload["commit"], commit);
 }
 
+#[test]
+fn fetch_leaves_the_mirror_only_the_branches_and_tags_the_source_has() {
+    let fx = Fixture::new();
+    let (upstream, first) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "-B", "trunk"]);
+    fx.git(&upstream, &["branch", "topic"]);
+    for tag in ["moved", "deleted"] {
+        fx.git(&upstream, &["tag", tag]);
+    }
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let mirror = PathBuf::from(fetched(&fx, &dir)["mirror"].as_str().unwrap());
+
+    std::fs::write(upstream.join("NOTES.md"), "second\n").unwrap();
+    let second = commit(&fx, &upstream, "second");
+    fx.git(&upstream, &["tag", "-f", "moved"]);
+    fx.git(&upstream, &["tag", "-d", "deleted"]);
+    // The new branch needs the deleted one's name as a directory.
+    fx.git(&upstream, &["branch", "-D", "topic"]);
+    fx.git(&upstream, &["branch", "topic/next"]);
+    assert_eq!(fetched(&fx, &dir)["cloned"], false);
+
+    let refs = |repository: &Path| {
+        let out = fx
+            .command("git")
+            .arg("-C")
+            .arg(repository)
+            .args(["for-each-ref", "--format=%(refname) %(objectname)"])
+            .args(["refs/heads", "refs/tags"])
+            .output_with_deadline()
+            .unwrap();
+        text(&out.stdout)
+    };
+    assert_eq!(refs(&mirror), refs(&upstream));
+    assert_ne!(first, second);
+    for name in ["trunk", "moved", "origin/trunk", "origin/topic/next"] {
+        let out = run_in(&fx, &dir, &["sync", "--to", name, "--json"]);
+        assert_eq!(out.status.code(), Some(0), "{name}: {}", text(&out.stderr));
+        let synced: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(synced["commit"], second, "{name}");
+    }
+    for name in ["deleted", "topic", "origin/topic"] {
+        let out = run_in(&fx, &dir, &["sync", "--to", name, "--json"]);
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "rev_unknown", "{name}: {error}");
+    }
+}
+
 /// The JSON payload of a successful `canon fetch --json` in `dir`.
 fn fetched(fx: &Fixture, dir: &Path) -> serde_json::Value {
     let out = run_in(fx, dir, &["fetch", "--json"]);

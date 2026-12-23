@@ -27,6 +27,16 @@ pub(crate) const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
 
+/// What an update makes equal to the source, forced and pruned: its branches
+/// as `origin`'s, the same branches by their own names, which a clone makes
+/// for the default one, and its tags. A name left behind would still be
+/// readable as `sync --to <name>`.
+const REFSPECS: [&str; 3] = [
+    "+refs/heads/*:refs/remotes/origin/*",
+    "+refs/heads/*:refs/heads/*",
+    "+refs/tags/*:refs/tags/*",
+];
+
 /// The most `ls-remote` output read: a remote may hold many branches.
 const LISTING: usize = 16 << 20;
 
@@ -115,13 +125,17 @@ impl Mirror {
             let root = resolved(&Worktree::new(self.path()), "fetch")?;
             let git = self.git(root);
             self.verify(origin(&git)?)?;
-            run(
-                &git,
-                &Call::new("fetch")
-                    .flag("--quiet")
-                    .flag("--prune")
-                    .flag("origin"),
-            )?;
+            // The mirror has no checkout, so moving the branch its `HEAD`
+            // names leaves no working tree behind.
+            let mut call = Call::new("fetch")
+                .flag("--quiet")
+                .flag("--prune")
+                .flag("--update-head-ok")
+                .flag("origin");
+            for refspec in REFSPECS {
+                call = call.flag(refspec);
+            }
+            run(&git, &call)?;
             settle_head(&git)?;
             return Ok(Fetched::Updated);
         }

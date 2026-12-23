@@ -117,6 +117,8 @@ canon sync --canon . --to HEAD --json
 |---|---|---|
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
+An update makes the mirror's branches and tags equal to the remote's: a moved one moves, and one the remote deleted is removed.
+
 `fetch` is the only command that creates or updates a mirror. `sync` does ask the canon's URL whether it holds the commit being pinned, which may add objects to a mirror or local clone without changing its refs.
 
 `fetch` runs `git` with your own git configuration and an allow-listed environment so your credential helpers and SSH keys work: `PATH`, `HOME`, `USER`, `LOGNAME`, the SSH agent and askpass variables (`SSH_AUTH_SOCK`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`), the proxy variables, and the certificate variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`).
