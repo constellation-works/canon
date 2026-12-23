@@ -2,7 +2,7 @@
 type: guide
 summary: Subject index of canon's command reference pages, with shared command-line output and error behaviour.
 created_date: 2026-12-10
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 ---
 
 # Command reference
@@ -61,4 +61,5 @@ object on stderr: `{"error": ..., "code": ..., "hint": ...}`, with `hint`
 `null` when there is none. An ESC or other terminal control character in
 stored text, DEL and the C1 controls (U+0080 to U+009F) included, is shown
 as an escape (`\u{1b}`; `\u001b` in JSON and MCP output), never sent to the
-terminal raw.
+terminal raw. So are the line and paragraph separators (U+2028, U+2029) and
+the characters that change the direction of text.

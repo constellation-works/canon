@@ -30,19 +30,19 @@ repository = "https://github.com/constellation-works/canon"
 # server over typed tools that run through the same entry point) and git
 # (cw-git: bounded git calls and typed reads of a commit's objects) and
 # running a child within bounds (cw-supervise, for an adopter's check.sh).
-# Pin each kit crate at its own crates.io release. cw-fs 0.1.1 needs
-# cw-base 0.1.1, so those two move together.
-cw-app = "=0.1.0"
-cw-cli = "=0.1.1"
-cw-mcp = "=0.1.0"
+# Pin each kit crate at its own crates.io release. All but
+# cw-supervise and cw-testkit need cw-base 0.1.1 or later, so move it first.
+cw-app = "=0.1.1"
+cw-cli = "=0.1.2"
+cw-mcp = "=0.2.0"
 cw-base = "=0.1.1"
 cw-fs = "=0.1.1"
-cw-sqlite = "=0.1.0"
-cw-git = "=0.1.0"
+cw-sqlite = "=0.2.0"
+cw-git = "=0.1.1"
 cw-supervise = "=0.1.1"
 # Test isolation (a private temp root, an isolated child, goldens): a
 # dev-dependency only (scripts/check-dependency-direction.sh).
-cw-testkit = "=0.1.0"
+cw-testkit = "=0.1.1"
 canon-store = { path = "crates/canon-store" }
 canon-core = { path = "crates/canon-core" }
 # No `color` or `wrap_help`: both make clap query the terminal itself, and the
