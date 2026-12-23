@@ -4,7 +4,7 @@ summary: The crates, their allowed and forbidden edges, the shared layering rule
 reader: "Someone about to change canon's code or add a crate, module or dependency"
 question: "Which crate owns each part of canon, which dependencies are allowed or banned, and what enforces those boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 ---
 
 # Architecture
@@ -96,7 +96,7 @@ Non-test source scans and companion scripts in `make structure` hold the rules C
 
 - **`canon-store`:** No `std::net`, `tempfile`, or `rustix`; `rusqlite` only via `cw_sqlite::rusqlite`. No `db` module and no file-system driver. No public item names a `rusqlite` or `cw_sqlite` type, and no source names `cw_app`, the audit log, or its lock.
 - **`canon-store` schema and contracts:** Schema-changing statements (`CREATE`, `ALTER`, `DROP` on tables, indexes, views, or triggers, `PRAGMA user_version`, or `Step`) live only under `driver/sqlite/schema/`, and only `schema/mod.rs` lists steps. `contract/` imports no `driver`, `repository`, `Store`, file access, or SQLite, defines no `check_*`, and reads no clock.
-- **`canon-core`:** No `std::net`, `tempfile`, `rustix`, `cw_fs`, `cw_sqlite`, or `rusqlite` anywhere (`rusqlite` and `cw_sqlite` are refused outside `canon-store` in tests too). `cw_supervise` is named only in `script/`. The store's `repository` module is private, so records are reached only via `snapshot.<record>()` or `tx.<record>()`.
+- **`canon-core`:** No `std::net`, `tempfile`, `rustix`, `cw_fs`, `cw_sqlite`, or `rusqlite` anywhere (`rusqlite` and `cw_sqlite` are refused outside `canon-store` in tests too). `cw_supervise` is named only in `script/`, outside test modules. The store's `repository` module is private, so records are reached only via `snapshot.<record>()` or `tx.<record>()`.
 - **`canon-core` apps:** Every app's `mod.rs` forwards to `cw_app::exec::<`. No app's `mod.rs` declares a `pub` or `pub(crate)` submodule: another app reaches an app only through what its `mod.rs` re-exports. An app's `rule` module imports no `composition`, `cw_app`, `Ctx`, `Store`, `Snapshot`, or `Tx`. There is no `common`, `shared`, or `util` app.
 - **`canon`:** Nothing names `canon_store`, `cw_base`, `cw_fs`, `cw_sqlite`, `cw_app`, or `rusqlite`. `command/` names no `Env`, `Store`, `Ctx`, `Runtime::`, or `start(` (it receives the runtime). `output/` imports no `cli` or `command`.
 - **Streams and terminals:** Only `crates/canon/src/output/` touches stdout, stderr, `IsTerminal`, or presentation variables (`scripts/check-terminal-guard.sh`), and only via `cw-cli`. `mcp/` never writes outside `cw-mcp`'s stdio protocol.
