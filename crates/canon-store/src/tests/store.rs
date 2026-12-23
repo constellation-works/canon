@@ -274,7 +274,10 @@ fn retention_removes_only_unchanged_files_canon_recorded_and_reports_the_rest() 
     assert_eq!(logs(&store).len(), DIAGNOSTIC_RETENTION);
 
     // A recorded file that cannot be verified is kept and the failure is
-    // reported beside the saved path; the save itself stands.
+    // reported beside the saved path; the save itself stands. It holds no
+    // place in the count, so retention moves on to the next-oldest save,
+    // at(1), which is the 20th newest, and removes it. The inbox reference
+    // documents this order of removal.
     let temp = private_tempdir();
     let store = Store::open(temp.path().join("data"));
     let stuck = store
@@ -283,11 +286,13 @@ fn retention_removes_only_unchanged_files_canon_recorded_and_reports_the_rest() 
         .path;
     std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o644)).unwrap();
     let mut cleanups = Vec::new();
+    let mut saves = Vec::new();
     for offset in 1..=DIAGNOSTIC_RETENTION {
         let saved = store
             .save_diagnostic_at("scribe", at(offset), b"capture")
             .unwrap();
         assert!(saved.path.exists());
+        saves.push(saved.path.clone());
         cleanups.extend(saved.cleanup);
     }
     assert!(stuck.exists());
@@ -296,6 +301,15 @@ fn retention_removes_only_unchanged_files_canon_recorded_and_reports_the_rest() 
             .iter()
             .any(|line| line.contains("could not verify")),
         "{cleanups:?}"
+    );
+    assert!(
+        !saves[0].exists(),
+        "the 20th newest save is removed in place of the kept file: {:?}",
+        saves[0]
+    );
+    assert!(
+        saves[1..].iter().all(|path| path.exists()),
+        "every later save remains: {saves:?}"
     );
 
     // A record that cannot be trusted proves no ownership: nothing is pruned
