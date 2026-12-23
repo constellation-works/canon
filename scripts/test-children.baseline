@@ -12,7 +12,6 @@ crates/canon-core/src/app/inbox/tests/write.rs:output:fd2a6341085dab46d1c4418992
 crates/canon-core/src/app/inbox/tests/write.rs:status:ea8218bd67e820f08d38dd370ee0f18fbe032b84da976cd5b1c3bdbee01a8f57
 crates/canon-core/src/app/upkeep/tests/read.rs:output:b4c9fddf920f1bc853d8c3b8a91be915b2189343539e6a1b3c5eb0cffa952c60
 crates/canon-core/src/git/tests/mirror.rs:output:d225f5cea364598fe1b223f25c1ff427b24f26af5be86885fac841e3ea439249
-crates/canon-core/src/git/tests/mod.rs:output:b4c9fddf920f1bc853d8c3b8a91be915b2189343539e6a1b3c5eb0cffa952c60
 crates/canon-core/tests/amend.rs:output:b4c9fddf920f1bc853d8c3b8a91be915b2189343539e6a1b3c5eb0cffa952c60
 crates/canon-core/tests/git.rs:output:b2bbba553a18807d512544ededdf6766a17c68f262532df9937f2dcab235a4dd
 crates/canon-core/tests/git.rs:spawn:5dc77735714af4a49f788cde9360d19e9489a712abf2b8ad71b977f503323d4f

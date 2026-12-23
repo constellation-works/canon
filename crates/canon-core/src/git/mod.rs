@@ -307,7 +307,7 @@ impl Repository {
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
         let reply = git
             .run(
-                &Call::new(CALL)
+                &log_options(Call::new(CALL))
                     .flag("-1")
                     .flag("--format=%H")
                     .rev(&rev)
@@ -508,7 +508,7 @@ impl Repository {
         let rev = Rev::new(head.as_str()).map_err(|err| translate(err, ""))?;
         let reply = git
             .run(
-                &Call::new(CALL)
+                &log_options(Call::new(CALL))
                     .flag("--no-renames")
                     .flag("--diff-merges=first-parent")
                     .flag("--format=%x01%ct")
@@ -691,8 +691,7 @@ impl Repository {
         let rev = Rev::new(&full).map_err(|err| translate(err, ""))?;
         let reply = git
             .run(
-                &Call::new(CALL)
-                    .flag("show")
+                &log_options(Call::new(CALL).flag("show"))
                     .flag("--format=%H %gd")
                     .flag("--date=unix")
                     .flag("-1")
@@ -1016,6 +1015,14 @@ fn shallow(git: &Git) -> Result<bool, Error> {
         b"false" => Ok(false),
         _ => Err(Error::Unreadable { call: CALL }),
     }
+}
+
+/// `call`, a `log` or `reflog show`, with the output options every history
+/// read states: no signatures, and no external diff or text conversion.
+fn log_options(call: Call) -> Call {
+    call.flag("--no-show-signature")
+        .flag("--no-ext-diff")
+        .flag("--no-textconv")
 }
 
 /// The path `git rev-parse --show-toplevel` printed: its bytes less the one
