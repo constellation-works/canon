@@ -33,17 +33,31 @@ class GitError(Exception):
 
 
 def _signal_git_group(process, sig):
-    """Signal the isolated Git group, including any hook still running."""
-    try:
-        os.killpg(process.pid, sig)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        # Darwin can refuse a group containing only zombies. An exited
-        # leader alone says nothing about surviving helpers.
-        if not (sys.platform == "darwin" and _git_exited(process.pid)
-                and _darwin_group_only_zombies(process.pid)):
-            raise
+    """Signal the isolated Git group, including any hook still running.
+
+    Darwin can refuse a group whose leader is still exiting. While the leader
+    has not been seen to exit, signal again for up to `GIT_GRACE` before the
+    refusal is raised.
+    """
+    deadline = time.monotonic() + GIT_GRACE
+    while True:
+        try:
+            os.killpg(process.pid, sig)
+            return
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            if sys.platform != "darwin":
+                raise
+            # Darwin can refuse a group containing only zombies. An exited
+            # leader alone says nothing about surviving helpers.
+            if _git_exited(process.pid):
+                if _darwin_group_only_zombies(process.pid):
+                    return
+                raise
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(0.01)
 
 
 def _darwin_group_only_zombies(pgid):
@@ -149,7 +163,9 @@ def git_run(*args, root, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_li
 
     Returns a `subprocess.CompletedProcess` with bytes streams; the caller
     judges the exit status. A timeout, a stream past its limit or a failure to
-    run Git raises `GitError`; a cancellation signal raises `Cancelled`.
+    run Git raises `GitError`; a cancellation signal raises `Cancelled`. If the
+    final sweep is refused while a `GitError` is already being raised, the
+    result holds that error and then the refusal.
     """
     command = " ".join(["git", *args])
     try:
@@ -200,4 +216,8 @@ def git_run(*args, root, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_li
                 process.args, process.returncode, stdout.read(stdout_limit), stderr.read(stderr_limit)
             )
     except OSError as err:
+        # A refused final sweep must not hide why the call was already failing.
+        first = err.__context__
+        if isinstance(err, PermissionError) and isinstance(first, GitError):
+            raise GitError(f"{first}; the final kill of its process group was refused: {err}")
         raise GitError(f"could not run `{command}`: {err}")
