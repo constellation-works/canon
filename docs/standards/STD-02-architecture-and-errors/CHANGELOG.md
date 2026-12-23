@@ -2,6 +2,14 @@
 
 Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its frontmatter as `STD-02@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **21** (2026-12-23): R10 extended: a decision about a record's state, identity or authority uses evidence that belongs to that record, never free text, a loose prefix or a rendered label (FR-0137, ORB-33319) (ORB-11701, ORB-12792, F2026-09-151, ORB-11802, ORB-12335, ORB-25307, ORB-24723, ORB-25060, ORB-25071)
+- **20** (2026-12-23): R58 (changed): a parent exposes the child subjects that outside callers need and keeps the others private; version 19 asked it to expose every child, against R8
+  - R60 (changed): a constructor or an entry function may be handed a universal host, and keeps and passes on only the narrow capabilities it takes from it
+  - R58 to R61 name an exemplar in Orbit; R59 and R61 are unchanged
+- **19** (2026-12-23): R58 (new): a parent names its child subjects and forwards none of their contents; callers enter a sibling through its interface (scribe:standard-53, ORB-39525) (source: scribe standard-53, FR-3443)
+  - R59 (new): a public domain operation is a method or associated function on the type that owns it; free functions stay private except pure decisions, application entry points and focused utility leaves (scribe:standard-53, ORB-39525) (source: scribe standard-53, FR-3443)
+  - R60 (new): domain units are constructed with the narrowest capabilities, take operation inputs as arguments, and neither resolve a universal host nor use callbacks to reach forbidden units (scribe:standard-53, ORB-39525) (source: scribe standard-53, FR-3443)
+  - R61 (new): a unit split into subdomains declares each subdomain's direct imports, acyclic at every level, and a check refuses the rest (scribe:standard-53, ORB-39525) (source: scribe standard-53, FR-3443)
 - **18** (2026-12-19): R53 gate is now the portable script `checks/schema_mod.py` (fails closed on an unreadable tree; catches qualified-visibility and extern-ABI declarations; ignores comments and literals) in place of the copyable grep; the rule text is unchanged (ORB-34196) (scribe standard-43)
 - **Editorial (2026-12-16, version unchanged):** The Rust subgroup's `rules.md` records `created_date: 2026-12-07`, the date it was first added, so adopters' STD-09 §R29 frontmatter check passes on the vendored copy. No rule changed (ORB-34414).
 - **17** (2026-12-17): New rule R57, a MUST: a count, total, rate or ranking over grouped, filtered or joined records states its eligible population, counts each record once, and reports how many records it left out and why, including a join key with no partner, so the groups plus the excluded count equal the population; a change to a grouping, pooling or join key is tested with an overlapping key and a missing join partner (FR-0140 / F2026-12-007, ORB-33319 rule E; Orbit incidents ORB-23908, ORB-23947, ORB-23345, ORB-23474)

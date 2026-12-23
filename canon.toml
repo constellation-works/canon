@@ -63,3 +63,21 @@ kind = "waiver"
 scope = "Existing Scribe inbox import via CLI and relay, including pickup and public surfaces, and migration of legacy Scribe citations."
 rule = "STD-02@15 §R55"
 decision = "docs/design/0-canon/4_decisions.md#scribe-import-and-legacy-citations"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Parent modules laid out before STD-02 version 19, until each is restructured."
+rule = "STD-02@21 §R58"
+decision = "docs/design/0-canon/4_decisions.md#the-shape-of-canons-units-predates-the-unit-rules"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Public free functions in units laid out before STD-02 version 19, until each is restructured."
+rule = "STD-02@21 §R59"
+decision = "docs/design/0-canon/4_decisions.md#the-shape-of-canons-units-predates-the-unit-rules"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "The imports between the core's apps, until they are declared and checked."
+rule = "STD-02@21 §R61"
+decision = "docs/design/0-canon/4_decisions.md#the-shape-of-canons-units-predates-the-unit-rules"

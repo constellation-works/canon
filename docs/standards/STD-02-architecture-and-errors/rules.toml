@@ -125,9 +125,9 @@ partial = true
 state = "live"
 cluster = "Errors and domain types"
 added = { version = 1, date = "2026-09-26" }
-changed = { version = 4, date = "2026-10-28" }
+changed = { version = 21, date = "2026-12-23" }
 origin = "incident"
-refs = ["ORB-11701", "ORB-12792", "F2026-09-151", "ORB-11802", "ORB-12335"]
+refs = ["ORB-11701", "ORB-12792", "F2026-09-151", "ORB-11802", "ORB-12335", "ORB-33319", "ORB-25307", "FR-0137", "ORB-24723", "ORB-25060", "ORB-25071"]
 check = "review"
 
 [R26]
@@ -353,6 +353,45 @@ cluster = "Visibility and dependencies"
 added = { version = 1, date = "2026-09-26" }
 origin = "unrecorded"
 check = "review"
+subgroup = "rust"
+
+[R58]
+state = "live"
+cluster = "Visibility and dependencies"
+added = { version = 19, date = "2026-12-23" }
+changed = { version = 20, date = "2026-12-23" }
+origin = "direction"
+refs = ["scribe:standard-53", "ORB-39525"]
+check = "review"
+subgroup = "rust"
+
+[R59]
+state = "live"
+cluster = "Visibility and dependencies"
+added = { version = 19, date = "2026-12-23" }
+origin = "direction"
+refs = ["scribe:standard-53", "ORB-39525"]
+check = "review"
+subgroup = "rust"
+
+[R60]
+state = "live"
+cluster = "Visibility and dependencies"
+added = { version = 19, date = "2026-12-23" }
+changed = { version = 20, date = "2026-12-23" }
+origin = "direction"
+refs = ["scribe:standard-53", "ORB-39525"]
+check = "review"
+subgroup = "rust"
+
+[R61]
+state = "live"
+cluster = "Visibility and dependencies"
+added = { version = 19, date = "2026-12-23" }
+origin = "direction"
+refs = ["scribe:standard-53", "ORB-39525"]
+check = "local"
+partial = true
 subgroup = "rust"
 
 [R37]
