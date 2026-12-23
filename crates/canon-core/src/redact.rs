@@ -213,11 +213,17 @@ fn mask_bearer(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
+    // Where the token of the latest scheme word starts. A repeat before it
+    // names the same token, so skipping it keeps the scan linear.
+    let mut scanned = 0;
     for (start, _) in lower.match_indices(SCHEME) {
+        if start < last.max(scanned) || text[..start].chars().next_back().is_some_and(word) {
+            continue;
+        }
         let scheme_end = start + SCHEME.len();
         let from = token_start(text, scheme_end);
-        if from == scheme_end || start < last || text[..start].chars().next_back().is_some_and(word)
-        {
+        scanned = from;
+        if from == scheme_end {
             continue;
         }
         let authorization_header = lower[..start]

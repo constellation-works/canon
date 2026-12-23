@@ -103,6 +103,17 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
 }
 
 #[test]
+fn a_long_run_of_the_scheme_word_is_scanned_once() {
+    // A scan that starts again at each repeat takes minutes at this size.
+    let run = "bearer ".repeat(150_000);
+    assert_eq!(redactor().text(&run), run);
+    assert_eq!(
+        redactor().text(&format!("Authorization: {run}alphabetic-token; {run}prose")),
+        format!("Authorization: {run}***; {run}prose")
+    );
+}
+
+#[test]
 fn ordinary_words_and_identifiers_are_left_alone() {
     let text = "Bearer authentication, task-ghp_0123456789abcdefghijklmnopqrstuvwxyzAB, \
                 sk-learn-pipeline, AKIA short, a bearer";
