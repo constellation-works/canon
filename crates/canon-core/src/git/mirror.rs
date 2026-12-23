@@ -17,12 +17,19 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use super::{Error, Repository, origin, translate};
-use crate::worktree::{Mode, Worktree};
+use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
 /// The ref a mirror's default commit is read from.
 pub(crate) const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
+
+/// The file in a mirror's root that says when its last completed fetch began,
+/// in RFC 3339. A mirror without it was last fetched by a canon that kept tags
+/// the source had dropped, so it proves nothing about the source.
+const FETCHED: &str = ".canon-fetched";
 
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -113,12 +120,47 @@ impl Mirror {
         Ok(repository)
     }
 
-    /// Clone the mirror, or bring an existing one up to date.
+    /// Whether the source had `commit` on a branch or tag at this mirror's last
+    /// fetch, finding `git` on `search_path`. It reads the mirror and asks the
+    /// source nothing. `None` when there is no mirror, or none that says when
+    /// it was fetched.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MirrorMismatch`] when the mirror was cloned from another URL;
+    /// [`Error`] when the mirror cannot be read or `git` fails.
+    pub(crate) fn confirm(
+        &self,
+        commit: &str,
+        search_path: Option<OsString>,
+    ) -> Result<Option<Confirmed>, Error> {
+        if !self.exists() {
+            return Ok(None);
+        }
+        // Read before the refs: a fetch in between only makes them newer.
+        let stamp = match Worktree::new(self.path()).read(FETCHED) {
+            Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
+            Err(WorktreeError::NotFound { .. }) => return Ok(None),
+            Err(err) => return Err(failed("fetch", &err)),
+        };
+        let fetched = stamp.trim_end();
+        if OffsetDateTime::parse(fetched, &Rfc3339).is_err() {
+            return Ok(None);
+        }
+        let on_source = self.repository(search_path)?.on_branch_or_tag(commit)?;
+        Ok(Some(Confirmed {
+            fetched: fetched.to_owned(),
+            on_source,
+        }))
+    }
+
+    /// Clone the mirror, or bring an existing one up to date, and record
+    /// `now`, when this fetch began.
     ///
     /// # Errors
     ///
     /// [`Error`] when the canons directory cannot be made or `git` fails.
-    pub(crate) fn fetch(&self) -> Result<Fetched, Error> {
+    pub(crate) fn fetch(&self, now: OffsetDateTime) -> Result<Fetched, Error> {
         if self.exists() {
             let root = resolved(&Worktree::new(self.path()), "fetch")?;
             let git = self.git(root);
@@ -132,6 +174,7 @@ impl Mirror {
             }
             run(&git, &call)?;
             settle(&git)?;
+            self.stamp(now)?;
             return Ok(Fetched::Updated);
         }
         let canons = Worktree::new(self.canons.clone());
@@ -184,8 +227,9 @@ impl Mirror {
         }
         // Clone installs whatever default Git picks for an ambiguous detached
         // `HEAD`; apply the policy an update does.
-        let settled =
-            resolved(&Worktree::new(self.path()), "clone").and_then(|root| settle(&self.git(root)));
+        let settled = resolved(&Worktree::new(self.path()), "clone")
+            .and_then(|root| settle(&self.git(root)))
+            .and_then(|()| self.stamp(now));
         if let Err(err) = settled {
             return Err(withdrawn(&canons, &self.key, &staging, err));
         }
@@ -202,6 +246,18 @@ impl Mirror {
             ));
         }
         Ok(Fetched::Cloned)
+    }
+
+    /// Record that the fetch which began at `now` completed.
+    fn stamp(&self, now: OffsetDateTime) -> Result<(), Error> {
+        let at = now
+            .replace_nanosecond(0)
+            .unwrap_or(now)
+            .format(&Rfc3339)
+            .map_err(|err| failed("fetch", &err))?;
+        Worktree::new(self.path())
+            .write(FETCHED, format!("{at}\n").as_bytes(), Mode::Plain)
+            .map_err(|err| failed("fetch", &err))
     }
 
     /// Refuse a mirror whose `remote.origin.url` is not the declared URL:
@@ -221,6 +277,15 @@ impl Mirror {
     fn git(&self, root: PathBuf) -> Git {
         Git::operator(root, self.vars.clone()).deadline(DEADLINE)
     }
+}
+
+/// What a mirror says of a commit, as of its last fetch.
+pub(crate) struct Confirmed {
+    /// When that fetch began, in RFC 3339.
+    pub(crate) fetched: String,
+    /// Whether one of the source's branches or tags reached the commit;
+    /// `None` when the mirror is shallow and shows none that does.
+    pub(crate) on_source: Option<bool>,
 }
 
 /// What a fetch did.

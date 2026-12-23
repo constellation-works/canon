@@ -376,6 +376,9 @@ pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it can
 check runs `git` in the operator's profile and, when the mirror or `--canon` clone lacks an
 advertised tip, fetches those objects into it, writing no ref, tag or `FETCH_HEAD`, so a refusal
 leaves the adopter untouched but may leave new objects in the source clone. A
+caller with no network passes `--mirrors <dir>`: the check then reads the URL's mirror there, as of
+the last `canon fetch`, and refuses `canon_not_fetched` without one and
+`canon_commit_not_fetched` for a commit it does not show on a branch or tag. A
 shallow clone whose history cannot show a branch or tag reaching the commit is refused as
 undecided (`shallow_clone`), never as unpublished.
 

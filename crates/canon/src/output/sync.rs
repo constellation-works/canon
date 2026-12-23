@@ -14,6 +14,9 @@ pub(crate) struct SyncPayload {
     pub(crate) name: String,
     /// The commit vendored.
     pub(crate) commit: String,
+    /// When the mirror that confirmed the commit was last fetched; `null` when
+    /// the canon's URL was asked.
+    pub(crate) fetched: Option<String>,
     /// The vendored directory.
     pub(crate) path: String,
     /// The file holding the managed block, links followed.

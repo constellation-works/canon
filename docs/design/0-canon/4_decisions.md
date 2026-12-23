@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: 0-canon
 type: design
@@ -543,6 +543,12 @@ need a clone of the canon there, and the canon may be private.
   canon's `origin` remote-tracking refs, offline, as of the canon's last fetch. It does not ask
   the URL, so a commit pushed since the last fetch reads `false` until `canon fetch` moves the
   refs. Only the sync check above asks the URL.
+- Amended 2026-12-22: `canon sync --mirrors <dir>` asks no URL. It confirms the commit in the
+  URL's mirror under that directory, against the branches and tags the source had at the last
+  `canon fetch`. No mirror, or one that does not say when it was fetched, is
+  `canon_not_fetched`; a commit none reaches is `canon_commit_not_fetched`. It is for a caller
+  with no network, and the caller answers for the directory: whoever can write it can vouch for
+  any commit.
 - In a shallow clone a graft can cut off the ancestry that would reach the commit, so only
   a positive is proven there: when no branch or tag reaches it, `sync` refuses with
   `shallow_clone` instead of `canon_commit_unpublished`, and `status` reports `published`
@@ -552,7 +558,10 @@ need a clone of the canon there, and the canon may be private.
 
 ### Consequences
 
-- A sync needs read access to the canon's URL, even with `--canon <dir>`.
+- A sync needs read access to the canon's URL, even with `--canon <dir>`, unless `--mirrors`
+  names a fetched mirror of it.
+- With `--mirrors`, a commit the source has withdrawn passes until the next `canon fetch`. No
+  age limit applies; the answer gives the fetch's time instead.
 - A `check.sh` written before this change has no lock digest and does not check the lock
   until the next sync.
 
@@ -751,6 +760,13 @@ failure showed only once a worker was running.
   and its goldens for what a staged sync already proves. Rejected: `git ls-remote` from the
   adapter, which would be a second fetch path beside canon's and could disagree with it.
   Rejected: passing a credential, a token or a local canon clone into agent work.
+- Amended 2026-12-22, approved by the owner: the backend has no network, so the publication check
+  could never reach a remote source, and every preflight for one was a hold. The owner's own
+  `canon fetch` now fills a mirror on the host, and `canon.sync` passes `--mirrors` with the
+  directory `canon_mirrors` names. The plugin gets one more read root for it, only the `canons`
+  directory, and still no network and no credential. A preflight says when the mirror was last
+  fetched. Rejected: `network` for the plugin, which would open every host to it. Rejected:
+  trusting the canon checkout's `origin` refs, which anyone who can write that checkout can set.
 
 ### Consequences
 
@@ -761,6 +777,8 @@ failure showed only once a worker was running.
   timed-out child (up to 5 seconds per signal wait and per stream join) run outside that
   deadline, so one call can take longer than 60 seconds. A call with nothing behind, or with a
   started sync task, runs no preflight.
+- A new canon commit can be synced on a host only after `canon fetch` runs there. That is a step
+  of publishing to the canon, not a routine.
 - Orbit's admission does not read the preflight. What keeps a held `canon.drift` task from
   starting is its `no-drain` hold, which automatic admission and drains skip; an explicit ship
   still starts it. Work filed by hand, not by `canon.drift`, is checked only if its operator runs

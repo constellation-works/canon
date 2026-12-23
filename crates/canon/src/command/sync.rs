@@ -29,8 +29,10 @@ It never fills or updates the mirror; 'canon fetch' does. It refuses a
 commit the canon's declared URL does not have, asking that URL with your
 git credentials, so land a change in the canon before syncing it. That
 check writes nothing to the repository, but it may fetch the URL's
-objects into the mirror or the --canon clone. Review the diff like a
-dependency bump, then run 'sh <path>/check.sh'.";
+objects into the mirror or the --canon clone. With --mirrors it asks no
+URL: it refuses a commit no branch or tag had at the last 'canon fetch'
+into DIR (such as ~/.canon/canons), for a caller with no network. Review
+the diff like a dependency bump, then run 'sh <path>/check.sh'.";
 
 /// Arguments to `sync`, and the `sync` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -47,6 +49,10 @@ pub(crate) struct SyncArgs {
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) canon: Option<PathBuf>,
+    /// Confirm the commit in DIR's mirrors, not at the canon's URL [default: none; ask the URL]
+    #[arg(long, value_name = "DIR")]
+    #[serde(default)]
+    pub(crate) mirrors: Option<PathBuf>,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -70,6 +76,7 @@ pub(super) fn run<R>(
         root: args.dir,
         to: args.to,
         canon: args.canon,
+        mirrors: args.mirrors,
     };
     let (outcome, audit) = sync::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -87,6 +94,7 @@ fn output(outcome: Outcome) -> Output {
             url,
             name,
             commit,
+            fetched,
             path,
             instruction_file,
             standards,
@@ -98,9 +106,13 @@ fn output(outcome: Outcome) -> Output {
             deviations,
         } => {
             let root = root.display().to_string();
+            let confirmed = fetched
+                .as_ref()
+                .map(|at| format!("; commit confirmed by the canon fetch of {at}"))
+                .unwrap_or_default();
             let notice = format!(
                 "{root}: vendored {} standard(s) from the {name} canon at {commit} into {path}; \
-                 {written} file(s) written, {} removed, block in {instruction_file}",
+                 {written} file(s) written, {} removed, block in {instruction_file}{confirmed}",
                 standards.len(),
                 removed.len()
             );
@@ -137,6 +149,7 @@ fn output(outcome: Outcome) -> Output {
                 url,
                 name,
                 commit,
+                fetched,
                 path,
                 instruction_file,
                 standards: standards

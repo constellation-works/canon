@@ -347,6 +347,47 @@ class Adapter(support.Sandbox):
         self.assertIn('commit = "%s"' % v2, self.read(self.app, "docs/standards/canon.lock"))
         self.assertIn("`STD-01@2`", self.read(self.app, "AGENTS.md"))
 
+    def test_with_mirrors_the_last_fetch_confirms_the_commit_and_no_source_is_asked(self):
+        served, server = self.private_canon(credentials=True)
+        self.publish(served)
+        self.config["canon_mirrors"] = self.mkdir("canon-data", "canons")
+
+        def held(commit, code):
+            record = self.ok(self.app, "sync", {"preflight": True, "canon_commit": commit})
+            self.assertEqual(schema.validate(schema.load("sync.response"), record), [])
+            hold = record["preflight"]["hold"]
+            self.assertEqual(hold["code"], code, hold)
+            self.assertIn("canon fetch", hold["route"])
+            self.assertEqual(self.refused(self.app, "sync", {"canon_commit": commit})["code"], code)
+            self.assertEqual(git(self.app, "status", "--porcelain", "--untracked-files=all"), "")
+
+        first = git(self.canon_dir, "rev-parse", "HEAD")
+        held(first, "canon_not_fetched")
+        v2 = self.bump_canon()
+        self.publish(served)
+        self.canon("fetch", "--dir", self.app)
+        # Only the host's own fetch asked the source; from here on it cannot be reached.
+        refused = server.refused
+        os.rename(served, served + "-away")
+        ready = self.ok(self.app, "sync", {"preflight": True, "canon_commit": v2})["preflight"]
+        self.assertEqual((ready["ready"], ready["commit"], ready["hold"]), (True, v2, None))
+        self.assertRegex(ready["fetched"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        drifted = self.ok(self.app, "drift")
+        self.assertEqual(drifted["action"], "filed")
+        self.assertIn("as of the canon fetch of %s" % ready["fetched"],
+                      self.task(drifted["task_id"])["description"])
+        self.write(self.canon_dir, "NOTES.md", "local\n")
+        git(self.canon_dir, "add", "-A")
+        git(self.canon_dir, "commit", "-qm", "local")
+        local = git(self.canon_dir, "rev-parse", "HEAD")
+        git(self.canon_dir, "update-ref", "refs/remotes/origin/agent-main", local)
+        held(local, "canon_commit_not_fetched")
+        synced = self.ok(self.app, "sync", {"canon_commit": v2})
+        self.assertEqual((synced["sync"]["commit"], synced["sync"]["fetched"]),
+                         (v2, ready["fetched"]))
+        self.assertTrue(synced["check"]["ok"], synced["check"])
+        self.assertEqual(server.refused, refused)
+
     def test_a_commit_not_on_the_private_source_is_held_before_any_write(self):
         served, _ = self.private_canon(credentials=True)
         self.publish(served)

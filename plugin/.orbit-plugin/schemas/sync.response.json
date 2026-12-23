@@ -49,6 +49,7 @@
         "requested",
         "commit",
         "url",
+        "fetched",
         "checked_at",
         "standards",
         "changed",
@@ -77,6 +78,13 @@
             "null"
           ],
           "description": "The canon's declared source the commit was confirmed on, user information removed."
+        },
+        "fetched": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When `canon fetch` last filled the mirror that confirmed the commit; null when the source itself was asked, and on a hold."
         },
         "checked_at": {
           "type": "string",

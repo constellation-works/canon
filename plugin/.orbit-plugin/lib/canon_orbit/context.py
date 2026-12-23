@@ -112,9 +112,16 @@ def resolve_config(raw):
     if approval not in ("decision", "text"):
         raise ToolError("not_configured",
                         "amend_approval is decision or text, got %r" % approval)
+    mirrors = _root(raw, "canon_mirrors")
+    if mirrors and os.path.basename(mirrors) != "canons":
+        # The data directory above it holds canon's config and audit log, which this never reads.
+        raise ToolError("not_configured",
+                        "canon_mirrors is the canons directory `canon fetch` fills, such as "
+                        "~/.canon/canons written in full, got %r" % mirrors)
     return {
         "canon_root": _root(raw, "canon_root"),
         "canon_ref": ref,
+        "canon_mirrors": mirrors,
         "clones": _root(raw, "clones"),
         "decision_crew": _string(raw, "decision_crew", ""),
         "amend_approval": approval,

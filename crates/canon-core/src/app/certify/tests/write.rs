@@ -100,6 +100,7 @@ fn synced_adopter(temp: &TempRoot) -> (Runtime, PathBuf) {
             root: adopter.clone(),
             to: None,
             canon: Some(canon),
+            mirrors: None,
         },
     )
     .into_parts()

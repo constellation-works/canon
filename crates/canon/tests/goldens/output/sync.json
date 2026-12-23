@@ -2,6 +2,7 @@
   "changelog": [],
   "commit": "<commit>",
   "deviations": [],
+  "fetched": null,
   "instruction_file": "AGENTS.md",
   "name": "example",
   "path": "docs/standards",

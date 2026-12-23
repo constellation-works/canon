@@ -103,7 +103,7 @@ fn withdrawal_preserves_a_peer_published_after_rename() {
             crate::worktree::fail_dir_removal_when(Some(is_public_key));
         }
         crate::worktree::install_after_dir_rename(Some(hook));
-        let err = mirror.fetch().unwrap_err();
+        let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
         let text = err.to_string();
         assert!(text.contains("final mirror key remains occupied"), "{text}");
         assert!(
@@ -138,7 +138,7 @@ fn withdrawal_omits_a_peer_marker_whose_state_cannot_be_verified() {
     let _clear_rename = ClearRename;
     crate::worktree::fail_sync_at(Some(2));
     crate::worktree::install_after_dir_rename(Some(publish_peer_with_unverifiable_marker));
-    let err = mirror.fetch().unwrap_err();
+    let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
     crate::worktree::fail_sync_at(None);
     crate::worktree::install_after_dir_rename(None);
 
@@ -327,7 +327,7 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     // after the rename fails, after the marker's directory sync.
     let _clear = ClearSync;
     crate::worktree::fail_sync_at(Some(2));
-    let err = mirror.fetch().unwrap_err();
+    let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
     crate::worktree::fail_sync_at(None);
 
     let text = err.to_string();
@@ -342,7 +342,10 @@ fn a_first_fetch_whose_parent_sync_fails_after_the_rename_leaves_no_mirror() {
     assert!(left.is_empty(), "left behind: {left:?}");
 
     // A retry clones again, and the reported outcome now matches the state.
-    assert_eq!(mirror.fetch().unwrap(), Fetched::Cloned);
+    assert_eq!(
+        mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap(),
+        Fetched::Cloned
+    );
     assert!(mirror.exists());
 }
 
@@ -367,7 +370,7 @@ fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remai
     let _unremovable = ClearRemoval;
     crate::worktree::fail_sync_at(Some(2));
     crate::worktree::fail_dir_removal_when(Some(is_staging));
-    let err = mirror.fetch().unwrap_err();
+    let err = mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).unwrap_err();
     crate::worktree::fail_sync_at(None);
     crate::worktree::fail_dir_removal_when(None);
 
@@ -407,6 +410,9 @@ fn a_failed_withdrawal_after_a_failed_parent_sync_reports_where_the_mirror_remai
     // adopts it nor passes it off as a fresh clone.
     assert!(!mirror.exists(), "an unsettled mirror reads as fetched");
     assert!(!mirror.path().exists(), "{text}");
-    assert!(mirror.fetch().is_ok(), "a retry clones beside the leftover");
+    assert!(
+        mirror.fetch(time::OffsetDateTime::UNIX_EPOCH).is_ok(),
+        "a retry clones beside the leftover"
+    );
     assert!(mirror.exists());
 }

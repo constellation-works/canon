@@ -130,12 +130,14 @@ enum Published {
 }
 
 /// Vendor what `canon.toml` at `root` declares, at `to` or the default
-/// commit, from the local clone `canon` or the mirror.
+/// commit, from the local clone `canon` or the mirror. The commit is
+/// confirmed at the canon's URL, or in the directory of mirrors `mirrors`.
 pub(super) fn vendor(
     ctx: &Ctx<'_>,
     root: &Path,
     to: Option<&str>,
     canon: Option<&Path>,
+    mirrors: Option<&Path>,
 ) -> Result<Outcome, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
@@ -305,8 +307,20 @@ pub(super) fn vendor(
     // The last check before the lock: a lock never pins a commit its
     // declared source does not have, such as one made in a local clone and
     // never pushed. The source is asked with the operator's credentials,
-    // over the network, and a source that cannot be asked refuses too.
-    published(ctx.state(), &repository, &adopt.canon, &read.commit).map_err(|err| match err {
+    // over the network, and a source that cannot be asked refuses too. A
+    // caller without a network names the mirrors a fetch filled instead.
+    let fetched = match mirrors {
+        Some(mirrors) => {
+            Some(confirmed(ctx.state(), &adopt.canon, &read.commit, mirrors)?.map_err(refused)?)
+        }
+        None => None,
+    };
+    let asked = if fetched.is_some() {
+        Ok(())
+    } else {
+        published(ctx.state(), &repository, &adopt.canon, &read.commit)
+    };
+    asked.map_err(|err| match err {
         Published::No => refused(Refusal::Unpublished {
             url: adopt.canon.clone(),
             commit: read.commit.clone(),
@@ -415,6 +429,7 @@ pub(super) fn vendor(
         name: read.canon.name,
         retirements,
         commit: read.commit,
+        fetched,
         path: adopt.path.clone(),
         instruction_file: instruction,
         standards,
@@ -473,6 +488,33 @@ fn published(
         Ok(None) => Err(Published::Shallow),
         Err(err) => Err(Published::Unknown(err.to_string())),
     }
+}
+
+/// When the mirror of `url` under `mirrors` was last fetched, once it shows
+/// that `commit` was on the source then; the refusal when it does not.
+fn confirmed(
+    state: &State,
+    url: &str,
+    commit: &str,
+    mirrors: &Path,
+) -> Result<Result<String, Refusal>, GitError> {
+    let mirror = Mirror::new(url, mirrors.to_path_buf(), Vec::new())?;
+    let (url, commit) = (url.to_owned(), commit.to_owned());
+    let Some(found) = mirror.confirm(&commit, state.search_path().cloned())? else {
+        return Ok(Err(Refusal::MirrorMissing {
+            url,
+            mirrors: mirrors.display().to_string(),
+        }));
+    };
+    Ok(match found.on_source {
+        Some(true) => Ok(found.fetched),
+        Some(false) => Err(Refusal::CommitNotFetched {
+            url,
+            commit,
+            fetched: found.fetched,
+        }),
+        None => Err(Refusal::Shallow { url, commit }),
+    })
 }
 
 /// Read the canon at `rev`: its commit, its `[canon]` table, the files

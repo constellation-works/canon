@@ -49,6 +49,10 @@ const HINTS: &[(&str, &str)] = &[
         "leave one '<!-- canon:begin -->' line and one '<!-- canon:end -->' line, in that order, in the instruction file, then run 'canon sync' again",
     ),
     (
+        "canon_commit_not_fetched",
+        "land the change in the canon's repository, run 'canon fetch' on the host that keeps the mirror, then run 'canon sync' again",
+    ),
+    (
         "canon_commit_unpublished",
         "land the change in the canon's repository (push it, or attach a patch for the canon and stop), then run 'canon sync' again at a commit the canon has",
     ),
