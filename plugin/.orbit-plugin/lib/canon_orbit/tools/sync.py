@@ -52,8 +52,9 @@ ROUTES = {
     "canon_source_unreadable": (
         "The plugin has no network. Owner, on this host and outside any task: run `canon fetch` "
         "as the account Orbit runs this plugin as and set [plugins.canon] canon_mirrors to "
-        "the canons directory it fills, as the plugin's README says, or re-pin natively with `canon fetch`, then `canon sync --to %(commit)s`, "
-        "and deliver that diff. Then run canon.drift again."),
+        "the canons directory it fills, as the plugin's README says, or re-pin natively with "
+        "`canon fetch`, then `canon sync --to %(commit)s`, and deliver that diff. "
+        "Then run canon.drift again."),
     "program_timeout": (
         "The canon's declared source did not answer within %(seconds)d s. Owner: check this "
         "host's network path and git access to it, then run canon.drift again."),
