@@ -6,7 +6,7 @@
 use serde::Deserialize;
 use std::time::Duration;
 
-use crate::format::toml_error_line;
+use crate::format::toml_error;
 
 /// How long a backend call may run when `[inbox] timeout` says nothing.
 const DEFAULT_TIMEOUT: u64 = 30;
@@ -46,7 +46,7 @@ impl Backend {
 /// Parse `config.toml`'s bytes, or say in one line why not.
 pub(super) fn parse(bytes: &[u8]) -> Result<Host, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| String::from("not UTF-8"))?;
-    let host: Host = toml::from_str(text).map_err(|err| toml_error_line(&err.to_string()))?;
+    let host: Host = toml::from_str(text).map_err(|err| toml_error(text, err))?;
     if let Some(backend) = &host.inbox {
         if backend.command.first().is_none_or(String::is_empty) {
             return Err(String::from(

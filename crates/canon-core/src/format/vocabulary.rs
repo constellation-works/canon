@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::toml_error_line;
+use super::toml_error;
 
 /// The file at the canon root, and in an adopter's vendored copy.
 pub const FILE: &str = "vocabulary.toml";
@@ -99,7 +99,7 @@ pub fn parse(text: &str) -> (Vocabulary, Vec<String>) {
     let raw: Raw = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(err) => {
-            let reason = toml_error_line(&err.to_string());
+            let reason = toml_error(text, err);
             return (Vocabulary::default(), vec![format!("{FILE}: {reason}")]);
         }
     };
