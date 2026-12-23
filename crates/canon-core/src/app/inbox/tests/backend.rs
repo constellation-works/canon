@@ -16,7 +16,7 @@ use canon_store::contract::{ItemId, Kind, StateName};
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::resolve::{CHANGE, new};
 use crate::app::amend::Input;
@@ -58,14 +58,7 @@ impl Fake {
         std::fs::create_dir(&data).unwrap();
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
         let config = data.join("config.toml");
-        std::fs::write(
-            &config,
-            format!(
-                "[inbox]\ncommand = [{:?}]\ntimeout = {timeout}\nenv = [\"FAKE_BACKEND\"]\n",
-                program.display().to_string()
-            ),
-        )
-        .unwrap();
+        write_config(&config, &program, timeout);
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
         let env = Env::from_vars([
             ("PATH", "/usr/bin:/bin"),
@@ -78,6 +71,16 @@ impl Fake {
 
     fn answer(&self, op: &str, answer: &Value) {
         std::fs::write(self.dir().join(format!("{op}.json")), answer.to_string()).unwrap();
+    }
+
+    /// Gives each later call `seconds`; the backend reads `config.toml` on every call.
+    fn set_timeout(&self, seconds: u64) {
+        let root = self.temp.path();
+        write_config(
+            &root.join("data").join("config.toml"),
+            &root.join("backend-fake"),
+            seconds,
+        );
     }
 
     fn dir(&self) -> PathBuf {
@@ -93,6 +96,18 @@ impl Fake {
         let origin = Origin::new(Surface::CLI, None);
         inbox::exec(&self.runtime, &origin, command).into_parts().0
     }
+}
+
+/// Names `program` in `config` with `timeout` seconds for each call.
+fn write_config(config: &Path, program: &Path, timeout: u64) {
+    std::fs::write(
+        config,
+        format!(
+            "[inbox]\ncommand = [{:?}]\ntimeout = {timeout}\nenv = [\"FAKE_BACKEND\"]\n",
+            program.display().to_string()
+        ),
+    )
+    .unwrap();
 }
 
 fn item(id: &str, state: &str, outcome: Option<&str>) -> Value {
@@ -300,7 +315,7 @@ fn a_write_echoes_the_backends_own_updated_byte_for_byte() {
 
 #[test]
 fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
-    let fake = Fake::new(1);
+    let fake = Fake::new(30);
     let id = ItemId::FIRST;
     std::fs::write(fake.dir().join("exit"), "").unwrap();
     let err = fake.run(Command::Show(id.clone())).unwrap_err();
@@ -332,6 +347,7 @@ fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
     );
 
     std::fs::write(fake.dir().join("sleep"), "").unwrap();
+    fake.set_timeout(1);
     assert_eq!(
         fake.run(Command::Show(id.clone())).unwrap_err().code(),
         "inbox_backend_timeout"
@@ -340,11 +356,12 @@ fn a_failing_or_slow_backend_is_a_typed_error_naming_it() {
 
 #[test]
 fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() {
-    let fake = Fake::new(1);
+    let fake = Fake::new(30);
     fake.answer("add", &json!({"item": item("7", "open", None)}));
 
     // A deadline stop: the backend may have stored the item.
     std::fs::write(fake.dir().join("sleep"), "").unwrap();
+    fake.set_timeout(1);
     let err = fake.run(Command::File(new(Kind::Gap))).unwrap_err();
     assert_eq!(err.code(), "inbox_backend_outcome_unknown");
     assert_eq!(err.kind(), cw_base::Kind::Io);
@@ -354,6 +371,7 @@ fn a_lost_reply_from_add_is_an_unknown_outcome_carrying_the_same_key_on_retry() 
         "{message}"
     );
     std::fs::remove_file(fake.dir().join("sleep")).unwrap();
+    fake.set_timeout(30);
 
     // A reply that is not JSON is lost as well.
     fake.answer("add", &json!("not an object"));
