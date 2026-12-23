@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: 0-canon
 type: design
@@ -987,7 +987,7 @@ calls `canon --json` for everything about standards.
 | `standards.bind` and the standards note | Adapter | The note on a task, the pilot's picks, the per-adopter report |
 | `standards.misses` | Adapter | Reads review reports and files misses |
 | `standards.gap` | The inbox backend command | Items kept as frictions, so they federate across hosts |
-| `standards.intake` | Adapter | A correction becomes an amend task and a decision task; the owner's answer is the approval |
+| `standards.intake` | Adapter | A correction becomes an amend task and a decision task; the owner's answer is the approval, or with `amend_approval = "text"` the amend task is held until the owner approves the exact text |
 
 The adapter's tools are named `canon.*`. The umbrella plugin keeps the other intakes and is
 renamed in the same reinstall.

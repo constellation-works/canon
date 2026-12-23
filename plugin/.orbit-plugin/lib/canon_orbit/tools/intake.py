@@ -8,7 +8,9 @@ imported or filed, because `canon amend` changes only the checkout it runs in):
 a decision task on the owner's crew that quotes the correction as data, and an amend task blocked
 by it. The owner's answer on the decision task is the approval; the amend task drafts the change
 in the canon's own words and writes it with the `canon amend` command in its own checkout, as
-ordinary agent work that needs no plugin tool (RB-22 step 2b). Filed pairs are recorded under plugin
+ordinary agent work that needs no plugin tool (RB-22 step 2b). With `amend_approval = "text"` that
+answer is not enough: the amend task is filed on hold until the owner approves the exact text, so
+no automatic run starts it. Filed pairs are recorded under plugin
 state, and the tasks are found again by title, so a lost reply files nothing twice.
 
 A relay list whose `pulled_at` is older than its freshness limit is stale: the relay has
@@ -27,6 +29,12 @@ from ..errors import ToolError
 from ..inbox_backend import is_item_id
 
 TAGS = ["standards", "canon-intake"]
+# Orbit's tags that keep automatic approval and automatic admission off a task.
+HOLD_TAGS = ["no-auto-approve", "no-drain"]
+AMEND_HOLD = {
+    "reason": "The owner must approve the exact text of this change before it is committed.",
+    "until": "The owner has approved the exact text",
+}
 MAX_FILED_PER_CALL = 10
 LIST_LIMIT = 500
 QUOTE_LIMIT = 2000
@@ -62,6 +70,17 @@ Once the change lands, record `canon inbox resolve --applied STD-nn@<version> --
 3. covered: `canon inbox resolve --covered 'STD-nn §Rn' -- {item}`, with no diff.
 4. reject: `canon inbox resolve --rejected '<reason>' -- {item}`, with no diff.
 """
+
+# Ahead of AMEND_TEXT when the owner approves the text and not only the decision.
+TEXT_APPROVAL = """\
+This task is on hold: the owner approves the exact text of the change, not only the decision. Take \
+it by hand. If the answer is approve, make the change in your checkout as below, show the owner the \
+complete diff, and stop. When they approve that text, record the approval on this task and commit \
+exactly that text yourself; if it changes, ask again. Do not release the hold for a run to draft \
+the change. An answer of covered or reject needs no text.
+
+"""
+TEXT_CRITERION = "The owner approved the exact text that was committed, or nothing was committed."
 
 AMEND_CRITERIA = [
     "The change follows the owner's answer on the decision task, or the task ends with no diff "
@@ -153,7 +172,8 @@ def _file_all(ctx, items, state):
         if not record["decision"]:
             record["decision"] = _add(ctx, decision_payload(item, crew))
         if not record["amend"]:
-            record["amend"] = _add(ctx, amend_payload(item, record["decision"]))
+            record["amend"] = _add(ctx, amend_payload(
+                item, record["decision"], ctx.config["amend_approval"]))
         filed.append({"item": item_id, "decision_task": record["decision"],
                       "amend_task": record["amend"]})
     return {"filed": filed, "already": already, "waiting": waiting}
@@ -223,11 +243,14 @@ def decision_payload(item, crew):
     }
 
 
-def amend_payload(item, decision_id):
-    """The amend task for one correction, blocked by its decision task."""
+def amend_payload(item, decision_id, approval="decision"):
+    """The amend task for one correction, blocked by its decision task.
+
+    With `approval` "text" it is filed on hold for the owner's approval of the exact text.
+    """
     _require_item_id(item)
     facts = [line for line in _facts(item) if not line.startswith("> ")]
-    return {
+    payload = {
         "title": AMEND % item["id"],
         "description": AMEND_TEXT.format(item=item["id"]) + "\n" + "\n".join(facts[:4]) + "\n",
         "acceptance_criteria": list(AMEND_CRITERIA),
@@ -238,6 +261,12 @@ def amend_payload(item, decision_id):
         "complexity": "medium",
         "origin": "automation",
     }
+    if approval == "text":
+        payload["description"] = TEXT_APPROVAL + payload["description"]
+        payload["acceptance_criteria"].append(TEXT_CRITERION)
+        payload["tags"] += HOLD_TAGS
+        payload["hold"] = dict(AMEND_HOLD)
+    return payload
 
 
 def _path(ctx, canon_root):

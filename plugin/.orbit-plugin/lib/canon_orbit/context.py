@@ -108,11 +108,16 @@ def resolve_config(raw):
     source = _string(raw, "scribe_source", "cli")
     if source not in ("cli", "relay"):
         raise ToolError("not_configured", "scribe_source is cli or relay, got %r" % source)
+    approval = _string(raw, "amend_approval", "decision")
+    if approval not in ("decision", "text"):
+        raise ToolError("not_configured",
+                        "amend_approval is decision or text, got %r" % approval)
     return {
         "canon_root": _root(raw, "canon_root"),
         "canon_ref": ref,
         "clones": _root(raw, "clones"),
         "decision_crew": _string(raw, "decision_crew", ""),
+        "amend_approval": approval,
         "scribe_root": _root(raw, "scribe_root"),
         "scribe_source": source,
         "scribe_program": _string(raw, "scribe_program", "scribe") or "scribe",

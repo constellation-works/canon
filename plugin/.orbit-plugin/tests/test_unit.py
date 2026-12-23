@@ -490,6 +490,14 @@ class ItemIds(unittest.TestCase):
             self.assertRegex(command, r"( -- |--item=)FR-0001$")
 
 
+    def test_amend_approval_is_decision_or_text(self):
+        self.assertEqual(context.resolve_config({})["amend_approval"], "decision")
+        self.assertEqual(context.resolve_config({"amend_approval": "text"})["amend_approval"], "text")
+        with self.assertRaises(ToolError) as caught:
+            context.resolve_config({"amend_approval": "never"})
+        self.assertEqual(caught.exception.code, "not_configured")
+
+
 class SyncTargets(unittest.TestCase):
     """The workspace files a sync reads and writes: never git's own, never through a link."""
 
