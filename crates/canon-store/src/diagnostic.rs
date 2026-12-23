@@ -158,7 +158,10 @@ fn timestamp_prefix(now: OffsetDateTime) -> String {
 /// so that an edit made meanwhile survives ([`prune::remove_recorded`]). The
 /// fresh file is never a candidate, whatever its timestamp. A recorded file
 /// that changed is kept and dropped from the record; a file canon never
-/// recorded is kept. Every problem is returned, not swallowed.
+/// recorded is kept. A recorded file that cannot be verified or removed stays
+/// in the record and does not count as removed, so the walk reaches the
+/// next-oldest file, which may be among the newest [`DIAGNOSTIC_RETENTION`].
+/// Every problem is returned, not swallowed.
 fn retain(root_dir: &Path, dir: &Path, fresh: &str, bytes: &[u8]) -> Vec<String> {
     let mut cleanup = Vec::new();
     let manifest_path = root_dir.join(DIAGNOSTICS_MANIFEST);
