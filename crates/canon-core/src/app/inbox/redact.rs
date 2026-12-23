@@ -6,6 +6,7 @@ use cw_app::Env;
 use serde_json::Value;
 
 use super::Error;
+use crate::redact;
 
 #[cfg(test)]
 pub(super) use crate::redact::SECRET_VARS;
@@ -17,7 +18,7 @@ pub(super) struct Redactor(crate::redact::Redactor);
 impl Redactor {
     /// A redactor for the live values `env` holds under [`crate::redact::SECRET_VARS`].
     pub(super) fn from_env(env: &Env) -> Self {
-        Self(crate::redact::Redactor::from_env(env))
+        Self(redact::Redactor::from_env(env))
     }
 
     /// `text` with every live secret value, bearer token and provider key

@@ -9,7 +9,7 @@ use super::{
     lint_frontmatter, lint_rule_entry, lint_rule_gaps, stamp_problems,
 };
 use crate::format::adopt::{self, Citation};
-use crate::format::config::Canon;
+use crate::format::config::{Canon, Retired};
 use crate::format::index::{self, Facts, PrincipleEntry, Stamp, State};
 use crate::format::part::{self, Part, STANDARD_STATUSES, SUBGROUP_FILES, SUBGROUP_STATUSES};
 use crate::format::principle::{self, Principles};
@@ -159,7 +159,7 @@ impl<'canon> Context<'canon> {
             return false;
         };
         let key = format!("R{rule}");
-        let gone = |entry: &&crate::format::config::Retired| {
+        let gone = |entry: &&Retired| {
             entry.id == id
                 && match (version, entry.until) {
                     // A version names the standard that held the number then.
@@ -952,7 +952,7 @@ fn renumbering_problems(canon: &Canon) -> Vec<String> {
 /// The name a retired standard's ids go by: `STD-nn`, or `STD-nn@<until>`
 /// once the renumbering gave its number to another standard, so the two
 /// are told apart.
-fn gone_name(entry: &crate::format::config::Retired) -> String {
+fn gone_name(entry: &Retired) -> String {
     match entry.until {
         Some(until) => format!("{}@{until}", entry.id),
         None => entry.id.clone(),

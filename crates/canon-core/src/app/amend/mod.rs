@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::foresight::FILE as FORESIGHT;
 use crate::format::lint::Problem;
+use crate::worktree::Worktree;
 
 pub(crate) use canon::open as open_canon;
 pub use change::Op;
@@ -366,7 +367,7 @@ pub(crate) fn checked(input: &Input) -> Result<serde_json::Value, Error> {
 ///
 /// The working tree's error when `dir` cannot be resolved.
 pub fn lock_name(dir: &Path) -> Result<String, Error> {
-    canon::lock_name(&crate::worktree::Worktree::new(dir.to_path_buf()))
+    canon::lock_name(&Worktree::new(dir.to_path_buf()))
 }
 
 /// Run one `amend` command through the kit's chokepoint, for the client

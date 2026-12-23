@@ -15,6 +15,9 @@ use std::path::PathBuf;
 use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::index::Check;
+use crate::format::principle::Principle;
+use crate::format::vendor::lock::Forward;
+use crate::format::vendor::lock::Unreadable;
 
 /// What the `resolve` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +71,7 @@ pub struct Resolved {
     /// Retired citations and their destinations at this pin.
     pub forwarded: Vec<Forwarded>,
     /// Cited live canon principles in the vendored copy.
-    pub principles: Vec<crate::format::principle::Principle>,
+    pub principles: Vec<Principle>,
     /// What could not be resolved; the rest is still answered.
     pub problems: Vec<Problem>,
     /// The rules the indexes list, against the limit.
@@ -84,7 +87,7 @@ pub struct Forwarded {
     pub version: Option<String>,
     /// What replaced the id.
     #[serde(flatten)]
-    pub destination: crate::format::vendor::lock::Forward,
+    pub destination: Forward,
 }
 
 /// One standard that binds the change.
@@ -369,9 +372,7 @@ impl Refusal {
     pub fn message(&self) -> String {
         match self {
             Self::Declaration(refusal) => refusal.message(),
-            Self::LockFormat(found) => {
-                crate::format::vendor::lock::Unreadable::FormatUnsupported(*found).message()
-            }
+            Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::AsOf(given) => {
                 format!("--as-of {given:?} is not a date such as 2027-01-14 (YYYY-MM-DD)")
             }

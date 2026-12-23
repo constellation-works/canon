@@ -84,7 +84,14 @@ pub(super) fn next_number(draft: &Draft, book: &Book, facts: &Facts) -> u32 {
     let (_, head_dirs) = draft.canon.directories();
     let committed: Vec<Part> = head_dirs
         .get(&book.id)
-        .map(|head| crate::format::part::parts(&draft.canon.head, head, &book.main))
+        .map(|head| {
+            crate::format::part::parts(
+                // `part` is a fn defined here, so no module import
+                &draft.canon.head,
+                head,
+                &book.main,
+            )
+        })
         .unwrap_or_default();
     draft
         .parts(book)

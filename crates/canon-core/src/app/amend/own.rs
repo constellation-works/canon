@@ -60,7 +60,14 @@ pub(super) fn principle(
     let (_, head_dirs) = draft.canon.directories();
     let committed = head_dirs
         .get(id)
-        .map(|head| crate::format::part::parts(&draft.canon.head, head, &book.main))
+        .map(|head| {
+            crate::format::part::parts(
+                // `part` is an imported fn here, so no module import
+                &draft.canon.head,
+                head,
+                &book.main,
+            )
+        })
         .unwrap_or_default();
     let next = draft
         .parts(&book)

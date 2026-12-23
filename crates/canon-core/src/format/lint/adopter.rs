@@ -7,13 +7,13 @@ use std::collections::BTreeSet;
 
 use super::{Problem, Severity, View};
 use crate::format::baseline::{self, Fault};
-use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::date;
 use crate::format::glob;
 use crate::format::ledger;
 use crate::format::principle::{Principles, Resolved};
 use crate::format::vocabulary::Vocabulary;
+use crate::format::{adopt, cite};
 
 /// The name an adopter's problems are reported under.
 const ADOPT: &str = "adopt";
@@ -343,7 +343,7 @@ pub fn against_canon(adopt: &Adopt, view: &View, profile: &BTreeSet<String>) -> 
         }
     }
     for deviation in &adopt.deviation {
-        let Some(citation) = crate::format::adopt::parse_citation(&deviation.rule) else {
+        let Some(citation) = adopt::parse_citation(&deviation.rule) else {
             continue;
         };
         let id = format!("{} §R{}", citation.id, citation.rule);
@@ -407,7 +407,7 @@ pub fn baseline(adopt: &Adopt, text: &str) -> Vec<Problem> {
     let deviated: BTreeSet<String> = adopt
         .deviation
         .iter()
-        .filter_map(|deviation| crate::format::adopt::parse_citation(&deviation.rule))
+        .filter_map(|deviation| adopt::parse_citation(&deviation.rule))
         .map(|cited| format!("{} §R{}", cited.id, cited.rule))
         .collect();
     let mut reported = BTreeSet::new();

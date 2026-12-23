@@ -4,6 +4,7 @@ use time::macros::datetime;
 
 use crate::Store;
 use crate::contract::{Draft, Item, ItemId, Kind, Line, Said, State, Text};
+use crate::driver::sqlite;
 use crate::error::{BadRecordReason, RecordLocator};
 
 fn item(id: u64, kind: Kind) -> Item {
@@ -28,7 +29,7 @@ fn item(id: u64, kind: Kind) -> Item {
 
 /// Run `sql` on the store's database, as another tool might have written it.
 fn raw_sql(store: &Store, sql: &str) {
-    let db = crate::driver::sqlite::open(store.root(), std::time::Duration::from_secs(5));
+    let db = sqlite::open(store.root(), std::time::Duration::from_secs(5));
     db.write(|tx| {
         tx.execute_batch(sql)
             .map_err(|err| cw_sqlite::Error::sqlite("run test SQL on", db.path(), err))

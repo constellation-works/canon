@@ -14,8 +14,9 @@ use super::edit::{invalid, refused};
 use super::{Amended, Error};
 use crate::composition::Ctx;
 use crate::format::config::Retired;
+use crate::format::index::State;
 use crate::format::part::Part;
-use crate::format::{FileKind, adopt, retire, rule};
+use crate::format::{FileKind, adopt, part, retire, rule};
 
 /// The directory, beneath the standards directory, that keeps the last
 /// text of each retired standard.
@@ -28,7 +29,7 @@ fn defined(draft: &Draft, book: &Book) -> Result<BTreeSet<String>, Error> {
     let (_, head_dirs) = draft.canon.directories();
     let committed: Vec<Part> = head_dirs
         .get(&book.id)
-        .map(|head| crate::format::part::parts(&draft.canon.head, head, &book.main))
+        .map(|head| part::parts(&draft.canon.head, head, &book.main))
         .unwrap_or_default();
     let now = draft.parts(book);
     let mut numbers = BTreeSet::new();
@@ -159,7 +160,7 @@ pub(super) fn retire(
             let live = facts
                 .rules
                 .get(number)
-                .is_some_and(|entry| entry.state == crate::format::index::State::Live);
+                .is_some_and(|entry| entry.state == State::Live);
             let reach = facts.reach.entry(*number).or_default();
             if live && !reach.moved_from.contains(from) {
                 reach.moved_from.push(from.clone());

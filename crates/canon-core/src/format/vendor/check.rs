@@ -35,6 +35,9 @@
 //! cannot parse, is "cannot run" and keeps exit 2 even alongside findings.
 //! With no `canon.baseline`, any finding fails.
 
+use crate::format::config::Adopt;
+use crate::format::lint::adopter;
+
 /// The script, with its settings in `@…@` placeholders.
 const TEMPLATE: &str = r#"#!/bin/sh
 # canon-block-sha256: @BLOCK_HASH@
@@ -288,7 +291,7 @@ pub fn script(path: &str, instruction_file: &str, block: &str, lock: &str) -> St
 
 /// Generate a checker with a deterministic list of portable scripts.
 pub(super) fn selected(
-    adopt: &crate::format::config::Adopt,
+    adopt: &Adopt,
     block: &str,
     lock: &str,
     scripts: &std::collections::BTreeSet<String>,
@@ -299,7 +302,7 @@ pub(super) fn selected(
         .map(|path| quote(path))
         .collect::<Vec<_>>()
         .join(" ");
-    let record = crate::format::lint::adopter::check_record(adopt).join("\n");
+    let record = adopter::check_record(adopt).join("\n");
     let record = format!("{record}\n{}\n", effective_record(profile));
     render(
         &adopt.path,

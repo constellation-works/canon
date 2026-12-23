@@ -13,7 +13,7 @@ use crate::format::adopt::parse_citation;
 use crate::format::config::{Adopt, Budget};
 use crate::format::date::is_date;
 use crate::format::foresight::Answers;
-use crate::format::index::{Check, Index, Origin, Stamp, State};
+use crate::format::index::{Check, Entry, Index, Origin, Stamp, State};
 
 /// The weeks the corrections reading covers, the current one included.
 pub(crate) const WEEKS: i64 = 12;
@@ -396,6 +396,6 @@ pub(crate) fn foresight(listed: &[String], answers: &Answers) -> Foresight {
 }
 
 /// The entries of `index` that `keep` selects.
-fn tally(index: &Index, keep: impl Fn(&crate::format::index::Entry) -> bool) -> u32 {
+fn tally(index: &Index, keep: impl Fn(&Entry) -> bool) -> u32 {
     u32::try_from(index.values().filter(|entry| keep(entry)).count()).unwrap_or(u32::MAX)
 }

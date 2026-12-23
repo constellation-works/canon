@@ -4,6 +4,8 @@ use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use crate::git::Repository;
+use crate::git::mirror;
 use crate::git::mirror::{Fetched, Mirror, key};
 
 /// The system's program directories, where the test finds `git`.
@@ -243,7 +245,7 @@ fn only_https_ssh_and_git_urls_are_fetched() {
 
 #[test]
 fn published_refuses_unsafe_urls_before_git_runs() {
-    let repository = crate::git::Repository::new(PathBuf::from("/c"), None);
+    let repository = Repository::new(PathBuf::from("/c"), None);
     for url in [
         "fd::17",
         "ext::sh -c touch /tmp/x",
@@ -257,7 +259,7 @@ fn published_refuses_unsafe_urls_before_git_runs() {
         "user:password@host:repo",
         "user:password%40host:repo",
     ] {
-        let refused = crate::git::mirror::published(&repository, url, "0", Vec::new());
+        let refused = mirror::published(&repository, url, "0", Vec::new());
         assert_eq!(
             refused.map_err(|err| err.code()),
             Err("canon_url_invalid"),

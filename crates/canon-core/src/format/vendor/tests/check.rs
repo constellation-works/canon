@@ -1,4 +1,7 @@
+//! STD-04 R23: script text is compared in memory; a CLI run writes it into a repository.
+
 use crate::format::vendor::check::script;
+use crate::format::vendor::checksum;
 
 #[test]
 fn the_script_names_its_directory_and_climbs_to_the_root() {
@@ -30,7 +33,7 @@ fn the_script_names_the_lock_it_was_generated_with() {
 
     assert_eq!(
         bound(&one).as_deref(),
-        Some(crate::format::vendor::checksum::digest(b"lock one\n").as_str())
+        Some(checksum::digest(b"lock one\n").as_str())
     );
     assert_ne!(bound(&one), bound(&two));
     assert!(!one.contains("@LOCK_HASH@"));

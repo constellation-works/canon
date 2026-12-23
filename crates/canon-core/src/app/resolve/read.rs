@@ -12,15 +12,17 @@ use super::{
     Refusal, Resolved, RuleSet, Size,
 };
 use crate::app::fetch::declared;
-use crate::format::cite;
 use crate::format::config::Adopt;
 use crate::format::frontmatter::{self, Binds};
 use crate::format::index::{self, Check, Index as Facts, State};
 use crate::format::lint::adopter;
+use crate::format::principle::FILE;
+use crate::format::principle::Principle;
 use crate::format::rule::{Bullet, bullets, parse_rule_number};
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, Refusal as VendorRefusal};
 use crate::format::{Tree, part, vocabulary};
+use crate::format::{adopt, cite, date, principle};
 use crate::worktree::{Error as WorktreeError, Worktree};
 
 /// One adopted standard as vendored.
@@ -261,7 +263,7 @@ pub(super) fn resolve(root: &Path, ask: &Ask<'_>) -> Result<Outcome, Error> {
 
 /// Whether `text` is a real calendar date in the format's `YYYY-MM-DD` form.
 fn is_calendar_date(text: &str) -> bool {
-    if !crate::format::date::is_date(text) {
+    if !date::is_date(text) {
         return false;
     }
     let (Some(year), Some(month), Some(day)) = (
@@ -439,20 +441,19 @@ fn answer(
         problems.extend(rule::as_written(&mut reading, renumbering, words.as_of));
     }
     let principles = if second && !reading.principles.is_empty() {
-        tree.text(crate::format::principle::FILE)
-            .map(|text| crate::format::principle::parse(&text).0)
+        tree.text(FILE).map(|text| principle::parse(&text).0)
     } else {
         None
     };
-    let mut cited_principles: Vec<crate::format::principle::Principle> = reading
+    let mut cited_principles: Vec<Principle> = reading
         .principles
         .iter()
         .filter_map(|cited| {
             let resolved = principles
                 .as_ref()?
                 .resolve(&cited.number, cited.version.as_deref());
-            if let crate::format::principle::Resolved::Live { number, title } = resolved {
-                Some(crate::format::principle::Principle { number, title })
+            if let principle::Resolved::Live { number, title } = resolved {
+                Some(Principle { number, title })
             } else {
                 None
             }
@@ -629,14 +630,11 @@ fn answer(
 }
 
 /// Index deviations by the live id they excuse at this pin.
-fn deviations(
-    adopt: &crate::format::config::Adopt,
-    lock: Option<&Lock>,
-) -> BTreeMap<String, super::Deviation> {
+fn deviations(adopt: &Adopt, lock: Option<&Lock>) -> BTreeMap<String, super::Deviation> {
     let mut deviations = BTreeMap::new();
     if let Some(lock) = lock.filter(|lock| lock.format == 2) {
         for record in &adopt.deviation {
-            if let Some(citation) = crate::format::adopt::parse_citation(&record.rule) {
+            if let Some(citation) = adopt::parse_citation(&record.rule) {
                 let id = format!("{} §R{}", citation.id, citation.rule);
                 let target = match lock.forward.get(&id) {
                     None => id,

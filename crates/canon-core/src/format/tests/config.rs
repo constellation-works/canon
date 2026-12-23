@@ -1,7 +1,8 @@
 //! The config path boundary and its shared plain-segment rule.
+//! STD-04 R23: refusal rows parse in-memory TOML; a CLI run needs a file per case.
 
 use crate::format::config::{Refusal, beneath, parse};
-use crate::format::is_plain_segment;
+use crate::format::{config, is_plain_segment};
 
 const ADOPT: &str = "canon = \"u\"\nstandards = [\"STD-01\"]\n";
 
@@ -76,7 +77,7 @@ fn an_adopt_format_that_is_not_an_integer_is_invalid() {
 
 #[test]
 fn retired_for_preserves_a_pin_at_or_below_until_and_allows_unpinned_or_newer_pins() {
-    let parsed = crate::format::config::read(
+    let parsed = config::read(
         r#"
 [canon]
 format = 2

@@ -28,6 +28,7 @@ use cw_base::Kind;
 use std::path::PathBuf;
 
 use crate::app::fetch::Refusal as Declaration;
+use crate::app::resolve;
 use crate::app::sync::Refusal as CanonRefusal;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::vendor::distance::Distance;
@@ -379,7 +380,7 @@ pub enum Error {
     /// For `--by-rule`, the declaration or vendored copy cannot be read, as
     /// `resolve` refuses it.
     #[error(transparent)]
-    Resolve(#[from] crate::app::resolve::Error),
+    Resolve(#[from] resolve::Error),
     /// Reading the canon from git failed.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
