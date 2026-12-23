@@ -21,6 +21,12 @@
       "type": "string",
       "description": "The human crew a correction's decision task is filed on."
     },
+    "amend_approval": {
+      "type": "string",
+      "enum": ["decision", "text"],
+      "default": "decision",
+      "description": "What the owner approves before an amend task canon.intake files may run: the decision, or the exact text."
+    },
     "scribe_source": {
       "type": "string",
       "enum": ["cli", "relay"],

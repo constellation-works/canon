@@ -787,6 +787,31 @@ exec '%s' "$@"
         again = self.ok(self.canon_dir, "intake")
         self.assertEqual((again["filed"], again["already"]), ([], [pair["item"]]))
 
+    def test_intake_holds_the_amend_task_when_the_owner_approves_the_text(self):
+        correction = {"rule": "STD-01@1 §R1", "correction": {"quote": "a URL is fine",
+                                                             "source": "chat"}}
+        self.ok(self.app, "gap", dict(correction, text="Ids may be URLs."))
+        [free] = self.ok(self.canon_dir, "intake")["filed"]
+        free = self.task(free["amend_task"])
+        self.assertEqual(free["tags"], ["standards", "canon-intake"])
+        self.assertNotIn("hold", free)
+        self.assertNotIn("on hold", free["description"])
+
+        self.config["amend_approval"] = "text"
+        self.ok(self.app, "gap", dict(correction, text="Ids may be paths."))
+        [pair] = self.ok(self.canon_dir, "intake")["filed"]
+        held = self.task(pair["amend_task"])
+        self.assertEqual(held["tags"],
+                         ["standards", "canon-intake", "no-auto-approve", "no-drain"])
+        self.assertIn("approve the exact text", held["hold"]["reason"])
+        self.assertEqual(set(held["hold"]), {"reason", "until"})
+        self.assertIn("show the owner the complete diff, and stop", held["description"])
+        self.assertIn("canon amend --item=" + pair["item"], held["description"])
+        self.assertIn("The owner approved the exact text", held["acceptance_criteria"][-1])
+        decision = self.task(pair["decision_task"])
+        self.assertNotIn("hold", decision)
+        self.assertNotIn("no-drain", decision["tags"])
+
     def test_intake_in_the_canon_files_a_pair_whose_amend_succeeds_there(self):
         self.ok(self.app, "gap", {"rule": "STD-01@1 §R1", "text": "Ids may be URLs.",
                                   "correction": {"quote": "a URL is fine", "source": "chat"}})

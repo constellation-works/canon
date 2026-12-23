@@ -44,6 +44,7 @@ Under `[plugins.canon]`:
 | `canon_ref` | `origin/agent-main` | The ref the canon is read at |
 | `clones` | `/var/tmp` (unset) | The directory holding each adopter's clone at `<clones>/<name>`; `drift` needs it |
 | `decision_crew` | `""` | The human crew a correction's decision task is filed on; `intake` needs it |
+| `amend_approval` | `decision` | What the owner approves before a correction's amend task may run. `decision`: the answer on the decision task. `text`: the exact text; `intake` files each amend task on hold, tagged `no-auto-approve` and `no-drain`, so no automatic run starts it. `text` needs Orbit 0.61.0 or later |
 | `scribe_source` | `cli` | `cli` runs local scribe. `relay` reads the local scribe relay spool |
 | `scribe_root` | `/var/tmp` (unset) | Absolute path of the scribe store in `cli` mode or the spool in `relay` mode. An unset root in `cli` mode processes existing inbox corrections only |
 | `scribe_program` | `scribe` | The executable canon runs in `cli` mode |

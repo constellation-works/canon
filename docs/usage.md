@@ -43,7 +43,7 @@ A standard you state in a session — recorded by Scribe as a `standard` entry �
 
 In an Orbit workspace, `canon.intake` runs only in the canon's own checkout. It refuses any other workspace with `workspace_not_canon` before anything is imported or filed. When Scribe is configured, it imports new `standard` entries first, and it handles open corrections only — not gaps or misses.
 
-For each open correction, `canon.intake` files two tasks. `Canon correction <item>: decide` goes to the crew named by `decision_crew` and carries no drafted change. `Canon correction <item>: amend` is blocked by the decision task and acts on your answer:
+For each open correction, `canon.intake` files two tasks. `Canon correction <item>: decide` goes to the crew named by `decision_crew` and carries no drafted change. `Canon correction <item>: amend` is blocked by the decision task and acts on your answer. Your answer is the approval, unless you set `amend_approval = "text"` under `[plugins.canon]`: then the amend task is filed on hold, and whoever takes it shows you the exact diff before committing it.
 
 | Your answer | What you include | What the amend task does |
 | --- | --- | --- |
