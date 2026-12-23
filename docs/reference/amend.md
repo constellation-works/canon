@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations), i
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Amend
@@ -13,14 +13,15 @@ To change a canon's rules, write the change as a JSON object and pass it to `can
 writes the change into every file it touches, for you to review and commit.
 
 A canon is a git repository of versioned rules, grouped into standards; each standard has a
-version and a changelog. In a format 2 canon, every `amend` also regenerates the standard's
-`INDEX.md`.
+version and a changelog. In a format 2 canon, an `amend` that edits a standard also regenerates
+its `INDEX.md`. A canon principle change edits no standard, `retire-standard` moves the retired
+standard's index as it is, and `renumber` regenerates only the indexes that exist.
 
 ## Contents
 
-- [Amend](#amend): write one change to a standard.
+- [Amend](#amend-1): write one change to a canon.
 - [In a format 2 canon](#in-a-format-2-canon): the ops format 2 adds, and repairing a stale `INDEX.md`.
-- [The audit log](#the-audit-log): the two lines each write records.
+- [The audit log](#the-audit-log): the two lines each `amend` records.
 
 ## Amend
 
@@ -30,8 +31,9 @@ canon amend ../my-canon --input add-rule.json --json
 cat change.json | canon amend --input -
 ```
 
-`amend [DIR] --input <FILE>` writes one change to one standard of the canon in DIR (default
-`.`). The change is a JSON object in FILE, or on standard input when FILE is `-`.
+`amend [DIR] --input <FILE>` writes one change to the canon in DIR (default `.`), usually to one
+standard. `transfer`, `retire-standard` and `renumber` can write several, and `principle` writes
+the canon principles. The change is a JSON object in FILE, or on standard input when FILE is `-`.
 
 Run it at the canon's root in a git checkout: `amend` compares the canon with the commit at
 `HEAD`. It writes every file the change touches in the working tree, in one call, and commits
@@ -66,7 +68,7 @@ canon](#in-a-format-2-canon) lists the ops format 2 adds.
 | `op` | Does | Needs |
 |---|---|---|
 | `create` | Format 1 only: a new standard from `_template/` at version 1, or with `from` a copy of another canon's format 1 standard | `slug`, `title`, `summary`, `changelog`, `rules`; with `from`, `changelog` |
-| `add` | A new rule, numbered after every number the standard has used | `standard`, `expect_version`, `cluster` (when the standard has clusters), `text`, `why`, `check`, `kind`, `origin`, `changelog` |
+| `add` | A new rule, numbered after every number the standard has used | `standard`, `expect_version`, `cluster` (when the standard has clusters; in format 2, the part the rule joins), `text`, `why`, `check`, `kind`, `origin`, `changelog` |
 | `change` | A rule's normative text, and any other part given | `standard`, `expect_version`, `rule`, `text`, `changelog` |
 | `retire` | Retires a rule; its number is never reused | `standard`, `expect_version`, `rule`, `text` (the retired bullet's text), `changelog` |
 | `merge` | `rule` takes new text; each rule in `absorbs` is retired into it, with `merged_into` | `standard`, `expect_version`, `rule`, `absorbs`, `text`, `changelog` |
@@ -103,7 +105,8 @@ explicit `kind`, `script`, `partial`, `origin` or `refs` as `invalid_input`, wri
 ### Versions and pending changes
 
 A normative change is `add`, `change`, `retire` or `merge`. It bumps the standard's version
-once per commit.
+once per commit. Some format 2 ops bump versions too ([In a format 2
+canon](#in-a-format-2-canon)).
 
 A second normative change before the first is committed joins the uncommitted version. It
 adds to that version's one changelog entry, and the output's `pending` is `true`. The working
@@ -122,8 +125,8 @@ With `--item <ID>` in place of `--input`, `amend` writes the change drafted on t
 ([Inbox](inbox.md)). You pass one of the two, never both. The draft is checked again against
 the canon, and the item stays drafted.
 
-Once the change lands, `inbox resolve <ID> --applied` records it. These item states are
-refused:
+Once the change lands, `inbox resolve <ID> --applied STD-nn@version` records it. These item
+states are refused:
 
 | Code | The item |
 |---|---|
@@ -146,33 +149,43 @@ With `--json`, the result is one object:
 | `dir` | The canon's root, as given |
 | `standard` | The standard written, `STD-nn`; `principles` for a canon principle, `canon` for a renumbering |
 | `op` | The op's name |
-| `rules` | The rules or principles written: `Rn`, `Pn` or `CP-n` |
-| `directory` | The standard's directory, relative to the root |
-| `from_version` | The version at `HEAD`; `0` for a standard not committed yet |
-| `to_version` | The version the working tree now holds |
+| `rules` | The rules or principles written: `Rn`, `Pn` or `CP-n`. Empty for an `editorial` change of `binds` alone, a `convert` that moves no rule, and `subgroup`, `status`, `retire-standard` and `renumber`. A `transfer` lists only the old number |
+| `directory` | The standard's directory, relative to the root. For a canon principle it is the principles' directory, for `retire-standard` the directory under `retired/`, and for `renumber` the standards path |
+| `from_version` | The version at `HEAD`; `0` for a standard not committed yet, and for `renumber` |
+| `to_version` | The version the working tree now holds; `0` for `renumber` |
 | `pending` | Whether the change joined an uncommitted version |
-| `files` | Every file written, relative to the root |
+| `files` | Every file written or removed, relative to the root |
 | `warnings` | Each warning the change was still written with, as `{"code", "live", "line"}` |
 | `follow_up` | What is owed once the change is reviewed |
 | `others` | Each further standard the change wrote, as `{"standard", "directory", "from_version", "to_version"}`; empty for a change to one standard |
 
 The one warning is `over_budget`: the standard's live rules pass its line in
 `[canon.budget]`. `live` is the count of live rules and `line` the budget. The change is still
-written.
+written. Only the standard the result names is checked, so a `transfer` does not warn for the
+standard that takes the rule.
 
 ### Refs
 
-`refs` are cited in the changelog entry and in the rule's `why.md` entry. They go in the new
-reason when the change gives one, and in the entry already there otherwise.
+On `add`, `change`, `merge` and `editorial`, `refs` are cited in the changelog entry and in the
+rule's `why.md` entry:
+
+- `add` cites them in the new reason;
+- the other ops cite them in the first line of the entry already there, and also in any reason the
+  change gives.
 
 A rewording's reason also keeps the refs the rule already records, so you need not restate
 them.
+
+The `refs` of a rule in `rules` (`create` and `split`) are cited in its `why.md` entry, not in
+the changelog.
 
 ### Kind, script and partial
 
 The kind decides which other facts a rule can hold. `script` needs `portable`, and `partial`
 needs `local`. The kind is the change's `kind`, or the rule's current one when the change gives
-none.
+none. A `portable` rule must also name a `script` under the standard's `checks/`, or the change
+is refused as `canon_invalid`. `amend` takes no script content, so the file must already be
+there, except where `create` with `from` or `transfer` copies it.
 
 | On `add`, `change` or `merge` | Effect |
 |---|---|
@@ -200,7 +213,8 @@ The surviving rule is changed as by `change`. Each absorbed rule:
 - keeps its `why.md` entry.
 
 A merge whose rule or absorbed rules are not live rules of the standard, each named once, is
-refused as `merge_invalid`.
+refused as `merge_invalid`. So is one that absorbs nothing, or, in format 2, a rule from
+another part than `rule`.
 
 ### Create a standard
 
@@ -273,12 +287,11 @@ The wrapper wraps `.sh` scripts. A source script named `<name>.py` is refused as
 ### Concurrent edits and foresight answers
 
 A canon's foresight answers live in `foresight.toml` ([format.md
-§6.1](../format.md#61-foresighttoml)). An answer can cite a rule. No amendment overwrites the
-answers.
+§6.1](../format.md#61-foresighttoml)). An answer can cite a rule. `renumber` is the only op that
+writes the answers: it rewrites their citations of the standards it moves.
 
-An edit (`add`, `change`, `retire`, `merge` or `editorial`) checks the citations in the answers
-it uses before it writes the standard's files. When one of those answers changed while it ran,
-the edit is refused as `concurrent_edit`.
+Every op but `create` reads `foresight.toml` again before it writes. When the file appeared,
+changed or went away while the op ran, it is refused as `concurrent_edit`.
 
 A directory or a link at `foresight.toml` is not an answers file: it neither refuses an edit
 nor is read.
@@ -292,10 +305,11 @@ A later `lint` reports any citation it leaves broken.
 `amend` builds the result in memory and lints it before it writes. It takes the per-canon
 lock whose name hashes the canon root after resolving links and spellings, stored as a
 lock file in the data directory ([Settings](settings.md#data-directory-and-permissions)).
+
 Only writers sharing both the resolved canon directory and the data directory contend, so
 a second `amend` of the same canon under the same data directory meanwhile is refused as
 `concurrent_edit`; writers with different data directories take different lock files and
-do not exclude each other.
+do not exclude each other. `upkeep keep` and `upkeep close` take the same lock.
 
 A refusal before the first write — validation, a version or lock check, or the recheck that
 no file changed while the change was prepared — writes nothing.
@@ -303,6 +317,11 @@ no file changed while the change was prepared — writes nothing.
 A failure during a multi-file write rolls back newest first, putting back each file it had
 written that still holds what it wrote. A file holding intervening bytes from another writer
 holds nothing of this run and is left alone, so the foreign edits survive.
+
+`create` works differently. It writes the new standard into a `.STD-nn-<slug>.amend` directory
+beside the others, then renames it into place. A failure removes that directory, or the renamed
+one, and is `rollback_failed` when the removal fails. A directory already at the staging name is
+refused as `path_exists` and left as it is. The rest of this section describes the other ops.
 
 For a file that was missing at the pre-write check, another process can create the path
 before `amend` links its new file; when the hard-link attempt itself reports the destination
@@ -317,9 +336,9 @@ When this batch rollback succeeds, the original failure code is retained: for ex
 `path_exists` when the hard-link attempt reports the new-file destination as occupied,
 `concurrent_edit` when a file it replaces changed mid-write, or `io_failed`.
 
-A post-link cleanup failure inside file creation can instead produce `create_undo_failed`;
-its nested cleanup may leave the new file or a staged `.canon-*.tmp` file holding this
-run's bytes behind even when the batch rollback succeeds.
+A post-link cleanup failure inside file creation can instead produce `create_undo_failed`.
+The batch rollback then removes the new file if it still holds this run's bytes, but a staged
+`.canon-*.tmp` file holding them may stay behind even when that rollback succeeds.
 
 `rollback_failed` is the outer error used when restoring the batch also fails; it carries
 the original write error, cleanup failures, and root-relative paths that may still hold this
@@ -336,30 +355,30 @@ Each refusal before the first write writes nothing.
 |---|---|
 | `invalid_input` | The change cannot be read, or its fields do not fit the op |
 | `unknown_standard`, `unknown_rule` or `unknown_cluster` | The change names a standard, rule or cluster the canon lacks |
-| `cluster_required` | An `add` gives no `cluster`, and the standard has clusters |
+| `cluster_required` | An `add` gives no `cluster`, and the standard (in format 2, the part) has clusters |
 | `rule_incomplete` | A new rule has no `why` or no `check` |
 | `origin_required` | A new rule has no `origin` |
 | `check_required` | A new rule has no `kind` |
 | `rule_exists` | An `add` names a `rule` that exists |
 | `rule_retired` | The rule is retired |
 | `rule_number_used` | An `add` names a `rule` at or below the highest number the standard has used |
-| `merge_invalid` | A merge's rule or absorbed rules are not live rules of the standard, each named once |
+| `merge_invalid` | A merge's rule or absorbed rules are not live rules of the standard, each named once; it absorbs nothing; or they are in different parts |
 
 #### Standards and their ids
 
 | Code | Cause |
 |---|---|
 | `standard_exists` | A `create` names an id that is taken |
-| `standard_retired` | A `create` names a retired id |
+| `standard_retired` | The change names a retired standard id |
 | `standard_ids_exhausted` | A `create` omits `standard`, and the largest id is used or retired |
 | `slug_exists` | A `create`'s slug is taken |
-| `source_not_found` | A `from` canon, revision or standard is not there, or the source standard is not format 1 |
+| `source_not_found` | A `from` canon, revision or standard is not there, or the source is not format 1 |
 | `file_too_large` | A file read is past the read cap, or a created file would pass a cap |
 
 `source_not_found` covers a `from` canon that is not a repository's root. It also covers a
-source standard that is not format 1: a file missing, or a `rules.toml` that cannot be read.
-Any other failure reading the source keeps its own code, such as `file_too_large` or
-`git_failed`.
+source that is not format 1: a canon whose `canon.toml` says `format = 2`, or a standard with a
+file missing or a `rules.toml` that cannot be read. Any other failure reading the source keeps
+its own code, such as `file_too_large` or `git_failed`.
 
 `file_too_large` is also the refusal for a created or seeded file, the wrapper included, past
 the per-file read cap. It also refuses a file that takes the standards directory past the tree
@@ -385,9 +404,14 @@ the file.
 | `workspace_not_a_checkout` | DIR is not a git checkout with a commit at `HEAD` |
 | `format_unsupported` | The canon's format is one this build does not know, or lacks the op; see below |
 
-`canon_invalid` also refuses a change that would leave a `foresight.toml` answer citing a rule
-of the amended standard that is retired or gone. The problem names the question and the rule.
-A citation already broken before the change is not held against it.
+For `create`, `add`, `change`, `retire`, `merge` and `editorial`, `canon_invalid` also refuses
+a change that would leave a `foresight.toml` answer citing a rule of the amended standard that
+is retired or gone. The problem names the question and the rule. A citation already broken
+before the change is not held against it.
+
+`transfer` and `retire-standard` do not make this check. They write even when an answer cites a
+rule they retire, and `lint` then reports `foresight_rule_retired`, so update the answer before
+you commit.
 
 Lint findings outside the amended standard are not held against a change in a format 1
 canon. In a format 2 canon, an edit is also refused for an error elsewhere that the canon did
@@ -405,8 +429,8 @@ canon](#in-a-format-2-canon)). It also refuses a change that gives `subgroup`, `
 
 | Code | Cause |
 |---|---|
-| `concurrent_edit` | Another `amend` sharing both the resolved canon directory and the data directory holds the lock, a file it replaces changed while it ran, or a foresight answer it used changed |
-| `path_exists` | The hard-link attempt for a newly added file reported the destination as occupied; earlier writes roll back and the code is kept when that rollback succeeds, otherwise the outer error is `rollback_failed` |
+| `concurrent_edit` | Another writer sharing both the resolved canon directory and the data directory holds the lock, a file it replaces or `foresight.toml` changed while it ran, or a `create`'s target directory appeared |
+| `path_exists` | A `create`'s staging directory is already there, or the hard-link attempt for a newly added file reported the destination as occupied; earlier writes roll back and the code is kept when that rollback succeeds, otherwise the outer error is `rollback_failed` |
 | `create_undo_failed` | Cleaning up a linked new file failed; the error names the new file and any staged `.canon-*.tmp` file that may remain |
 | `rollback_failed` | A write failed, and putting back the files failed too; the error carries the original write failure and names the root-relative paths that may differ |
 
@@ -435,22 +459,28 @@ holds the rule. Each change also regenerates the standard's `INDEX.md`.
 | `retire-standard` | Retires a standard, recording where each of its rules went | `standard`, `expect_version`, `successors`, `changelog` | Each standard that receives a rule can bump; see [Retire a standard](#retire-a-standard) |
 | `renumber` | Gives standards new numbers, once in a canon's life | `map`, `changelog` | Each moved standard bumps once |
 
-Every op here also takes `source`, cited in the changelog entry.
+Every op here also takes `source`, cited in the changelog entry. `retire-standard` writes its
+entry, `source` included, only to the standards that take a version. When none does, neither is
+recorded.
 
-No op marks a rule `changed` unless its words or its part changed. `convert`, `transfer`,
-`retire-standard` and `renumber` leave every `changed` as it was. No op ever gives out a number
-or an id that was used before.
+`convert`, `transfer`, `retire-standard` and `renumber` leave every existing `changed` as it
+was. `place` sets it only when the part changes, and `split` on the rule it splits. `change` and
+`merge` set it even when the text is restated as it was. A rule added in the version being
+written is not marked. No op gives out a rule number or a principle id that was used before.
+`renumber` alone can give a retired standard's number to another standard ([format.md
+§9.6](../format.md#96-canon)).
 
 ### Format 2 fields on add, change and retire
 
 - `add` takes `subgroup`, a profile key of the vocabulary that is a subgroup of the standard,
   to add the rule to that part. The default is the common part.
 - `add` also takes `realizes`: the rules of the standard (`Rn`) the new rule carries out.
-- A subgroup's part takes a `cluster` it does not have yet. The common part's clusters are the
-  ones written by hand.
+- A subgroup's part takes a `cluster` it does not have yet. In the common part, `add` takes only
+  a cluster already there (`place` can create one).
 - `retire` takes `to`, a live canon principle (`CP-n`), for a rule that gives way to it. The
   bullet reads `*Retired in vN.* Gave way to CP-n.`, and the rule's `rules.toml` table gains
-  `moved_to`. `text` is then not needed.
+  `moved_to`. `text` is then not needed; one given anyway replaces `Gave way to CP-n.` in the
+  bullet.
 
 ### A standard's own principles
 
@@ -470,9 +500,9 @@ standard's own principles. Each takes a version and writes the `[Pn]` table.
 `convert` sets `status` and `concern` in the frontmatter. `status` is `active`, or `draft`
 when the change says so.
 
-It reads the standard's `## Applies to` section. A list item that opens with a backticked
-profile key, or an alias of one, names the rules that profile holds. It names them as rule
-numbers, ranges or backticked cluster headings.
+It reads the standard's `## Applies to` section. A list item or paragraph that opens with a
+backticked profile key, or an alias of one, names the rules that profile holds. It names them
+as rule numbers, ranges or backticked cluster headings.
 
 | What the profile names | Where it goes |
 |---|---|
@@ -482,8 +512,8 @@ numbers, ranges or backticked cluster headings.
 A rule moves with its `why.md` entry and its `checks.md` row. A rule also named by
 `universal`, by a word that is no profile, or by a second profile stays in the common part.
 
-With no such wording, only the frontmatter changes. `exemplars.md` and the words of *Applies
-to* stay as written.
+With no such wording, no rule moves: `convert` writes the frontmatter, the changelog entry and
+`INDEX.md`. The existing `exemplars.md` and the words of *Applies to* stay as written.
 
 | Code | Cause |
 |---|---|
@@ -513,7 +543,8 @@ contents succeed, and different contents are refused as `script_conflict`. The r
 ### Split
 
 `split` takes the one new rule in `rules`, with the fields of a `create` rule. The new rule
-needs `why`, `check`, `kind` and `origin`, and records `split_from`.
+needs `why`, `check`, `kind` and `origin`, and records `split_from`. Its `topic` and `exemplar`
+are accepted but not written.
 
 The original is marked `changed`, unless it was added in the version being written.
 
@@ -526,7 +557,7 @@ reference, since its source is no longer live.
 `subgroup` takes `action`: `create`, `activate`, `deprecate` or `retire`. A subgroup moves
 only forward; a move back is refused as `status_backward`.
 
-`create` also takes `title`, `status`, `tags` and `binds`:
+The `create` action also takes `title`, `status`, `tags` and `binds`:
 
 | Field | Default |
 |---|---|
@@ -540,7 +571,7 @@ only forward; a move back is refused as `status_backward`.
 | `unknown_subgroup` | `create` names a key that is not a profile of the vocabulary; another action names no subgroup of the standard |
 | `subgroup_exists` | `create` names a subgroup the standard has |
 | `subgroup_not_empty` | `retire` names a subgroup that still holds a live rule |
-| `status_backward` | The action would move the subgroup back |
+| `status_backward` | The action would not move the subgroup forward |
 
 ### Status
 
@@ -549,7 +580,7 @@ only forward; a move back is refused as `status_backward`.
 
 | Code | Cause |
 |---|---|
-| `status_backward` | The move goes back |
+| `status_backward` | The move is not `draft` to `active` or `active` to `deprecated` |
 | `status_invalid` | The standard has no `status` |
 
 ### Principle
@@ -601,7 +632,7 @@ nothing does not bump.
 | Code | Cause |
 |---|---|
 | `rules_map_incomplete` | `successors` misses a number, or names one the standard never had |
-| `retired_exists` | `retired/<directory>/` is taken |
+| `retired_exists` | A file to be moved is already there under `retired/<directory>/`, or is not a regular file |
 
 ### Renumber
 
@@ -620,11 +651,17 @@ Without `clones`, no adopter is checked. With it, each declared adopter is read 
 
 - writes `[canon.renumbering]` with the date and the map;
 - renames each directory and rules file;
-- rewrites the citations of the moved standards in the canon's own text, first pinning an
-  unversioned citation of a reissued number to its last version;
-- sets each moved standard's version above every version its new number carried, with a
-  changelog entry;
+- rewrites the citations of the moved standards in the Markdown files and `foresight.toml`
+  under the standards path (changelogs and `retired/` excepted), first pinning an unversioned
+  citation of a reissued number to its last version;
+- retargets `moved_to`, `moved_from` and the retired entries, and renames `[canon.budget]`
+  lines;
+- sets each moved standard's version above its old one and every version its new number
+  carried, with a changelog entry;
 - records `until` on the retired entry of each reissued number.
+
+Commit the renumbering before you amend a moved standard again: until then its version is
+refused as `pending_version_invalid`.
 
 The result's `standard` is `canon`, and `others` lists the moved standards. Every adopter that
 cannot be read is named in `follow_up`; without `clones`, that is every declared adopter.
@@ -642,13 +679,12 @@ number. It adds how many more adopter and standard pairs were found.
 ### Repairing a stale `INDEX.md`
 
 When `lint` reports `index_stale` on a format 2 standard (after a hand edit or an older
-generator), repair it with an `editorial` `canon amend` on that standard. Every format 2
-`amend` regenerates the standard's `INDEX.md` from its current rules and `rules.toml`, with no
-version bump and no rule-text change.
+generator), repair it with an `editorial` `canon amend` on that standard. It regenerates the
+standard's `INDEX.md` from its current rules and `rules.toml`, with no version bump.
 
 `editorial` requires at least one field to be supplied (otherwise it refuses with
-`invalid_input`), so restate an existing field such as `binds` (or a rule's current `text`,
-`why`, `check` or `exemplar`):
+`invalid_input`), so restate an existing field such as `binds` (or, with `rule`, that rule's
+current `text`, `why`, `check` or `exemplar`):
 
 ```json
 {
@@ -669,9 +705,10 @@ any restated field (for example, omitting an empty `tags: []` line under `binds`
 
 Each `amend` writes two lines to `audit.jsonl` in the data directory
 ([Settings](settings.md#audit-log)). A `started` line comes before it runs and an `outcome`
-line after it finishes. The two lines share one id.
+line after it finishes. The two lines share one id. A command line refused before `amend`
+starts, such as one with neither `--input` nor `--item`, writes neither.
 
 | The line that cannot be written | What happens |
 |---|---|
 | `started` | `amend` runs nothing and fails with `audit_start_failed` |
-| `outcome` | `amend` has already run, and succeeds or fails on its own. It then prints a warning on stderr, after its output |
+| `outcome` | `amend` has already run, and succeeds or fails on its own. The CLI then prints a warning on stderr, after its output. The MCP tool adds it to a successful result's `warnings` and only logs it on a failure |
