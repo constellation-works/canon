@@ -293,9 +293,9 @@ fn measured(
     to: Option<&str>,
     canon: Option<&Path>,
 ) -> Result<Option<(Canon, Vec<Standard>)>, Unreachable> {
-    match locate(ctx.state(), &adopt.canon, canon).map_err(Unreachable::Git)? {
-        Located::Found(repository, default) => {
-            let head = head(&repository, to.unwrap_or(default))?;
+    match locate(ctx.state(), &adopt.canon, canon, to).map_err(Unreachable::Git)? {
+        Located::Found(repository, rev) => {
+            let head = head(&repository, &rev)?;
             let standards = measure(&repository, &head, lock, adopt, names)?;
             let measured = Canon {
                 url: adopt.canon.clone(),

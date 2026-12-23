@@ -812,6 +812,97 @@ fn fetch_clears_a_stale_default_and_recovers_when_it_returns() {
     assert_eq!(payload["commit"], commit);
 }
 
+/// The commit `canon sync --to <name>` vendors in `dir`, or its refusal.
+fn synced_to(fx: &Fixture, dir: &Path, name: &str) -> Result<String, String> {
+    let out = run_in(fx, dir, &["sync", "--to", name, "--json"]);
+    let (reply, field) = if out.status.success() {
+        (&out.stdout, "commit")
+    } else {
+        (&out.stderr, "code")
+    };
+    let reply: serde_json::Value = serde_json::from_slice(reply).unwrap();
+    let found = reply[field].as_str().unwrap().to_owned();
+    if out.status.success() {
+        Ok(found)
+    } else {
+        Err(found)
+    }
+}
+
+#[test]
+fn fetch_leaves_the_mirror_only_the_branches_and_tags_the_source_has() {
+    let fx = Fixture::new();
+    let (upstream, first) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "-B", "trunk"]);
+    fx.git(&upstream, &["branch", "topic"]);
+    for tag in ["moved", "deleted"] {
+        fx.git(&upstream, &["tag", tag]);
+    }
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let mirror = PathBuf::from(fetched(&fx, &dir)["mirror"].as_str().unwrap());
+    // An update leaves what a clone does, so every name reads the same after
+    // a second fetch that brings nothing.
+    for _ in 0..2 {
+        for name in ["trunk", "topic", "origin/topic", "moved", "deleted", "HEAD"] {
+            assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
+        }
+        assert_eq!(fetched(&fx, &dir)["cloned"], false);
+    }
+    // A mirror an earlier version updated still has the clone's branch.
+    fx.git(&mirror, &["update-ref", "refs/heads/trunk", &first]);
+
+    std::fs::write(upstream.join("NOTES.md"), "second\n").unwrap();
+    let second = commit(&fx, &upstream, "second");
+    fx.git(&upstream, &["tag", "-f", "moved"]);
+    fx.git(&upstream, &["tag", "-d", "deleted"]);
+    // The new branch needs the deleted one's name as a directory.
+    fx.git(&upstream, &["branch", "-D", "topic"]);
+    fx.git(&upstream, &["branch", "topic/next"]);
+    fetched(&fx, &dir);
+
+    for name in ["trunk", "topic/next", "origin/topic/next", "moved", "HEAD"] {
+        assert_eq!(synced_to(&fx, &dir, name), Ok(second.clone()), "{name}");
+    }
+    assert_eq!(synced_to(&fx, &dir, "HEAD~1"), Ok(first));
+    for name in ["deleted", "topic", "origin/topic"] {
+        assert_eq!(
+            synced_to(&fx, &dir, name),
+            Err("rev_unknown".to_owned()),
+            "{name}"
+        );
+    }
+
+    // The branch the clone started on goes away at the source.
+    fx.git(&upstream, &["checkout", "-q", "-b", "next"]);
+    fx.git(&upstream, &["branch", "-D", "trunk"]);
+    assert_eq!(fetched(&fx, &dir)["commit"], second);
+    assert_eq!(synced_to(&fx, &dir, "trunk"), Err("rev_unknown".to_owned()));
+}
+
+#[test]
+fn a_name_under_origin_is_always_the_sources_branch() {
+    let fx = Fixture::new();
+    let (upstream, first) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "-B", "trunk"]);
+    fx.git(&upstream, &["branch", "origin/trunk"]);
+    fx.git(&upstream, &["branch", "origin/HEAD"]);
+    fx.git(&upstream, &["tag", "origin/trunk"]);
+    fx.git(&upstream, &["update-ref", "refs/tags/HEAD", "HEAD"]);
+    std::fs::write(upstream.join("NOTES.md"), "second\n").unwrap();
+    let second = commit(&fx, &upstream, "second");
+    assert_ne!(first, second);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    for _ in 0..2 {
+        fetched(&fx, &dir);
+        for name in ["origin/trunk", "origin/HEAD", "HEAD", "trunk"] {
+            assert_eq!(synced_to(&fx, &dir, name), Ok(second.clone()), "{name}");
+        }
+    }
+}
+
 /// The JSON payload of a successful `canon fetch --json` in `dir`.
 fn fetched(fx: &Fixture, dir: &Path) -> serde_json::Value {
     let out = run_in(fx, dir, &["fetch", "--json"]);

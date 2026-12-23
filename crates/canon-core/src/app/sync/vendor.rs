@@ -96,8 +96,8 @@ impl Head {
 
 /// Where a canon is read from.
 pub(crate) enum Located {
-    /// A repository, and the revision read when none is given.
-    Found(Repository, &'static str),
+    /// A repository, and the revision to read there.
+    Found(Repository, String),
     /// The canon has no mirror yet.
     NotFetched,
     /// No data directory holds mirrors.
@@ -163,8 +163,8 @@ pub(super) fn vendor(
         declared(&worktree)?.map_err(|refusal| refused(Refusal::Declaration(refusal)))?;
     let adopt = &declared.adopt;
     let observed = generation(&worktree, adopt)?;
-    let (repository, default) = match locate(ctx.state(), &adopt.canon, canon)? {
-        Located::Found(repository, default) => (repository, default),
+    let (repository, rev) = match locate(ctx.state(), &adopt.canon, canon, to)? {
+        Located::Found(repository, rev) => (repository, rev),
         Located::NotFetched => {
             return Err(refused(Refusal::NotFetched {
                 url: adopt.canon.clone(),
@@ -182,16 +182,11 @@ pub(super) fn vendor(
         Err(err) => return Err(err.into()),
     };
     let before = report::pins(&old).map_err(|found| refused(Refusal::LockFormat(found)))?;
-    let read = read(
-        &repository,
-        to.unwrap_or(default),
-        &adopt.standards,
-        &before,
-    )
-    .map_err(|failure| match failure {
-        Failure::Refused(refusal) => refused(refusal),
-        Failure::Git(err) => Error::Git(err),
-    })?;
+    let read =
+        read(&repository, &rev, &adopt.standards, &before).map_err(|failure| match failure {
+            Failure::Refused(refusal) => refused(refusal),
+            Failure::Git(err) => Error::Git(err),
+        })?;
     let source = Source {
         url: &adopt.canon,
         name: &read.canon.name,
@@ -537,18 +532,25 @@ fn read(
 }
 
 /// Where the canon an adopter declares at `url` is read from, with `state`:
-/// the local clone `canon` at `HEAD`, or the mirror at its `origin/HEAD`.
+/// the local clone `canon` or the mirror, at the revision `to`; without one,
+/// at the clone's `HEAD` or the mirror's `origin/HEAD`.
 ///
 /// # Errors
 ///
-/// [`GitError::UrlInvalid`] when no mirror can be made from `url`.
-pub(crate) fn locate(state: &State, url: &str, canon: Option<&Path>) -> Result<Located, GitError> {
+/// [`GitError::UrlInvalid`] when no mirror can be made from `url`;
+/// [`GitError`] when the mirror has no `to`.
+pub(crate) fn locate(
+    state: &State,
+    url: &str,
+    canon: Option<&Path>,
+    to: Option<&str>,
+) -> Result<Located, GitError> {
     let search_path = state.search_path().cloned();
     if let Some(dir) = canon {
         crate::git::mirror::validate_publication(url)?;
         return Ok(Located::Found(
             Repository::new(dir.to_path_buf(), search_path),
-            "HEAD",
+            to.unwrap_or("HEAD").to_owned(),
         ));
     }
     let Some(canons) = state.canons().cloned() else {
@@ -559,7 +561,12 @@ pub(crate) fn locate(state: &State, url: &str, canon: Option<&Path>) -> Result<L
     if !mirror.exists() {
         return Ok(Located::NotFetched);
     }
-    Ok(Located::Found(mirror.repository(search_path)?, DEFAULT_REV))
+    let repository = mirror.repository(search_path)?;
+    let rev = match to {
+        Some(to) => crate::git::mirror::commit(&repository, to)?,
+        None => DEFAULT_REV.to_owned(),
+    };
+    Ok(Located::Found(repository, rev))
 }
 
 /// The canon at `rev`: its commit, its `[canon]` table's name and path,

@@ -27,6 +27,14 @@ pub(crate) const DEFAULT_REV: &str = "refs/remotes/origin/HEAD";
 /// The deadline of a clone or a fetch, which crosses the network.
 const DEADLINE: Duration = Duration::from_secs(300);
 
+/// What an update makes equal to the source, forced and pruned: its branches,
+/// as `origin`'s, and its tags. A name left behind would still be readable as
+/// `sync --to <name>`.
+const REFSPECS: [&str; 2] = [
+    "+refs/heads/*:refs/remotes/origin/*",
+    "+refs/tags/*:refs/tags/*",
+];
+
 /// The most `ls-remote` output read: a remote may hold many branches.
 const LISTING: usize = 16 << 20;
 
@@ -115,14 +123,15 @@ impl Mirror {
             let root = resolved(&Worktree::new(self.path()), "fetch")?;
             let git = self.git(root);
             self.verify(origin(&git)?)?;
-            run(
-                &git,
-                &Call::new("fetch")
-                    .flag("--quiet")
-                    .flag("--prune")
-                    .flag("origin"),
-            )?;
-            settle_head(&git)?;
+            let mut call = Call::new("fetch")
+                .flag("--quiet")
+                .flag("--prune")
+                .flag("origin");
+            for refspec in REFSPECS {
+                call = call.flag(refspec);
+            }
+            run(&git, &call)?;
+            settle(&git)?;
             return Ok(Fetched::Updated);
         }
         let canons = Worktree::new(self.canons.clone());
@@ -175,8 +184,8 @@ impl Mirror {
         }
         // Clone installs whatever default Git picks for an ambiguous detached
         // `HEAD`; apply the policy an update does.
-        let settled = resolved(&Worktree::new(self.path()), "clone")
-            .and_then(|root| settle_head(&self.git(root)));
+        let settled =
+            resolved(&Worktree::new(self.path()), "clone").and_then(|root| settle(&self.git(root)));
         if let Err(err) = settled {
             return Err(withdrawn(&canons, &self.key, &staging, err));
         }
@@ -370,6 +379,62 @@ pub(crate) fn published(
         .filter(|tip| types.get(tip).is_some_and(|kind| kind == "commit"))
         .collect();
     super::settles(&git, commit, &tips)
+}
+
+/// The commit `rev` names in the mirror `repository`, whose branches are only
+/// `origin`'s. `HEAD` is the remote's default and `origin/<name>` always the
+/// remote's branch, though Git would take a tag of that name first. Any other
+/// name is read as Git reads it, then as a branch of the remote.
+///
+/// # Errors
+///
+/// [`Error::RevUnknown`] when nothing in the mirror has the name; [`Error`]
+/// when `rev` is not one `git` can be given or `git` fails.
+pub(crate) fn commit(repository: &Repository, rev: &str) -> Result<String, Error> {
+    if let Some(suffix) = rev.strip_prefix("HEAD")
+        && !suffix.starts_with(|next: char| next.is_alphanumeric() || "-_./".contains(next))
+    {
+        return repository.commit(&format!("{DEFAULT_REV}{suffix}"));
+    }
+    if rev.starts_with("origin/") {
+        return repository.commit(&format!("refs/remotes/{rev}"));
+    }
+    let found = repository.commit(rev);
+    if !matches!(found, Err(Error::RevUnknown { .. })) || rev.starts_with("refs/") {
+        return found;
+    }
+    // Unknown there too, the refusal names what was asked for.
+    match repository.commit(&format!("refs/remotes/origin/{rev}")) {
+        Err(Error::RevUnknown { .. }) => found,
+        branch => branch,
+    }
+}
+
+/// Bring a mirror just cloned or updated to the one state both leave: no
+/// branch of its own, and the remote's default.
+fn settle(git: &Git) -> Result<(), Error> {
+    // A clone makes a local branch, which no fetch would move.
+    let listed = git
+        .run(
+            &Call::new("for-each-ref")
+                .flag("--format=%(refname)")
+                .flag("refs/heads/")
+                .stdout_cap(LISTING),
+        )
+        .map_err(|err| translate(err, ""))?;
+    let listed = String::from_utf8(listed.stdout).map_err(|_| Error::Unreadable {
+        call: "for-each-ref",
+    })?;
+    for name in listed.lines() {
+        run(
+            git,
+            &Call::new("update-ref")
+                .flag("--no-deref")
+                .flag("-d")
+                .path(name),
+        )?;
+    }
+    settle_head(git)
 }
 
 /// Make `origin/HEAD` match the remote's default: set it when Git can infer
