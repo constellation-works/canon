@@ -19,13 +19,18 @@
 use canon_core::format::FileKind;
 use canon_core::git::Repository;
 use canon_core::worktree::{FILE_CAP, TREE_CAP};
+use cw_supervise::{End, Run};
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// The system's program directories, where the tests find `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
+
+/// How long one `git` call a fixture makes may run before the kit stops it.
+const GIT_DEADLINE: Duration = Duration::from_secs(120);
 
 /// A temporary root holding `repo/`, a repository with one commit.
 struct Fixture {
@@ -55,9 +60,14 @@ impl Fixture {
 
     /// Run `git` in the repository, through the isolated child environment.
     fn git(&self, args: &[&str]) -> String {
-        let output = self
-            .temp
-            .command("git")
+        self.git_input(args, &[])
+    }
+
+    /// Run `git` in the repository with `input` on its stdin, through the
+    /// kit's bounded runner: the call is stopped at [`GIT_DEADLINE`].
+    fn git_input(&self, args: &[&str], input: &[u8]) -> String {
+        let mut command = self.temp.command("git");
+        command
             .arg("-C")
             .arg(&self.root)
             .args(args)
@@ -65,30 +75,16 @@ impl Fixture {
             .env("GIT_AUTHOR_NAME", "test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "git {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    }
-
-    /// Run `git` in the repository with `input` on its stdin.
-    fn git_input(&self, args: &[&str], input: &[u8]) -> String {
-        use std::io::Write as _;
-        let mut child = self
-            .temp
-            .command("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+        let outcome = Run::new(command, GIT_DEADLINE).stdin(input).run().unwrap();
+        assert!(
+            matches!(outcome.end, End::Exited(status) if status.success()),
+            "git {args:?}: {outcome:?}"
+        );
+        String::from_utf8(outcome.stdout.bytes)
+            .unwrap()
+            .trim()
+            .to_owned()
     }
 
     /// A commit whose root tree holds one blob under the raw `name`.
@@ -382,15 +378,27 @@ fn a_missing_object_is_named_not_internal() {
 fn a_tree_whose_listing_passes_a_mebibyte_is_read() {
     // The kit caps a listing at 1 MiB unless the caller sets its own; canon
     // reads a tree up to its own caps, so a listing of this size must pass.
+    // The tree names one blob under each of the 12,000 names, so no working
+    // file is written: git makes the trees from the entries in one call each.
     let fixture = Fixture::new();
     let count = 12_000;
-    for index in 0..count {
-        let name = format!("docs/many/a-long-enough-name-for-the-listing-{index:05}.md");
-        std::fs::create_dir_all(fixture.path("docs/many")).unwrap();
-        std::fs::write(fixture.path(&name), "x\n").unwrap();
-    }
-    fixture.commit_all("many");
-    let tree = fixture.repository().tree("HEAD", "docs/many").unwrap();
+    let blob = fixture.git_input(&["hash-object", "-w", "--stdin"], b"x\n");
+    let entries: String = (0..count)
+        .map(|index| {
+            format!("100644 blob {blob}\ta-long-enough-name-for-the-listing-{index:05}.md\n")
+        })
+        .collect();
+    let many = fixture.git_input(&["mktree"], entries.as_bytes());
+    let docs = fixture.git_input(
+        &["mktree"],
+        format!("040000 tree {many}\tmany\n").as_bytes(),
+    );
+    let root = fixture.git_input(
+        &["mktree"],
+        format!("040000 tree {docs}\tdocs\n").as_bytes(),
+    );
+    let commit = fixture.git(&["commit-tree", &root, "-m", "many"]);
+    let tree = fixture.repository().tree(&commit, "docs/many").unwrap();
     assert_eq!(tree.files.len(), count);
 }
 
