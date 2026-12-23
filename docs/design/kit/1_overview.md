@@ -3,7 +3,7 @@ title: Kit — Overview
 id: DS-02
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-12-17
 status: Accepted
 feature: kit
@@ -59,7 +59,7 @@ template-inherited gates, pinned `cw-kit` crates, and standards compliance.
 | Concern | File | Notes |
 |---|---|---|
 | Template baseline | [template.toml](../../../template.toml) | Records template version 43, kind `cli` |
-| Pinned `cw-kit` crates and lint config | [Cargo.toml](../../../Cargo.toml) | Pins all nine `cw-*` crates to `=0.1.0` |
+| Pinned `cw-kit` crates and lint config | [Cargo.toml](../../../Cargo.toml) | Pins each of the nine `cw-*` crates to an exact version |
 | Layering and kit dependency table | [ARCHITECTURE.md](../../../ARCHITECTURE.md) | Enforced by `scripts/check-dependency-direction.sh` |
 | Gate targets and pre-handoff checks | [Makefile](../../../Makefile) | Runs `ci-fast`, `ci-lint`, `test`, and `goldens` |
 | Structure and documentation gates | [scripts/](../../../scripts/) | Source-style, module, link, frontmatter, and index checks |

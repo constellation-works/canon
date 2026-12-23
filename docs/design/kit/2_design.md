@@ -2,7 +2,7 @@
 title: Kit — Design
 owner: claude
 created_date: 2026-12-17
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-12-17
 status: Accepted
 feature: kit
@@ -65,7 +65,7 @@ In `canon`, the `kit` feature governs three active surfaces:
 
 - **Pinned `cw-kit` foundation:** [Cargo.toml](../../../Cargo.toml) pins all
   nine `cw-*` crates (`cw-app`, `cw-cli`, `cw-mcp`, `cw-base`, `cw-fs`,
-  `cw-sqlite`, `cw-git`, `cw-supervise`, and dev-only `cw-testkit`) to `=0.1.0`
+  `cw-sqlite`, `cw-git`, `cw-supervise`, and dev-only `cw-testkit`) to exact versions
   from `crates.io`. [ARCHITECTURE.md](../../../ARCHITECTURE.md) states the
   allowed crate edges, which [scripts/check-dependency-direction.sh](../../../scripts/check-dependency-direction.sh)
   verifies from `cargo metadata --no-deps --locked`.
