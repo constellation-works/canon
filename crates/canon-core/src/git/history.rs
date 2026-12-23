@@ -6,7 +6,7 @@
 
 use cw_git::{Call, Rev};
 
-use super::{Error, Repository, object, plain, translate};
+use super::{Error, Repository, log_options, object, plain, translate};
 
 /// POSIX `[[:space:]]`, or a Unicode space [`char::is_whitespace`] accepts
 /// that POSIX space does not. Each extra space is a literal, not a bracket
@@ -98,7 +98,12 @@ impl Repository {
         let commit = object(&git, commit)?;
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, ""))?;
         let reply = git
-            .run(&Call::new(CALL).flag("-1").flag("--format=%ct").rev(&rev))
+            .run(
+                &log_options(Call::new(CALL))
+                    .flag("-1")
+                    .flag("--format=%ct")
+                    .rev(&rev),
+            )
             .map_err(|err| translate(err, ""))?;
         time(&reply.stdout).ok_or(Error::Unreadable { call: CALL })
     }
@@ -239,7 +244,7 @@ impl Repository {
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, ""))?;
         let reply = git
             .run(
-                &Call::new(CALL)
+                &log_options(Call::new(CALL))
                     .flag("-E")
                     .value("--grep", CITED)
                     .flag("--format=%H%x00%ct%x00%B%x1e")
@@ -278,7 +283,7 @@ impl Repository {
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
         let reply = git
             .run(
-                &Call::new(CALL)
+                &log_options(Call::new(CALL))
                     .flag("--format=%H")
                     .flag("--full-history")
                     .rev(&rev)
@@ -334,7 +339,7 @@ impl Repository {
         let commit = object(&git, commit)?;
         let path = plain(path)?;
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
-        let mut call = Call::new(CALL).flag("--format=%ct");
+        let mut call = log_options(Call::new(CALL)).flag("--format=%ct");
         call = match pattern {
             Some(pattern) => call
                 .value("-S", pattern)
