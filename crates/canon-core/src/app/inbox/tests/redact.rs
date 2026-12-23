@@ -105,10 +105,14 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
     assert_eq!(
         redactor().text(
             "Authorization: Bearer bearer\nHost: example.invalid; \
+             Authorization: Bearer bearer\n\n  tokens are required; \
+             Authorization: Bearer bearer\r\n\r\n  tokens are required; \
              Authorization: Bearer bearer; next; 'Authorization: Bearer bearer'; \
              Authorization: Bearer bearer99999 next; Authorization: Bearer bearer"
         ),
         "Authorization: Bearer ***\nHost: example.invalid; \
+         Authorization: Bearer ***\n\n  tokens are required; \
+         Authorization: Bearer ***\r\n\r\n  tokens are required; \
          Authorization: Bearer ***; next; 'Authorization: Bearer ***'; \
          Authorization: Bearer *** next; Authorization: Bearer ***"
     );
@@ -188,6 +192,15 @@ fn prose_about_a_header_stays_readable() {
         "Authorization: Bearer <token>; `Authorization: Bearer` is missing",
         "Authorization: Bearer\nHost: example.invalid",
         "Authorization:\nHost: example.invalid",
+        "Authorization:\nBearer authentication is required",
+        "Authorization:\r\nBearer authentication is required",
+        "Authorization:\n\nBearer authentication is required",
+        "Authorization:\n\n  Bearer authentication is required",
+        "Authorization:\r\n\r\n  Bearer authentication is required",
+        "Authorization: Bearer\ntokens are required",
+        "Authorization: Bearer\r\ntokens are required",
+        "Authorization: Bearer\n\n  tokens are required",
+        "Authorization: Bearer\r\n\r\n  tokens are required",
         "Authorization: Basic authentication, Authorization: token expired today",
         "Authorization: Bearer, then retry; no Authorization header",
         "preauthorization: Bearer alphabetic-token",

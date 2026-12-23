@@ -290,10 +290,16 @@ fn credential(
 ) -> Option<std::ops::Range<usize>> {
     let named = lower[name_end..].trim_start_matches(QUOTES);
     let quoted = named.len() < lower.len() - name_end;
-    let value = named
+    let mut value = named
         .trim_start_matches([' ', '\t'])
-        .strip_prefix(|ch| ch == ':' || ch == '=' || ch == ',' && quoted)?
-        .trim_start_matches(|ch: char| ch.is_whitespace() || QUOTES.contains(&ch));
+        .strip_prefix(|ch| ch == ':' || ch == '=' || ch == ',' && quoted)?;
+    loop {
+        value = value.trim_start_matches(|ch| ch == ' ' || ch == '\t' || QUOTES.contains(&ch));
+        let Some(folded) = strip_folded(value) else {
+            break;
+        };
+        value = folded;
+    }
     let mut from = lower.len() - value.len();
     let mut certain = false;
     let mut first = true;
@@ -323,17 +329,16 @@ fn credential(
 }
 
 /// Where the gap after a scheme word that ends at `end` ends: spaces, tabs,
-/// `:`, `=`, commas and line breaks that a space or tab follows, then the
-/// quotes that open what comes next. `end` itself when there is no gap; a
-/// quote right after the word closes it.
+/// `:`, `=`, commas and single folded line breaks (`\n` or `\r\n` followed by
+/// a space or tab), then the quotes that open what comes next. `end` itself
+/// when there is no gap; a quote right after the word closes it.
 fn gap_end(text: &str, end: usize) -> usize {
     let mut rest = &text[end..];
     loop {
         rest = rest.trim_start_matches([' ', '\t', ':', '=', ',']);
-        let folded = rest.trim_start_matches(['\r', '\n']);
-        if folded.len() == rest.len() || !folded.starts_with([' ', '\t']) {
+        let Some(folded) = strip_folded(rest) else {
             break;
-        }
+        };
         rest = folded;
     }
     if rest.len() < text.len() - end {
@@ -342,6 +347,14 @@ fn gap_end(text: &str, end: usize) -> usize {
             .trim_start_matches([' ', '\t']);
     }
     text.len() - rest.len()
+}
+
+/// Strips one folded line break (`\n` or `\r\n` followed by a space or tab).
+fn strip_folded(text: &str) -> Option<&str> {
+    let after_break = text
+        .strip_prefix("\r\n")
+        .or_else(|| text.strip_prefix('\n'))?;
+    after_break.starts_with([' ', '\t']).then_some(after_break)
 }
 
 /// How many bytes at the start of `text` can be part of a header's token.
