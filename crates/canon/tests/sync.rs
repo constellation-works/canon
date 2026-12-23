@@ -903,6 +903,42 @@ fn a_name_under_origin_is_always_the_sources_branch() {
     }
 }
 
+#[test]
+fn mirror_at_alias_is_the_remote_default_and_at_names_keep_their_refs() {
+    let fx = Fixture::new();
+    let (upstream, first) = canon(&fx);
+    fx.git(&upstream, &["checkout", "-q", "-B", "trunk"]);
+    std::fs::write(upstream.join("NOTES.md"), "second\n").unwrap();
+    let second = commit(&fx, &upstream, "second");
+    fx.git(&upstream, &["branch", "@topic", &first]);
+    fx.git(&upstream, &["branch", "@@", &first]);
+    fx.git(&upstream, &["tag", "@v1", &first]);
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+
+    // A first clone and an update that brings nothing leave the same mirror.
+    for _ in 0..2 {
+        fetched(&fx, &dir);
+        for name in ["@", "@~0", "HEAD"] {
+            assert_eq!(synced_to(&fx, &dir, name), Ok(second.clone()), "{name}");
+        }
+        for name in ["@~1", "HEAD~1"] {
+            assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
+        }
+        for name in ["@topic", "@@", "@v1"] {
+            assert_eq!(synced_to(&fx, &dir, name), Ok(first.clone()), "{name}");
+        }
+        let at = run_in(&fx, &dir, &["check", "--to", "@", "--json"]);
+        let head = run_in(&fx, &dir, &["check", "--to", "HEAD", "--json"]);
+        assert_eq!(at.status.code(), Some(0), "{}", text(&at.stderr));
+        assert_eq!(head.status.code(), Some(0), "{}", text(&head.stderr));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&at.stdout).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&head.stdout).unwrap()
+        );
+    }
+}
+
 /// The JSON payload of a successful `canon fetch --json` in `dir`.
 fn fetched(fx: &Fixture, dir: &Path) -> serde_json::Value {
     let out = run_in(fx, dir, &["fetch", "--json"]);
