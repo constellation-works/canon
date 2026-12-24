@@ -38,7 +38,8 @@
 # not reached by remote-tracking refs or cannot be read. A registered worktree
 # whose directory still exists without a valid .git link to its own git
 # directory is inspected from that git directory (never an enclosing
-# repository) and kept along with its .git/worktrees/<name> directory.
+# repository) and kept along with its .git/worktrees/<name> directory, as is
+# any selected worktree that contains it.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -84,7 +85,8 @@ checkouts, main, agent-main and their checked-out branches.
               directory holds files. A registered worktree whose directory
               exists without a valid .git link to its own git directory is
               marked UNREADABLE from its own git directory and kept along
-              with that git directory.
+              with that git directory, as is any selected worktree that
+              contains it.
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -820,6 +822,118 @@ inspect_worktree_git_dir() {
   fi
 }
 
+# Prints the canonical path of $1 (followed by `\001`), resolving its parent
+# when $1 itself cannot be entered (for example, chmod 000), and falling back
+# to lexical normalization otherwise.
+real_or_parent_path() {
+  local path=$1
+  local norm parent base parent_real
+  if parent_real=$(cd "$path" 2>/dev/null && pwd -P && printf '\001'); then
+    parent_real=${parent_real%$'\001'}
+    parent_real=${parent_real%$'\n'}
+    printf '%s\001' "$parent_real"
+    return 0
+  fi
+  norm=$(normalize_abs_path "$path")
+  norm=${norm%$'\001'}
+  if [[ "$norm" != "/" ]]; then
+    parent=${norm%/*}
+    base=${norm##*/}
+    if parent_real=$(cd "${parent:-/}" 2>/dev/null && pwd -P && printf '\001'); then
+      parent_real=${parent_real%$'\001'}
+      parent_real=${parent_real%$'\n'}
+      printf '%s\001' "${parent_real%/}/$base"
+      return 0
+    fi
+  fi
+  printf '%s\001' "$norm"
+}
+
+# True when removing worktree $1 could reach path $2 (raw, lexically
+# normalized, or canonical / parent-resolved).
+worktree_contains_path() {
+  local outer=$1
+  local target=$2
+  local outer_norm target_norm outer_real target_real
+  if path_within "$target" "$outer"; then
+    return 0
+  fi
+  outer_norm=$(normalize_abs_path "$outer")
+  outer_norm=${outer_norm%$'\001'}
+  target_norm=$(normalize_abs_path "$target")
+  target_norm=${target_norm%$'\001'}
+  if path_within "$target_norm" "$outer_norm"; then
+    return 0
+  fi
+  outer_real=$(real_or_parent_path "$outer")
+  outer_real=${outer_real%$'\001'}
+  target_real=$(real_or_parent_path "$target")
+  target_real=${target_real%$'\001'}
+  path_within "$target_real" "$outer_real"
+}
+
+# Checks whether removing worktree $1 would delete any kept damaged worktree
+# or any other currently registered damaged worktree whose directory still
+# exists on disk. Returns 0 when safe, 1 (printing the reason on stdout) when
+# $1 must be kept or when worktree registrations cannot be verified.
+check_contained_damaged_worktree() {
+  local wt_path=$1
+  local kept listing field cand_path="" cand_prunable=0 idx
+  local -a cand_paths=()
+  local -a cand_prunables=()
+
+  for kept in ${kept_damaged_paths[@]+"${kept_damaged_paths[@]}"}; do
+    if worktree_contains_path "$wt_path" "$kept"; then
+      echo "contains kept damaged worktree $kept"
+      return 1
+    fi
+  done
+
+  # Also check live registrations in case a nested worktree is unselected (for
+  # example, on main or agent-main) or became damaged after the first pass.
+  # Held in memory, not in a file: TMPDIR may lie inside a removed worktree.
+  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+    echo "cannot re-read worktree registrations"
+    return 1
+  fi
+  while IFS= read -r -d $'\001' field; do
+    case "$field" in
+      "worktree "*) cand_path=${field#worktree } ;;
+      "prunable" | "prunable "*) cand_prunable=1 ;;
+      "")
+        if [[ -n "$cand_path" ]]; then
+          cand_paths+=("$cand_path")
+          cand_prunables+=("$cand_prunable")
+        fi
+        cand_path=""
+        cand_prunable=0
+        ;;
+    esac
+  done <<<"$listing"
+  if [[ -n "$cand_path" ]]; then
+    cand_paths+=("$cand_path")
+    cand_prunables+=("$cand_prunable")
+  fi
+
+  for idx in ${cand_paths[@]+"${!cand_paths[@]}"}; do
+    cand_path=${cand_paths[idx]}
+    cand_prunable=${cand_prunables[idx]}
+    [[ "$cand_path" != "$wt_path" ]] || continue
+    [[ -e "$cand_path" || -L "$cand_path" ]] || continue
+    worktree_contains_path "$wt_path" "$cand_path" || continue
+    if [[ "$cand_path" == "$primary_path" ]]; then
+      echo "contains primary worktree $cand_path"
+      return 1
+    fi
+    if [[ "$cand_prunable" -eq 1 ]] || ! worktree_links_own_git_dir "$cand_path"; then
+      echo "contains damaged worktree $cand_path"
+      return 1
+    fi
+  done
+
+  return 0
+}
+
 # Keeps a selected worktree whose directory still exists on disk but whose
 # `.git` link is missing, broken, prunable, or does not resolve to its own
 # registered admin git directory. Prevents global `git worktree prune` from
@@ -833,6 +947,7 @@ keep_damaged_worktree() {
   local reported_submodule=0
 
   keep_missing_worktrees=1
+  kept_damaged_paths+=("$wt_path")
 
   if ! find_worktree_git_dir "$wt_path"; then
     warn "failed to locate worktree git directory; keeping: $wt_path"
@@ -1203,6 +1318,7 @@ patch_dir=""
 patch_idx=0
 saved_files=0
 keep_missing_worktrees=$has_unselected_missing
+kept_damaged_paths=()
 remaining_wt_indices=()
 
 # Inspect and prune safe missing worktrees individually before any global
@@ -1252,6 +1368,13 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
 
   if ! worktree_links_own_git_dir "$wt_path"; then
     keep_damaged_worktree "$wt_path" 0
+    continue
+  fi
+
+  if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+    warn "worktree $contained_reason; keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
     continue
   fi
 
@@ -1385,6 +1508,13 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
   # the removal that cannot be undone.
   if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
     warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+
+  if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+    warn "worktree $contained_reason; keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
     continue
