@@ -616,3 +616,79 @@ fn a_change_confined_to_a_nested_item_lists_once_as_editorial() {
         "the nested MUST outranks the first line's SHOULD: {entry}"
     );
 }
+
+#[test]
+fn a_format_one_rule_says_a_script_checks_it_only_when_the_canon_holds_that_script() {
+    let fx = Fixture::new();
+    let canon = fx.elsewhere("canon");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon"),
+        &canon,
+    );
+    // STD-01 R4 names a script the canon holds.
+    std::fs::create_dir_all(canon.join(ONE).join("checks")).unwrap();
+    write(
+        &canon.join(ONE).join("checks/ran.sh"),
+        ": > ran-a-canon-script\n",
+    );
+    edit(
+        &canon.join(ONE).join("rules.toml"),
+        "refs = [\"note-b\"]\ncheck = \"review\"",
+        "refs = [\"note-b\"]\ncheck = \"portable\"\nscript = \"checks/ran.sh\"",
+    );
+    // STD-02 R1 names a script with a control character, and R2 one the canon lacks.
+    let two = canon.join(TWO).join("rules.toml");
+    edit(
+        &two,
+        "script = \"checks/todo-item.sh\"",
+        "script = \"checks/todo\\u001bitem.sh\"",
+    );
+    edit(
+        &two,
+        "check = \"review\"",
+        "check = \"portable\"\nscript = \"checks/missing.sh\"",
+    );
+    let adopter = fx.elsewhere("repo");
+    std::fs::create_dir_all(&adopter).unwrap();
+    write(&adopter.join("AGENTS.md"), "# Agents\n");
+    write(
+        &adopter.join("canon.toml"),
+        &format!("[adopt]\ncanon = \"{URL}\"\nstandards = [\"STD-01\", \"STD-02\"]\n"),
+    );
+    let repos = Repos { fx, canon, adopter };
+    repos.fx.git(&repos.canon, &["init", "-q"]);
+    repos.fx.serve(URL, &repos.canon);
+    repos.commit("a format 1 canon");
+
+    let preview = repos.json(&["--dry-run"]);
+
+    assert_eq!(
+        verdicts(&preview),
+        [
+            "STD-01 §R1 new true",
+            "STD-01 §R3 new true",
+            "STD-01 §R4 new false",
+            "STD-02 §R1 new true",
+            "STD-02 §R2 new true",
+        ]
+    );
+    let reason = |rule: &str| -> String {
+        preview["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["rule"] == rule)
+            .expect("the rule is listed")["reason"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(reason("STD-01 §R4"), "checks/ran.sh checks it");
+    for rule in ["STD-02 §R1", "STD-02 §R2"] {
+        let said = reason(rule);
+        assert!(
+            !said.contains("checks it") && !said.contains("todo"),
+            "{rule} claims a script that the canon does not hold: {said}"
+        );
+    }
+}

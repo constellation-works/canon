@@ -419,21 +419,26 @@ fn index_and_checks(
                 && entry.check == index::Check::Portable
                 && let Some(script) = &entry.script
             {
-                let path = format!("{dir}/{script}");
-                if !super::index::is_script_path(script)
-                    || !super::config::beneath(script)
-                    || !files.files.contains_key(&path)
-                {
+                if !holds_script(files, dir, script) {
                     return Err(Refusal::Invalid(format!(
                         "{id} §R{} names an invalid script {script:?}",
                         rule.number
                     )));
                 }
-                scripts.insert(path);
+                scripts.insert(format!("{dir}/{script}"));
             }
         }
     }
     Ok(names)
+}
+
+/// Whether `script`, a portable rule's script in the standard at `dir`, is a
+/// check script that `tree` holds beneath it: `checks/<name>.sh` or
+/// `checks/<name>.py`, and a file of the tree.
+fn holds_script(tree: &Tree, dir: &str, script: &str) -> bool {
+    super::index::is_script_path(script)
+        && super::config::beneath(script)
+        && tree.files.contains_key(&format!("{dir}/{script}"))
 }
 
 /// Copy one standard's directory into `files` and read its version and

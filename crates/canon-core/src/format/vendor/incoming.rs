@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lock::Lock;
-use super::{LOCK, Standard, Structure, Vendored};
+use super::{LOCK, Standard, Structure, Vendored, holds_script};
 use crate::format::config::Adopt;
 use crate::format::index::{self, Check, Entry, State};
 use crate::format::lint::adopter;
@@ -339,7 +339,10 @@ fn rules(tree: &Tree, directory: &str, id: &str, applying: &Applying) -> BTreeMa
         .into_iter()
         .flat_map(|(applies, bullets)| bullets.into_iter().map(move |bullet| (applies, bullet)))
         .filter_map(|(applies, bullet)| {
-            let entry = facts.get(&bullet.number).cloned();
+            let entry = facts
+                .get(&bullet.number)
+                .cloned()
+                .map(|entry| relied_on(entry, tree, directory));
             let live = entry
                 .as_ref()
                 .map_or(!bullet.retired, |entry| entry.state == State::Live);
@@ -353,4 +356,19 @@ fn rules(tree: &Tree, directory: &str, id: &str, applying: &Applying) -> BTreeMa
             ))
         })
         .collect()
+}
+
+/// The facts of a rule, with its portable script dropped when `tree` does not
+/// hold that script beneath `directory`: the rule then names no check that can
+/// be relied on, as a rule with no script does.
+fn relied_on(mut entry: Entry, tree: &Tree, directory: &str) -> Entry {
+    let unheld = entry.check == Check::Portable
+        && entry
+            .script
+            .as_deref()
+            .is_some_and(|script| !holds_script(tree, directory, script));
+    if unheld {
+        entry.script = None;
+    }
+    entry
 }
