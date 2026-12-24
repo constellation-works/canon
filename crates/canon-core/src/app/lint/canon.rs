@@ -234,12 +234,20 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
 }
 
 /// Every problem in an adopter's `[adopt]` declaration and, for format 2,
-/// the files beside it in `worktree`. Shared by `lint` and `check`.
-pub(crate) fn adopter_problems(
-    adopt: &Adopt,
-    worktree: &Worktree,
-) -> Result<Vec<Problem>, WorktreeError> {
-    adopter_record(adopt, worktree)
+/// the files beside it in `worktree`, as `check` reports them. A failure to
+/// read the record is the one problem: the read error's code and message,
+/// at severity `error`. `lint` reads the record through [`adopter_record`]
+/// and fails on the same error instead.
+pub(crate) fn adopter_problems(adopt: &Adopt, worktree: &Worktree) -> Vec<Problem> {
+    match adopter_record(adopt, worktree) {
+        Ok(problems) => problems,
+        Err(err) => vec![Problem {
+            standard: "adopt".to_owned(),
+            code: err.code(),
+            severity: Severity::Error,
+            message: err.to_string(),
+        }],
+    }
 }
 
 /// The lint of the declaration and of the standards `read` found, leaving

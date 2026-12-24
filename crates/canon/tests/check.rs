@@ -73,6 +73,16 @@ const WHICH_TIMEOUT: Duration = Duration::from_secs(10);
 /// and the rest is read and dropped.
 const WHICH_CAPTURE_LIMIT: usize = 64 * 1024;
 
+/// A format 2 record of STD-02 with the rust profile and no decision.
+const STD_02_RECORD: &str = "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+    standards = [\"STD-02\"]\nprofile = [\"rust\"]\n";
+
+/// [`STD_02_RECORD`] with one deviation whose decision file the test makes
+/// unreadable.
+const DECISION_RECORD: &str = "[adopt]\nformat = 2\ncanon = \"https://example.invalid/canon\"\n\
+    standards = [\"STD-02\"]\nprofile = [\"rust\"]\n\n[[adopt.deviation]]\n\
+    rule = \"STD-02@1 §R1\"\ndecision = \"docs/decisions/unreadable.md\"\nkind = \"waiver\"\n";
+
 /// The checksum utilities the vendored check accepts: it prefers
 /// `sha256sum` and falls back to `shasum -a 256`.
 #[derive(Clone, Copy)]
@@ -2621,4 +2631,147 @@ decision = \"docs/missing.md\"
         "{}",
         text(&check_out.stderr)
     );
+}
+
+/// The one `declaration` entry of a `check --json` payload.
+fn sole_declaration(payload: &serde_json::Value) -> serde_json::Value {
+    let declaration = payload["declaration"].as_array().unwrap();
+    assert_eq!(declaration.len(), 1, "{payload}");
+    declaration[0].clone()
+}
+
+/// `canon lint --json` in `dir`: its exit code and the error object on stderr.
+fn lint_error(fx: &Fixture, dir: &Path) -> (Option<i32>, serde_json::Value) {
+    let out = run_in_deadline(fx, dir, &["lint", "--json"]);
+    let error = serde_json::from_slice(&out.stderr).unwrap_or_default();
+    (out.status.code(), error)
+}
+
+/// A ledger the record reads and the process cannot read is one `error`
+/// declaration entry. `check` keeps the report, the pin distances and the exit
+/// status `check.sh` gave, and `canon lint` still fails on the file.
+#[test]
+fn an_unreadable_ledger_is_one_declaration_error_and_keeps_the_report() {
+    let fx = Fixture::new();
+    let (canon, dir) = synced_format_two_adopter(&fx, STD_02_RECORD, |_| {});
+    let at = canon.display().to_string();
+    let ledger = dir.join("canon.certified/STD-02.tsv");
+    std::fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    std::fs::write(
+        &ledger,
+        "# canon certified 1 STD-02\nsrc/main.rs\tnot-a-blob\n",
+    )
+    .unwrap();
+    chmod(&fx, "000", &ledger);
+
+    let json = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    let lint = lint_error(&fx, &dir);
+    chmod(&fx, "644", &ledger);
+
+    assert_eq!(json.status.code(), Some(0), "{}", text(&json.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(payload["exit"], 0, "{payload}");
+    assert!(
+        payload["lines"].to_string().contains("canon check: OK"),
+        "{payload}"
+    );
+    assert_eq!(payload["standards"][0]["distance"], "current", "{payload}");
+    let entry = sole_declaration(&payload);
+    assert_eq!(entry["severity"], "error", "{payload}");
+    assert_eq!(entry["code"], "io_failed", "{payload}");
+    assert!(
+        entry["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("canon.certified/STD-02.tsv: "),
+        "{payload}"
+    );
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    let stderr = text(&plain.stderr);
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning: "))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{stderr}");
+    assert!(
+        warnings[0].starts_with("warning: io_failed: canon.certified/STD-02.tsv: "),
+        "{stderr}"
+    );
+    assert_eq!(lint.0, Some(1), "{}", lint.1);
+    assert_eq!(lint.1["code"], "io_failed", "{}", lint.1);
+}
+
+/// A decision file the record names and the process cannot read is one `error`
+/// declaration entry, and the exit status is the one `check.sh` gave: 0 while
+/// the vendored copy passes, 1 once it is tampered with.
+#[test]
+fn an_unreadable_decision_is_one_declaration_error_and_keeps_the_exit_status() {
+    let fx = Fixture::new();
+    let (canon, dir) = synced_format_two_adopter(&fx, DECISION_RECORD, |_| {});
+    let at = canon.display().to_string();
+    let decision = dir.join("docs/decisions/unreadable.md");
+    std::fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    std::fs::write(&decision, "# Decision\n").unwrap();
+    chmod(&fx, "000", &decision);
+
+    let passing = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let vendored = dir.join("docs/standards/STD-02-todo-comments/STD-02.md");
+    let before = std::fs::read_to_string(&vendored).unwrap();
+    std::fs::write(&vendored, format!("{before}\nTampered.\n")).unwrap();
+    let failing = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let lint = lint_error(&fx, &dir);
+    chmod(&fx, "644", &decision);
+
+    assert_eq!(passing.status.code(), Some(0), "{}", text(&passing.stderr));
+    let passing_payload: serde_json::Value = serde_json::from_slice(&passing.stdout).unwrap();
+    assert_eq!(passing_payload["exit"], 0, "{passing_payload}");
+    let entry = sole_declaration(&passing_payload);
+    assert_eq!(entry["severity"], "error", "{passing_payload}");
+    assert_eq!(entry["code"], "io_failed", "{passing_payload}");
+    assert!(
+        entry["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("docs/decisions/unreadable.md: "),
+        "{passing_payload}"
+    );
+
+    assert_eq!(failing.status.code(), Some(1), "{}", text(&failing.stderr));
+    let failing_payload: serde_json::Value = serde_json::from_slice(&failing.stdout).unwrap();
+    assert_eq!(failing_payload["exit"], 1, "{failing_payload}");
+    assert_eq!(
+        sole_declaration(&failing_payload)["code"],
+        "io_failed",
+        "{failing_payload}"
+    );
+
+    assert_eq!(lint.0, Some(1), "{}", lint.1);
+    assert_eq!(lint.1["code"], "io_failed", "{}", lint.1);
+}
+
+/// A ledger over the read cap is one `file_too_large` declaration entry, and
+/// the exit status is again `check.sh`'s.
+#[test]
+fn an_oversized_ledger_is_one_declaration_error_and_keeps_the_report() {
+    let fx = Fixture::new();
+    let (canon, dir) = synced_format_two_adopter(&fx, STD_02_RECORD, |_| {});
+    let at = canon.display().to_string();
+    let ledger = dir.join("canon.certified/STD-02.tsv");
+    std::fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    std::fs::write(&ledger, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
+
+    let json = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    let lint = lint_error(&fx, &dir);
+
+    assert_eq!(json.status.code(), Some(0), "{}", text(&json.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(payload["exit"], 0, "{payload}");
+    assert_eq!(
+        sole_declaration(&payload)["code"],
+        "file_too_large",
+        "{payload}"
+    );
+    assert_eq!(lint.0, Some(1), "{}", lint.1);
+    assert_eq!(lint.1["code"], "file_too_large", "{}", lint.1);
 }
