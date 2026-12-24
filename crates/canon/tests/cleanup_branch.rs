@@ -1648,3 +1648,142 @@ fn confirm_keeps_a_worktree_whose_ignored_files_cannot_be_saved() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(!stdout.contains("Saved ignored files"), "{stdout}");
 }
+
+/// A repository to take as a submodule, holding one committed file, `f`.
+fn submodule_source(fixture: &RepoFixture, name: &str) -> PathBuf {
+    let source = fixture.temp.elsewhere(name);
+    fs::create_dir_all(&source).unwrap();
+    git_in(&fixture.temp, &source, &["init", "-q", "-b", "main"]);
+    commit_file(&fixture.temp, &source, "f", "committed\n", "submodule base");
+    source
+}
+
+/// Commits `source` as the submodule `m` of the checkout at `dir`, with its own
+/// submodules populated, and returns its directory. Git ignores `*.local` there.
+fn add_submodule(fixture: &RepoFixture, dir: &Path, source: &Path) -> PathBuf {
+    const FILE_OK: &str = "protocol.file.allow=always";
+    let temp = &fixture.temp;
+    let source = source.to_str().unwrap();
+    git_in(
+        temp,
+        dir,
+        &["-c", FILE_OK, "submodule", "add", "-q", source, "m"],
+    );
+    git_in(
+        temp,
+        dir,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    git_in(temp, dir, &["commit", "-q", "-m", "add submodule"]);
+    let module = dir.join("m");
+    let nested = module.join("m");
+    for repo in [&module, &nested] {
+        if repo.join(".git").exists() {
+            let path = git_in(temp, repo, &["rev-parse", "--git-path", "info/exclude"]);
+            let path = String::from_utf8(path.stdout).unwrap();
+            write_below(repo, path.trim(), "*.local\n");
+        }
+    }
+    module
+}
+
+/// The dry run marks each of `held` and `--confirm` keeps it, naming the
+/// submodule, while each of `removed` is still cleaned up.
+fn assert_submodule_work_is_kept(fixture: &RepoFixture, held: &[(&Path, &str)], removed: &[&Path]) {
+    for (wt, _) in held {
+        let line = listed(fixture, wt.file_name().unwrap().to_str().unwrap());
+        assert!(line.contains("SUBMODULE"), "{line}");
+    }
+    for wt in removed {
+        let line = listed(fixture, wt.file_name().unwrap().to_str().unwrap());
+        assert!(!line.contains("SUBMODULE"), "{line}");
+    }
+    let held: Vec<_> = held
+        .iter()
+        .map(|(wt, file)| (wt.canonicalize().unwrap(), *file))
+        .collect();
+
+    let out = run_cleanup(fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    for (wt, file) in held {
+        let (submodule, _) = file.rsplit_once('/').unwrap();
+        let said = format!("submodule: {}/{submodule}", wt.display());
+        assert!(stderr.lines().any(|line| line.ends_with(&said)), "{stderr}");
+        assert!(wt.join(file).is_file(), "{file} is gone: {stderr}");
+    }
+    for wt in removed {
+        assert!(!wt.exists(), "{} was kept: {stderr}", wt.display());
+    }
+}
+
+#[test]
+fn confirm_keeps_a_worktree_whose_submodule_holds_ignored_or_untracked_files() {
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+    let (ignored, untracked, clean) = (&fixture.wt_merged, &fixture.wt_detached, &fixture.wt_dirty);
+    write_below(
+        &add_submodule(&fixture, ignored, &source),
+        "secret.local",
+        "s\n",
+    );
+    write_below(
+        &add_submodule(&fixture, untracked, &source),
+        "untracked.txt",
+        "u\n",
+    );
+    add_submodule(&fixture, clean, &source);
+
+    assert_submodule_work_is_kept(
+        &fixture,
+        &[(ignored, "m/secret.local"), (untracked, "m/untracked.txt")],
+        &[clean],
+    );
+}
+
+#[test]
+fn confirm_keeps_a_worktree_whose_submodule_holds_edits_commits_or_nested_work() {
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+    let outer = submodule_source(&fixture, "outer-source");
+    add_submodule(&fixture, &outer, &source);
+    let (edited, committed, nested) = (&fixture.wt_merged, &fixture.wt_detached, &fixture.wt_dirty);
+    write_below(&add_submodule(&fixture, edited, &source), "f", "edited\n");
+    // Clean to `git status`: only the commit itself would be lost.
+    let module = add_submodule(&fixture, committed, &source);
+    commit_file(&fixture.temp, &module, "f", "local\n", "local only");
+    let module = add_submodule(&fixture, nested, &outer);
+    write_below(&module, "m/secret.local", "s\n");
+
+    assert_submodule_work_is_kept(
+        &fixture,
+        &[
+            (edited, "m/f"),
+            (committed, "m/f"),
+            (nested, "m/m/secret.local"),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn confirm_keeps_a_worktree_with_files_in_an_unpopulated_submodule() {
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+    let (stray, empty) = (&fixture.wt_merged, &fixture.wt_detached);
+    for wt in [stray, empty] {
+        add_submodule(&fixture, wt, &source);
+        git_in(&fixture.temp, wt, &["submodule", "deinit", "-q", "-f", "m"]);
+    }
+    write_below(stray, "m/stray.txt", "s\n");
+
+    assert_submodule_work_is_kept(&fixture, &[(stray, "m/stray.txt")], &[empty]);
+}
