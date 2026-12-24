@@ -521,6 +521,11 @@ pub(crate) fn parse_up_to(text: &str, newest: u32) -> Result<Config, Refusal> {
         if !beneath(&canon.path) {
             return Err(Refusal::Invalid(path_rule(&canon.path)));
         }
+        for retired in &canon.retired {
+            if let Some(reason) = retired_control_error(retired) {
+                return Err(Refusal::Invalid(reason));
+            }
+        }
     }
     Ok(config)
 }
@@ -582,6 +587,55 @@ pub fn declaration(name: &str, path: &str) -> Result<String, String> {
         .canon
         .is_some_and(|canon| canon.name == name && canon.path == path);
     if same { Ok(text) } else { Err(name_rule(name)) }
+}
+
+/// A refusal reason when a retired standard's entry carries a control
+/// character in its id, successor, citation keys, targets or destinations.
+fn retired_control_error(retired: &Retired) -> Option<String> {
+    let has_control = |text: &str| text.chars().any(char::is_control);
+    if has_control(&retired.id) {
+        return Some(format!(
+            "retired id {:?} must not contain control characters",
+            retired.id
+        ));
+    }
+    if let Some(into) = retired.into.as_deref().filter(|into| has_control(into)) {
+        return Some(format!(
+            "retired {} into {into:?} must not contain control characters",
+            retired.id
+        ));
+    }
+    if let Some(rules) = &retired.rules {
+        for (key, targets) in rules {
+            if has_control(key) {
+                return Some(format!(
+                    "retired {} rules key {key:?} must not contain control characters",
+                    retired.id
+                ));
+            }
+            if let Some(target) = targets.iter().find(|target| has_control(target)) {
+                return Some(format!(
+                    "retired {} {key} target {target:?} must not contain control characters",
+                    retired.id
+                ));
+            }
+        }
+    }
+    for (key, place) in &retired.relocated {
+        if has_control(key) {
+            return Some(format!(
+                "retired {} relocated key {key:?} must not contain control characters",
+                retired.id
+            ));
+        }
+        if has_control(place) {
+            return Some(format!(
+                "retired {} relocated {key} {place:?} must not contain control characters",
+                retired.id
+            ));
+        }
+    }
+    None
 }
 
 /// The default directory of a canon's or an adopter's standards.
