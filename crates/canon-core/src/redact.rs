@@ -282,9 +282,9 @@ fn mask_authorization(text: &str) -> String {
 ///
 /// After `Bearer` any run is the credential, unless a comma or an unfolded
 /// break stands in any gap ([`unfolded`]): then, as after another scheme, the
-/// words can be prose, so the run must look like one ([`Runs`]). A line break
-/// without an indent is treated alike before and after the scheme word, for
-/// every scheme.
+/// words can be prose, so the run must look like one ([`Runs`]). Right after an
+/// unfolded break the run can also be the name of the next header
+/// ([`header_name`]), which is no credential.
 fn credential(
     text: &str,
     lower: &str,
@@ -303,6 +303,7 @@ fn credential(
             .len();
     let mut certain = false;
     let mut first = true;
+    let mut broken = false;
     while let Some(scheme) = SCHEMES.into_iter().find(|scheme| {
         lower[from..]
             .strip_prefix(scheme)
@@ -317,9 +318,8 @@ fn credential(
         if next == end || !lower[next..].starts_with(run_char) {
             return None;
         }
-        certain = (certain || scheme == BEARER)
-            && !lower[end..next].contains(',')
-            && !unfolded(&lower[end..next]);
+        certain = (certain || scheme == BEARER) && !lower[end..next].contains(',');
+        broken = unfolded(&lower[end..next]);
         from = next;
         first = false;
     }
@@ -328,7 +328,21 @@ fn credential(
     }
     certain = certain && !unfolded(&lower[start..from]);
     let (end, random) = runs.at(text, from);
+    if broken && header_name(&text[from..end], &text[end..]) {
+        return None;
+    }
     (end > from && (certain || random)).then_some(from..end)
+}
+
+/// Whether `run`, with `after` the text behind it, is a header's name such as
+/// `User-Agent`: letters and at least one hyphen, then `:`. A name that holds a
+/// digit is not told apart from a token.
+fn header_name(run: &str, after: &str) -> bool {
+    after.starts_with(':')
+        && run.contains('-')
+        && run
+            .bytes()
+            .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
 }
 
 /// Whether `text` holds a line break that does not fold a header: one that no

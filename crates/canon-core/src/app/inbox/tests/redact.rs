@@ -100,8 +100,8 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
             )
         );
     }
-    // A repeat that no space or tab follows is the token itself, whether a
-    // punctuation, token characters or the end of the text follows. A line break is a gap now.
+    // A repeat that no space, tab or line break follows is the token itself,
+    // whether punctuation, token characters or the end of the text follows.
     assert_eq!(
         redactor().text(
             "Authorization: Bearer bearer9999\nHost: example.invalid; \
@@ -164,6 +164,10 @@ fn a_header_credential_is_masked_however_the_header_is_written() {
         ("Authorization: Basic\r\n\r\n<>", "dXNlcjpwYXNz"),
         ("Authorization: token\n<>", "0123456789abcdef"),
         ("Authorization: ApiKey\n<>", "abc123def456"),
+        // A colon behind it, or a hyphen in it, makes no header name of it.
+        ("Authorization: Bearer\n<>: refused", "abc-123-def456"),
+        ("Authorization: Bearer\n<>: refused", "abcdEFGHijkl"),
+        ("Authorization: Bearer\n<> refused", "abcd-EFGH-ijkl"),
         // Other white space is no line break.
         ("Authorization:\u{a0}Bearer <>", "alphabetic-token"),
         // The other schemes, and a scheme word before the token.
@@ -229,6 +233,10 @@ fn prose_about_a_header_stays_readable() {
         "Authorization: ApiKey\nHost: example.invalid",
         "Authorization: Basic\n\nHost: example.invalid",
         "Authorization: Bearer bearer\nHost: example.invalid",
+        "Authorization: Bearer\nUser-Agent: curl",
+        "Authorization: Basic\r\nContent-Type: text/plain",
+        "Authorization: token\n\nX-Request-Id: 5",
+        "Authorization: ApiKey\nProxy-Authorization: none",
         "Authorization: Bearer, then retry; no Authorization header",
         "preauthorization: Bearer alphabetic-token",
     ] {
