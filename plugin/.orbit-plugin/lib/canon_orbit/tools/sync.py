@@ -78,13 +78,14 @@ ROUTES = {
 DEFAULT_ROUTE = ("Owner: clear the cause above on this host, outside any task, then run "
                  "canon.drift again.")
 # A shallow clone when `canon_mirrors` is set: the commit is confirmed in the mirror there, never
-# from canon_root's refs, so a shallow clone that refuses is that mirror; its remedy is a fresh
-# fetch.
+# from canon_root's refs, so a shallow clone that refuses is that mirror. `canon fetch` clones
+# whole, so the source is usually the shallow one, and a fresh fetch helps once it is complete.
 SHALLOW_MIRROR = (
     "Owner, on this host and outside any task: the mirror of the canon's source in %(mirrors)s "
-    "is a shallow clone that cannot show the commit. Remove that mirror's directory, the one the "
-    "reason names, then run `canon fetch` as the account whose data directory [plugins.canon] "
-    "canon_mirrors names, which clones the source whole. Then run canon.drift again.")
+    "is a shallow clone that cannot show the commit. If the source is itself shallow, complete it "
+    "there first with `git fetch --unshallow`. Then remove that mirror's directory, the one the "
+    "reason names, and run `canon fetch` as the account whose data directory [plugins.canon] "
+    "canon_mirrors names. Then run canon.drift again.")
 # What a reason must not carry: a URL's user information, a credential-looking assignment and
 # the shapes of GitHub tokens.
 _USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")

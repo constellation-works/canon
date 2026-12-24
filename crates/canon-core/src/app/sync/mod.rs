@@ -281,10 +281,10 @@ impl Refusal {
             } => format!(
                 "the mirror {mirror} of the canon's source {url} is a shallow clone, so no \
                  branch or tag of that source can be shown to reach commit {commit}, nor shown \
-                 not to; the refs of the --canon clone are not used for this; remove that \
-                 directory, run canon fetch on the host that keeps the mirrors so it clones \
-                 the source whole, then run canon sync again; nothing was written to this \
-                 repository"
+                 not to; the refs of the --canon clone are not used for this; if the source is \
+                 itself shallow, fetch its whole history there first (git fetch --unshallow); \
+                 then remove that directory, run canon fetch on the host that keeps the \
+                 mirrors, and run canon sync again; nothing was written to this repository"
             ),
             Self::SourceUnreadable { url, reason } => format!(
                 "the canon's source {url} could not be read to confirm the commit is on it \

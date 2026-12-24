@@ -400,7 +400,7 @@ class SyncPreflight(unittest.TestCase):
         self.assertIn("canon fetch", hold["route"])
         self.assertIn("canon.drift", hold["route"])
         self.assertNotIn("/srv/canon", hold["route"])
-        self.assertNotIn("unshallow", hold["route"])
+        self.assertIn("If the source is itself shallow", hold["route"])
         self.assertIn("never edit docs/standards by hand", hold["route"])
         other = sync.hold("rev_unknown", "no such commit", False, "b" * 40, "/srv/canon",
                           "/srv/mirrors/canons")
@@ -416,7 +416,7 @@ class SyncPreflight(unittest.TestCase):
         self.assertFalse(record["ready"])
         self.assertEqual(record["hold"]["code"], "shallow_clone")
         self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
-        self.assertNotIn("fetch --unshallow", record["hold"]["route"])
+        self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
 
     def test_the_request_takes_a_boolean_preflight(self):
         request = schema.load("sync.request")

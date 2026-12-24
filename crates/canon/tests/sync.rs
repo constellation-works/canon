@@ -3109,6 +3109,9 @@ fn a_shallow_mirror_that_cannot_show_the_pin_is_named_as_the_mirror() {
         !message.contains("the canon clone is shallow"),
         "the --canon clone is complete and is not the shallow one: {message}"
     );
+    // A fetch clones whole, so a shallow source is the likely cause, and
+    // fetching from it again would change nothing.
+    assert!(message.contains("source is itself shallow"), "{message}");
     assert!(message.contains("canon fetch"), "{message}");
     assert!(!dir.join("docs").exists(), "a refusal wrote the adopter");
 

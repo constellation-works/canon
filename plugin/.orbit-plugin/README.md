@@ -162,7 +162,7 @@ change. An unstarted task with no target tag is rewritten once, with the tags.
 | `canon_source_unreadable` | Run `canon fetch` on this host and set `canon_mirrors`, or re-pin natively with `canon fetch` and `canon sync --to <commit>` |
 | `program_timeout` | Check the host's network path and git access to the source |
 | `canon_commit_unpublished` | Land the commit on a branch or tag of the source, or point `canon_ref` at a published one |
-| `shallow_clone` | With `canon_mirrors` unset, `git -C <canon_root> fetch --unshallow`. With it set, canon confirms the commit in the mirror the reason names, so that mirror is the shallow clone: remove that directory from `canon_mirrors`, then run `canon fetch` on this host, which clones the source whole |
+| `shallow_clone` | With `canon_mirrors` unset, `git -C <canon_root> fetch --unshallow`. With it set, canon confirms the commit in the mirror the reason names, so that mirror is the shallow clone. If the source is itself shallow, complete it there first with `git fetch --unshallow`. Then remove that directory from `canon_mirrors` and run `canon fetch` on this host |
 | `rev_unknown` | `git -C <canon_root> fetch origin`, so the canon checkout holds the commit |
 | `declaration_not_granted`, `layout_not_granted`, `not_synced`, `adopt_not_declared`, `instruction_file_missing` | Run `canon sync --to <commit>` natively in a checkout of the workspace and deliver the diff |
 

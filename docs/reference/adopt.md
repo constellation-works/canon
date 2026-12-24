@@ -228,7 +228,7 @@ With `--mirrors <DIR>`, `sync` asks no URL, with or without `--canon`. It finds 
 | No mirror of the canon in `DIR`, or one that does not say when it was fetched, such as one an older `canon` fetched | `canon_not_fetched` |
 | The mirror's `remote.origin.url` is not `[adopt] canon` | `mirror_mismatch` |
 | No branch or tag reached the commit at the last fetch | `canon_commit_not_fetched` |
-| A shallow mirror cannot prove reachability; the refusal names the mirror, and removing that directory and running `canon fetch` refills it whole | `shallow_clone` |
+| A shallow mirror cannot prove reachability; the refusal names the mirror. Remove that directory and run `canon fetch`, which clones it whole unless the source is itself shallow; complete such a source first | `shallow_clone` |
 
 A commit the source has since withdrawn is accepted until the next `canon fetch`; `fetched` in the output says how old the answer is. Point `--mirrors` only at a directory you fetch into yourself: whoever can write it can vouch for any commit.
 
