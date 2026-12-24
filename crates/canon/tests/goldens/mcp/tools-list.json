@@ -300,7 +300,7 @@
         },
         "item": {
           "default": null,
-          "description": "Write this inbox item's drafted change, not --input [default: none]",
+          "description": "Write this inbox item's drafted change, not an input [default: none]",
           "type": [
             "string",
             "null"
