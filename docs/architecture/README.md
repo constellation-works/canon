@@ -4,12 +4,12 @@ summary: How one canon invocation flows end to end through the three crates, wit
 reader: "Someone tracing a canon CLI or MCP invocation from entry to output"
 question: "How does one canon command flow through the three crates, and where is each crate documented?"
 created_date: 2026-11-25
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 ---
 
 # Architecture overview
 
-Every canon invocation enters through `canon`, builds a runtime and runs an app in `canon-core`, then renders output back in `canon`; when an app needs persistent records, it accesses them through `canon-store`. Each crate has its own page below.
+Every canon command except `completions` enters through `canon`, builds a runtime and runs an app in `canon-core`, then renders output back in `canon`; when an app needs persistent records, it accesses them through `canon-store`. Each crate has its own page below.
 
 This folder describes the code as it is now. The enforced layering rules and dependency table live in the root [ARCHITECTURE.md](../../ARCHITECTURE.md); the [development rules](../development.md) restate which kit crate each crate may use.
 
@@ -20,7 +20,7 @@ For why the code is shaped this way, see the feature design docs on the [feature
 | Crate | Page | Owns |
 |---|---|---|
 | `canon` | [canon.md](canon.md) | The binary, the CLI command tree, payload rendering, and the MCP server |
-| `canon-core` | [canon-core.md](canon-core.md) | The 20 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
+| `canon-core` | [canon-core.md](canon-core.md) | The 17 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
 | `canon-store` | [canon-store.md](canon-store.md) | The data directory, SQLite database, schema migrations, private repositories, and record shapes |
 
 ## Data flow

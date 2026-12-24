@@ -75,7 +75,7 @@ driver/              Sets up each storage mechanism; imports no sibling modules.
 repository/          Holds record queries and row mappings; imports contract and error.
   mod.rs             Snapshot (one reader; path(), format(), inbox(), setup()), Tx (one write transaction; inbox(), setup())
   inbox.rs           Inbox (all, get), InboxMut (get, last_row, put): each row an Item or the BadRecord it is isolated as
-  setup.rs           Setup (pending and published rows), SetupMut (decide and publish)
+  setup.rs           Setup (pending decisions and installed rows), SetupMut (decide and replace)
   tests/             mod.rs and inbox.rs: round trip, an empty store, a bad row beside valid ones
 contract/            Defines persisted record shapes; imports no sibling modules.
   mod.rs             re-exports the inbox and setup shapes
