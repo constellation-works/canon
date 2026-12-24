@@ -1052,8 +1052,10 @@ A third line, `# canon effective profile: [<keys>]`, records the effective profi
 
 In an adopter, `lint` reads these beside a format 2 record, from the working tree or the commit
 `--rev` names. A missing `<path>/check.sh` is always refused before `check.sh` runs
-(`check_cannot_run`, exit 2, no payload). With a readable format 2 `canon.lock`, `check` reads
-`<path>/check.sh` and `<path>/vocabulary.toml` before `check.sh` runs
+(`check_cannot_run`, exit 2, no payload). A symlink at `<path>/check.sh`, or on `<path>`
+itself, is always refused before `check.sh` runs too (`path_link`, exit 1, no payload), even
+when `canon.lock` is not a readable format 2 lock. With a readable format 2 `canon.lock`,
+`check` reads `<path>/check.sh` and `<path>/vocabulary.toml` before `check.sh` runs
 ([Check](reference/check.md#declaration-checks)): a missing `<path>/vocabulary.toml`
 (`file_not_found`), a symlink (`path_link`), non-regular file (`path_not_regular`), over-cap
 (`file_too_large`) or unreadable (`io_failed`) either file, or a stale generation
@@ -1063,8 +1065,16 @@ lock are `<path>/vocabulary.toml` and `<path>/check.sh` read solely by the post-
 declaration check, which reads the same files from the working tree after `check.sh` finishes
 and reports every problem found there as a warning on stderr and in `--json`'s `declaration`
 array without changing its exit status; a failed `io_failed` or `file_too_large` read is
-reported there as one `error` entry instead of failing the check (symlinks and non-regular
-files are skipped as absent). A vendored file that is missing is not checked.
+reported there as one `error` entry instead of failing the check. The post-script check treats
+a symlink or non-regular file as absent, so neither becomes a `path_link` or `path_not_regular`
+entry: a missing, symlinked or non-regular vendored file is not checked, except a decision
+file, which reads as missing and is reported as `deviation_decision_missing`
+(`<path> does not exist`). With a declared `profile`, profile detection lists the
+repository's files: with a readable format 2 `canon.lock` the listing runs before `check.sh`
+runs, and a failure refuses the run (exit 1, no payload) with `io_failed`, or
+`path_name_invalid` for a non-UTF-8 name outside `.git`; otherwise the listing runs after
+`check.sh` finishes, when `<path>/vocabulary.toml` is readable, and the same failure is
+reported as the run's one `error` declaration entry instead of failing the check.
 
 | File | Read for |
 |---|---|
