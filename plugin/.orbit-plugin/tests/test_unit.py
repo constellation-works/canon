@@ -53,6 +53,34 @@ class Schemas(unittest.TestCase):
         self.assertTrue(schema.validate(sync_schema, {"canon_commit": "abc1234"}))
         self.assertEqual(schema.validate(sync_schema, {"canon_commit": "a" * 40}), [])
 
+    def test_removed_keywords_and_non_boolean_additional_properties_raise(self):
+        cases = (
+            {"const": 1},
+            {"maxItems": 2},
+            {"$id": "https://example.invalid/schema"},
+            {"examples": [1]},
+            {"additionalProperties": {"type": "string"}},
+            {"additionalProperties": 1},
+        )
+        for bad in cases:
+            for value in ({}, None):
+                with self.subTest(schema=bad, value=value):
+                    with self.assertRaises(ValueError):
+                        schema.validate(bad, value)
+
+    def test_every_schema_file_uses_only_supported_keywords(self):
+        def check(node, name):
+            schema.validate(node, None)
+            for prop in node.get("properties", {}).values():
+                check(prop, name)
+            if "items" in node:
+                check(node["items"], name)
+
+        for entry in sorted(os.listdir(schema.SCHEMA_DIR)):
+            if entry.endswith(".json"):
+                with self.subTest(schema=entry):
+                    check(schema.load(entry[:-5]), entry)
+
 
 class Config(unittest.TestCase):
 
