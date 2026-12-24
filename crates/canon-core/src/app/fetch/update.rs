@@ -1,5 +1,6 @@
 //! `fetch`: read the declared canon URL, then clone its mirror or bring it
-//! up to date. Nothing in the adopter is written.
+//! up to date. Nothing in the adopter is written. `adopt` fills a missing
+//! mirror through the same [`fill`], for a URL not declared yet.
 
 use std::path::Path;
 
@@ -15,12 +16,22 @@ pub(super) fn update(ctx: &Ctx<'_>, root: &Path) -> Result<Outcome, Error> {
         refusal,
     };
     let declared = declared(&Worktree::new(root.to_path_buf()))?.map_err(refused)?;
+    fill(ctx, root, declared.adopt.canon)
+}
+
+/// Clone the mirror of the canon at `url`, or bring it up to date, for the
+/// repository at `root`, which need not declare it yet.
+///
+/// # Errors
+///
+/// [`Error`] when no data directory holds mirrors, no mirror can be made
+/// from `url`, or `git` fails.
+pub(crate) fn fill(ctx: &Ctx<'_>, root: &Path, url: String) -> Result<Outcome, Error> {
     let state = ctx.state();
-    let canons = state
-        .canons()
-        .cloned()
-        .ok_or_else(|| refused(Refusal::NoDataDir))?;
-    let url = declared.adopt.canon;
+    let canons = state.canons().cloned().ok_or_else(|| Error::Refused {
+        root: root.to_path_buf(),
+        refusal: Refusal::NoDataDir,
+    })?;
     let mirror = Mirror::new(&url, canons, state.fetch_vars().to_vec())?;
     let fetched = mirror.fetch(ctx.now())?;
     let commit = mirror

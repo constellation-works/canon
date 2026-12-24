@@ -1,7 +1,8 @@
 //! The `fetch` app: fill or update the mirror of the canon an adopter
 //! declares, under `canons/` in the data directory. Audited, since it writes; the one
-//! command that fetches a canon (design §5.2). `sync` also asks the canon's URL,
-//! only to confirm the commit it pins is there.
+//! command that updates a mirror (design §5.2). `adopt` fills a missing one
+//! through [`fill`]. `sync` also asks the canon's URL, only to confirm the
+//! commit it pins is there.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `update.rs`. Reading the declaration lives here
@@ -17,6 +18,8 @@ use crate::composition::{Ctx, Runtime, State};
 use crate::format::adopt::{self, Refusal as AdoptRefusal};
 use crate::format::config::{self, Adopt};
 use crate::worktree::{Error as WorktreeError, Worktree};
+
+pub(crate) use update::fill;
 
 /// What the `fetch` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

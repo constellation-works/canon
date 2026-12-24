@@ -31,7 +31,7 @@ mod status;
 mod sync;
 mod upkeep;
 
-pub(crate) use adopt::AdoptPayload;
+pub(crate) use adopt::{AdoptListPayload, AdoptPayload, OfferedPayload};
 pub(crate) use amend::AmendPayload;
 pub(crate) use baseline::{BaselineEntry, BaselinePayload, BaselineRemoved};
 pub(crate) use certify::{CertifyPayload, CertifyRow};

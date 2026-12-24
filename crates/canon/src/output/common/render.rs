@@ -77,6 +77,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Lint(report) => sink.emit(payload, |_| lint::to_table(report)),
         Payload::Init(created) => sink.emit(payload, |_| init::to_table(created)),
         Payload::Adopt(adopted) => sink.emit(payload, |_| adopt::to_table(adopted)),
+        Payload::AdoptList(listed) => sink.emit(payload, |_| adopt::list_table(listed)),
         Payload::Amend(amended) => sink.emit(payload, |_| amend::to_table(amended)),
         Payload::Fetch(fetched) => sink.emit(payload, |_| fetch::to_table(fetched)),
         Payload::Sync(synced) => sink.emit(payload, |_| sync::to_table(synced)),

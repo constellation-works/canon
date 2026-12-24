@@ -27,7 +27,8 @@ fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {
                 root: peer_root,
                 change: adopt::Change::Add,
                 ids: vec!["STD-01".to_owned()],
-                canon: Some("https://example.invalid/canon".to_owned()),
+                // A local path, which adopt declares without reading it.
+                canon: Some("../canon".to_owned()),
             };
             adopt::exec(&runtime, &origin, command)
                 .into_parts()

@@ -172,6 +172,31 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "pass the directory that holds canon.toml; with --rev, the repository's root",
     ),
     (
+        "adopt",
+        "canon_invalid",
+        "fix the problem the message names in the canon ('canon lint' there checks it), then run 'canon fetch' in a repository that declares it",
+    ),
+    (
+        "adopt",
+        "canon_url_unsupported",
+        "--list needs the canon's https://, ssh:// or git:// URL, or host:path, in [adopt] canon or --canon-url; for a local clone, 'canon status <dir> --json' lists its standards",
+    ),
+    (
+        "adopt",
+        "rev_unknown",
+        "the canon's remote has no default branch; point its HEAD at one, then run 'canon fetch' in a repository that declares it",
+    ),
+    (
+        "adopt",
+        "standard_retired",
+        "adopt the successor the message names, if there is one; 'canon adopt --list' shows what the canon offers",
+    ),
+    (
+        "adopt",
+        "standard_unknown",
+        "pick an id from 'canon adopt --list'; if the standard is newer than the mirror, run 'canon fetch' in a repository that declares this canon, then adopt it",
+    ),
+    (
         "amend",
         "canon_invalid",
         "repair the reported problem in the existing template or canon, or fix the reported lint problem in the change, then rerun 'canon amend --input <FILE>'",
