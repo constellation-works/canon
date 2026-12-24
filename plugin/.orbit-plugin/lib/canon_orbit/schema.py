@@ -11,17 +11,16 @@ import re
 
 SCHEMA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schemas")
 
-_ANNOTATIONS = {"$schema", "$id", "title", "description", "default", "examples"}
+_ANNOTATIONS = {"$schema", "title", "description", "default"}
 _SUPPORTED = _ANNOTATIONS | {
-    "type", "enum", "const", "properties", "required", "additionalProperties", "items",
-    "minItems", "maxItems", "minLength", "maxLength", "minimum", "maximum", "pattern",
+    "type", "enum", "properties", "required", "additionalProperties", "items",
+    "minItems", "minLength", "maxLength", "minimum", "maximum", "pattern",
 }
 _TYPES = {
     "object": lambda value: isinstance(value, dict),
     "array": lambda value: isinstance(value, list),
     "string": lambda value: isinstance(value, str),
     "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
-    "number": lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
     "boolean": lambda value: isinstance(value, bool),
     "null": lambda value: value is None,
 }
@@ -38,6 +37,8 @@ def validate(schema, value, path="$"):
     unknown = set(schema) - _SUPPORTED
     if unknown:
         raise ValueError("unsupported schema keyword(s) at %s: %s" % (path, sorted(unknown)))
+    if "additionalProperties" in schema and not isinstance(schema["additionalProperties"], bool):
+        raise ValueError("unsupported additionalProperties at %s: expected boolean" % path)
     kinds = schema.get("type")
     if kinds is not None:
         kinds = [kinds] if isinstance(kinds, str) else kinds
@@ -46,8 +47,6 @@ def validate(schema, value, path="$"):
     problems = []
     if "enum" in schema and value not in schema["enum"]:
         problems.append("%s: %r is not one of %s" % (path, value, schema["enum"]))
-    if "const" in schema and value != schema["const"]:
-        problems.append("%s: expected %r" % (path, schema["const"]))
     if isinstance(value, str):
         problems += _string(schema, value, path)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -93,8 +92,6 @@ def _object(schema, value, path):
             problems += validate(props[key], item, "%s.%s" % (path, key))
         elif extra is False:
             problems.append("%s: unknown key '%s'" % (path, key))
-        elif isinstance(extra, dict):
-            problems += validate(extra, item, "%s.%s" % (path, key))
     return problems
 
 
@@ -102,8 +99,6 @@ def _array(schema, value, path):
     problems = []
     if len(value) < schema.get("minItems", 0):
         problems.append("%s: fewer than %d items" % (path, schema["minItems"]))
-    if len(value) > schema.get("maxItems", len(value)):
-        problems.append("%s: more than %d items" % (path, schema["maxItems"]))
     if "items" in schema:
         for index, item in enumerate(value):
             problems += validate(schema["items"], item, "%s[%d]" % (path, index))

@@ -35,6 +35,7 @@ TITLE_PREFIX = "Sync vendored standards: "
 NO_DRAIN = "no-drain"
 HOLD_TAG = "canon-preflight-hold"
 HOLD_UNTIL = "canon.drift releases this hold on the first ready preflight of the target"
+HOLD_REASON_WIDTH = 240
 TARGET_TAG = "canon-target:"
 PROOF_TAG = "canon-proof:"
 # Orbit stores tags in lower case.
@@ -259,10 +260,11 @@ def _current(task, commit):
     return _proof_tag(commit) in (task.get("tags") or ())
 
 
-def _line(text, width=240):
-    """`text` on one line, at most `width` characters: the bound of an Orbit hold field."""
+def _line(text):
+    """`text` on one line, at most `HOLD_REASON_WIDTH` characters: the Orbit hold-field bound."""
     text = " ".join(text.split())
-    return text if len(text) <= width else text[:width - 3] + "..."
+    return (text if len(text) <= HOLD_REASON_WIDTH
+            else text[:HOLD_REASON_WIDTH - 3] + "...")
 
 
 def target_of(task):

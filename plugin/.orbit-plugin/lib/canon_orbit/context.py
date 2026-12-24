@@ -149,9 +149,3 @@ def _root(raw, key):
     if not os.path.isabs(value):
         raise ToolError("not_configured", "%s must be an absolute path, got %r" % (key, value))
     return os.path.realpath(value)
-
-
-def inside(root, path):
-    """Whether `path`, resolved, is `root` or under it."""
-    real = os.path.realpath(path)
-    return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
