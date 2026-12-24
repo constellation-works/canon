@@ -77,6 +77,10 @@ const HINTS: &[(&str, &str)] = &[
         "make the canon's URL in [adopt] canon readable by git with your credentials ('git ls-remote <url>' must list it), then run 'canon sync' again",
     ),
     (
+        "canon_url_conflict",
+        "drop --canon-url to use the declared canon, or pass --dir with the repository you mean",
+    ),
+    (
         "canon_url_invalid",
         "use the canon's repository URL, without credentials, as [adopt] canon in canon.toml or --canon-url",
     ),
@@ -170,6 +174,36 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
         "lint",
         "canon_not_found",
         "pass the directory that holds canon.toml; with --rev, the repository's root",
+    ),
+    (
+        "adopt",
+        "canon_invalid",
+        "fix the problem the message names in the canon ('canon lint' there checks it), then run 'canon fetch', with --canon-url <url> when there is no [adopt] table",
+    ),
+    (
+        "adopt",
+        "canon_not_fetched",
+        "run the canon fetch command the message names, then list again",
+    ),
+    (
+        "adopt",
+        "canon_url_unsupported",
+        "--list needs the canon's https://, ssh:// or git:// URL, or host:path, in [adopt] canon or --canon-url; for a local clone, 'canon status <dir> --json' lists its standards",
+    ),
+    (
+        "adopt",
+        "rev_unknown",
+        "the canon's remote has no default branch; point its HEAD at one, then run 'canon fetch', with --canon-url <url> when there is no [adopt] table",
+    ),
+    (
+        "adopt",
+        "standard_retired",
+        "adopt the successor the message names, if there is one; 'canon adopt --list' shows what the canon offers",
+    ),
+    (
+        "adopt",
+        "standard_unknown",
+        "pick an id from 'canon adopt --list'; if the standard is newer than the mirror, run 'canon fetch', with --canon-url <url> when there is no [adopt] table, then adopt it",
     ),
     (
         "amend",

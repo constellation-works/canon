@@ -23,9 +23,11 @@ A *canon* is a git repository that stores versioned engineering standards. An *a
 
 ## Adopt
 
-Use `canon adopt` to add standards to `[adopt] standards` in `canon.toml`, or pass `--remove` to drop them.
+Use `canon adopt` to add standards to `[adopt] standards` in `canon.toml`, or pass `--remove` to drop them. Pass `--list` to see the standards the canon offers; it reads the mirror `canon fetch` keeps, and writes nothing.
 
 ```sh
+canon fetch --canon-url https://example.invalid/canon
+canon adopt --list --canon-url https://example.invalid/canon
 canon adopt STD-03 --canon-url https://example.invalid/canon
 canon adopt STD-04 --dir .
 canon adopt --remove STD-03 STD-04
@@ -33,20 +35,35 @@ canon adopt --remove STD-03 STD-04
 
 `adopt` edits only `canon.toml` and vendors nothing; run `canon sync` afterwards to copy the standards into your repository.
 
-`adopt` reads format 1 only. It refuses a `canon.toml` whose `[adopt]` or `[canon]` table declares `format = 2` (`format_unsupported`); edit `[adopt] standards` in that file by hand.
+`adopt` edits format 1 only; `--list` reads formats 1 and 2. When adding or removing ids, it refuses a `canon.toml` whose `[adopt]` or `[canon]` table declares `format = 2` (`format_unsupported`); edit `[adopt] standards` in that file by hand.
 
 ### Adopt flags and MCP input
 
 | Flag or argument | Default | Effect |
 |---|---|---|
-| `<STD-nn>...` | required | Standard ids to add, or to drop with `--remove` |
+| `<STD-nn>...` | required without `--list` | Standard ids to add, or to drop with `--remove` |
+| `--list` | off | List the standards the canon offers instead of changing the declaration. Takes no ids and conflicts with `--remove` |
 | `--remove` | add | Drop the listed ids from `[adopt] standards` |
-| `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent |
+| `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent; with `--list`, the canon to read when there is no `[adopt]` table, or the declared one |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing. When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later. Without an `[adopt]` table, adding ids without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
+When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing when ids are added, and `--list` refuses a URL other than the declared one (`canon_url_conflict`). When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later. Without an `[adopt]` table, adding ids or `--list` without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
 
-Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`. On the command line, both are usage errors (`usage_error`, exit 2).
+Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`. On the command line, both are usage errors (`usage_error`, exit 2). `--list` with ids or `--remove` is `usage_error` on both surfaces.
+
+### Which canon adopt reads
+
+Adding ids and `--list` read the canon at its default commit, from its mirror in the [data directory](settings.md):
+
+| Mirror | What `adopt` does |
+|---|---|
+| None yet | Adding ids fetches it as [`canon fetch`](#fetch-mirroring-a-canon) does, with your git credentials, and names the URL it fetched in its output. If the fetch fails, `adopt` fails with the fetch's code and leaves `canon.toml` alone. `--list` fetches nothing and refuses with `canon_not_fetched`, naming the whole `canon fetch` command to run, with `--dir` when one was given |
+| Present | Reads it as it is and uses no network. Run `canon fetch` to bring it up to date |
+| Cannot exist: the canon is a local path, a `file://` URL or another URL `fetch` does not take | Adds the ids unchecked and warns on stderr. `--list` refuses with `canon_url_unsupported` |
+
+An added id the canon does not have is refused with `standard_unknown`, naming the ids it has, and a retired one with `standard_retired`, naming its successor if there is one. Neither changes `canon.toml`; a mirror fetched on the way stays. In a repository without an `[adopt]` table, `canon fetch --canon-url <URL>` fills or refreshes the mirror.
+
+`--remove` reads no canon and uses no network, so an id the canon no longer has can always be dropped.
 
 ### How adopt edits canon.toml
 
@@ -54,13 +71,13 @@ All requested ids change or none do. In an existing `[adopt]` table, only the by
 
 Comments, key order and layout everywhere else stay untouched, including comments inside the `standards` array. `adopt` parses the new text back before replacing `canon.toml` whole by staging and renaming it, preserving its file mode.
 
-`adopt` checks each id's form (`STD-nn`), that no id is repeated in the request, and that an existing `canon.toml` parses. Adding an id that is already declared fails with `standard_duplicate`; removing an id that is not declared fails with `standard_not_adopted`. It reads no canon, so it does not check an id against one. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
+`adopt` checks each id's form (`STD-nn`), that no id is repeated in the request, and that an existing `canon.toml` parses. Adding an id that is already declared fails with `standard_duplicate`; removing an id that is not declared fails with `standard_not_adopted`. These checks run before any fetch. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
 
-`canon sync` resolves each id against the canon commit it vendors and refuses an unknown id (`standard_unknown`) or an id that a format 1 canon retired (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
+`canon sync` resolves each id again, against the canon commit it vendors, and refuses an unknown id (`standard_unknown`) or an id that a format 1 canon retired (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
 
 ### Adopt locking and concurrent edits
 
-Before reading `canon.toml`, `adopt` makes a nonblocking attempt to take an exclusive lock on the repository directory and holds it through the write. If the lock is held, `adopt` fails immediately with `concurrent_edit`.
+`adopt` reads the canon, and fetches it when needed, without a lock. Then it makes a nonblocking attempt to take an exclusive lock on the repository directory, reads `canon.toml` again and holds the lock through the write. If the lock is held, `adopt` fails with `concurrent_edit`. It fails the same way if `[adopt] canon` came to name another canon than the one the ids were checked against. `--list` takes no lock, is not audited, and works when the data directory is read-only.
 
 Other holders of that lock include another `adopt` on the same repository (even across different Canon [data directories](settings.md)), a `sync` while it compares and writes, and a `check` during its locked pin recheck and stamp before or after `check.sh` runs.
 
@@ -80,6 +97,18 @@ In table and auto modes, `adopt` prints one row per declared standard (`STANDARD
 | `change` | `"add"` or `"remove"` |
 | `ids` | Standard ids changed, in the order given |
 | `standards` | Full declared `[adopt] standards` list after the change |
+| `checked` | `true` when the added ids were looked up in the canon; `false` for `--remove` and for a canon that has no mirror |
+| `fetched_from` | Canon URL when this run fetched its first mirror, otherwise `null` |
+
+With `--list`, the table has a row per standard the canon offers (`STANDARD`, `VERSION`, `TITLE`, `STATUS`, `DECLARED`). Every standard the canon has not retired is listed, drafts and deprecated ones included; `STATUS` tells them apart. A missing version, title or status prints as `-`. With `--json`, it returns one object:
+
+| Field | Value |
+|---|---|
+| `root` | Repository root, as given |
+| `url` | Canon URL read |
+| `name` | Canon name from `[canon]` |
+| `commit` | Full canon commit id read, the mirror's default |
+| `standards` | Array of `{"id", "version", "title", "status", "declared"}` in id order; `version`, `title` and `status` are `null` when the standard's frontmatter has none |
 
 ### Adopt refusal codes
 
@@ -87,7 +116,7 @@ Every refusal below leaves `canon.toml` unchanged:
 
 | Code | Exit | Cause |
 |---|---|---|
-| `adopt_not_declared` | 1 | Adding ids when `canon.toml` is missing or has no `[adopt]` table and no `--canon-url` |
+| `adopt_not_declared` | 1 | Adding ids or `--list` when `canon.toml` is missing or has no `[adopt]` table and no `--canon-url` |
 | `standard_invalid` | 2 | An id is not `STD-nn` |
 | `standard_duplicate` | 1 | An id is named twice in the request in either mode, or an added id is already declared |
 | `standard_not_adopted` | 1 | An id to remove is not in `[adopt] standards` (including when no `[adopt]` exists) |
@@ -96,13 +125,24 @@ Every refusal below leaves `canon.toml` unchanged:
 | `path_link` | 1 | `canon.toml` is a symbolic link |
 | `concurrent_edit` | 1 | Repository lock is held or `canon.toml` changed before rename |
 | `config_invalid` | 1 | Existing `canon.toml` does not parse, its `standards` cannot be edited in place, or a new table's `--canon-url` is blank or holds a control character |
-| `canon_url_invalid` | 2 | A new table's `--canon-url` starts with `-`, embeds credentials, escapes its authority or names a remote helper |
-| `format_unsupported` | 1 | `[adopt]` or `[canon]` declares a format other than 1 |
-| `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl` |
+| `standard_unknown` | 1 | An added id is not in the canon at the mirror's default commit |
+| `standard_retired` | 1 | The canon retired an added id |
+| `canon_not_fetched` | 1 | `--list` for a canon that has no mirror yet |
+| `standard_ambiguous` | 1 | More than one directory in the canon matches an added id |
+| `canon_url_conflict` | 2 | `--list` with a `--canon-url` other than the declared URL; the message names both |
+| `canon_url_unsupported` | 2 | `--list` for a canon that has no mirror, such as a local path or a `file://` URL |
+| `git_failed` | 1 | The first fetch failed, or git could not read the mirror |
+| `mirror_mismatch` | 1 | The mirror has no single `remote.origin.url` matching the canon's URL |
+| `rev_unknown` | 1 | The mirror has no default commit |
+| `canon_invalid` | 1 | The canon's default commit lacks `canon.toml`, `[canon]` or its standards directory |
+| Lint code | 1 | `--list` read an `[adopt]` declaration `canon lint` rejects |
+| `canon_url_invalid` | 2 | The declared canon URL, or a new table's `--canon-url`, starts with `-`, embeds credentials, escapes its authority or names a remote helper |
+| `format_unsupported` | 1 | Adding or removing ids when `[adopt]` or `[canon]` declares a format other than 1; with `--list`, a format this tool does not read, there or in the canon |
+| `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl`; not for `--list` |
 
 ## Fetch and sync
 
-Mirror the canon once with `canon fetch`, then vendor pinned files into your repository with `canon sync`.
+Mirror the canon, or update its mirror, with `canon fetch`, then vendor pinned files into your repository with `canon sync`.
 
 ```sh
 canon fetch
@@ -112,17 +152,18 @@ canon sync --canon . --to HEAD --json
 
 ### Fetch: mirroring a canon
 
-`fetch` clones the repository URL in `[adopt] canon` into `<data dir>/canons/` (see [data directory](settings.md)), or updates that mirror if it already exists. Each mirror is a git clone with no checkout, named after the URL and an 8-hex-digit hash of it.
+`fetch` clones the repository URL in `[adopt] canon` into `<data dir>/canons/` (see [data directory](settings.md)), or updates that mirror if it already exists. In a repository with no `[adopt]` table, pass the URL with `--canon-url <URL>`; it declares nothing. Beside a table, a URL other than the declared one is refused (`canon_url_conflict`, exit 2), so that `fetch` never mirrors another canon than the one you named. Each mirror is a git clone with no checkout, named after the URL and an 8-hex-digit hash of it.
 
 | Flag | Default | Effect |
 |---|---|---|
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
+| `--canon-url <URL>` | none | Canon to mirror when `canon.toml` has no `[adopt]` table; beside one, only the declared URL is accepted |
 
 An update makes the mirror's branches and tags equal to the remote's: a moved one moves, and one the remote deleted is removed. The mirror keeps no branch of its own.
 
 In a mirror, `--to HEAD` and its alias `--to @` (with suffixes such as `--to @~1`) are the remote's default commit and `--to origin/<name>` is always the remote's branch. Any other name is read as Git reads it, so a tag comes before a branch of the same name.
 
-`fetch` is the only command that creates or updates a mirror. `sync` does ask the canon's URL whether it holds the commit being pinned, which may add objects to a mirror or local clone without changing its refs.
+`fetch` is the only command that updates a mirror. `adopt` creates a missing one the same way ([Which canon adopt reads](#which-canon-adopt-reads)). `sync` does ask the canon's URL whether it holds the commit being pinned, which may add objects to a mirror or local clone without changing its refs.
 
 `fetch` runs `git` with your own git configuration and an allow-listed environment so your credential helpers and SSH keys work: `PATH`, `HOME`, `USER`, `LOGNAME`, the SSH agent and askpass variables (`SSH_AUTH_SOCK`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`), the proxy variables, and the certificate variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`).
 
@@ -248,7 +289,7 @@ Because `canon check` holds the lock shared only while reading and stamping, a `
 
 ## Audit log
 
-Each `adopt`, `fetch` and `sync` writes two lines to `audit.jsonl` in the [data directory](settings.md): a `started` line before running and an `outcome` line after finishing, sharing one id.
+Each `adopt` (except `--list`), `fetch` and `sync` writes two lines to `audit.jsonl` in the [data directory](settings.md): a `started` line before running and an `outcome` line after finishing, sharing one id.
 
 If the `started` line cannot be written, the command runs nothing and fails with `audit_start_failed`. If the `outcome` line cannot be written, the command has already run, succeeds or fails on its own, and prints a warning on stderr after its output. For the MCP tools, see [errors, warnings and auditing](mcp.md#errors-warnings-and-auditing).
 

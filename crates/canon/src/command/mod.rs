@@ -74,7 +74,7 @@ pub(crate) enum Command {
     /// Report the readings that say whether the canon is governing
     #[command(after_help = health::HEALTH_EXAMPLES)]
     Health(HealthArgs),
-    /// Add standards to, or remove them from, this repository's declared set
+    /// Add or remove declared standards, or list the canon's
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
     /// Write one change to a standard in the working tree; commits nothing

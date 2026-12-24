@@ -185,7 +185,7 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
     // 1. Plain `use` (crate:: and super::)
     fs::write(
         root.join("crates/canon-core/src/app/adopt/declare.rs"),
-        "use crate::app::fetch::Command;\n",
+        "use crate::app::status::Command;\n",
     )
     .unwrap();
     fs::write(
@@ -257,7 +257,7 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
     let (code, stderr) = run_dependency_direction(&temp, &script);
     assert_eq!(code, Some(1), "{stderr}");
     for expected in [
-        "crates/canon-core/src/app/adopt/declare.rs:1: `app/adopt` imports undeclared sibling `app::fetch`",
+        "crates/canon-core/src/app/adopt/declare.rs:1: `app/adopt` imports undeclared sibling `app::status`",
         "crates/canon-core/src/app/amend/edit.rs:1: `app/amend` imports undeclared sibling `app::lint`",
         "crates/canon-core/src/app/baseline/write.rs:1: `app/baseline` imports undeclared sibling `app::sync`",
         "crates/canon-core/src/app/init/create.rs:2: `app/init` imports undeclared sibling `app::fetch`",
@@ -321,7 +321,11 @@ fn check_dependency_direction_refuses_cyclic_declared_allowlist() {
     let script = dependency_fixture(root);
 
     let text = fs::read_to_string(&script).unwrap();
-    let cyclic = text.replacen("adopt:\namend:\n", "adopt: amend\namend: adopt\n", 1);
+    let cyclic = text.replacen(
+        "adopt: fetch sync\namend:\n",
+        "adopt: amend\namend: adopt\n",
+        1,
+    );
     assert_ne!(text, cyclic, "fixture script did not match expected rows");
     fs::write(&script, cyclic).unwrap();
 
@@ -341,7 +345,7 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
 
     // Every app row gets one undeclared sibling import (outside its declared set).
     let forbidden_apps = [
-        ("adopt", "fetch"),
+        ("adopt", "status"),
         ("amend", "fetch"),
         ("baseline", "sync"),
         ("certify", "sync"),

@@ -44,7 +44,7 @@ const NOT_TOOLS: [&str; 2] = ["setup", "completions"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 23] = [
+const ANSWERS: [(&str, Setup, Args); 24] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -102,10 +102,16 @@ const ANSWERS: [(&str, Setup, Args); 23] = [
         |fx| Ready::at(canon(fx)),
         |ready| (json!({"dir": ready.dir()}), words(&["health", ready.dir()])),
     ),
-    ("adopt", adopter, |ready| {
+    ("adopt", adopting, |ready| {
         (
-            json!({"ids": ["STD-02"], "dir": ready.dir()}),
-            words(&["adopt", "STD-02", "--dir", ready.dir()]),
+            json!({"ids": ["STD-01"], "dir": ready.dir()}),
+            words(&["adopt", "STD-01", "--dir", ready.dir()]),
+        )
+    }),
+    ("adopt", fetched, |ready| {
+        (
+            json!({"list": true, "dir": ready.dir()}),
+            words(&["adopt", "--list", "--dir", ready.dir()]),
         )
     }),
     ("amend", with_change, |ready| {
@@ -839,6 +845,26 @@ fn adopter(fx: &Fixture) -> Ready {
         other: canon,
         path: None,
     }
+}
+
+/// [`adopter`], with the canon's mirror in the data directory.
+fn fetched(fx: &Fixture) -> Ready {
+    let ready = adopter(fx);
+    let out = fx
+        .cmd(&["fetch", "--dir", ready.dir()])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    ready
+}
+
+/// [`adopter`], declaring no standard yet.
+fn adopting(fx: &Fixture) -> Ready {
+    let ready = adopter(fx);
+    let config = ready.dir.join("canon.toml");
+    let declared = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, declared.replace("\"STD-01\"", "")).unwrap();
+    ready
 }
 
 /// [`adopter`], synced from the local canon.

@@ -81,11 +81,7 @@ impl Mirror {
     ) -> Result<Self, Error> {
         validate_url(url)?;
         let key = key(url).ok_or_else(invalid_url)?;
-        if !supported(url) {
-            return Err(Error::UrlUnsupported {
-                url: REDACTED.to_owned(),
-            });
-        }
+        validate_fetch(url)?;
         Ok(Self {
             url: url.to_owned(),
             canons,
@@ -887,6 +883,19 @@ pub(crate) fn validate_url(url: &str) -> Result<(), Error> {
         })
     {
         return Err(invalid_url());
+    }
+    Ok(())
+}
+
+/// Refuse a URL no mirror is fetched from, before a mirror is looked for:
+/// [`Error::UrlInvalid`] as [`validate_url`], [`Error::UrlUnsupported`] for a
+/// local path, `file://`, a remote helper or any other transport.
+pub(crate) fn validate_fetch(url: &str) -> Result<(), Error> {
+    validate_url(url)?;
+    if !supported(url) {
+        return Err(Error::UrlUnsupported {
+            url: REDACTED.to_owned(),
+        });
     }
     Ok(())
 }

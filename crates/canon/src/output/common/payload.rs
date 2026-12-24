@@ -9,7 +9,7 @@
 use canon_core::contract::WireItem;
 use serde::Serialize;
 
-use crate::output::adopt::AdoptPayload;
+use crate::output::adopt::{AdoptListPayload, AdoptPayload};
 use crate::output::amend::AmendPayload;
 use crate::output::baseline::BaselinePayload;
 use crate::output::certify::CertifyPayload;
@@ -94,6 +94,8 @@ pub(crate) enum Payload {
     Init(InitPayload),
     /// A changed adopter declaration.
     Adopt(AdoptPayload),
+    /// The standards a canon offers.
+    AdoptList(AdoptListPayload),
     /// A change written to a standard.
     Amend(AmendPayload),
     /// A fetched canon mirror.

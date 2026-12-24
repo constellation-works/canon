@@ -49,13 +49,13 @@ Each app declares the sibling apps it may import directly. The declared graph is
 
 | App | Audited | Allowed sibling imports | What it does |
 |---|---|---|---|
-| `adopt` | yes | none | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
+| `adopt` | mutating | `fetch`, `sync` | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory, after looking added ids up in the canon without it; lists what the canon offers. Reads the mirror through `sync`'s `locate` and `head`, and to add ids fills a missing one through `fetch`'s `fill`; a listing only reads, and a removal reads no canon |
 | `amend` | yes | none | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
 | `baseline` | yes | `check`, `fetch` | Runs the scripts through `check`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
 | `certify` | yes | `fetch`, `resolve` | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked after the paths they read are stamped, and the worktree lock (the one `sync` takes) is held only to compare the stamps and write |
 | `check` | no | `fetch`, `lint`, `resolve`, `sync` | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ), reports adopter declaration problems via `lint::adopter_problems`, and measures pin distance; with `--base`, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged; with `--by-rule`, counts findings, files and baseline totals per rule, stamping `canon.baseline` before the scripts and refusing `concurrent_edit` when it differs from that stamp after a scan that ran to a count (a baseline the checker cannot read or parse is `check_cannot_run` first; a file absent at both points is not seen) |
 | `due` | no | `resolve` | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
-| `fetch` | yes | none | Clones or updates the declared canon's mirror, and owns the declaration reader shared with `sync` |
+| `fetch` | yes | none | Clones or updates the mirror of the declared canon, or of one at a given URL when none is declared, and owns the declaration reader shared with `sync` and `adopt`, and the fill `adopt` runs when there is no mirror |
 | `foresight` | no | none | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
 | `health` | no | `inbox`, `status` | Computes design §10 readings at one commit from `rules.toml` history, adopter `[adopt.gates]`, and inbox items; missing sources report unavailable |
 | `inbox` | mutating | `amend` | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
@@ -114,7 +114,10 @@ lib.rs               Exports the apps, runtime, environment and contracts; impor
 app/                 Defines one app per subject; imports composition, format, git, redact, script and worktree.
   adopt/
     mod.rs           Command, Outcome, Error, exec, as for init; AdoptApp: cw_app::App (audited)
-    declare.rs       one flow: canon.toml read, [adopt] standards changed in memory, written whole
+    canon.rs         the canon both flows read, without the worktree lock: its mirror's default commit, and for ids to add the first fetch when there is no mirror
+    declare.rs       one flow: ids to add looked up in the canon, then under the worktree lock canon.toml read, [adopt] standards changed in memory, written whole
+    list.rs          one flow: the declared canon, or the one at a given URL, and the standards it offers
+    rule.rs          pure: refuses an id the canon lacks or retired, and lists the ones it offers
   baseline/
     mod.rs           Command, Outcome, Refusal, Error, exec, as for init; BaselineApp (audited)
     write.rs         one flow: --admit and its deviation checked, the declaration, baseline and vendored copy stamped and read, the scripts run through check's scan without a lock, then under the worktree lock the stamps compared and the file written whole, or removed when empty
@@ -127,7 +130,7 @@ app/                 Defines one app per subject; imports composition, format, g
     run.rs           two flows: check (declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked and the declaration's problems read, then the stamp again under the lock (refused as concurrent_edit if changed)); execute, the run without the measuring or --base, for --by-rule and baseline
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
-    update.rs        one flow: the declared URL, then its mirror cloned or updated
+    update.rs        one flow: the declared URL or the given one, then its mirror cloned or updated (fill, shared with adopt)
   init/
     mod.rs           Command, Outcome, Error, exec (forwards to cw_app::exec); InitApp: cw_app::App (audited)
     create.rs        one flow: canon.toml's text built and parsed in memory, then the template staged and renamed into place and canon.toml written

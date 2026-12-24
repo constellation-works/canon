@@ -227,28 +227,70 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Add standards to, or remove them from, this repository's declared set",
+    "description": "Add or remove declared standards, or list the canon's",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "not": {
-        "properties": {
-          "canon_url": {
-            "type": "string"
+        "anyOf": [
+          {
+            "properties": {
+              "canon_url": {
+                "type": "string"
+              },
+              "remove": {
+                "const": true
+              }
+            },
+            "required": [
+              "remove",
+              "canon_url"
+            ]
           },
-          "remove": {
-            "const": true
+          {
+            "properties": {
+              "list": {
+                "const": true
+              },
+              "remove": {
+                "const": true
+              }
+            },
+            "required": [
+              "list",
+              "remove"
+            ]
+          },
+          {
+            "properties": {
+              "ids": {
+                "minItems": 1
+              },
+              "list": {
+                "const": true
+              }
+            },
+            "required": [
+              "list",
+              "ids"
+            ]
+          },
+          {
+            "properties": {
+              "ids": {
+                "maxItems": 0
+              },
+              "list": {
+                "const": false
+              }
+            }
           }
-        },
-        "required": [
-          "remove",
-          "canon_url"
         ]
       },
       "properties": {
         "canon_url": {
           "default": null,
-          "description": "Canon repository URL, needed to start [adopt] [default: none]",
+          "description": "Canon repository URL, needed without an [adopt] table\n[default: none]",
           "type": [
             "string",
             "null"
@@ -260,12 +302,17 @@
           "type": "string"
         },
         "ids": {
-          "description": "The standard ids to add, or with --remove to drop, as STD-nn",
+          "default": [],
+          "description": "The standard ids to add, or with --remove to drop, as STD-nn;\nrequired without --list",
           "items": {
             "type": "string"
           },
-          "minItems": 1,
           "type": "array"
+        },
+        "list": {
+          "default": false,
+          "description": "List the standards the canon offers instead [default: false]",
+          "type": "boolean"
         },
         "remove": {
           "default": false,
@@ -273,9 +320,6 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "ids"
-      ],
       "type": "object"
     },
     "name": "adopt"
@@ -320,6 +364,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "canon_url": {
+          "default": null,
+          "description": "Canon repository URL, needed without an [adopt] table\n[default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dir": {
           "default": ".",
           "description": "The repository's root, where canon.toml is [default: .]",

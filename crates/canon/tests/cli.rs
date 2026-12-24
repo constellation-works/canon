@@ -637,6 +637,16 @@ fn documented_examples_run_through_the_binary() {
     // The lint examples read a canon: the fixture's, committed, as the
     // working directory, and a copy beside it at `../my-canon`.
     let work = fx.canon("work");
+    // The adopt examples add standards the canon must offer: copies of its
+    // first one.
+    let first = work.join("standards/STD-01-todo-comments");
+    for id in ["STD-03", "STD-04", "STD-05"] {
+        let copy = work.join(format!("standards/{id}-todo-comments"));
+        support::copy_dir(&first, &copy);
+        let rules = std::fs::read_to_string(copy.join("STD-01.md")).unwrap();
+        std::fs::remove_file(copy.join("STD-01.md")).unwrap();
+        std::fs::write(copy.join(format!("{id}.md")), rules.replace("STD-01", id)).unwrap();
+    }
     let mine = fx.canon("my-canon");
     // The amend examples read their change from the working directory and
     // write to a committed canon: an editorial change to it, which any

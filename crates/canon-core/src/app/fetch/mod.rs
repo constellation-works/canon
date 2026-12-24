@@ -1,7 +1,9 @@
 //! The `fetch` app: fill or update the mirror of the canon an adopter
-//! declares, under `canons/` in the data directory. Audited, since it writes; the one
-//! command that fetches a canon (design §5.2). `sync` also asks the canon's URL,
-//! only to confirm the commit it pins is there.
+//! declares, or of one at a given URL when nothing is declared yet, under
+//! `canons/` in the data directory. Audited, since it writes; the one command
+//! that updates a mirror (design §5.2). `adopt` fills a missing one through
+//! [`fill`]. `sync` also asks the canon's URL, only to confirm the commit it
+//! pins is there.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `update.rs`. Reading the declaration lives here
@@ -16,16 +18,22 @@ use std::path::PathBuf;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::adopt::{self, Refusal as AdoptRefusal};
 use crate::format::config::{self, Adopt};
+use crate::git::mirror::validate_url;
 use crate::worktree::{Error as WorktreeError, Worktree};
+
+pub(crate) use update::fill;
 
 /// What the `fetch` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Clone or update the mirror of the canon `canon.toml` at `root`
-    /// declares.
+    /// declares, or of the one at `canon` when it declares none.
     Update {
         /// The adopting repository's root.
         root: PathBuf,
+        /// The canon's URL, for a `root` without an `[adopt]` table; beside
+        /// one it must be the declared URL.
+        canon: Option<String>,
     },
 }
 
@@ -71,6 +79,13 @@ pub enum Refusal {
         /// The lint message.
         message: String,
     },
+    /// The given URL is not the declared one.
+    OtherCanon {
+        /// The URL `canon.toml` declares.
+        declared: String,
+        /// The URL given.
+        given: String,
+    },
     /// No data directory holds the mirrors.
     NoDataDir,
 }
@@ -83,6 +98,7 @@ impl Refusal {
             Self::NotDeclared => AdoptRefusal::NotDeclared.code(),
             Self::Config(refusal) => refusal.code(),
             Self::Declaration { code, .. } => code,
+            Self::OtherCanon { .. } => "canon_url_conflict",
             Self::NoDataDir => "no_data_dir",
         }
     }
@@ -97,6 +113,9 @@ impl Refusal {
             }
             Self::Config(refusal) => refusal.message_for(config::LATEST),
             Self::Declaration { message, .. } => format!("{message}; run canon lint"),
+            Self::OtherCanon { declared, given } => {
+                format!("canon.toml declares the canon {declared}, not {given}")
+            }
             Self::NoDataDir => "no data directory holds the canon mirrors".to_owned(),
         }
     }
@@ -106,6 +125,7 @@ impl Refusal {
     pub fn kind(&self) -> Kind {
         match self {
             Self::NotDeclared => Kind::Refused,
+            Self::OtherCanon { .. } => Kind::Usage,
             Self::Config(_) | Self::Declaration { .. } | Self::NoDataDir => Kind::Config,
         }
     }
@@ -192,7 +212,7 @@ impl App for FetchApp {
     /// chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Update { root } => update::update(ctx, &root),
+            Command::Update { root, canon } => update::update(ctx, &root, canon),
         }
     }
 
@@ -242,4 +262,25 @@ pub(crate) fn declared(worktree: &Worktree) -> Result<Result<Declared, Refusal>,
         }));
     }
     Ok(Ok(Declared { bytes, adopt }))
+}
+
+/// Why a `given` URL cannot stand beside the `declared` one: it names
+/// another canon, and a command that read either would mislead the caller.
+///
+/// # Errors
+///
+/// [`crate::git::Error`] when either URL may not be shown.
+pub(crate) fn conflict(
+    declared: &str,
+    given: Option<String>,
+) -> Result<Option<Refusal>, crate::git::Error> {
+    let Some(given) = given.filter(|given| given != declared) else {
+        return Ok(None);
+    };
+    validate_url(&given)?;
+    validate_url(declared)?;
+    Ok(Some(Refusal::OtherCanon {
+        declared: declared.to_owned(),
+        given,
+    }))
 }

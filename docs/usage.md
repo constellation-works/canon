@@ -26,6 +26,7 @@ Canon keeps your engineering standards in one git repository (a *canon*) and cop
 | You want | Ask an agent for | It runs |
 | --- | --- | --- |
 | A repository to follow a standard | "adopt STD-03 in orbit" | `canon adopt`, then `canon sync` and `canon check` |
+| To see which standards a canon offers | "what can orbit adopt?" | `canon adopt --list`, after `canon fetch`; both with `--canon-url <url>` in a repository that adopts none yet |
 | The new version of a standard everywhere | "sync STD-12 v10 in formation and the template" | `canon sync --to <rev>`, fixing what the new check finds |
 | To know which rules apply to a change | Nothing: agents look this up before they edit | `canon resolve --paths <files>` |
 | A missing or wrong rule recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
@@ -126,6 +127,8 @@ In an Orbit workspace, the canon Orbit adapter adds intake and the inbox bridge;
 | You see | What to do |
 | --- | --- |
 | `canon check` fails in a repository | The repository breaks an adopted rule. Have an agent fix the code, or record a deviation if the rule does not fit. |
+| `canon adopt` refuses with `standard_unknown` | The canon has no such standard at the commit its local mirror holds; the message names the ids it has. Pick one from `canon adopt --list`, or run `canon fetch` first if the standard is newer than the mirror. |
+| `canon adopt` warns that ids were not checked | The canon is a local path or a `file://` URL, which has no mirror. The ids were added; `canon sync --canon <dir>` refuses one the canon lacks. |
 | A sync changes nothing you expected | `canon sync` pins the local git mirror's `origin/HEAD` (`HEAD` with `--canon`), and only `canon fetch` moves mirror refs. Run `canon fetch`, or pass `--to <rev>`. |
 | `canon sync` refuses with `canon_commit_unpublished` | No branch or tag at the canon's URL reaches the pinned commit. Land the change in the canon, then run `canon sync` again. |
 | `canon sync --mirrors` or `canon.sync` refuses with `canon_not_fetched` or `canon_commit_not_fetched` | The host's mirror is missing or older than the commit. Land the change in the canon if you have not, run `canon fetch` on that host, then sync again. |
@@ -139,6 +142,10 @@ In an Orbit workspace, the canon Orbit adapter adds intake and the inbox bridge;
 ### How sync checks publication
 
 Before writing anything, `canon sync` asks the canon's URL, using your git credentials, whether a branch or tag there reaches the commit being pinned. If the check refuses, the adopting repository is left unchanged. The check may add git objects to the mirror or `--canon` clone, never a ref, tag, or `FETCH_HEAD`.
+
+### When adopt uses the network
+
+`canon adopt` checks each added id against the canon's mirror in the data directory. The first time, it fetches the canon with your git credentials and says so, naming the URL. After that it stays offline, and `canon fetch` brings the mirror up to date. `canon adopt --list` never uses the network: run `canon fetch` first. `canon adopt --remove` never reads the canon.
 
 ### Data directory and exit codes
 

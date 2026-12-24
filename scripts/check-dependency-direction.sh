@@ -360,7 +360,7 @@ done
 # Reaching a sibling transitively grants no edge. Keep these rows and
 # docs/architecture/canon-core.md in sync (STD-02 R6, R61).
 APP_SIBLING_IMPORTS='
-adopt:
+adopt: fetch sync
 amend:
 baseline: check fetch
 certify: fetch resolve

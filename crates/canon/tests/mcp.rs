@@ -385,6 +385,15 @@ fn valid_adopt_call_keeps_its_result_shape() {
     let fx = Fixture::new();
     let dir = fx.elsewhere("adopter");
     std::fs::create_dir_all(&dir).unwrap();
+    let canon = fx.canon("canon");
+    support::copy_dir(
+        &canon.join("standards/STD-01-todo-comments"),
+        &canon.join("standards/STD-03-copy"),
+    );
+    fx.git(&canon, &["init", "-q", "-b", "main"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v1"]);
+    fx.serve("https://example.invalid/canon", &canon);
     std::fs::write(
         dir.join("canon.toml"),
         "[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
@@ -403,9 +412,31 @@ fn valid_adopt_call_keeps_its_result_shape() {
             "root": dir.to_str().unwrap(),
             "change": "add",
             "ids": ["STD-03"],
-            "standards": ["STD-01", "STD-03"]
+            "standards": ["STD-01", "STD-03"],
+            "checked": true,
+            "fetched_from": "https://example.invalid/canon"
         })
     );
+    session.close();
+}
+
+#[test]
+fn adopt_rejects_a_list_that_also_changes_the_declaration() {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("adopter");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::start(&fx);
+
+    for extra in [json!({"ids": ["STD-01"]}), json!({"remove": true})] {
+        let mut input = extra;
+        input["list"] = json!(true);
+        input["dir"] = json!(dir.to_str().unwrap());
+        let result = session.call("adopt", &input);
+
+        assert_eq!(result["isError"], json!(true), "{result}");
+        assert_eq!(result["structuredContent"]["code"], "usage_error");
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     session.close();
 }
 

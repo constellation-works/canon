@@ -17,7 +17,7 @@ Canon:
   health       Report the readings that say whether the canon is governing
 
 Vendor:
-  adopt        Add standards to, or remove them from, this repository's declared set
+  adopt        Add or remove declared standards, or list the canon's
   fetch        Clone or update the mirror of the canon this repository declares
   sync         Vendor the declared standards at one canon commit
   check        Run check.sh, check the declaration, and report pin distances

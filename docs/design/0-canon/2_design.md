@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 status: Accepted
 feature: 0-canon
 type: design
@@ -313,21 +313,28 @@ result, and an adopter's extra binds live in the plugin's configuration on one h
 declaration puts what a repository intends in the repository, where a PR reviews it.
 
 `canon adopt STD-05` edits the list. It vendors nothing. Its grammar is
-`canon adopt <STD-nn>... [--remove] [--canon-url <url>] [--dir <dir>]`: the ids are added,
+`canon adopt (<STD-nn>... [--remove] | --list) [--canon-url <url>] [--dir <dir>]`: the ids are added,
 or with `--remove` dropped, all of them or none, as one audited change. Only the list's bytes
 change (an id is appended after the last element; a removed one goes with its comma), so
 comments and order elsewhere in `canon.toml` are kept. With no `[adopt]` table, or no
 `canon.toml`, `--canon-url <url>` starts the table; `--canon` always means a local clone, as on
-`sync`. `adopt` checks an id's form only, not against the canon: `sync` resolves each id at the
-commit it vendors (section 5.2) and refuses one that names no standard there (`standard_unknown`).
+`sync`. An added id is looked up in the canon's mirror (section 5.2) at its default commit, and
+refused when the canon lacks it (`standard_unknown`) or retired it (`standard_retired`). With no
+mirror yet, `adopt` fetches it first, as `fetch` does; with one, it uses no network. A canon no
+mirror can hold, such as one at a local path, is not read: the ids are written with a warning.
+`--remove` reads no canon. `sync` still resolves each id at the commit it vendors. `--list` prints
+what the canon offers and writes nothing anywhere (STD-01 R31): without a mirror it refuses
+(`canon_not_fetched`), and `canon fetch --canon-url <url>` fills one before anything is declared.
+Beside a declaration, `fetch` and `--list` refuse another URL than the declared one
+(`canon_url_conflict`), so neither reads a canon the caller did not name.
 Refusals, each writing nothing: `adopt_not_declared` (an addition with no table and no
 `--canon-url`), `standard_invalid` (not `STD-nn`, a usage error), `standard_duplicate` (already
 declared, or named twice), `standard_not_adopted` (`--remove` of an id not declared; with no table,
 every removal, as nothing is declared), `adopt_ids_empty` (the MCP tool's
 `ids` list is empty), and `adopt_remove_canon_url_conflict` (`remove` and `canon_url` are both
-set in an MCP request). `adopt` takes an advisory
-lock on the repository directory before reading `canon.toml` and holds it through
-the durable write. The lock follows the directory inode, so path aliases and
+set in an MCP request). `adopt` reads the canon without a lock, then takes an advisory
+lock on the repository directory, reads `canon.toml` again and holds the lock through
+the durable write; a declaration that names another canon by then is `concurrent_edit`. The lock follows the directory inode, so path aliases and
 separate data directories coordinate without adding a file. `concurrent_edit`
 is retryable and means another operation holds the lock or the final byte check
 detected an edit. `check` takes the same lock shared, only to read and stamp the vendor
@@ -368,7 +375,8 @@ accepts today's `constellation-standards` markers and replaces them.
 
 Where the canon comes from: `--canon <dir>` names a local clone; otherwise the tool uses its
 mirror under `canons/` in its data directory (`--root`, else `CANON_ROOT`, else `~/.canon`),
-which `canon fetch` fills. `fetch` is the only command that moves a mirror's refs; a sync's
+which `canon fetch` fills, or the first `canon adopt`. `fetch` is the only command that moves an
+existing mirror's refs; a sync's
 publication check may add objects to the mirror or the `--canon` clone, never a ref. Before it
 writes to the adopter, `sync` asks the canon's declared URL whether a branch or tag there reaches the commit it would
 pin, and refuses one that none does (`canon_commit_unpublished`) or a URL it cannot read
@@ -959,8 +967,8 @@ The command line:
 | `canon init` | Creates `canon.toml` with `[canon]` and the `_template/` |
 | `canon lint` | Validates a canon's standards, an adopter's `[adopt]` declaration, or both; the declaration's codes are in section 5.1. It does not read the vendored copy, which `canon check` verifies (section 5.3) |
 | `canon amend` | Writes one rule change into the canon's working tree. In a format 2 canon, an `editorial` change is also the [repair for a stale `INDEX.md`](../../reference/amend.md#repairing-a-stale-indexmd): it regenerates that standard's file and adds a changelog bullet, with no version bump |
-| `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]` (section 5.1) |
-| `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
+| `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]`; `--list` prints what the canon offers (section 5.1) |
+| `canon fetch` | Clones or updates the local mirror of the declared canon, or with no `[adopt]` table of the one at `--canon-url` (section 5.2) |
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |
 | `canon check` | Runs integrity and the portable checks, and each pin's distance from the canon: `--to <rev>`, `--canon <dir>` (section 5.3) |
 | `canon resolve` | Says which rules bind a change |

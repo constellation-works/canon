@@ -4,7 +4,7 @@ reader: Operators and developers configuring canon or reading its audit log.
 question: Which environment variables does canon read, what lives in its data directory, and how do the audit log and exit statuses work?
 summary: Reference for canon environment variables, the data directory, the audit log format and troubleshooting.
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-24
 ---
 
 # Settings
@@ -59,10 +59,10 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `.audit.lock` | Advisory lock file serializing appends to `audit.jsonl`. |
 | `store.db` | Built-in SQLite store for the [inbox](inbox.md) and `setup` receipts, with its `-wal` and `-shm` files. |
 | `config.toml` | Operator-owned settings file; `canon` never writes it. Can configure an inbox [command backend](inbox.md#a-command-backend). |
-| `canons/` | Bare git mirrors created by `canon fetch`. |
+| `canons/` | Git mirrors of canons, created by `canon fetch` or the first `canon adopt`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
+Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
 
 ## Audit log
 

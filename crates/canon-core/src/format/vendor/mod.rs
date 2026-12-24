@@ -166,14 +166,9 @@ impl Refusal {
     }
 }
 
-/// The directory of each id in `ids` among the canon's standards, in id
-/// order.
-///
-/// # Errors
-///
-/// [`Refusal::Unknown`] or [`Refusal::Ambiguous`] for the first id that
-/// names no directory, or more than one.
-pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
+/// Every standard directory of the canon, keyed by its id's number and id,
+/// so in id order; more than one under an id the canon gave out twice.
+pub(crate) fn directories(tree: &Tree) -> BTreeMap<(u32, String), Vec<String>> {
     let mut by_id: BTreeMap<(u32, String), Vec<String>> = BTreeMap::new();
     for path in tree.files.keys() {
         let Some((directory, _)) = path.split_once('/') else {
@@ -186,6 +181,18 @@ pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
             }
         }
     }
+    by_id
+}
+
+/// The directory of each id in `ids` among the canon's standards, in id
+/// order.
+///
+/// # Errors
+///
+/// [`Refusal::Unknown`] or [`Refusal::Ambiguous`] for the first id that
+/// names no directory, or more than one.
+pub fn select(tree: &Tree, ids: &[String]) -> Result<Vec<Selected>, Refusal> {
+    let by_id = directories(tree);
     let mut wanted: Vec<&String> = ids.iter().collect();
     wanted.sort_by_key(|id| (number(id), (*id).clone()));
     wanted.dedup();
