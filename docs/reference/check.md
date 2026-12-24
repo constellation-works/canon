@@ -279,7 +279,13 @@ Every problem found — errors and warnings alike — is printed as a warning on
 
 These problems never change `canon check`'s exit status. Structural errors in `[adopt]` itself (such as an invalid standard id or unsupported format) are still refused before `check.sh` runs.
 
-A failed read of the record is not a refusal either. When a file beside `canon.toml` (a decision, a ledger, `vocabulary.toml`, `check.sh` or `canon.baseline`) cannot be read because the operating system refuses it, or is over the 4 MiB read cap, or the `canon.certified/` directory cannot be listed or its files together are over the 64 MiB tree cap, the declaration is that one `error` entry: the read error's code (`io_failed` or `file_too_large`) and its message. It is printed as the run's one `warning:` line on stderr. The report, the pin distances and the exit status stay as `check.sh` gave them. The entry replaces every other declaration problem of that run, so the record's other checks are not reported then. `canon lint` still fails on the same file with the same code. The repository listing that profile detection reads is also part of the record check; when `check` makes that listing before `check.sh` runs (a format 2 lock with a declared profile), its failure still refuses the run as before.
+A failed read of the record after `check.sh` runs is not a refusal either. When a file read only by that post-script check — a decision, a ledger, `canon.baseline` without `--base`, or (when the freshness check did not run because `canon.lock` is not a readable format 2 lock) `vocabulary.toml` or `check.sh` — cannot be read because the operating system refuses it or is over the 4 MiB read cap, or when the `canon.certified/` directory cannot be listed or its files together are over the 64 MiB tree cap, the declaration is that one `error` entry: the read error's code (`io_failed` or `file_too_large`) and its message. It is printed as the run's one `warning:` line on stderr. The report, the pin distances and the exit status stay as `check.sh` gave them (for an unreadable `canon.baseline`, `check.sh` itself exits 2). Non-regular files and symlinks are skipped as absent by the declaration check rather than becoming entries. The entry replaces every other declaration problem of that run, so the record's other checks are not reported then. `canon lint` still fails on the same file with the same code.
+
+Three reads happen before `check.sh` runs and still refuse the run (exit 1, no payload):
+
+- With a readable format 2 `canon.lock`, the freshness check reads `<path>/check.sh` and `<path>/vocabulary.toml`. A symlink (`path_link`), non-regular file (`path_not_regular`), file over 4 MiB (`file_too_large`), unreadable file (`io_failed`), or missing `<path>/vocabulary.toml` (`file_not_found`) refuses the run. (A missing `<path>/check.sh` is refused earlier as `check_cannot_run`, exit 2, no payload.)
+- With `--base`, baseline comparison reads `canon.baseline`. A symlink (`path_link`), non-regular file (`path_not_regular`), file over 4 MiB (`file_too_large`), or unreadable file (`io_failed`) refuses the run. (A missing `canon.baseline` counts as empty.)
+- With a readable format 2 `canon.lock` and a declared profile, profile detection lists the repository's files, and a listing failure refuses the run as before.
 
 ## Locking and concurrent edits
 
@@ -306,7 +312,7 @@ With `--json`, `check` returns one object:
 | `canon` | `{"url", "commit"}` measured against, or `null` when unavailable |
 | `standards` | Array of `{"id", "pinned", "current", "distance"}` |
 | `base` | With `--base`, `{"rev", "commit", "admitted"}`, `admitted` listing the `{"rule", "path", "count", "was"}` a moved pin admitted; `null` without it |
-| `declaration` | Array of `{"severity", "code", "message"}` for problems in `[adopt]` and, for format 2, the files beside it, as `canon lint` reports them; present and `[]` when sound. A failed read of the record is its one `error` entry ([Declaration checks](#declaration-checks)) |
+| `declaration` | Array of `{"severity", "code", "message"}` for problems in `[adopt]` and, for format 2, the files beside it, as `canon lint` reports them; present and `[]` when sound. A failed read of the record after `check.sh` runs is its one `error` entry ([Declaration checks](#declaration-checks)) |
 
 ### Exit codes and refusals
 
@@ -318,8 +324,8 @@ With `--json`, `check` returns one object:
 | 2 | `check_cannot_run` | yes | A script exited 1 without a finding line, a script could not run (such as a missing `python3`), or `canon.baseline` could not be read or parsed, with no finding that fails the run; a `canon.baseline` read or parse error exits 2 even with findings |
 | 2 | `check_cannot_run` | no | Missing `<path>/check.sh` (run `canon sync`), or `sh` could not be started |
 | 2 | `canon_url_unsupported`, `canon_url_invalid` | no | An explicit `--to` whose declared URL uses an unsupported mirror transport, or an explicit `--to`/`--canon` with an invalid declared URL; with `--canon` the URL is validated before the clone is read, but an unsupported mirror transport alone does not block a readable clone |
-| 1 | `path_link` | no | `check.sh` (or a directory on its path), `canon.lock`, `canon.toml` or, with `--base`, `canon.baseline` is a symbolic link |
-| 1 | `path_not_regular`, `file_too_large`, `io_failed` | no | A file `check` reads is not a regular file, is over 4 MiB (`canon.lock` is [handled separately](#how-canonlock-is-read-for-pin-distances)) or cannot be read. The record files beside `canon.toml` are declaration entries instead ([Declaration checks](#declaration-checks)) |
+| 1 | `path_link` | no | `check.sh` (or a directory on its path), `canon.lock`, `canon.toml`, `<path>/vocabulary.toml` (with a readable format 2 lock) or, with `--base`, `canon.baseline` is a symbolic link |
+| 1 | `path_not_regular`, `file_too_large`, `io_failed` | no | A file `check` reads before `check.sh` runs — including `<path>/check.sh` and `<path>/vocabulary.toml` with a readable format 2 lock, and `canon.baseline` with `--base` — is not a regular file, is over 4 MiB (`canon.lock` is [handled separately](#how-canonlock-is-read-for-pin-distances)) or cannot be read. Files read only by the post-script declaration check are `io_failed`/`file_too_large` declaration entries instead ([Declaration checks](#declaration-checks)) |
 | 1 | `adopt_not_declared` | no | `canon.toml` is missing or has no `[adopt]` table |
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
