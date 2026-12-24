@@ -580,3 +580,39 @@ fn a_preview_refuses_as_a_sync_does_before_it_writes() {
         }
     }
 }
+
+#[test]
+fn a_change_confined_to_a_nested_item_lists_once_as_editorial() {
+    let repos = Repos::new("[\"cli\"]", "");
+    repos.json(&[]);
+    let rules = repos.canon.join(TWO).join("STD-02.md");
+    edit(
+        &rules,
+        "A TODO SHOULD say what is left in one sentence.",
+        "A TODO SHOULD say what is left in one sentence.\n  - the item MUST be open.",
+    );
+    repos.commit("STD-02 R2 gains a nested item");
+    repos.json(&[]);
+    edit(
+        &rules,
+        "the item MUST be open.",
+        "the item MUST NOT be open.",
+    );
+    repos.commit("STD-02 R2 nested item reworded");
+
+    let preview = repos.json(&["--dry-run"]);
+
+    assert_eq!(verdicts(&preview), ["STD-02 §R2 editorial false"]);
+    let entry = preview["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["rule"] == "STD-02 §R2")
+        .expect("the nested change lists R2");
+    assert_eq!(entry["change"], json!("editorial"));
+    assert_eq!(
+        entry["level"],
+        json!("MUST"),
+        "the nested MUST outranks the first line's SHOULD: {entry}"
+    );
+}

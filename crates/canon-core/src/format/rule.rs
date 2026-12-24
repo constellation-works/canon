@@ -24,7 +24,8 @@ pub struct Bullet {
     pub cluster: Option<String>,
     /// Whether the bullet reads `*Retired in vN.*`.
     pub retired: bool,
-    /// The bullet's text after its `**Rn.**` marker.
+    /// The bullet's text after its `**Rn.**` marker: its first line plus its
+    /// indented continuation lines (its nested list items).
     pub text: String,
 }
 
@@ -75,13 +76,16 @@ pub fn principle_bullets(text: &str) -> Vec<Bullet> {
     section_bullets(text, "Principles", 'P')
 }
 
-/// A bullet's one-line summary from its text after the `**Rn.**` marker:
-/// its first sentence, after the italic name it may open with (`*Declared
-/// layer order.* Code ...` gives `Declared layer order. Code ...`),
-/// emphasis marks dropped and code kept whole, cut to 120 characters.
+/// A bullet's one-line summary from its first line after the `**Rn.**`
+/// marker: its first sentence, after the italic name it may open with
+/// (`*Declared layer order.* Code ...` gives `Declared layer order. Code
+/// ...`), emphasis marks dropped and code kept whole, cut to 120
+/// characters. Later lines of a rule (its nested list items) never change
+/// the summary, so an index written before they were read stays current.
 #[must_use]
 pub fn summary(text: &str) -> String {
-    let (name, body) = label(text.trim_start());
+    let first = text.lines().next().unwrap_or_default();
+    let (name, body) = label(first.trim_start());
     let body = strip_emphasis(body);
     let sentence = first_sentence(body.trim());
     let name = name.map(|name| name.trim().trim_end_matches('.'));
@@ -238,26 +242,64 @@ fn first_sentence(text: &str) -> &str {
 }
 
 /// The bullets marked `letter` (`R` or `P`) in `text`'s `## <heading>`
-/// section, in order, each with the `###` cluster above it.
+/// section, in order, each with the `###` cluster above it. A bullet's
+/// text is its first line after the marker plus its indented continuation
+/// lines (the nested list items and their paragraphs), each without the
+/// block's two-space indent; a blank line belongs to the bullet when an
+/// indented line follows it.
 fn section_bullets(text: &str, heading: &str, letter: char) -> Vec<Bullet> {
+    let lines: Vec<&str> = text.lines().collect();
     let mut found = Vec::new();
     let mut inside = false;
     let mut cluster: Option<String> = None;
-    for line in text.lines() {
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
         if let Some(title) = line.strip_prefix("## ") {
             inside = title.trim() == heading;
             cluster = None;
+            at += 1;
         } else if !inside {
+            at += 1;
         } else if let Some(title) = line.strip_prefix("### ") {
             cluster = Some(title.trim().to_owned());
+            at += 1;
         } else if let Some((number, rest)) = marker(line, letter) {
-            let text = rest.trim().to_owned();
+            let mut parts = vec![rest.trim().to_owned()];
+            let mut next = at + 1;
+            while next < lines.len() {
+                let following = lines[next];
+                if following.trim().is_empty() {
+                    let mut after = next + 1;
+                    while after < lines.len() && lines[after].trim().is_empty() {
+                        after += 1;
+                    }
+                    let continues = after < lines.len() && lines[after].starts_with([' ', '\t']);
+                    if !continues {
+                        break;
+                    }
+                    while next < after {
+                        parts.push(String::new());
+                        next += 1;
+                    }
+                    continue;
+                }
+                if !following.starts_with([' ', '\t']) {
+                    break;
+                }
+                parts.push(following.strip_prefix("  ").unwrap_or(following).to_owned());
+                next += 1;
+            }
+            let joined = parts.join("\n");
             found.push(Bullet {
                 number,
                 cluster: cluster.clone(),
-                retired: text.starts_with("*Retired in v"),
-                text,
+                retired: joined.starts_with("*Retired in v"),
+                text: joined,
             });
+            at = next;
+        } else {
+            at += 1;
         }
     }
     found
