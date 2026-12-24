@@ -2115,3 +2115,325 @@ fn unreadable_module_gitdir_is_marked_unreadable_and_kept_on_confirm() {
         "clean worktree was kept: {stderr}"
     );
 }
+
+#[test]
+fn missing_worktree_submodule_commits_and_unreadable_gitdirs_are_kept() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const FILE_OK: &str = "protocol.file.allow=always";
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+
+    // Put namespaced submodule `ns/one` on `agent-main` so worktrees on it are merged.
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "ns/one",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["commit", "-q", "-m", "add namespaced submodule"],
+    );
+
+    // 1. Missing worktree with unpushed submodule commits in
+    // `.git/worktrees/<name>/modules/ns/one`.
+    let wt_sub = &fixture.wt_merged;
+    let wt_sub_canon = wt_sub.canonicalize().unwrap();
+    git_in(
+        &fixture.temp,
+        wt_sub,
+        &["merge", "-q", "--ff-only", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_sub,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    let sub_sha = commit_unpushed_on_branch(&fixture.temp, &wt_sub.join("ns/one"), "local-wip");
+    let wt_sub_gitdir = worktree_git_dir(&fixture.temp, wt_sub);
+    fs::remove_dir_all(wt_sub).unwrap();
+
+    // 2. Missing worktree whose module gitdir cannot be read.
+    let wt_unreadable = &fixture.wt_detached;
+    let wt_unreadable_canon = wt_unreadable.canonicalize().unwrap();
+    git_in(
+        &fixture.temp,
+        wt_unreadable,
+        &["checkout", "-q", "--detach", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_unreadable,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    let wt_unreadable_gitdir = worktree_git_dir(&fixture.temp, wt_unreadable);
+    let unreadable_mod_gitdir = wt_unreadable_gitdir.join("modules/ns/one");
+    fs::remove_dir_all(wt_unreadable).unwrap();
+
+    // 3. Missing worktree with a clean (pushed) submodule and nothing to lose: still pruned.
+    let wt_clean = fixture.temp.elsewhere("wt-missing-clean");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "missing-clean",
+            wt_clean.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let wt_clean_canon = wt_clean.canonicalize().unwrap();
+    git_in(
+        &fixture.temp,
+        &wt_clean,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    let wt_clean_gitdir = worktree_git_dir(&fixture.temp, &wt_clean);
+    fs::remove_dir_all(&wt_clean).unwrap();
+
+    let _guard = ModeGuard(vec![unreadable_mod_gitdir.clone()]);
+    fs::set_permissions(&unreadable_mod_gitdir, fs::Permissions::from_mode(0o000)).unwrap();
+
+    // Dry run marks MISSING + SUBMODULE / UNREADABLE / PRUNABLE accurately.
+    let sub_line = listed(&fixture, "wt-merged");
+    assert!(
+        sub_line.contains("MISSING") && sub_line.contains("SUBMODULE"),
+        "{sub_line}"
+    );
+    assert!(!sub_line.contains("PRUNABLE"), "{sub_line}");
+
+    let unreadable_line = listed(&fixture, "wt-detached");
+    assert!(
+        unreadable_line.contains("MISSING") && unreadable_line.contains("UNREADABLE"),
+        "{unreadable_line}"
+    );
+    assert!(!unreadable_line.contains("PRUNABLE"), "{unreadable_line}");
+
+    let clean_line = listed(&fixture, "wt-missing-clean");
+    assert!(
+        clean_line.contains("MISSING") && clean_line.contains("PRUNABLE"),
+        "{clean_line}"
+    );
+    assert!(
+        !clean_line.contains("SUBMODULE") && !clean_line.contains("UNREADABLE"),
+        "{clean_line}"
+    );
+
+    // --confirm keeps both protected gitdirs, names their submodules on stderr,
+    // exits non-zero, and still prunes the clean missing worktree.
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    let sub_said = format!("submodule: {}/ns/one", wt_sub_canon.display());
+    assert!(
+        stderr.lines().any(|line| line.ends_with(&sub_said)),
+        "{stderr}"
+    );
+    let unreadable_said = format!("{}/ns/one", wt_unreadable_canon.display());
+    assert!(stderr.contains(&unreadable_said), "{stderr}");
+
+    assert!(
+        wt_sub_gitdir.is_dir(),
+        "missing worktree gitdir with unpushed submodule commits was pruned: {stderr}"
+    );
+    let mod_gitdir = wt_sub_gitdir.join("modules/ns/one");
+    let resolved = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "-c",
+            "core.bare=false",
+            "--git-dir",
+            mod_gitdir.to_str().unwrap(),
+            "--work-tree",
+            mod_gitdir.to_str().unwrap(),
+            "rev-parse",
+            "--verify",
+            "refs/heads/local-wip^{commit}",
+        ],
+    );
+    assert_eq!(String::from_utf8(resolved.stdout).unwrap().trim(), sub_sha);
+
+    assert!(
+        wt_unreadable_gitdir.is_dir(),
+        "missing worktree gitdir with unreadable module gitdir was pruned: {stderr}"
+    );
+
+    assert!(
+        !wt_clean_gitdir.exists(),
+        "clean missing worktree gitdir was not pruned: {stderr}"
+    );
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(registered.contains(&wt_sub_canon), "{registered:?}");
+    assert!(registered.contains(&wt_unreadable_canon), "{registered:?}");
+    assert!(!registered.contains(&wt_clean_canon), "{registered:?}");
+}
+
+#[test]
+fn missing_detached_worktree_tip_is_pinned_before_pruning_and_clean_missing_is_pruned() {
+    let fixture = setup_repo_fixture();
+    let detached_sha = head_rev(&fixture.temp, &fixture.wt_detached);
+    let wt_detached_canon = fixture.wt_detached.canonicalize().unwrap();
+    let wt_detached_gitdir = worktree_git_dir(&fixture.temp, &fixture.wt_detached);
+    let wt_merged_canon = fixture.wt_merged.canonicalize().unwrap();
+    let wt_merged_gitdir = worktree_git_dir(&fixture.temp, &fixture.wt_merged);
+
+    fs::remove_dir_all(&fixture.wt_detached).unwrap();
+    fs::remove_dir_all(&fixture.wt_merged).unwrap();
+
+    let detached_line = listed(&fixture, "wt-detached");
+    assert!(
+        detached_line.contains("MISSING")
+            && detached_line.contains("PRUNABLE")
+            && detached_line.contains("UNMERGED"),
+        "{detached_line}"
+    );
+    let merged_line = listed(&fixture, "wt-merged");
+    assert!(
+        merged_line.contains("MISSING") && merged_line.contains("PRUNABLE"),
+        "{merged_line}"
+    );
+    assert!(!merged_line.contains("UNMERGED"), "{merged_line}");
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (git_ref, sha) = reported_tip(&stdout, "wt-detached");
+    assert!(git_ref.starts_with("refs/cleanup-backups/"), "{git_ref}");
+    assert!(git_ref.contains("/detached/"), "{git_ref}");
+    assert_eq!(sha, detached_sha);
+    assert!(
+        stdout.contains("Unmerged tips preserved under: refs/cleanup-backups/"),
+        "{stdout}"
+    );
+
+    assert!(!wt_detached_gitdir.exists());
+    assert!(!wt_merged_gitdir.exists());
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(!registered.contains(&wt_detached_canon), "{registered:?}");
+    assert!(!registered.contains(&wt_merged_canon), "{registered:?}");
+
+    let restored = restore_detached(&fixture, "restored-missing-detached", &sha);
+    assert_eq!(
+        fs::read_to_string(restored.join("detach.txt")).unwrap(),
+        "d\n"
+    );
+    let via_ref =
+        String::from_utf8(git_in(&fixture.temp, &fixture.primary, &["rev-parse", &git_ref]).stdout)
+            .unwrap();
+    assert_eq!(via_ref.trim(), sha);
+}
+
+#[test]
+fn missing_detached_worktree_is_kept_when_its_tip_cannot_be_pinned() {
+    let fixture = setup_repo_fixture();
+    let detached_sha = head_rev(&fixture.temp, &fixture.wt_detached);
+    let wt_detached_canon = fixture.wt_detached.canonicalize().unwrap();
+    let wt_detached_gitdir = worktree_git_dir(&fixture.temp, &fixture.wt_detached);
+    let wt_merged_canon = fixture.wt_merged.canonicalize().unwrap();
+    let wt_merged_gitdir = worktree_git_dir(&fixture.temp, &fixture.wt_merged);
+
+    fs::remove_dir_all(&fixture.wt_detached).unwrap();
+    fs::remove_dir_all(&fixture.wt_merged).unwrap();
+
+    // Block creation of refs/cleanup-backups/* so the unmerged tip cannot be pinned.
+    let common = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", "--git-common-dir"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let refs_dir = fixture.primary.join(common.trim()).join("refs");
+    fs::write(refs_dir.join("cleanup-backups"), "not a directory\n").unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("failed to pin unmerged tip"), "{stderr}");
+    assert!(stderr.contains("wt-detached"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("Preserved unmerged tip"), "{stdout}");
+
+    assert!(
+        wt_detached_gitdir.is_dir(),
+        "missing detached worktree gitdir was pruned despite pin failure: {stderr}"
+    );
+    let resolved = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "--git-dir",
+            wt_detached_gitdir.to_str().unwrap(),
+            "rev-parse",
+            "--verify",
+            "HEAD^{commit}",
+        ],
+    );
+    assert_eq!(
+        String::from_utf8(resolved.stdout).unwrap().trim(),
+        detached_sha
+    );
+
+    assert!(
+        !wt_merged_gitdir.exists(),
+        "clean missing worktree was not pruned: {stderr}"
+    );
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(registered.contains(&wt_detached_canon), "{registered:?}");
+    assert!(!registered.contains(&wt_merged_canon), "{registered:?}");
+}
