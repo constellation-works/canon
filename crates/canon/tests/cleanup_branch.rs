@@ -2437,3 +2437,322 @@ fn missing_detached_worktree_is_kept_when_its_tip_cannot_be_pinned() {
     assert!(registered.contains(&wt_detached_canon), "{registered:?}");
     assert!(!registered.contains(&wt_merged_canon), "{registered:?}");
 }
+
+#[test]
+fn worktree_with_missing_git_file_keeps_detached_tip_and_submodule_gitdir() {
+    const FILE_OK: &str = "protocol.file.allow=always";
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+
+    // Put namespaced submodule `ns/one` on `agent-main` so worktrees on it are merged.
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "ns/one",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["commit", "-q", "-m", "add namespaced submodule"],
+    );
+
+    // 1. Detached unmerged worktree whose directory remains while its `.git` file is gone.
+    let detached_sha = head_rev(&fixture.temp, &fixture.wt_detached);
+    let wt_detached_canon = fixture.wt_detached.canonicalize().unwrap();
+    let wt_detached_gitdir = worktree_git_dir(&fixture.temp, &fixture.wt_detached);
+    fs::remove_file(fixture.wt_detached.join(".git")).unwrap();
+
+    // 2. Worktree whose directory remains without `.git` and whose
+    // `.git/worktrees/<name>/modules/ns/one` holds unpushed submodule commits.
+    let wt_sub = &fixture.wt_merged;
+    let wt_sub_canon = wt_sub.canonicalize().unwrap();
+    git_in(
+        &fixture.temp,
+        wt_sub,
+        &["merge", "-q", "--ff-only", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_sub,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    let sub_sha = commit_unpushed_on_branch(&fixture.temp, &wt_sub.join("ns/one"), "local-wip");
+    let wt_sub_gitdir = worktree_git_dir(&fixture.temp, wt_sub);
+    fs::remove_file(wt_sub.join(".git")).unwrap();
+
+    // 3. Control: a clean truly-missing worktree is still pruned, and a healthy worktree is
+    // still removed.
+    let wt_missing_clean = fixture.temp.elsewhere("wt-missing-clean");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "missing-clean",
+            wt_missing_clean.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let wt_missing_clean_gitdir = worktree_git_dir(&fixture.temp, &wt_missing_clean);
+    fs::remove_dir_all(&wt_missing_clean).unwrap();
+
+    let porcelain = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["worktree", "list", "--porcelain"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert!(
+        porcelain.contains("prunable"),
+        "expected missing-.git worktrees to be prunable:\n{porcelain}"
+    );
+
+    // Dry run inspects each damaged worktree from its own admin git directory.
+    let detached_line = listed(&fixture, "wt-detached");
+    assert!(
+        detached_line.contains("UNREADABLE") && detached_line.contains("UNMERGED"),
+        "{detached_line}"
+    );
+    assert!(
+        !detached_line.contains("MISSING") && !detached_line.contains("[clean]"),
+        "{detached_line}"
+    );
+
+    let sub_line = listed(&fixture, "wt-merged");
+    assert!(
+        sub_line.contains("UNREADABLE") && sub_line.contains("SUBMODULE"),
+        "{sub_line}"
+    );
+    assert!(
+        !sub_line.contains("MISSING") && !sub_line.contains("UNMERGED"),
+        "{sub_line}"
+    );
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    // Detached worktree keeps its admin gitdir and tip (surviving aggressive gc).
+    assert!(
+        fixture.wt_detached.is_dir(),
+        "wt-detached directory was removed: {stderr}"
+    );
+    assert!(
+        wt_detached_gitdir.is_dir(),
+        "wt-detached admin gitdir was pruned: {stderr}"
+    );
+    assert!(stderr.contains("wt-detached"), "{stderr}");
+    let resolved_detached = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "--git-dir",
+            wt_detached_gitdir.to_str().unwrap(),
+            "rev-parse",
+            "--verify",
+            "HEAD^{commit}",
+        ],
+    );
+    assert_eq!(
+        String::from_utf8(resolved_detached.stdout).unwrap().trim(),
+        detached_sha
+    );
+    expire_unreachable(&fixture);
+    let obj_type = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["cat-file", "-t", &detached_sha],
+    );
+    assert_eq!(String::from_utf8(obj_type.stdout).unwrap().trim(), "commit");
+    let fsck = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["fsck", "--no-reflogs", "--unreachable"],
+    );
+    let fsck_out = String::from_utf8_lossy(&fsck.stdout);
+    assert!(
+        !fsck_out.contains(&detached_sha),
+        "detached tip became unreachable:\n{fsck_out}"
+    );
+
+    // Submodule worktree keeps its admin gitdir and names the submodule on stderr.
+    let sub_said = format!("submodule: {}/ns/one", wt_sub_canon.display());
+    assert!(
+        stderr.lines().any(|line| line.ends_with(&sub_said)),
+        "{stderr}"
+    );
+    assert!(
+        wt_sub_gitdir.is_dir(),
+        "wt-merged admin gitdir with unpushed submodule commits was pruned: {stderr}"
+    );
+    let mod_gitdir = wt_sub_gitdir.join("modules/ns/one");
+    let resolved_sub = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "-c",
+            "core.bare=false",
+            "--git-dir",
+            mod_gitdir.to_str().unwrap(),
+            "--work-tree",
+            mod_gitdir.to_str().unwrap(),
+            "rev-parse",
+            "--verify",
+            "refs/heads/local-wip^{commit}",
+        ],
+    );
+    assert_eq!(
+        String::from_utf8(resolved_sub.stdout).unwrap().trim(),
+        sub_sha
+    );
+
+    // Both damaged worktrees stay registered; healthy and clean-missing controls were cleaned.
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(registered.contains(&wt_detached_canon), "{registered:?}");
+    assert!(registered.contains(&wt_sub_canon), "{registered:?}");
+    assert!(!wt_missing_clean_gitdir.exists(), "{stderr}");
+    assert!(!fixture.wt_dirty.exists(), "{stderr}");
+}
+
+#[test]
+fn dry_run_reports_missing_git_file_worktree_from_own_git_dir_not_enclosing_repo() {
+    let fixture = setup_repo_fixture();
+
+    // 1. Detached unmerged worktree nested inside the clean, merged primary repository.
+    // Ignore it in primary so primary itself stays clean.
+    ignore(&fixture, "nested-detached/\n");
+    let nested_detached = fixture.primary.join("nested-detached");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            nested_detached.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &nested_detached,
+        "only-here.txt",
+        "nested detached\n",
+        "nested detached commit",
+    );
+    let nested_detached_gitdir = worktree_git_dir(&fixture.temp, &nested_detached);
+    fs::remove_file(nested_detached.join(".git")).unwrap();
+
+    // 2. Merged worktree nested inside a separate enclosing repo that is dirty, has ignored
+    // files, and has a HEAD commit unrelated to (unmerged with) primary's branches.
+    let enclosing = fixture.temp.elsewhere("enclosing");
+    fs::create_dir_all(&enclosing).unwrap();
+    git_in(&fixture.temp, &enclosing, &["init", "-q", "-b", "main"]);
+    commit_file(
+        &fixture.temp,
+        &enclosing,
+        "enc.txt",
+        "v1\n",
+        "enclosing commit",
+    );
+    fs::write(enclosing.join(".git/info/exclude"), "*.local\n").unwrap();
+    fs::write(enclosing.join("enc.txt"), "dirty enclosing\n").unwrap();
+    fs::write(enclosing.join("secret.local"), "ignored in enclosing\n").unwrap();
+
+    let nested_merged = enclosing.join("nested-merged");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "nested-merged-branch",
+            nested_merged.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let nested_merged_gitdir = worktree_git_dir(&fixture.temp, &nested_merged);
+    fs::remove_file(nested_merged.join(".git")).unwrap();
+
+    // Confirm `git -C` really falls through to the enclosing repositories without the fix.
+    let fell_through = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &nested_detached,
+            &["rev-parse", "--show-toplevel"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(
+        PathBuf::from(fell_through.trim()).canonicalize().unwrap(),
+        fixture.primary.canonicalize().unwrap()
+    );
+
+    // Dry run must read each worktree's own admin gitdir, never the enclosing repo.
+    let detached_line = listed(&fixture, "nested-detached");
+    assert!(
+        detached_line.contains("UNREADABLE") && detached_line.contains("UNMERGED"),
+        "expected own UNMERGED state, not primary's clean/merged state: {detached_line}"
+    );
+    assert!(
+        !detached_line.contains("DIRTY")
+            && !detached_line.contains("IGNORED")
+            && !detached_line.contains("[clean]"),
+        "{detached_line}"
+    );
+
+    let merged_line = listed(&fixture, "nested-merged");
+    assert!(merged_line.contains("[UNREADABLE]"), "{merged_line}");
+    assert!(
+        !merged_line.contains("DIRTY")
+            && !merged_line.contains("IGNORED")
+            && !merged_line.contains("UNMERGED"),
+        "enclosing repo state leaked into dry run: {merged_line}"
+    );
+
+    // Confirm keeps both admin gitdirs intact as well.
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(nested_detached_gitdir.is_dir(), "{stderr}");
+    assert!(nested_merged_gitdir.is_dir(), "{stderr}");
+}

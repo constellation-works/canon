@@ -34,8 +34,11 @@
 # when an unpopulated submodule directory holds files, or when any submodule
 # gitdir under <worktree-git-dir>/modules/ (including after `git submodule
 # deinit`, switching to a branch without the submodule, or after the worktree
-# directory itself was deleted, nested ones included) holds commits not reached
-# by remote-tracking refs or cannot be read.
+# directory or its .git file was deleted, nested ones included) holds commits
+# not reached by remote-tracking refs or cannot be read. A registered worktree
+# whose directory still exists without a valid .git link to its own git
+# directory is inspected from that git directory (never an enclosing
+# repository) and kept along with its .git/worktrees/<name> directory.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -71,14 +74,17 @@ checkouts, main, agent-main and their checked-out branches.
               worktree is kept when its other ignored files cannot be saved
               or their .ignored.tar would hold more than
               CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456).
-              Submodule content is never saved: a worktree (or a missing
-              worktree's git directory) is kept (marked SUBMODULE, or
+              Submodule content is never saved: a worktree (or a missing or
+              damaged worktree's git directory) is kept (marked SUBMODULE, or
               UNREADABLE when unreadable) when a submodule or its worktree
               module gitdir (including nested ones and unpopulated,
-              non-checked-out, or missing worktrees) holds modified,
+              non-checked-out, damaged, or missing worktrees) holds modified,
               untracked or ignored files (build output too) or commits its
               remote-tracking refs do not reach, or its unpopulated
-              directory holds files.
+              directory holds files. A registered worktree whose directory
+              exists without a valid .git link to its own git directory is
+              marked UNREADABLE from its own git directory and kept along
+              with that git directory.
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -758,6 +764,112 @@ find_worktree_git_dir() {
   return 0
 }
 
+# True when existing worktree $1 has its own `.git` entry resolving to its
+# registered admin git directory under `$common_dir/worktrees/` (not missing,
+# not broken, not an enclosing repository, and not an unrelated repository).
+worktree_links_own_git_dir() {
+  local wt_path=$1
+  local prefix resolved_git_dir
+  if [[ ! -d "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+    return 1
+  fi
+  find_worktree_git_dir "$wt_path" || return 1
+  prefix=$(git -C "$wt_path" rev-parse --show-prefix </dev/null 2>/dev/null) || return 1
+  [[ -z "$prefix" ]] || return 1
+  resolved_git_dir=$(
+    git -C "$wt_path" rev-parse --absolute-git-dir </dev/null 2>/dev/null && printf '\001'
+  ) || return 1
+  resolved_git_dir=${resolved_git_dir%$'\001'}
+  resolved_git_dir=${resolved_git_dir%$'\n'}
+  [[ "$resolved_git_dir" -ef "$found_wt_git_dir" ]]
+}
+
+# Inspects a linked worktree's own admin git directory without running Git in
+# the working tree. Sets git_dir_unreadable, git_dir_submodule and
+# git_dir_unmerged to 0 or 1.
+inspect_worktree_git_dir() {
+  local wt_path=$1
+  local wt_git_dir wt_head
+  git_dir_unreadable=0
+  git_dir_submodule=0
+  git_dir_unmerged=0
+  if ! find_worktree_git_dir "$wt_path"; then
+    git_dir_unreadable=1
+    return 0
+  fi
+  wt_git_dir=$found_wt_git_dir
+  if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
+    checked_module_gitdirs=()
+    held_submodules=()
+    if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" "" 2>/dev/null; then
+      git_dir_unreadable=1
+    elif [[ "${#held_submodules[@]}" -gt 0 ]]; then
+      git_dir_submodule=1
+    fi
+  fi
+  if wt_head=$(
+    git --no-optional-locks --git-dir="$wt_git_dir" \
+      rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null
+  ); then
+    if ! is_merged_commit "$wt_head"; then
+      git_dir_unmerged=1
+    fi
+  elif ! git --no-optional-locks --git-dir="$wt_git_dir" \
+    symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+    git_dir_unreadable=1
+  fi
+}
+
+# Keeps a selected worktree whose directory still exists on disk but whose
+# `.git` link is missing, broken, prunable, or does not resolve to its own
+# registered admin git directory. Prevents global `git worktree prune` from
+# deleting `.git/worktrees/<name>` (preserving any detached HEAD, index and
+# `modules/`), names any held or unreadable submodule gitdirs on stderr, and
+# records a failure so the run exits non-zero.
+keep_damaged_worktree() {
+  local wt_path=$1
+  local prunable=$2
+  local wt_git_dir held
+  local reported_submodule=0
+
+  keep_missing_worktrees=1
+
+  if ! find_worktree_git_dir "$wt_path"; then
+    warn "failed to locate worktree git directory; keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    return 0
+  fi
+  wt_git_dir=$found_wt_git_dir
+
+  if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
+    checked_module_gitdirs=()
+    held_submodules=()
+    if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" ""; then
+      warn "failed to read submodules; keeping: $wt_path"
+      reported_submodule=1
+    elif [[ "${#held_submodules[@]}" -gt 0 ]]; then
+      for held in "${held_submodules[@]}"; do
+        warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
+      done
+      reported_submodule=1
+    fi
+  fi
+
+  if [[ "$reported_submodule" -eq 0 ]]; then
+    if [[ ! -e "$wt_path/.git" && ! -L "$wt_path/.git" ]]; then
+      warn "worktree .git file is missing; keeping: $wt_path"
+    elif [[ "$prunable" -eq 1 ]]; then
+      warn "worktree registration is prunable; keeping: $wt_path"
+    else
+      warn "failed to read worktree status; keeping: $wt_path"
+    fi
+  fi
+
+  failed_items+=("worktree: $wt_path")
+  failures=$((failures + 1))
+}
+
 # Inspects a selected worktree whose directory is missing ($1, branch $2,
 # locked flag $3) before pruning its registration. Keeps the git directory and
 # records a failure when its modules/ gitdirs hold unpushed commits or cannot
@@ -874,9 +986,11 @@ prune_missing_worktree() {
 wt_paths=()
 wt_branches=()
 wt_locked=()
+wt_prunable=()
 rec_path=""
 rec_branch=""
 rec_locked=0
+rec_prunable=0
 while IFS= read -r -d '' field; do
   case "$field" in
     "worktree "*) rec_path=${field#worktree } ;;
@@ -885,15 +999,18 @@ while IFS= read -r -d '' field; do
       rec_branch=${rec_branch#refs/heads/}
       ;;
     "locked" | "locked "*) rec_locked=1 ;;
+    "prunable" | "prunable "*) rec_prunable=1 ;;
     "")
       if [[ -n "$rec_path" ]]; then
         wt_paths+=("$rec_path")
         wt_branches+=("$rec_branch")
         wt_locked+=("$rec_locked")
+        wt_prunable+=("$rec_prunable")
       fi
       rec_path=""
       rec_branch=""
       rec_locked=0
+      rec_prunable=0
       ;;
   esac
 done <"$inventory_dir/before"
@@ -901,6 +1018,7 @@ if [[ -n "$rec_path" ]]; then
   wt_paths+=("$rec_path")
   wt_branches+=("$rec_branch")
   wt_locked+=("$rec_locked")
+  wt_prunable+=("$rec_prunable")
 fi
 
 # Branches checked out in the trees that are kept; git refuses to delete them.
@@ -912,6 +1030,7 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
   wt_path=${wt_paths[wt_idx]}
   branch=${wt_branches[wt_idx]}
   locked=${wt_locked[wt_idx]}
+  prunable=${wt_prunable[wt_idx]}
   # Skip the invoking tree and the primary worktree, and keep their branches
   resolved_path=$wt_path
   if resolved_path=$(cd "$wt_path" 2>/dev/null && pwd -P && printf '\001'); then
@@ -924,7 +1043,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
     if [[ -n "$branch" ]]; then
       kept_branches+=("$branch")
     fi
-    if [[ ! -e "$wt_path" && "$locked" -eq 0 ]]; then
+    if [[ "$wt_path" != "$primary_path" && "$locked" -eq 0 ]] &&
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -932,7 +1052,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
 
   # Skip if branch is main or agent-main (detached worktrees have no branch)
   if [[ "$branch" == "main" || "$branch" == "agent-main" ]]; then
-    if [[ ! -e "$wt_path" && "$locked" -eq 0 ]]; then
+    if [[ "$locked" -eq 0 ]] &&
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -966,49 +1087,32 @@ if [[ "$confirm" -eq 0 ]]; then
       wt_path=${wt_paths[wt_idx]}
       branch=${wt_branches[wt_idx]}
       locked=${wt_locked[wt_idx]}
+      prunable=${wt_prunable[wt_idx]}
       marks=()
       if [[ ! -e "$wt_path" ]]; then
         marks+=("MISSING")
-        missing_unreadable=0
-        missing_submodule=0
-        missing_unmerged=0
-        if ! find_worktree_git_dir "$wt_path"; then
-          missing_unreadable=1
-        else
-          wt_git_dir=$found_wt_git_dir
-          if [[ -e "$wt_git_dir/modules" || -L "$wt_git_dir/modules" ]]; then
-            checked_module_gitdirs=()
-            held_submodules=()
-            if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" "" 2>/dev/null; then
-              missing_unreadable=1
-            elif [[ "${#held_submodules[@]}" -gt 0 ]]; then
-              missing_submodule=1
-            fi
-          fi
-          if wt_head=$(
-            git --no-optional-locks --git-dir="$wt_git_dir" \
-              rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null
-          ); then
-            if ! is_merged_commit "$wt_head"; then
-              missing_unmerged=1
-            fi
-          elif ! git --no-optional-locks --git-dir="$wt_git_dir" \
-            symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
-            missing_unreadable=1
-          fi
-        fi
+        inspect_worktree_git_dir "$wt_path"
         if [[ "$locked" -eq 1 ]]; then
           marks+=("LOCKED")
-        elif [[ "$missing_unreadable" -eq 0 && "$missing_submodule" -eq 0 ]]; then
+        elif [[ "$git_dir_unreadable" -eq 0 && "$git_dir_submodule" -eq 0 ]]; then
           marks+=("PRUNABLE")
         fi
-        if [[ "$missing_unreadable" -eq 1 ]]; then
+        if [[ "$git_dir_unreadable" -eq 1 ]]; then
           marks+=("UNREADABLE")
         fi
-        if [[ "$missing_submodule" -eq 1 ]]; then
+        if [[ "$git_dir_submodule" -eq 1 ]]; then
           marks+=("SUBMODULE")
         fi
-        if [[ "$missing_unmerged" -eq 1 ]]; then
+        if [[ "$git_dir_unmerged" -eq 1 ]]; then
+          marks+=("UNMERGED")
+        fi
+      elif [[ "$prunable" -eq 1 ]] || ! worktree_links_own_git_dir "$wt_path"; then
+        inspect_worktree_git_dir "$wt_path"
+        marks+=("UNREADABLE")
+        if [[ "$git_dir_submodule" -eq 1 ]]; then
+          marks+=("SUBMODULE")
+        fi
+        if [[ "$git_dir_unmerged" -eq 1 ]]; then
           marks+=("UNMERGED")
         fi
       else
@@ -1104,13 +1208,17 @@ remaining_wt_indices=()
 # Inspect and prune safe missing worktrees individually before any global
 # `git worktree prune`, which would otherwise delete `.git/worktrees/<name>`
 # entries whose `modules/` hold unpushed commits or whose unmerged tip could
-# not be pinned.
+# not be pinned, or entries for damaged worktrees whose directory still exists
+# without a valid `.git` link.
 for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
   wt_path=${wt_paths[wt_idx]}
   branch=${wt_branches[wt_idx]}
   locked=${wt_locked[wt_idx]}
+  prunable=${wt_prunable[wt_idx]}
   if [[ ! -e "$wt_path" ]]; then
     prune_missing_worktree "$wt_path" "$branch" "$locked"
+  elif [[ "$prunable" -eq 1 ]] || ! worktree_links_own_git_dir "$wt_path"; then
+    keep_damaged_worktree "$wt_path" "$prunable"
   else
     remaining_wt_indices+=("$wt_idx")
   fi
@@ -1139,6 +1247,11 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
+    continue
+  fi
+
+  if ! worktree_links_own_git_dir "$wt_path"; then
+    keep_damaged_worktree "$wt_path" 0
     continue
   fi
 
