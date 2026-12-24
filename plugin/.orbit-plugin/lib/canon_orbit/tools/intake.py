@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 
+from .. import durable
 from ..errors import ToolError
 from ..inbox_backend import is_item_id
 
@@ -300,7 +301,4 @@ def _load(ctx, canon_root):
 def _save(ctx, canon_root, state):
     path = _path(ctx, canon_root)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    staged = path + ".tmp-%d" % os.getpid()
-    with open(staged, "w", encoding="utf-8") as handle:
-        json.dump(state, handle, sort_keys=True)
-    os.replace(staged, path)
+    durable.replace_file(path, json.dumps(state, sort_keys=True).encode("utf-8"), 0o600)

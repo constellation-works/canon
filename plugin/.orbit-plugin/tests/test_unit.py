@@ -18,7 +18,8 @@ import unittest
 from unittest import mock
 
 import support
-from canon_orbit import canon_cli, cli, context, inbox_backend, orbit_cli, process, schema
+from canon_orbit import (canon_cli, cli, context, durable, inbox_backend, orbit_cli, process,
+                         schema)
 from canon_orbit.errors import ToolError
 from canon_orbit.tools import drift, intake, misses, notes, resolve, sync
 
@@ -699,6 +700,29 @@ class SyncTargets(unittest.TestCase):
         with self.assertRaises(ToolError) as caught:
             sync._stage(mock.Mock(state=self.root), self.root)
         self.assertEqual(caught.exception.code, "path_outside_workspace")
+
+
+class DurableWrite(unittest.TestCase):
+
+    def test_a_file_is_replaced_whole_or_left_as_it_was(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "record.json")
+            with open(path, "wb") as handle:
+                handle.write(b"old")
+            os.chmod(path, 0o600)
+            durable.replace_file(path, b"new", 0o640)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), b"new")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+
+            failure = OSError(errno.EIO, "rename failed")
+            with mock.patch.object(durable.os, "replace", side_effect=failure):
+                with self.assertRaises(OSError) as caught:
+                    durable.replace_file(path, b"newer", 0o600)
+            self.assertIs(caught.exception, failure)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), b"new")
+            self.assertEqual(os.listdir(tmp), ["record.json"])
 
 
 class SyncWriteBack(unittest.TestCase):

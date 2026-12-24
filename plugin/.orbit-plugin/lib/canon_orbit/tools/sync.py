@@ -28,6 +28,7 @@ import re
 import shutil
 import tempfile
 
+from .. import durable
 from ..errors import ToolError
 
 VENDORED = "docs/standards"
@@ -345,18 +346,9 @@ def _replace(source, target, top):
     if os.path.isdir(target) and not os.path.islink(target):
         shutil.rmtree(target)
     _make_dirs(parent, top)
-    fd, staged = tempfile.mkstemp(prefix=".canon-orbit-", dir=parent)
-    try:
-        with os.fdopen(fd, "wb") as handle, open(source, "rb") as data:
-            shutil.copyfileobj(data, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(staged, os.stat(source).st_mode & 0o777)
-        os.replace(staged, target)
-    except BaseException:
-        if os.path.lexists(staged):
-            os.remove(staged)
-        raise
+    with open(source, "rb") as handle:
+        data = handle.read()
+    durable.replace_file(target, data, os.stat(source).st_mode & 0o777)
 
 
 def _make_dirs(parent, top):
