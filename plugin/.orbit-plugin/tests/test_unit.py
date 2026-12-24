@@ -142,6 +142,19 @@ class Note(unittest.TestCase):
         one = notes.inputs_digest(["b", "a", "standards"], ["x", "y"], [], [])
         self.assertEqual(one, notes.inputs_digest(["a", "b"], ["y", "x"], [], []))
 
+    def test_a_review_citation_needs_an_adopted_standard_and_a_defined_rule(self):
+        class Pins:
+            def standard(self, std_id):
+                return {"STD-01": (3, {1, 2})}.get(std_id)
+
+        notes.require_rule(Pins(), "STD-01", "R2")
+        for std_id, rule, code in (("STD-02", "R1", "standard_not_adopted"),
+                                   ("STD-01", "R9", "rule_not_defined")):
+            with self.assertRaises(ToolError) as caught:
+                notes.require_rule(Pins(), std_id, rule)
+            self.assertEqual(caught.exception.code, code)
+        self.assertIn("STD-01@3 defines no R9", caught.exception.message)
+
 
 class Misses(unittest.TestCase):
 

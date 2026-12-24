@@ -71,26 +71,22 @@ def rule_numbers(index):
     return numbers
 
 
-def review_extra(pins, review):
-    """The review citations a caller asks to add, as `{standard: [rule, ...]}`, each checked
-    against the workspace's pin so a miss is never recorded against text a worker cannot read."""
-    extra = {}
-    for item in review or ():
-        std_id, rule = item["standard"], item["rule"]
-        found = pins.standard(std_id)
-        if found is None:
-            raise ToolError("standard_not_adopted",
-                            "%s is not adopted by this workspace, so %s cannot be recorded on "
-                            "its tasks" % (std_id, rule))
-        if int(rule[1:]) not in found[1]:
-            raise ToolError("rule_not_defined",
-                            "%s@%s defines no %s; the workspace's vendored copy is what a worker "
-                            "reads" % (std_id, found[0], rule))
-        extra.setdefault(std_id, []).append(rule)
-    return extra
+def require_rule(pins, std_id, rule):
+    """Refuse a review citation the workspace cannot record: a standard it does not adopt, or a
+    rule its vendored copy does not define, so a miss is never recorded against text a worker
+    cannot read."""
+    found = pins.standard(std_id)
+    if found is None:
+        raise ToolError("standard_not_adopted",
+                        "%s is not adopted by this workspace, so %s cannot be recorded on "
+                        "its tasks" % (std_id, rule))
+    if int(rule[1:]) not in found[1]:
+        raise ToolError("rule_not_defined",
+                        "%s@%s defines no %s; the workspace's vendored copy is what a worker "
+                        "reads" % (std_id, found[0], rule))
 
 
-def bind_one(ctx, pins, task_id, review=None):
+def bind_one(ctx, pins, task_id, review):
     """Bind one task; the output names what was written."""
     task = ctx.orbit.call("orbit.task.show", {"id": task_id, "fields": TASK_FIELDS + ["terminal"]})
     status = task.get("status")
@@ -99,19 +95,17 @@ def bind_one(ctx, pins, task_id, review=None):
                         "task %s is %s and cannot be bound" % (task_id, status or "terminal"))
     task = dict(task, id=task.get("id") or task_id)
     plan = plan_task(ctx, pins, task, review)
-    written, unchanged, unbound = [], [], []
+    written, unchanged = [], []
     if plan["kind"] == "write":
         written.append(_apply(ctx, task, plan))
-    elif plan["kind"] == "unchanged":
-        unchanged.append(_unchanged(task["id"], plan))
     else:
-        unbound.append({"task_id": task["id"], "errors": plan["errors"]})
+        unchanged.append(_unchanged(task["id"], plan))
     return {
         "mode": "single",
         "limit": 1,
         "written": written,
         "unchanged": unchanged,
-        "unbound": unbound,
+        "unbound": [],
         "waiting": [],
         "failed": [],
         "list_truncated": False,
@@ -170,8 +164,8 @@ def _errors(payload):
     ]
 
 
-def plan_task(ctx, pins, task, review=None):
-    """What binding one task would write: `kind` write, unchanged or unbound."""
+def plan_task(ctx, pins, task, review):
+    """What binding one task would write: `kind` write or unchanged."""
     tags = [str(tag) for tag in task.get("tags") or () if "," not in str(tag)]
     context_files = [str(selector) for selector in task.get("context_files") or ()]
     existing = latest_note(task.get("comments") or ())
@@ -201,7 +195,7 @@ def plan_task(ctx, pins, task, review=None):
     if pilot is not None:
         for std_id, rules in pilot["picks"].items():
             by_source.setdefault(std_id, {}).setdefault("pilot", []).extend(rules)
-    for std_id, rules in (review or {}).items():
+    for std_id, rules in review.items():
         by_source.setdefault(std_id, {}).setdefault("review", []).extend(rules)
         versions.setdefault(std_id, pins.standard(std_id)[0])
     for std_id, sources in by_source.items():
@@ -224,18 +218,6 @@ def plan_task(ctx, pins, task, review=None):
 
 def _decide(tags, existing, entries, errors, digest, pilot_report):
     has_tag = any(tag.lower() == TAG for tag in tags)
-    if not entries:
-        if existing is None:
-            return {"kind": "unbound", "errors": errors}
-        if existing["digest"] == digest and not has_tag:
-            return {"kind": "unchanged", "digest": digest, "standards": [], "errors": errors,
-                    "pilot": pilot_report}
-        return {
-            "kind": "write", "action": "unbound", "digest": digest, "standards": [],
-            "note": format_note([], digest, errors) if existing["digest"] != digest else None,
-            "new_tags": [tag for tag in tags if tag.lower() != TAG] if has_tag else None,
-            "tag_added": False, "tag_removed": has_tag, "errors": errors, "pilot": pilot_report,
-        }
     labels = ["%s@%s" % (entry["id"], entry["version"] if entry["version"] is not None else "?")
               for entry in entries]
     if existing is not None and existing["digest"] == digest and has_tag:
@@ -248,7 +230,7 @@ def _decide(tags, existing, entries, errors, digest, pilot_report):
         "digest": digest, "standards": labels,
         "note": format_note(entries, digest, errors) if write_note else None,
         "new_tags": list(tags) + [TAG] if not has_tag else None,
-        "tag_added": not has_tag, "tag_removed": False, "errors": errors, "pilot": pilot_report,
+        "tag_added": not has_tag, "errors": errors, "pilot": pilot_report,
     }
 
 
@@ -261,8 +243,9 @@ def _apply(ctx, task, plan):
         payload["tags"] = plan["new_tags"]
     ctx.orbit.call("orbit.task.update", payload)
     return {
+        # Binding only adds the tag; `tag_removed` stays in the output for its callers.
         "task_id": task["id"], "action": plan["action"], "digest": plan["digest"],
-        "tag_added": plan["tag_added"], "tag_removed": plan["tag_removed"],
+        "tag_added": plan["tag_added"], "tag_removed": False,
         "standards": plan["standards"], "note": plan["note"], "errors": plan["errors"],
         "pilot": plan["pilot"],
     }
@@ -332,19 +315,15 @@ def inputs_digest(tags, context_files, entries, errors, pilot_operation_id=None)
 
 def format_note(entries, digest, errors=()):
     """The fixed-form note: `standards: STD-07@20 [ui] §R4 (pilot); ...`, `inputs:`, `errors:`."""
-    if not entries:
-        first = "standards: none"
-    else:
-        parts = []
-        for entry in entries:
-            version = entry["version"] if entry["version"] is not None else "?"
-            head = "%s@%s [%s]" % (entry["id"], version, ", ".join(entry["why"]))
-            groups = ["%s (%s)" % (" ".join("§" + rule for rule in entry["citations"][source]),
-                                   source)
-                      for source in SOURCES if entry["citations"].get(source)]
-            parts.append(head + " " + " ".join(groups) if groups else head)
-        first = "standards: " + "; ".join(parts)
-    lines = [first, "inputs: " + digest]
+    parts = []
+    for entry in entries:
+        version = entry["version"] if entry["version"] is not None else "?"
+        head = "%s@%s [%s]" % (entry["id"], version, ", ".join(entry["why"]))
+        groups = ["%s (%s)" % (" ".join("§" + rule for rule in entry["citations"][source]),
+                               source)
+                  for source in SOURCES if entry["citations"].get(source)]
+        parts.append(head + " " + " ".join(groups) if groups else head)
+    lines = ["standards: " + "; ".join(parts), "inputs: " + digest]
     if errors:
         described = []
         for error in errors:
