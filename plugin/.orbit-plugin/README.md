@@ -138,17 +138,22 @@ A held worktree lock (`sync_locked`) is still a refusal: retry it.
 
 `canon.drift` runs the preflight at the target commit whenever a pin is behind and no sync task
 has started. Ready: it files the task. For an unstarted task, a changed target moves it; an
-unchanged target gets the current first step and the proof of this commit when its description
-lacks the current first step or the proof of this commit; a held target that is ahead of the
-canon's keeps its text. A rewrite ends with a `Source proof:` line naming the commit, the source
-and the time. A ready call releases only a hold that carries the tag `canon-preflight-hold`, so an
-operator's own `no-drain` hold stays. Not ready: it files nothing. An unstarted task gets Orbit's
-`no-drain` hold, with a reason and that tag, which marks the hold as this tool's; its description
-is left alone. A task already on `no-drain` is left as it is, so an operator's own hold is not
+unchanged target gets the current instructions and the proof of this commit when its tags do not
+record both; a held target that is ahead of the canon's keeps its text. A rewrite ends with a
+`Source proof:` line naming the commit, the source and the time. A ready call releases only a hold
+that carries the tag `canon-preflight-hold`, so an operator's own `no-drain` hold stays. Not ready:
+it files nothing. An unstarted task gets Orbit's `no-drain` hold, with a reason and that tag, which
+marks the hold as this tool's; its description is left alone. A task already on `no-drain` is left as it is, so an operator's own hold is not
 replaced. The call answers `action: "held"` with the
 preflight record, and the next call checks again, so the hold ends when the cause does. Orbit's
 automatic admission skips a held task. An explicit ship still starts it, and the sync task's first
 step then repeats the preflight and stops, editing nothing, on a hold.
+
+With the description it writes, `canon.drift` sets one `canon-target:std-nn@v` tag for each pin it
+targets and one `canon-proof:<commit>:<digest of the instructions>` tag. It reads the target and
+whether the text is current from those tags alone, so a line quoted in a description does not
+count, and a hand edit of the description stays until the target, the commit or the instructions
+change. An unstarted task with no target tag is rewritten once, with the tags.
 
 | Hold code | Owner's route |
 |---|---|

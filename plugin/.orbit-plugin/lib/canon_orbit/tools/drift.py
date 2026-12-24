@@ -12,8 +12,13 @@ into the task's description. A hold files nothing. It holds an unstarted task in
 keeps Orbit's automatic admission off it, and the `canon-preflight-hold` tag marks the hold as this
 tool's, so only a later ready call releases it. The call answers `held` with the hold's code,
 reason and owner route, and the next call checks again.
+
+What a sync task targets, and whether its text is current, are read from the tags this tool writes
+with the description (`canon-target:`, `canon-proof:`), never from the description's words, which
+may quote another task's.
 """
 
+import hashlib
 import os
 import re
 
@@ -30,8 +35,10 @@ TITLE_PREFIX = "Sync vendored standards: "
 NO_DRAIN = "no-drain"
 HOLD_TAG = "canon-preflight-hold"
 HOLD_UNTIL = "canon.drift releases this hold on the first ready preflight of the target"
-_TARGET_LINE = re.compile(r"^Target: (.+)$", re.MULTILINE)
-_TARGET_ITEM = re.compile(r"(STD-\d+)@(\d+)")
+TARGET_TAG = "canon-target:"
+PROOF_TAG = "canon-proof:"
+# Orbit stores tags in lower case.
+_TARGET = re.compile(re.escape(TARGET_TAG) + r"(std-\d+)@(\d+)")
 
 INSTRUCTIONS = """\
 Re-vendor this repository's `docs/standards/` and the managed block in its `AGENTS.md` from the \
@@ -148,10 +155,13 @@ def reconcile(ctx, commit, behind, preflight):
     superseded = any(version > target.get(std_id, 0) for std_id, version in held.items())
     moved = held != target and not superseded
     tags = list(task.get("tags") or ())
+    wanted = tags
     changes, notes = {}, []
     if moved or (held == target and not _current(task, commit)):
         title, description = render(commit, behind, check)
         changes.update(title=title, description=description)
+        wanted = [tag for tag in tags if not tag.startswith((TARGET_TAG, PROOF_TAG))]
+        wanted += record_tags(commit, behind)
         if moved:
             notes.append("canon.drift moved this task's target to %s (canon %s)."
                          % (_target_text(behind), commit))
@@ -159,10 +169,12 @@ def reconcile(ctx, commit, behind, preflight):
             notes.append("canon.drift refreshed this task's instructions and proof at canon %s."
                          % commit)
     if HOLD_TAG in tags:
-        changes["tags"] = [tag for tag in tags if tag not in (HOLD_TAG, NO_DRAIN)]
+        wanted = [tag for tag in wanted if tag not in (HOLD_TAG, NO_DRAIN)]
         if NO_DRAIN in tags:
             changes["hold"] = {}
         notes.append("canon.drift released its hold: canon %s has a ready preflight." % commit)
+    if wanted != tags:
+        changes["tags"] = wanted
     if not changes:
         return "none", task, check
     updated = ctx.orbit.call("orbit.task.update", dict(changes, id=task["id"],
@@ -177,7 +189,7 @@ def _file(ctx, commit, behind, check):
         "title": title,
         "description": description,
         "acceptance_criteria": list(ACCEPTANCE_CRITERIA),
-        "tags": list(TAGS),
+        "tags": TAGS + record_tags(commit, behind),
         "required_tools": list(REQUIRED_TOOLS),
         "context_files": ["dir:docs/standards", "file:AGENTS.md"],
         "type": "chore",
@@ -210,11 +222,21 @@ def _hold(ctx, task, check):
     return task
 
 
+def record_tags(commit, behind):
+    """The tags that record what a description was rendered for: each target, then the proof."""
+    return ["%s%s@%d" % (TARGET_TAG, item["id"].lower(), item["canon"])
+            for item in behind] + [_proof_tag(commit)]
+
+
+def _proof_tag(commit):
+    """Names the commit a description proves and a digest of the instructions it carries."""
+    digest = hashlib.sha256(INSTRUCTIONS.encode("utf-8")).hexdigest()[:12]
+    return "%s%s:%s" % (PROOF_TAG, commit.lower(), digest)
+
+
 def _current(task, commit):
-    """Whether a task's description carries the current instructions and the proof of `commit`."""
-    text = task.get("description") or ""
-    return (INSTRUCTIONS in text and "canon_commit: %s\n" % commit in text
-            and "Source proof: canon.sync preflight read %s " % commit in text)
+    """Whether a task was rendered with the current instructions and the proof of `commit`."""
+    return _proof_tag(commit) in (task.get("tags") or ())
 
 
 def _line(text, width=240):
@@ -224,11 +246,9 @@ def _line(text, width=240):
 
 
 def target_of(task):
-    """`{STD-nn: version}` a sync task was filed for, from its `Target:` line."""
-    match = _TARGET_LINE.search(task.get("description") or "")
-    if not match:
-        return {}
-    return {std_id: int(version) for std_id, version in _TARGET_ITEM.findall(match.group(1))}
+    """`{STD-nn: version}` a sync task was filed for, from its target tags."""
+    matches = (_TARGET.fullmatch(tag) for tag in task.get("tags") or ())
+    return {match.group(1).upper(): int(match.group(2)) for match in matches if match}
 
 
 def _target_text(behind):

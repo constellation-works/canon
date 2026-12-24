@@ -124,13 +124,15 @@ class Misses(unittest.TestCase):
 
 class Drift(unittest.TestCase):
 
-    def test_the_target_line_reads_back(self):
+    def test_the_target_tags_read_back(self):
         behind = [{"id": "STD-01", "pinned": 1, "canon": 3},
                   {"id": "STD-04", "pinned": None, "canon": 2}]
-        title, description = drift.render("c" * 40, behind)
-        self.assertIn("STD-04@? → @2", title)
-        self.assertEqual(drift.target_of({"description": description}),
-                         {"STD-01": 3, "STD-04": 2})
+        self.assertIn("STD-04@? → @2", drift.render("c" * 40, behind)[0])
+        # Orbit stores tags in lower case.
+        tags = [tag.lower() for tag in drift.record_tags("c" * 40, behind)]
+        self.assertEqual(drift.target_of({"tags": tags}), {"STD-01": 3, "STD-04": 2})
+        self.assertEqual(drift.target_of({"tags": ["x-canon-target:std-01@3",
+                                                   "canon-target:std-01@3x"]}), {})
 
 
 class FakeOrbit:
@@ -151,7 +153,7 @@ class FakeOrbit:
             return {"tasks": self.tasks, "truncated": False}
         if tool == "orbit.task.add":
             return {"id": "T-9", "title": request["title"], "status": "proposed",
-                    "description": request["description"]}
+                    "description": request["description"], "tags": request["tags"]}
         return {"id": request["id"], "title": request.get("title"), "status": "backlog"}
 
 
@@ -175,23 +177,31 @@ class DriftPreflight(unittest.TestCase):
         self.assertEqual((action, task, check), ("held", None, self.HELD))
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
 
-    def task(self, description="Target: STD-01@2\n", tags=(), status="backlog"):
+    OLDER = "a" * 40
+
+    def record(self, target=2, commit=OLDER):
+        """The tags of a task rendered for `STD-01@target` at `commit`."""
+        return drift.record_tags(commit, [{"id": "STD-01", "canon": target}])
+
+    def task(self, record=None, tags=(), description="", status="backlog"):
+        record = self.record() if record is None else record
         return {"id": "T-1", "status": status, "description": description,
-                "tags": [drift.TAG_SYNC, *tags]}
+                "tags": [drift.TAG_SYNC, *record, *tags]}
 
     def current(self):
         """The description a ready check at this commit writes for this target."""
         return drift.render(self.COMMIT, self.BEHIND, self.READY)[1]
 
     def test_a_hold_holds_an_unstarted_task_and_rewrites_nothing(self):
-        ctx = self.ctx([self.task(description="Target: STD-01@1\n")])
+        ctx = self.ctx([self.task(record=self.record(target=1))])
         action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
         self.assertEqual((action, task["id"], check), ("held", "T-1", self.HELD))
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
         update = ctx.orbit.updates()[0]
         self.assertEqual(update["hold"]["reason"],
                          "canon.drift: canon.sync preflight held (canon_source_unreadable): r")
-        self.assertEqual(update["tags"], [drift.TAG_SYNC, drift.HOLD_TAG, drift.NO_DRAIN])
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=1),
+                                          drift.HOLD_TAG, drift.NO_DRAIN])
         self.assertNotIn("description", update)
         self.assertNotIn("title", update)
 
@@ -216,13 +226,13 @@ class DriftPreflight(unittest.TestCase):
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
 
     def test_a_ready_check_releases_only_the_hold_the_tool_set(self):
-        ctx = self.ctx([self.task(description=self.current(),
-                                  tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
+        record = self.record(commit=self.COMMIT)
+        ctx = self.ctx([self.task(record=record, tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
         action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
         self.assertEqual((action, task["id"]), ("refreshed", "T-1"))
         update = ctx.orbit.updates()[0]
         self.assertEqual(update["hold"], {})
-        self.assertEqual(update["tags"], [drift.TAG_SYNC])
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *record])
         self.assertNotIn("description", update)
 
     def test_an_operator_hold_survives_a_ready_check(self):
@@ -231,7 +241,8 @@ class DriftPreflight(unittest.TestCase):
         update = ctx.orbit.updates()[0]
         self.assertEqual(action, "refreshed")
         self.assertNotIn("hold", update)
-        self.assertNotIn("tags", update)
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, drift.NO_DRAIN,
+                                          *self.record(commit=self.COMMIT)])
         self.assertIn(drift.INSTRUCTIONS, update["description"])
 
     def test_an_unchanged_target_gets_the_instructions_and_proof_before_it_starts(self):
@@ -243,33 +254,52 @@ class DriftPreflight(unittest.TestCase):
         self.assertIn(drift.INSTRUCTIONS, update["description"])
         self.assertIn("Source proof: canon.sync preflight read %s from "
                       "https://example.invalid/canon" % self.COMMIT, update["description"])
-        self.assertEqual(drift.target_of({"description": update["description"]}), {"STD-01": 2})
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(commit=self.COMMIT)])
         self.assertNotIn("hold", update)
 
     def test_a_current_unchanged_task_is_left_alone(self):
-        ctx = self.ctx([self.task(description=self.current())])
+        ctx = self.ctx([self.task(record=self.record(commit=self.COMMIT))])
         self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
                          "none")
         self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
 
     def test_a_moved_target_is_rewritten_with_its_proof_and_releases_its_hold(self):
-        ctx = self.ctx([self.task(description="Target: STD-01@1\n",
+        ctx = self.ctx([self.task(record=self.record(target=1),
                                   tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
         action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
         update = ctx.orbit.updates()[0]
         self.assertEqual(action, "refreshed")
-        self.assertEqual(drift.target_of({"description": update["description"]}), {"STD-01": 2})
+        self.assertIn("Target: STD-01@2", update["description"])
         self.assertIn("moved this task's target to STD-01@2", update["comment"])
-        self.assertEqual((update["hold"], update["tags"]), ({}, [drift.TAG_SYNC]))
+        self.assertEqual((update["hold"], update["tags"]),
+                         ({}, [drift.TAG_SYNC, *self.record(commit=self.COMMIT)]))
 
     def test_a_superseded_target_keeps_its_text_and_releases_its_hold(self):
-        ctx = self.ctx([self.task(description="Target: STD-01@3\n",
+        ctx = self.ctx([self.task(record=self.record(target=3),
                                   tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
         action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
         update = ctx.orbit.updates()[0]
         self.assertEqual(action, "refreshed")
         self.assertNotIn("description", update)
         self.assertEqual(update["hold"], {})
+        self.assertEqual(update["tags"], [drift.TAG_SYNC, *self.record(target=3)])
+
+    def test_a_quoted_copy_of_a_marker_does_not_count(self):
+        """STD-02 §R10: a description may quote another task's lines, or even its tags."""
+        quoted = "\n".join([self.current(), *self.record(commit=self.COMMIT)])
+        for record in ([], self.record(target=1)):
+            with self.subTest(record=record):
+                task = self.task(record=record, description=quoted)
+                held = {"STD-01": 1} if record else {}
+                self.assertEqual(drift.target_of(task), held)
+                ctx = self.ctx([task])
+                self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                                 lambda: self.READY)[0], "refreshed")
+                self.assertEqual(ctx.orbit.updates()[0]["description"], self.current())
+        # A quoted lower target does not replace the task's own, which is ahead.
+        ctx = self.ctx([self.task(record=self.record(target=3), description="Target: STD-01@1\n")])
+        self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
+                         "none")
 
     def test_a_ready_preflight_files_the_task_with_its_proof(self):
         ctx = self.ctx()
@@ -279,7 +309,7 @@ class DriftPreflight(unittest.TestCase):
                       "https://example.invalid/canon at 2026-12-10T00:00:00Z" % self.COMMIT,
                       task["description"])
         self.assertIn("`preflight: true`", task["description"])
-        self.assertEqual(drift.target_of(task), {"STD-01": 2})
+        self.assertEqual(task["tags"], [*drift.TAGS, *self.record(commit=self.COMMIT)])
 
     def test_nothing_behind_or_a_started_task_runs_no_preflight(self):
         def refused():
@@ -499,6 +529,12 @@ class ItemIds(unittest.TestCase):
         for command in commands:
             self.assertRegex(command, r"( -- |--item=)FR-0001$")
 
+
+    def test_a_title_names_no_task(self):
+        ctx = mock.Mock()
+        ctx.orbit.call.return_value = {"tasks": [
+            {"id": "T-1", "title": intake.DECIDE % "FR-0001", "tags": ["canon-intake"]}]}
+        self.assertEqual(intake._known_tasks(ctx), {})
 
     def test_a_lost_add_reply_files_nothing_twice(self):
         """Orbit files the task and the reply is lost, once for each task of the pair."""

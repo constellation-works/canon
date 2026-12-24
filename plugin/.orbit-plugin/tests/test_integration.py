@@ -248,6 +248,7 @@ class Adapter(support.Sandbox):
         self.assertEqual(out["canon_commit"], v2)
         task = self.task(out["task_id"])
         self.assertIn("Target: STD-01@2", task["description"])
+        self.assertIn("canon-target:std-01@2", task["tags"])
         self.assertEqual(task["required_tools"], ["canon.sync"])
         self.assertEqual(self.ok(self.app, "drift")["action"], "none")
         self.task(out["task_id"])
@@ -833,20 +834,13 @@ exec '%s' "$@"
                                   "correction": {"quote": "a URL is fine", "source": "chat"}})
         [pair] = self.ok(self.canon_dir, "intake")["filed"]
 
-        def again(change):
-            db = self.load_db()
-            for task in db["tasks"]:
-                change(task)
-            self.save_db()
-            shutil.rmtree(os.path.join(self.state, "intake"))
-            self.assertEqual(self.ok(self.canon_dir, "intake")["filed"], [pair])
-            self.assertEqual(len(self.load_db()["tasks"]), 2)
-
-        titles = {task["id"]: task["title"] for task in self.load_db()["tasks"]}
-        again(lambda task: task.update(title="renamed by a person"))
-        # Tasks filed before the item tag existed carry only their title.
-        again(lambda task: task.update(title=titles[task["id"]],
-                                       tags=["standards", "canon-intake"]))
+        db = self.load_db()
+        for task in db["tasks"]:
+            task["title"] = "renamed by a person"
+        self.save_db()
+        shutil.rmtree(os.path.join(self.state, "intake"))
+        self.assertEqual(self.ok(self.canon_dir, "intake")["filed"], [pair])
+        self.assertEqual(len(self.load_db()["tasks"]), 2)
 
     def test_intake_holds_the_amend_task_when_the_owner_approves_the_text(self):
         correction = {"rule": "STD-01@1 §R1", "correction": {"quote": "a URL is fine",

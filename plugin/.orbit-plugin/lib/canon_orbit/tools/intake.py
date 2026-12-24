@@ -24,7 +24,6 @@ nothing. A missing, unreadable, malformed or truncated list still fails.
 import hashlib
 import json
 import os
-import re
 
 from ..errors import ToolError
 from ..inbox_backend import is_item_id
@@ -46,9 +45,6 @@ STATE_DIRECTORY = "intake"
 STALE_RELAY = "scribe_relay_stale"
 DECIDE = "Canon correction %s: decide"
 AMEND = "Canon correction %s: amend"
-# A task filed before the item tag existed has only its title to go by. Drop this once every open
-# correction's tasks carry the tag.
-_TITLE = re.compile(r"^Canon correction (\S+): (decide|amend)$")
 
 DECISION_TEXT = """\
 The owner said something that may amount to a canon rule. Decide what the canon does with it. \
@@ -171,8 +167,8 @@ def _file_all(ctx, items, state):
             waiting.append(item_id)
             continue
         record = state.setdefault(item_id, {})
-        record["decision"] = record.get("decision") or _known(known, item_id, "decide")
-        record["amend"] = record.get("amend") or _known(known, item_id, "amend")
+        record["decision"] = record.get("decision") or known.get(item_tag(item_id, "decide"))
+        record["amend"] = record.get("amend") or known.get(item_tag(item_id, "amend"))
         if not record["decision"]:
             record["decision"] = _add(ctx, decision_payload(item, crew))
         if not record["amend"]:
@@ -195,25 +191,17 @@ def _complete(record):
 
 
 def _known_tasks(ctx):
-    """`{item tag, or (item id, decide|amend) for a task without one: task id}` from the tasks this
-    intake filed, any status."""
+    """`{item tag: task id}` from the tasks this intake filed, any status. A title names no task."""
     listed = ctx.orbit.call("orbit.task.list", {"tag": ["canon-intake"], "limit": LIST_LIMIT,
-                                                "fields": ["id", "title", "tags"]})
+                                                "fields": ["id", "tags"]})
     known = {}
     for task in listed.get("tasks") or ():
         if not task.get("id"):
             continue
-        tags = [tag for tag in task.get("tags") or () if tag.startswith(ITEM_TAG)]
-        for tag in tags:
-            known.setdefault(tag, task["id"])
-        match = _TITLE.match(task.get("title") or "")
-        if match and not tags:
-            known.setdefault((match.group(1), match.group(2)), task["id"])
+        for tag in task.get("tags") or ():
+            if tag.startswith(ITEM_TAG):
+                known.setdefault(tag, task["id"])
     return known
-
-
-def _known(known, item_id, part):
-    return known.get(item_tag(item_id, part)) or known.get((item_id, part))
 
 
 def item_tag(item_id, part):

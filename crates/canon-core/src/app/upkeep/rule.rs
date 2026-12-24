@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Counts, RuleRef};
-use crate::format::cite;
 use crate::format::index::{Check, Index, Origin, State};
+use crate::format::{cite, date};
 
 /// The first line of a new `UPKEEP.md`.
 pub(crate) const HEADING: &str = "# Upkeep passes";
@@ -273,8 +273,9 @@ pub(crate) fn counted(then: &BTreeMap<String, Index>, now: &BTreeMap<String, Ind
 
 /// The `UPKEEP.md` text a close appends to, given the file at `HEAD` and
 /// in the working tree: the working text when the two agree, the
-/// committed text when the working one only adds one closing line (a
-/// close not yet committed, which a new close replaces), else `None`.
+/// committed text when the working one only adds one line that is, whole,
+/// in the form [`line`] writes (a close not yet committed, which a new
+/// close replaces), else `None`.
 pub(crate) fn reclosed(committed: Option<&str>, working: Option<&str>) -> Option<Option<String>> {
     if committed == working {
         return Some(working.map(str::to_owned));
@@ -285,12 +286,27 @@ pub(crate) fn reclosed(committed: Option<&str>, working: Option<&str>) -> Option
         Some(text) if text.is_empty() || text.ends_with('\n') => working.strip_prefix(text)?,
         Some(text) => working.strip_prefix(text)?.strip_prefix('\n')?,
     };
-    let line = added.strip_suffix('\n')?;
-    let closing = !line.contains('\n')
-        && line.starts_with("- ")
-        && line.contains(" changes · retired ")
-        && line.contains(" · kept ");
-    closing.then(|| committed.map(str::to_owned))
+    closing(added.strip_suffix('\n')?).then(|| committed.map(str::to_owned))
+}
+
+/// Whether `text` is exactly a line [`line`] writes: its date and counts,
+/// read back and written again, give `text`.
+fn closing(text: &str) -> bool {
+    let read = || {
+        let mut parts = text.strip_prefix("- ")?.split(" · ");
+        let date = parts.next().filter(|date| date::is_date(date))?;
+        let changes = parts.next()?.strip_suffix(" changes")?.parse().ok()?;
+        let mut count = |name: &str| parts.next()?.strip_prefix(name)?.parse().ok();
+        let counts = Counts {
+            changes,
+            retired: count("retired ")?,
+            merged: count("merged ")?,
+            gated: count("gated ")?,
+            kept: count("kept ")?,
+        };
+        Some((date, counts))
+    };
+    read().is_some_and(|(date, counts)| line(date, &counts) == text)
 }
 
 /// The `UPKEEP.md` line of a pass closed on `date`:

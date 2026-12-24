@@ -218,6 +218,19 @@ fn a_close_not_yet_committed_is_replaced_and_any_other_change_refused() {
     let twice = format!("{closed}{closing}\n");
     assert_eq!(reclosed(Some(committed), Some(&twice)), None);
     assert_eq!(reclosed(Some(committed), Some("# Upkeep passes\n")), None);
+    for other in [
+        "- the note says 3 changes · retired none · kept all",
+        "- 2026-12-05 · 1 changes · retired 0 · merged 0 · gated 0 · kept 0 (checked)",
+        "- 2026-12-05 · 01 changes · retired 0 · merged 0 · gated 0 · kept 0",
+        "- today · 1 changes · retired 0 · merged 0 · gated 0 · kept 0",
+    ] {
+        let hand_written = format!("{committed}{other}\n");
+        assert_eq!(
+            reclosed(Some(committed), Some(&hand_written)),
+            None,
+            "{other}"
+        );
+    }
 }
 
 #[test]
