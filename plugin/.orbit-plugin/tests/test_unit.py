@@ -1,6 +1,7 @@
 """The adapter's pure parts, with no canon program: schemas, config, scope checks, the note,
 the inbox item's friction form, the envelope's refusals and the export script."""
 
+import copy
 import errno
 import hashlib
 import json
@@ -150,7 +151,8 @@ class FakeOrbit:
         self.calls.append(tool)
         self.requests.append((tool, request))
         if tool == "orbit.task.list":
-            return {"tasks": self.tasks, "truncated": False}
+            # Orbit answers with a copy: a change made after the listing does not reach it.
+            return {"tasks": copy.deepcopy(self.tasks), "truncated": False}
         if tool == "orbit.task.add":
             return {"id": "T-9", "title": request["title"], "status": "proposed",
                     "description": request["description"], "tags": request["tags"]}
@@ -196,7 +198,8 @@ class DriftPreflight(unittest.TestCase):
         ctx = self.ctx([self.task(record=self.record(target=1))])
         action, task, check = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
         self.assertEqual((action, task["id"], check), ("held", "T-1", self.HELD))
-        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list",
+                                           "orbit.task.update"])
         update = ctx.orbit.updates()[0]
         self.assertEqual(update["hold"]["reason"],
                          "canon.drift: canon.sync preflight held (canon_source_unreadable): r")
@@ -217,13 +220,13 @@ class DriftPreflight(unittest.TestCase):
         ctx = self.ctx([self.task(tags=[drift.HOLD_TAG, drift.NO_DRAIN])])
         action = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)[0]
         self.assertEqual(action, "held")
-        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
 
     def test_an_operator_hold_is_left_to_its_operator(self):
         ctx = self.ctx([self.task(tags=[drift.NO_DRAIN])])
         action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.HELD)
         self.assertEqual((action, task["id"]), ("held", "T-1"))
-        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
 
     def test_a_ready_check_releases_only_the_hold_the_tool_set(self):
         record = self.record(commit=self.COMMIT)
@@ -249,7 +252,8 @@ class DriftPreflight(unittest.TestCase):
         ctx = self.ctx([self.task()])
         action, _, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)
         self.assertEqual(action, "refreshed")
-        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.update"])
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list",
+                                           "orbit.task.update"])
         update = ctx.orbit.updates()[0]
         self.assertIn(drift.INSTRUCTIONS, update["description"])
         self.assertIn("Source proof: canon.sync preflight read %s from "
@@ -261,7 +265,7 @@ class DriftPreflight(unittest.TestCase):
         ctx = self.ctx([self.task(record=self.record(commit=self.COMMIT))])
         self.assertEqual(drift.reconcile(ctx, self.COMMIT, self.BEHIND, lambda: self.READY)[0],
                          "none")
-        self.assertEqual(ctx.orbit.calls, ["orbit.task.list"])
+        self.assertEqual(ctx.orbit.calls, ["orbit.task.list", "orbit.task.list"])
 
     def test_a_moved_target_is_rewritten_with_its_proof_and_releases_its_hold(self):
         ctx = self.ctx([self.task(record=self.record(target=1),
@@ -318,6 +322,50 @@ class DriftPreflight(unittest.TestCase):
         self.assertEqual(drift.reconcile(self.ctx(), self.COMMIT, [], refused)[0], "none")
         self.assertEqual(drift.reconcile(self.ctx([started]), self.COMMIT, self.BEHIND,
                                          refused)[0], "in_flight")
+
+    def during_the_preflight(self, ctx, added, check):
+        """A preflight that adds `added` to the stored task while it runs, as an operator would."""
+        def preflight():
+            ctx.orbit.tasks[0]["tags"] = ctx.orbit.tasks[0]["tags"] + added
+            return check
+        return preflight
+
+    def test_a_tag_written_during_the_preflight_survives_every_write(self):
+        """Orbit replaces a task's whole tag list, so a write sends the tags read after the
+        preflight. Guards: an operator's `no-drain` written during the preflight is not dropped by
+        a move, a refresh, a release or a hold (an interleaving that needs a seam, STD-04 §R23)."""
+        kept = [drift.TAG_SYNC, drift.NO_DRAIN, "operator-note", *self.record(commit=self.COMMIT)]
+        cases = {
+            "moved target": (self.record(target=1), [], [drift.NO_DRAIN, "operator-note"],
+                             self.READY, "refreshed", kept),
+            "refreshed proof": (self.record(target=2), [], [drift.NO_DRAIN, "operator-note"],
+                                self.READY, "refreshed", kept),
+            "released hold": (self.record(commit=self.COMMIT), [drift.HOLD_TAG, drift.NO_DRAIN],
+                              ["operator-note"], self.READY, "refreshed",
+                              [drift.TAG_SYNC, *self.record(commit=self.COMMIT), "operator-note"]),
+            "held": (self.record(target=1), [], ["operator-note"], self.HELD, "held",
+                     [drift.TAG_SYNC, *self.record(target=1), "operator-note",
+                      drift.HOLD_TAG, drift.NO_DRAIN]),
+        }
+        for name, (record, tags, added, check, action, wanted) in cases.items():
+            with self.subTest(name):
+                ctx = self.ctx([self.task(record=record, tags=tags)])
+                result = drift.reconcile(ctx, self.COMMIT, self.BEHIND,
+                                         self.during_the_preflight(ctx, added, check))
+                self.assertEqual(result[0], action)
+                self.assertEqual(ctx.orbit.updates()[0]["tags"], wanted)
+
+    def test_a_task_started_during_the_preflight_is_left_alone(self):
+        """The decision after a preflight uses the tasks as Orbit holds them then: a task started
+        meanwhile is not written (drift's module doc: it leaves a started one alone)."""
+        ctx = self.ctx([self.task()])
+
+        def preflight():
+            ctx.orbit.tasks[0]["status"] = "in-progress"
+            return self.READY
+        action, task, _ = drift.reconcile(ctx, self.COMMIT, self.BEHIND, preflight)
+        self.assertEqual((action, task["id"], task["status"]), ("in_flight", "T-1", "in-progress"))
+        self.assertEqual(ctx.orbit.updates(), [])
 
 
 class SyncPreflight(unittest.TestCase):

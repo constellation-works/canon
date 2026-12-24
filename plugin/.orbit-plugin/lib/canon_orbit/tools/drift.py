@@ -119,14 +119,8 @@ def _adopter(payload, root):
     )
 
 
-def reconcile(ctx, commit, behind, preflight):
-    """The decision table. Returns `(action, task or None, preflight record or None)`.
-
-    `preflight` runs only when work is behind and no task has started. A hold answers `held`:
-    with no task it files nothing, and an unstarted task is held (`hold`, `no-drain`, marked) with
-    its description left alone. A ready check files a task, or moves or refreshes an unstarted
-    one, and releases the hold this tool set.
-    """
+def _open_sync_tasks(ctx):
+    """The open tasks that carry the sync tag, from one listing; refused when the listing is cut."""
     listed = ctx.orbit.call("orbit.task.list", {
         "tag": [TAG_SYNC], "status": list(OPEN), "limit": 50,
         "fields": ["id", "title", "status", "description", "tags"],
@@ -135,14 +129,40 @@ def reconcile(ctx, commit, behind, preflight):
         raise ToolError("too_many_sync_tasks",
                         "more open tasks carry the %s tag than one call lists; close the extras"
                         % TAG_SYNC)
-    open_tasks = [task for task in listed.get("tasks") or ()
-                  if TAG_SYNC in (task.get("tags") or []) and task.get("status") in OPEN]
+    return [task for task in listed.get("tasks") or ()
+            if TAG_SYNC in (task.get("tags") or []) and task.get("status") in OPEN]
+
+
+def _started(tasks):
+    return [task for task in tasks if task["status"] not in REFRESHABLE]
+
+
+def reconcile(ctx, commit, behind, preflight):
+    """The decision table. Returns `(action, task or None, preflight record or None)`.
+
+    `preflight` runs only when work is behind and no task has started. A hold answers `held`:
+    with no task it files nothing, and an unstarted task is held (`hold`, `no-drain`, marked) with
+    its description left alone. A ready check files a task, or moves or refreshes an unstarted
+    one, and releases the hold this tool set.
+
+    The preflight can take a minute. When a task was open before it, the open tasks are listed again
+    after it and that listing decides: a write sends the tag list Orbit holds then, so a tag written
+    during the preflight is kept, and a task started meanwhile is left alone. With no task open
+    before it, nothing is listed again. The gap between the second listing and the update is still
+    open; it is far shorter than the preflight.
+    """
+    open_tasks = _open_sync_tasks(ctx)
     if not behind:
         return "none", (open_tasks[0] if open_tasks else None), None
-    started = [task for task in open_tasks if task["status"] not in REFRESHABLE]
+    started = _started(open_tasks)
     if started:
         return "in_flight", started[0], None
     check = preflight()
+    if open_tasks:
+        open_tasks = _open_sync_tasks(ctx)
+        started = _started(open_tasks)
+        if started:
+            return "in_flight", started[0], check
     if not open_tasks:
         if not check["ready"]:
             return "held", None, check
