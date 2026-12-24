@@ -364,6 +364,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "canon_url": {
+          "default": null,
+          "description": "Canon repository URL, used only without an [adopt] table\n[default: none]",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dir": {
           "default": ".",
           "description": "The repository's root, where canon.toml is [default: .]",

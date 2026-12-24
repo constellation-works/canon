@@ -323,8 +323,8 @@ refused when the canon lacks it (`standard_unknown`) or retired it (`standard_re
 mirror yet, `adopt` fetches it first, as `fetch` does; with one, it uses no network. A canon no
 mirror can hold, such as one at a local path, is not read: the ids are written with a warning.
 `--remove` reads no canon. `sync` still resolves each id at the commit it vendors. `--list` prints
-what the canon offers and changes nothing in the repository (see
-[Listing a canon's standards may fetch it first](4_decisions.md#listing-a-canons-standards-may-fetch-it-first)).
+what the canon offers and writes nothing anywhere (STD-01 R31): without a mirror it refuses
+(`canon_not_fetched`), and `canon fetch --canon-url <url>` fills one before anything is declared.
 Refusals, each writing nothing: `adopt_not_declared` (an addition with no table and no
 `--canon-url`), `standard_invalid` (not `STD-nn`, a usage error), `standard_duplicate` (already
 declared, or named twice), `standard_not_adopted` (`--remove` of an id not declared; with no table,
@@ -966,7 +966,7 @@ The command line:
 | `canon lint` | Validates a canon's standards, an adopter's `[adopt]` declaration, or both; the declaration's codes are in section 5.1. It does not read the vendored copy, which `canon check` verifies (section 5.3) |
 | `canon amend` | Writes one rule change into the canon's working tree. In a format 2 canon, an `editorial` change is also the [repair for a stale `INDEX.md`](../../reference/amend.md#repairing-a-stale-indexmd): it regenerates that standard's file and adds a changelog bullet, with no version bump |
 | `canon adopt` | Edits the adopter's declared set: `<STD-nn>...`, `--remove`, `--canon-url <url>` to start `[adopt]`; `--list` prints what the canon offers (section 5.1) |
-| `canon fetch` | Clones or updates the local mirror of the declared canon (section 5.2) |
+| `canon fetch` | Clones or updates the local mirror of the declared canon, or with no `[adopt]` table of the one at `--canon-url` (section 5.2) |
 | `canon sync` | Vendors the declared set at one canon commit: `--to <rev>`, `--canon <dir>` (section 5.2) |
 | `canon check` | Runs integrity and the portable checks, and each pin's distance from the canon: `--to <rev>`, `--canon <dir>` (section 5.3) |
 | `canon resolve` | Says which rules bind a change |

@@ -12,12 +12,6 @@ decision = "docs/design/0-canon/4_decisions.md#canon-declines-the-ui-and-ux-stan
 
 [[adopt.deviation]]
 kind = "waiver"
-scope = "canon adopt --list, which fetches the canon's mirror when there is none and is audited."
-rule = "STD-01@8 §R31"
-decision = "docs/design/0-canon/4_decisions.md#listing-a-canons-standards-may-fetch-it-first"
-
-[[adopt.deviation]]
-kind = "waiver"
 scope = "The two cw-supervise overflow and reader completion channels."
 rule = "STD-03@3 §R2"
 decision = "docs/design/kit/4_decisions.md#supervisor-channels-are-unbounded-upstream"

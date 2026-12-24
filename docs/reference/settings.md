@@ -62,7 +62,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `canons/` | Git mirrors of canons, created by `canon fetch` or the first `canon adopt`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). `adopt --list` is not one of them: it is audited and [may fetch the canon's mirror](adopt.md#which-canon-adopt-reads). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
+Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
 
 ## Audit log
 

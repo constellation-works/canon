@@ -108,7 +108,7 @@ const ANSWERS: [(&str, Setup, Args); 24] = [
             words(&["adopt", "STD-01", "--dir", ready.dir()]),
         )
     }),
-    ("adopt", adopter, |ready| {
+    ("adopt", fetched, |ready| {
         (
             json!({"list": true, "dir": ready.dir()}),
             words(&["adopt", "--list", "--dir", ready.dir()]),
@@ -845,6 +845,17 @@ fn adopter(fx: &Fixture) -> Ready {
         other: canon,
         path: None,
     }
+}
+
+/// [`adopter`], with the canon's mirror in the data directory.
+fn fetched(fx: &Fixture) -> Ready {
+    let ready = adopter(fx);
+    let out = fx
+        .cmd(&["fetch", "--dir", ready.dir()])
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", support::text(&out.stderr));
+    ready
 }
 
 /// [`adopter`], declaring no standard yet.

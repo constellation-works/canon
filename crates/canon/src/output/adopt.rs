@@ -33,8 +33,6 @@ pub(crate) struct AdoptListPayload {
     pub(crate) name: String,
     /// The commit read, the mirror's default.
     pub(crate) commit: String,
-    /// The canon's URL, when this run fetched its first mirror.
-    pub(crate) fetched_from: Option<String>,
     /// Each standard the canon offers, in id order.
     pub(crate) standards: Vec<OfferedPayload>,
 }

@@ -1,6 +1,7 @@
 //! `adopt --list`: read the declared canon, or the one at a given URL when
-//! nothing is declared yet, and say what it offers. The repository is only
-//! read, and without its lock.
+//! nothing is declared yet, and say what it offers. The repository and the
+//! data directory are only read, without a lock: a canon with no mirror is
+//! refused, not fetched (STD-01 R31).
 
 use std::path::PathBuf;
 
@@ -37,13 +38,12 @@ pub(super) fn list(ctx: &Ctx<'_>, root: PathBuf, url: Option<String>) -> Result<
             });
         }
     };
-    let read = canon::read(ctx, &root, &url)?;
+    let head = canon::stored(ctx, &root, &url)?;
     Ok(Outcome::Listed {
         root,
         url,
-        standards: rule::offered(&read.head.canon, &read.head.tree, &standards),
-        name: read.head.canon.name,
-        commit: read.head.commit,
-        fetched: read.fetched,
+        standards: rule::offered(&head.canon, &head.tree, &standards),
+        name: head.canon.name,
+        commit: head.commit,
     })
 }

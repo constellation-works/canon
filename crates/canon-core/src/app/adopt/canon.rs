@@ -1,7 +1,7 @@
 //! The canon an `adopt` run reads: its mirror's default commit, found as
-//! `sync` finds it, after the first fetch when there is no mirror yet. A
-//! mirror that is there is read as it is, with no network. Slow work, so a
-//! caller does it before it takes the worktree lock (STD-03 R1).
+//! `sync` finds it. Only [`read`], for ids to add, fetches, and only when
+//! there is no mirror yet; [`stored`] never does. Slow work, so a caller does
+//! it before it takes the worktree lock (STD-03 R1).
 
 use std::path::Path;
 
@@ -19,7 +19,8 @@ pub(super) struct Read {
     pub(super) fetched: bool,
 }
 
-/// Read the canon at `url` for the repository at `root`.
+/// Read the canon at `url` for the repository at `root`, after its first
+/// fetch when there is no mirror yet.
 ///
 /// # Errors
 ///
@@ -28,31 +29,58 @@ pub(super) struct Read {
 /// mirror or the canon in it cannot be read.
 pub(super) fn read(ctx: &Ctx<'_>, root: &Path, url: &str) -> Result<Read, Error> {
     validate_fetch(url)?;
-    let mut located = locate(ctx.state(), url, None, None)?;
-    let fetched = matches!(located, Located::NotFetched);
-    if fetched {
-        fetch::fill(ctx, root, url.to_owned())?;
-        located = locate(ctx.state(), url, None, None)?;
+    if let Some(head) = open(ctx, root, url, false)? {
+        return Ok(Read {
+            head,
+            fetched: false,
+        });
     }
+    fetch::fill(ctx, root, url.to_owned())?;
+    let head = open(ctx, root, url, true)?.ok_or_else(|| not_fetched(root, url))?;
+    Ok(Read {
+        head,
+        fetched: true,
+    })
+}
+
+/// Read the canon at `url` from the mirror that is there, writing nothing
+/// and with no network (STD-01 R31).
+///
+/// # Errors
+///
+/// [`Error::NotFetched`] when there is no mirror; otherwise as [`read`].
+pub(super) fn stored(ctx: &Ctx<'_>, root: &Path, url: &str) -> Result<Head, Error> {
+    validate_fetch(url)?;
+    open(ctx, root, url, false)?.ok_or_else(|| not_fetched(root, url))
+}
+
+/// The canon in the mirror of `url`; `None` when there is no mirror.
+/// `fetched` says whether this run made it, for the error to name.
+fn open(ctx: &Ctx<'_>, root: &Path, url: &str, fetched: bool) -> Result<Option<Head>, Error> {
     let refused = |refusal| Error::Canon {
         root: root.to_path_buf(),
         refusal: Box::new(refusal),
         fetched: fetched.then(|| url.to_owned()),
     };
-    let (repository, rev) = match located {
+    let (repository, rev) = match locate(ctx.state(), url, None, None)? {
         Located::Found(repository, rev) => (repository, rev),
-        Located::NotFetched => {
-            return Err(refused(Refusal::NotFetched {
-                url: url.to_owned(),
-            }));
-        }
+        Located::NotFetched => return Ok(None),
         Located::NoDataDir => {
             return Err(refused(Refusal::Declaration(fetch::Refusal::NoDataDir)));
         }
     };
-    let head = head(&repository, &rev).map_err(|failure| match failure {
-        Failure::Refused(refusal) => refused(refusal),
-        Failure::Git(err) => Error::Git(err),
-    })?;
-    Ok(Read { head, fetched })
+    head(&repository, &rev)
+        .map(Some)
+        .map_err(|failure| match failure {
+            Failure::Refused(refusal) => refused(refusal),
+            Failure::Git(err) => Error::Git(err),
+        })
+}
+
+/// There is no mirror of the canon at `url`.
+fn not_fetched(root: &Path, url: &str) -> Error {
+    Error::NotFetched {
+        root: root.to_path_buf(),
+        url: url.to_owned(),
+    }
 }

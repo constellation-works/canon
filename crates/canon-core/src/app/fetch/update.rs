@@ -1,6 +1,7 @@
-//! `fetch`: read the declared canon URL, then clone its mirror or bring it
-//! up to date. Nothing in the adopter is written. `adopt` fills a missing
-//! mirror through the same [`fill`], for a URL not declared yet.
+//! `fetch`: read the declared canon URL, or take the given one when nothing
+//! is declared, then clone its mirror or bring it up to date. Nothing in the
+//! adopter is written. `adopt` fills a missing mirror through the same
+//! [`fill`], for a URL not declared yet.
 
 use std::path::Path;
 
@@ -9,14 +10,20 @@ use crate::composition::Ctx;
 use crate::git::mirror::{DEFAULT_REV, Fetched, Mirror};
 use crate::worktree::Worktree;
 
-/// Fetch the canon `canon.toml` at `root` declares.
-pub(super) fn update(ctx: &Ctx<'_>, root: &Path) -> Result<Outcome, Error> {
-    let refused = |refusal| Error::Refused {
-        root: root.to_path_buf(),
-        refusal,
+/// Fetch the canon `canon.toml` at `root` declares, or the one at `url` when
+/// it declares none.
+pub(super) fn update(ctx: &Ctx<'_>, root: &Path, url: Option<String>) -> Result<Outcome, Error> {
+    let url = match (declared(&Worktree::new(root.to_path_buf()))?, url) {
+        (Ok(declared), _) => declared.adopt.canon,
+        (Err(Refusal::NotDeclared), Some(url)) => url,
+        (Err(refusal), _) => {
+            return Err(Error::Refused {
+                root: root.to_path_buf(),
+                refusal,
+            });
+        }
     };
-    let declared = declared(&Worktree::new(root.to_path_buf()))?.map_err(refused)?;
-    fill(ctx, root, declared.adopt.canon)
+    fill(ctx, root, url)
 }
 
 /// Clone the mirror of the canon at `url`, or bring it up to date, for the

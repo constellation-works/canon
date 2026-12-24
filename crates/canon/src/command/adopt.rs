@@ -15,6 +15,7 @@ use crate::output::{AdoptListPayload, AdoptPayload, OfferedPayload, Output, Payl
 
 pub(super) const ADOPT_EXAMPLES: &str = "\
 Examples:
+  canon fetch --canon-url https://example.invalid/canon
   canon adopt --list --canon-url https://example.invalid/canon
   canon adopt STD-01 --canon-url https://example.invalid/canon
   canon adopt STD-05
@@ -23,10 +24,11 @@ Examples:
 It edits [adopt] standards in canon.toml and nothing else: comments and
 order are kept, and nothing is vendored. Run 'canon sync' next.
 
-Adding ids and --list read the canon's mirror in the data directory. The
-first use fetches the canon there, with your git credentials, and says so;
-later uses stay offline, and 'canon fetch' brings the mirror up to date. An
-id the canon lacks or retired is refused. A canon at a local path or a
+Adding ids and --list read the canon's mirror in the data directory. With no
+mirror yet, adding ids fetches the canon there, with your git credentials,
+and says so; --list only reads, so run 'canon fetch' first, with --canon-url
+when there is no [adopt] table. 'canon fetch' also brings a mirror up to
+date. An id the canon lacks or retired is refused. A canon at a local path or a
 file:// URL has no mirror: ids are added unchecked, with a warning, and
 --list is refused. --remove reads no canon.";
 
@@ -192,25 +194,18 @@ fn output(outcome: Outcome) -> Output {
             url,
             name,
             commit,
-            fetched: first,
             standards,
         } => {
             // A list that matched nothing says what it searched (STD-01
-            // R16); a run that filled the mirror names it (R30).
-            let mut notices = Vec::new();
-            if first {
-                notices.push(fetched(&url));
-            }
-            if standards.is_empty() {
-                notices.push(format!("the canon {url} has no standards at {commit}"));
-            }
-            let fetched_from = first.then(|| url.clone());
+            // R16).
+            let notice = standards
+                .is_empty()
+                .then(|| format!("the canon {url} has no standards at {commit}"));
             let mut output = Output::new(Payload::AdoptList(AdoptListPayload {
                 root: root.display().to_string(),
                 url,
                 name,
                 commit,
-                fetched_from,
                 standards: standards
                     .into_iter()
                     .map(|standard| OfferedPayload {
@@ -222,7 +217,7 @@ fn output(outcome: Outcome) -> Output {
                     })
                     .collect(),
             }));
-            output.notice = (!notices.is_empty()).then(|| notices.join("; "));
+            output.notice = notice;
             output
         }
     }

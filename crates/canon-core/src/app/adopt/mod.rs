@@ -1,7 +1,7 @@
 //! The `adopt` app: edit the standards an adopter's `[adopt]` declares in
-//! its `canon.toml`, and list the ones its canon offers. Audited, since it
-//! writes: the declaration, and the canon's mirror when there is none yet.
-//! It vendors nothing: `sync` does that.
+//! its `canon.toml`, and list the ones its canon offers. A change is audited,
+//! since it writes: the declaration, and the canon's mirror when there is
+//! none yet. A listing only reads. Neither vendors anything: `sync` does that.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The flows are `declare.rs` and `list.rs`; both read the canon
@@ -56,9 +56,8 @@ impl Command {
     /// Exhaustive, so a new command decides (STD-02 R27).
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
-            // A listing may fetch the canon's first mirror: a recorded
-            // deviation from STD-01 R31 (4_decisions.md).
-            Self::Declare { .. } | Self::List { .. } => Some(AuditMeta::new("adopt")),
+            Self::Declare { .. } => Some(AuditMeta::new("adopt")),
+            Self::List { .. } => None,
         }
     }
 }
@@ -121,8 +120,6 @@ pub enum Outcome {
         name: String,
         /// The commit read, the mirror's default.
         commit: String,
-        /// Whether this run fetched the canon's first mirror.
-        fetched: bool,
         /// Each standard the canon offers, in id order.
         standards: Vec<Offered>,
     },
@@ -158,6 +155,18 @@ pub enum Error {
         /// The canon's URL, when this run fetched its first mirror.
         fetched: Option<String>,
     },
+    /// The canon has no mirror, and this command fetches none.
+    #[error(
+        "{root}: the canon {url} has no mirror yet; run canon fetch --canon-url {argument}",
+        root = root.display(),
+        argument = shell_quoted(url)
+    )]
+    NotFetched {
+        /// The root, as given.
+        root: PathBuf,
+        /// The canon's URL.
+        url: String,
+    },
     /// The canon's first mirror could not be fetched.
     #[error(transparent)]
     Fetch(#[from] fetch::Error),
@@ -176,6 +185,7 @@ impl Error {
         match self {
             Self::Refused { refusal, .. } => refusal.code(),
             Self::Canon { refusal, .. } => refusal.code(),
+            Self::NotFetched { .. } => "canon_not_fetched",
             Self::Fetch(err) => err.code(),
             Self::Git(err) => err.code(),
             Self::Worktree(err) => err.code(),
@@ -194,6 +204,7 @@ impl Error {
                 }
             },
             Self::Canon { refusal, .. } => refusal.kind(),
+            Self::NotFetched { .. } => Kind::Refused,
             Self::Fetch(err) => err.kind(),
             Self::Git(err) => err.kind(),
             Self::Worktree(err) => err.kind(),
@@ -210,7 +221,9 @@ impl From<Error> for cw_base::Error {
             Error::Fetch(fetch) => fetch.into(),
             Error::Git(git) => git.into(),
             Error::Worktree(write) => write.into(),
-            Error::Refused { .. } | Error::Canon { .. } => Self::new(err.kind(), err.code(), err),
+            Error::Refused { .. } | Error::Canon { .. } | Error::NotFetched { .. } => {
+                Self::new(err.kind(), err.code(), err)
+            }
         }
     }
 }
@@ -253,4 +266,10 @@ impl App for AdoptApp {
 /// settled by the caller once the outcome is shown.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<AdoptApp>(runtime, origin, command)
+}
+
+/// `value` as one word of a shell command a reader can paste, whatever a
+/// declaration put in it.
+fn shell_quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }

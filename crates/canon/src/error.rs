@@ -174,7 +174,12 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
     (
         "adopt",
         "canon_invalid",
-        "fix the problem the message names in the canon ('canon lint' there checks it), then run 'canon fetch' in a repository that declares it",
+        "fix the problem the message names in the canon ('canon lint' there checks it), then run 'canon fetch', with --canon-url <url> when there is no [adopt] table",
+    ),
+    (
+        "adopt",
+        "canon_not_fetched",
+        "run the canon fetch command the message names, then list again",
     ),
     (
         "adopt",
@@ -184,7 +189,7 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
     (
         "adopt",
         "rev_unknown",
-        "the canon's remote has no default branch; point its HEAD at one, then run 'canon fetch' in a repository that declares it",
+        "the canon's remote has no default branch; point its HEAD at one, then run 'canon fetch', with --canon-url <url> when there is no [adopt] table",
     ),
     (
         "adopt",
@@ -194,7 +199,7 @@ const COMMAND_HINTS: &[(&str, &str, &str)] = &[
     (
         "adopt",
         "standard_unknown",
-        "pick an id from 'canon adopt --list'; if the standard is newer than the mirror, run 'canon fetch' in a repository that declares this canon, then adopt it",
+        "pick an id from 'canon adopt --list'; if the standard is newer than the mirror, run 'canon fetch', with --canon-url <url> when there is no [adopt] table, then adopt it",
     ),
     (
         "amend",

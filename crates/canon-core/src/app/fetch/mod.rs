@@ -1,8 +1,9 @@
 //! The `fetch` app: fill or update the mirror of the canon an adopter
-//! declares, under `canons/` in the data directory. Audited, since it writes; the one
-//! command that updates a mirror (design §5.2). `adopt` fills a missing one
-//! through [`fill`]. `sync` also asks the canon's URL, only to confirm the
-//! commit it pins is there.
+//! declares, or of one at a given URL when nothing is declared yet, under
+//! `canons/` in the data directory. Audited, since it writes; the one command
+//! that updates a mirror (design §5.2). `adopt` fills a missing one through
+//! [`fill`]. `sync` also asks the canon's URL, only to confirm the commit it
+//! pins is there.
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `update.rs`. Reading the declaration lives here
@@ -25,10 +26,12 @@ pub(crate) use update::fill;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Clone or update the mirror of the canon `canon.toml` at `root`
-    /// declares.
+    /// declares, or of the one at `canon` when it declares none.
     Update {
         /// The adopting repository's root.
         root: PathBuf,
+        /// The canon's URL, read when `root` declares no `[adopt]` table.
+        canon: Option<String>,
     },
 }
 
@@ -195,7 +198,7 @@ impl App for FetchApp {
     /// chokepoint's.
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
-            Command::Update { root } => update::update(ctx, &root),
+            Command::Update { root, canon } => update::update(ctx, &root, canon),
         }
     }
 

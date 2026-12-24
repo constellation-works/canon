@@ -3,9 +3,9 @@
 //! table only with a canon URL; it refuses, writing nothing, a duplicate,
 //! an undeclared or a malformed id; it looks added ids up in the canon's
 //! mirror, which it fetches only when there is none, and refuses one the
-//! canon does not offer; `--list` shows the ones it does; it is audited; and
-//! `canon lint` then validates the declaration, beside a canon's own table
-//! too.
+//! canon does not offer; `--list` shows the ones it does and writes nothing
+//! anywhere; a change is audited; and `canon lint` then validates the
+//! declaration, beside a canon's own table too.
 #![cfg_attr(
     test,
     allow(
@@ -513,19 +513,16 @@ fn a_failed_first_fetch_refuses_with_the_code_fetch_gives() {
 
     let fetched = run_in(&fx, &dir, &["fetch", "--json"]);
     let adopted = run_in(&fx, &dir, &["adopt", "STD-05", "--json"]);
-    let listed = run_in(&fx, &dir, &["adopt", "--list", "--json"]);
 
     let code = json(&fetched.stderr)["code"].clone();
     assert_eq!(code, "git_failed");
-    for out in [adopted, listed] {
-        assert_eq!(out.status.code(), fetched.status.code());
-        assert_eq!(json(&out.stderr)["code"], code);
-    }
+    assert_eq!(adopted.status.code(), fetched.status.code());
+    assert_eq!(json(&adopted.stderr)["code"], code);
     assert_eq!(config(&dir), DECLARED);
 }
 
 #[test]
-fn list_shows_what_the_canon_offers_and_writes_nothing_in_the_repository() {
+fn list_shows_what_the_canon_offers_and_writes_nothing() {
     let fx = Fixture::new();
     canon(&fx, "canon", &[URL]);
     let declared = repo(&fx, "declared", Some(DECLARED));
@@ -535,18 +532,48 @@ fn list_shows_what_the_canon_offers_and_writes_nothing_in_the_repository() {
     let format_two = repo(&fx, "format-two", Some(second));
     let new = repo(&fx, "new", None);
 
-    let first = run_in(
-        &fx,
-        &new,
-        &["adopt", "--list", "--canon-url", URL, "--json"],
-    );
+    let listing = ["adopt", "--list", "--canon-url", URL, "--json"];
+    let (before, calls) = run_logged(&fx, &new, &listing, "");
+    let untouched = !fx.root().exists();
+    let fetched = run_in(&fx, &new, &["fetch", "--canon-url", URL]);
+    // From here on nothing may be written in the data directory.
+    let audited = std::fs::read(fx.root().join("audit.jsonl")).unwrap();
+    std::fs::set_permissions(fx.root(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let first = run_in(&fx, &new, &listing);
     let table = run_in(&fx, &declared, &["adopt", "--list", "--format", "table"]);
     let two = run_in(&fx, &format_two, &["adopt", "--list", "--json"]);
     let undeclared = run_in(&fx, &new, &["adopt", "--list", "--json"]);
+    std::fs::set_permissions(fx.root(), std::fs::Permissions::from_mode(0o700)).unwrap();
 
+    assert_eq!(before.status.code(), Some(1), "{}", text(&before.stderr));
+    assert_eq!(json(&before.stderr)["code"], "canon_not_fetched");
+    let error = json(&before.stderr);
+    let said = error["error"].as_str().unwrap();
+    assert!(
+        said.ends_with(&format!("run canon fetch --canon-url '{URL}'")),
+        "{said}"
+    );
+    let hostile = "https://example.invalid/$(id)';id";
+    let quoted = run_in(
+        &fx,
+        &new,
+        &["adopt", "--list", "--canon-url", hostile, "--json"],
+    );
+    let error = json(&quoted.stderr);
+    let said = error["error"].as_str().unwrap();
+    assert!(
+        said.ends_with(r"--canon-url 'https://example.invalid/$(id)'\'';id'"),
+        "{said}"
+    );
+    assert_eq!(calls, "", "a listing without a mirror runs no git");
+    assert!(untouched, "a listing made the data directory");
+    assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));
+    assert_eq!(
+        std::fs::read(fx.root().join("audit.jsonl")).unwrap(),
+        audited
+    );
     assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
-    let said = text(&first.stderr);
-    assert!(said.contains(&format!("fetched the canon {URL}")), "{said}");
+    assert_eq!(text(&first.stderr), "");
     let commit = json(&first.stdout)["commit"].as_str().unwrap().to_owned();
     goldens().assert(
         "output/adopt-list.json",
@@ -568,6 +595,42 @@ fn list_shows_what_the_canon_offers_and_writes_nothing_in_the_repository() {
     assert_eq!(std::fs::read_dir(&declared).unwrap().count(), 1);
     assert_eq!(config(&declared), DECLARED);
     assert_eq!(config(&format_two), second);
+}
+
+#[test]
+fn fetch_takes_a_canon_url_only_where_no_canon_is_declared() {
+    let fx = Fixture::new();
+    let source = canon(&fx, "canon", &[URL]);
+    let new = repo(&fx, "new", None);
+    let declared = repo(&fx, "declared", Some(DECLARED));
+    let broken = repo(&fx, "broken", Some("[adopt\n"));
+    let other = "https://example.invalid/other";
+    let fetch = |dir: &Path, url: &str| run_in(&fx, dir, &["fetch", "--canon-url", url, "--json"]);
+
+    let refused = fetch(&broken, URL);
+    let credentialed = fetch(&new, "https://user:secret@example.invalid/canon");
+    let local = fetch(&new, "../canon");
+    let none = mirrors(&fx);
+    let cloned = fetch(&new, URL);
+    fx.git(&source, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    let updated = fetch(&new, URL);
+    let own = fetch(&declared, other);
+
+    assert_eq!(json(&refused.stderr)["code"], "config_invalid");
+    assert_eq!(json(&credentialed.stderr)["code"], "canon_url_invalid");
+    assert!(!text(&credentialed.stderr).contains("secret"));
+    assert_eq!(json(&local.stderr)["code"], "canon_url_unsupported");
+    assert_eq!(none, 0, "a refused fetch makes no mirror");
+    assert_eq!(cloned.status.code(), Some(0), "{}", text(&cloned.stderr));
+    assert_eq!(json(&cloned.stdout)["cloned"], true);
+    assert_eq!(json(&updated.stdout)["cloned"], false);
+    assert_ne!(
+        json(&updated.stdout)["commit"],
+        json(&cloned.stdout)["commit"]
+    );
+    assert_eq!(own.status.code(), Some(0), "{}", text(&own.stderr));
+    assert_eq!(json(&own.stdout)["url"], URL, "the declared canon wins");
+    assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0);
 }
 
 #[test]
