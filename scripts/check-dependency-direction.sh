@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/check-dependency-direction.sh — STD-02 R1–R6, R16, R17, R35, R39 for this workspace.
+# scripts/check-dependency-direction.sh — STD-02 R1–R6, R16, R17, R35, R39, R61 for this workspace.
 #
 # Two layers of checks, neither of which compiles, so the gate runs in
 # `make ci-fast`:
@@ -14,8 +14,11 @@
 #      BANNED. A dev-dependency may name the kit crates in KIT and KIT_DEV;
 #      other dev edges are free. A crate without a policy fails the check, so
 #      a new member forces a decision. Needs cargo and jq.
-#   2. Module edges inside a crate, as grep and grouped-import bans over
-#      non-test sources.
+#   2. Module edges inside a crate: grep and grouped-import bans over
+#      non-test sources, plus per-subdomain direct sibling allowlists for
+#      units split into subdomains (`canon-core`'s `app/` and `format/`,
+#      STD-02 R61), which refuse any undeclared use, grouped use, alias,
+#      qualified path, re-export or declared cycle. Needs python3.
 #   3. No import cycle between units (STD-02 R6, R39):
 #      `scripts/check-module-cycles.sh` checks each crate's top-level modules
 #      and the modules of each top-level directory. Cargo refuses a cyclic
@@ -43,7 +46,7 @@ err() { echo "dependency-direction: $*" >&2; fail=1; }
 
 # Decide emptiness from Cargo (not a path glob): a workspace with no packages
 # yet has no crate or module edge to check.
-for tool in cargo jq; do
+for tool in cargo jq python3; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "dependency-direction: cannot run: $tool is not installed" >&2
     exit 2
@@ -351,6 +354,490 @@ done
 for shared in common shared util; do
   [[ -e "$CORE/app/$shared" || -e "$CORE/app/$shared.rs" ]] && err "core/app/$shared: put shared code in the lower app"
 done
+
+# Subdomain direct sibling import allowlists (STD-02 R61).
+# One row per subdomain: "<subdomain>: <allowed direct sibling subdomains>".
+# Reaching a sibling transitively grants no edge. Keep these rows and
+# docs/architecture/canon-core.md in sync (STD-02 R6, R61).
+APP_SIBLING_IMPORTS='
+adopt:
+amend:
+baseline: check fetch
+certify: fetch resolve
+check: fetch resolve sync
+due: resolve
+fetch:
+foresight:
+health: inbox status
+inbox: amend
+init:
+lint:
+resolve: fetch
+setup:
+status: inbox lint sync
+sync: fetch
+upkeep: amend inbox status
+'
+
+FORMAT_SIBLING_IMPORTS='
+foresight: lint
+lint:
+vendor: lint
+'
+
+# check_subdomain_imports <src_dir> <parent> <allowlist>:
+# Verify every directory subdomain under <src_dir>/<parent>/ has a row, every
+# row exists on disk, the declared graph is acyclic, and no non-test source in
+# a subdomain (or flat <parent>/*.rs file beside them) imports or references an
+# undeclared sibling subdomain via `use`, grouped/nested `use`, alias (direct
+# or parent-module alias), wildcard parent import, qualified path or re-export.
+check_subdomain_imports() {
+  local src_dir="$1" parent="$2" table="$3"
+  [[ -d "$src_dir/$parent" ]] || return 0
+  if ! python3 -I - "$src_dir" "$parent" "$table" <<'PY'
+import os
+import re
+import sys
+
+src_dir, parent, table = sys.argv[1], sys.argv[2], sys.argv[3]
+parent_dir = os.path.join(src_dir, parent)
+parent_prefix = (parent,)
+fails = []
+
+
+def strip_comments_and_strings(text):
+    """Strip Rust comments and literals while preserving newline counts."""
+    out = []
+    index = 0
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        nxt = text[index + 1] if index + 1 < length else ""
+        if ch == "/" and nxt == "/":
+            index += 2
+            while index < length and text[index] != "\n":
+                index += 1
+            continue
+        if ch == "/" and nxt == "*":
+            depth = 1
+            index += 2
+            while index < length and depth > 0:
+                if index + 1 < length and text[index] == "/" and text[index + 1] == "*":
+                    depth += 1
+                    index += 2
+                elif index + 1 < length and text[index] == "*" and text[index + 1] == "/":
+                    depth -= 1
+                    index += 2
+                else:
+                    if text[index] == "\n":
+                        out.append("\n")
+                    index += 1
+            out.append(" ")
+            continue
+        # Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#
+        if ch in ("r", "b", "c") and index + 1 < length:
+            start = index
+            scan_index = index + 1
+            if ch in ("b", "c") and scan_index < length and text[scan_index] == "r":
+                scan_index += 1
+            if (ch == "r" or scan_index == index + 2) and (
+                start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
+            ):
+                hashes = 0
+                while scan_index < length and text[scan_index] == "#":
+                    hashes += 1
+                    scan_index += 1
+                if scan_index < length and text[scan_index] == "\"":
+                    scan_index += 1
+                    end_marker = "\"" + ("#" * hashes)
+                    pos = text.find(end_marker, scan_index)
+                    if pos == -1:
+                        out.append(" " + "\n" * text[scan_index:].count("\n"))
+                        index = length
+                    else:
+                        out.append(" " + "\n" * text[scan_index:pos].count("\n"))
+                        index = pos + len(end_marker)
+                    continue
+        if ch == "\"":
+            index += 1
+            newlines = 0
+            while index < length:
+                if text[index] == "\\":
+                    if index + 1 < length and text[index + 1] == "\n":
+                        newlines += 1
+                    index += 2
+                    continue
+                if text[index] == "\"":
+                    index += 1
+                    break
+                if text[index] == "\n":
+                    newlines += 1
+                index += 1
+            out.append(" " + "\n" * newlines)
+            continue
+        if ch == "'" and index + 1 < length:
+            if text[index + 1] == "\\" and index + 3 < length and text[index + 3] == "'":
+                out.append(" ")
+                index += 4
+                continue
+            if (
+                text[index + 1] not in ("\\", "\n")
+                and index + 2 < length
+                and text[index + 2] == "'"
+            ):
+                out.append(" ")
+                index += 3
+                continue
+        out.append(ch)
+        index += 1
+    return "".join(out)
+
+
+TOKEN = re.compile(r"::|(?:r#)?[A-Za-z_][A-Za-z0-9_]*|[{}()\[\],;*<>.:=]")
+IDENT = re.compile(r"(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
+
+
+def is_ident(tok):
+    return IDENT.fullmatch(tok) is not None
+
+
+def strip_raw(tok):
+    return tok[2:] if tok.startswith("r#") else tok
+
+
+def tokenize(text):
+    tokens = []
+    line = 1
+    last_end = 0
+    for match in TOKEN.finditer(text):
+        line += text.count("\n", last_end, match.start())
+        tokens.append((match.group(0), line))
+        last_end = match.end()
+    return tokens
+
+
+def file_mod_path(path):
+    rel = os.path.relpath(path, src_dir)
+    parts = rel.split(os.sep)
+    if parts[-1] in ("lib.rs", "main.rs", "mod.rs"):
+        parts = parts[:-1]
+    else:
+        parts[-1] = parts[-1][:-3]
+    return tuple(parts)
+
+
+def extract_refs(path):
+    text = strip_comments_and_strings(open(path, encoding="utf-8").read())
+    tokens = tokenize(text)
+    base_mod = file_mod_path(path)
+    length = len(tokens)
+    mod_stack = []
+    brace_stack = []
+    use_entries = []
+    path_refs = []
+
+    def parse_use_tree(prefix, pos, cur_mod, leading_global):
+        segs = list(prefix)
+        leaf_line = tokens[pos][1] if pos < length else 1
+        while pos < length:
+            tok, lineno = tokens[pos]
+            if tok == "{":
+                pos += 1
+                while pos < length and tokens[pos][0] != "}":
+                    before = pos
+                    pos = parse_use_tree(segs, pos, cur_mod, leading_global)
+                    if pos < length and tokens[pos][0] == ",":
+                        pos += 1
+                    elif pos == before:
+                        pos += 1
+                if pos < length and tokens[pos][0] == "}":
+                    pos += 1
+                return pos
+            if tok == "::":
+                pos += 1
+                continue
+            if tok == "*":
+                if segs:
+                    use_entries.append((cur_mod, lineno, tuple(segs), None, True, leading_global))
+                return pos + 1
+            if tok == "as":
+                pos += 1
+                alias = None
+                if pos < length and is_ident(tokens[pos][0]):
+                    alias = strip_raw(tokens[pos][0])
+                    pos += 1
+                if segs:
+                    use_entries.append((cur_mod, leaf_line, tuple(segs), alias, False, leading_global))
+                return pos
+            if tok in (",", "}", ";"):
+                if segs:
+                    alias = segs[-1]
+                    use_entries.append((cur_mod, leaf_line, tuple(segs), alias, False, leading_global))
+                return pos
+            if tok == "self" and segs:
+                leaf_line = lineno
+                pos += 1
+                alias = segs[-1]
+                if pos < length and tokens[pos][0] == "as":
+                    pos += 1
+                    if pos < length and is_ident(tokens[pos][0]):
+                        alias = strip_raw(tokens[pos][0])
+                        pos += 1
+                use_entries.append((cur_mod, leaf_line, tuple(segs), alias, False, leading_global))
+                return pos
+            if not is_ident(tok):
+                if segs:
+                    use_entries.append((cur_mod, leaf_line, tuple(segs), segs[-1], False, leading_global))
+                return pos
+            segs.append(strip_raw(tok))
+            leaf_line = lineno
+            pos += 1
+            if pos < length and tokens[pos][0] != "::":
+                alias = segs[-1]
+                if tokens[pos][0] == "as":
+                    pos += 1
+                    if pos < length and is_ident(tokens[pos][0]):
+                        alias = strip_raw(tokens[pos][0])
+                        pos += 1
+                use_entries.append((cur_mod, leaf_line, tuple(segs), alias, False, leading_global))
+                return pos
+        if segs:
+            use_entries.append((cur_mod, leaf_line, tuple(segs), segs[-1], False, leading_global))
+        return pos
+
+    index = 0
+    while index < length:
+        tok, lineno = tokens[index]
+        prev_tok = tokens[index - 1][0] if index > 0 else None
+        if (
+            tok == "mod"
+            and prev_tok not in ("::", ".")
+            and index + 2 < length
+            and is_ident(tokens[index + 1][0])
+            and tokens[index + 2][0] == "{"
+        ):
+            mod_stack.append(strip_raw(tokens[index + 1][0]))
+            brace_stack.append(True)
+            index += 3
+            continue
+        if (
+            tok == "use"
+            and prev_tok not in ("::", ".")
+            and not (index + 1 < length and tokens[index + 1][0] == "<")
+        ):
+            cur_mod = base_mod + tuple(mod_stack)
+            pos = index + 1
+            leading_global = False
+            if pos < length and tokens[pos][0] == "::":
+                leading_global = True
+                pos += 1
+            pos = parse_use_tree([], pos, cur_mod, leading_global)
+            if pos < length and tokens[pos][0] == ";":
+                pos += 1
+            index = pos
+            continue
+        if tok == "{":
+            brace_stack.append(False)
+            index += 1
+            continue
+        if tok == "}":
+            if brace_stack and brace_stack.pop():
+                mod_stack.pop()
+            index += 1
+            continue
+        if (
+            is_ident(tok)
+            and prev_tok not in ("::", ".")
+            and index + 2 < length
+            and tokens[index + 1][0] == "::"
+            and is_ident(tokens[index + 2][0])
+        ):
+            cur_mod = base_mod + tuple(mod_stack)
+            segs = [strip_raw(tok)]
+            pos = index + 1
+            while pos + 1 < length and tokens[pos][0] == "::" and is_ident(tokens[pos + 1][0]):
+                segs.append(strip_raw(tokens[pos + 1][0]))
+                pos += 2
+            path_refs.append((cur_mod, lineno, tuple(segs)))
+            index = pos
+            continue
+        index += 1
+
+    return use_entries, path_refs
+
+
+def resolve_segs(cur_mod, segs, aliases):
+    if not segs:
+        return None
+    head = segs[0]
+    if head == "crate":
+        return segs[1:]
+    if head == "self":
+        return cur_mod + segs[1:]
+    if head == "super":
+        ups = 0
+        while ups < len(segs) and segs[ups] == "super":
+            ups += 1
+        if ups > len(cur_mod):
+            return None
+        return cur_mod[:-ups] + segs[ups:]
+    if head in aliases:
+        return aliases[head] + segs[1:]
+    return None
+
+
+# 1. Parse declared rows.
+declared = {}
+for raw_line in table.splitlines():
+    line = raw_line.split("#", 1)[0].strip()
+    if not line:
+        continue
+    if ":" not in line:
+        fails.append(f"{parent}: malformed allowlist row: {raw_line!r}")
+        continue
+    name, rest = line.split(":", 1)
+    name = name.strip()
+    if name in declared:
+        fails.append(f"{parent}: duplicate allowlist row for `{name}`")
+        continue
+    declared[name] = set(rest.split())
+
+# 2. Match declared rows against on-disk directory subdomains.
+on_disk = set()
+flat_files = []
+for entry in sorted(os.listdir(parent_dir)):
+    if entry.startswith(".") or entry in ("tests", "bin"):
+        continue
+    full = os.path.join(parent_dir, entry)
+    if os.path.isdir(full):
+        on_disk.add(entry)
+    elif entry.endswith(".rs") and entry != "mod.rs":
+        flat_files.append(full)
+
+for name in sorted(on_disk - set(declared)):
+    fails.append(f"{parent}/{name}: subdomain has no declared sibling-import row (STD-02 R61)")
+for name in sorted(set(declared) - on_disk):
+    fails.append(f"{parent}/{name}: declared in sibling-import allowlist, but directory does not exist")
+
+# 3. Validate targets and acyclicity of the declared graph.
+known = set(declared) | on_disk
+for name, targets in sorted(declared.items()):
+    for target in sorted(targets):
+        if target == name:
+            fails.append(f"{parent}/{name}: allowlist lists itself")
+        elif target not in known:
+            fails.append(f"{parent}/{name}: allowlist names unknown sibling `{target}`")
+
+found_cycles = set()
+
+
+def walk_cycles(start, node, path):
+    for nxt in sorted(declared.get(node, ())):
+        if nxt == start:
+            found_cycles.add(tuple(path))
+        elif nxt > start and nxt not in path:
+            walk_cycles(start, nxt, path + [nxt])
+
+
+for start in sorted(declared):
+    walk_cycles(start, start, [start])
+for cycle in sorted(found_cycles):
+    fails.append(f"{parent}: declared sibling-import cycle: " + " -> ".join(cycle + (cycle[0],)))
+
+# 4. Scan every non-test source file in each subdomain and flat sibling file.
+all_subdomains = on_disk | set(declared)
+
+
+def check_file(path, current_subdomain, owner_label, allowed):
+    use_entries, path_refs = extract_refs(path)
+    aliases_by_mod = {}
+    changed = True
+    while changed:
+        changed = False
+        for cur_mod, _line, segs, alias, is_glob, leading_global in use_entries:
+            if leading_global or is_glob or not alias or alias == "_":
+                continue
+            mod_aliases = aliases_by_mod.setdefault(cur_mod, {})
+            resolved = resolve_segs(cur_mod, segs, mod_aliases)
+            if (
+                resolved is not None
+                and len(resolved) <= len(parent_prefix)
+                and parent_prefix[:len(resolved)] == resolved
+            ):
+                if mod_aliases.get(alias) != resolved:
+                    mod_aliases[alias] = resolved
+                    changed = True
+
+    rel_file = os.path.relpath(path, os.getcwd())
+    allowed_desc = ", ".join(sorted(allowed)) if allowed else "none"
+    seen = set()
+
+    for cur_mod, lineno, segs, _alias, is_glob, leading_global in use_entries:
+        if leading_global:
+            continue
+        resolved = resolve_segs(cur_mod, segs, aliases_by_mod.get(cur_mod, {}))
+        if resolved is None:
+            continue
+        if is_glob and resolved == parent_prefix:
+            key = (lineno, "*")
+            if key not in seen:
+                seen.add(key)
+                fails.append(
+                    f"{rel_file}:{lineno}: `{owner_label}` uses wildcard import of `{parent}`, "
+                    f"which imports every sibling subdomain (STD-02 R61)"
+                )
+            continue
+        if len(resolved) > len(parent_prefix) and resolved[:len(parent_prefix)] == parent_prefix:
+            target = resolved[len(parent_prefix)]
+            if target in all_subdomains and target != current_subdomain and target not in allowed:
+                key = (lineno, target)
+                if key not in seen:
+                    seen.add(key)
+                    fails.append(
+                        f"{rel_file}:{lineno}: `{owner_label}` imports undeclared sibling "
+                        f"`{parent}::{target}` (allowed: {allowed_desc}) (STD-02 R61)"
+                    )
+
+    for cur_mod, lineno, segs in path_refs:
+        resolved = resolve_segs(cur_mod, segs, aliases_by_mod.get(cur_mod, {}))
+        if resolved is None:
+            continue
+        if len(resolved) > len(parent_prefix) and resolved[:len(parent_prefix)] == parent_prefix:
+            target = resolved[len(parent_prefix)]
+            if target in all_subdomains and target != current_subdomain and target not in allowed:
+                key = (lineno, target)
+                if key not in seen:
+                    seen.add(key)
+                    fails.append(
+                        f"{rel_file}:{lineno}: `{owner_label}` references undeclared sibling "
+                        f"`{parent}::{target}` (allowed: {allowed_desc}) (STD-02 R61)"
+                    )
+
+
+for name in sorted(on_disk):
+    allowed = declared.get(name, set())
+    sub_dir = os.path.join(parent_dir, name)
+    for dirpath, dirnames, filenames in os.walk(sub_dir):
+        dirnames[:] = [d for d in sorted(dirnames) if d != "tests"]
+        for fn in sorted(filenames):
+            if fn.endswith(".rs"):
+                check_file(os.path.join(dirpath, fn), name, f"{parent}/{name}", allowed)
+
+for flat in flat_files:
+    flat_name = os.path.basename(flat)[:-3]
+    check_file(flat, None, f"{parent}/{flat_name}", set())
+
+for msg in fails:
+    print(f"dependency-direction: {msg}", file=sys.stderr)
+sys.exit(1 if fails else 0)
+PY
+  then
+    fail=1
+  fi
+}
+
+check_subdomain_imports "$CORE" "app" "$APP_SIBLING_IMPORTS"
+check_subdomain_imports "$CORE" "format" "$FORMAT_SIBLING_IMPORTS"
 # An app's rules are pure: no store, no context, no composition (R5).
 for rules in "$CORE"/app/*/rule.rs "$CORE"/app/*/rule; do
   [[ -e "$rules" ]] || continue
