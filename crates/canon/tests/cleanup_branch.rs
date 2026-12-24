@@ -18,7 +18,7 @@ mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::Output;
 
 use support::CommandDeadline;
 use support::script::{copy_script, repo_root};
@@ -223,7 +223,6 @@ fn run_cleanup(fixture: &RepoFixture, cwd: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(cwd)
         .env("TMPDIR", &fixture.tmpdir)
-        .stdin(Stdio::null())
         .output_with_deadline()
         .unwrap()
 }
@@ -1010,7 +1009,6 @@ fn saved_patches_stay_applicable_under_color_and_textconv_config() {
         .env("GIT_CONFIG_VALUE_1", "always")
         .env("GIT_CONFIG_KEY_2", "diff.rot.textconv")
         .env("GIT_CONFIG_VALUE_2", "rev")
-        .stdin(Stdio::null())
         .output_with_deadline()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1107,7 +1105,6 @@ fn assert_backup_survives_tmpdir(fixture: &RepoFixture, tmpdir: &Path, label: &s
         .arg("--confirm")
         .current_dir(&fixture.wt_invoking)
         .env("TMPDIR", tmpdir)
-        .stdin(Stdio::null())
         .output_with_deadline()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1402,7 +1399,6 @@ fn run_cleanup_changing_after_discovery(
         .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
         .env("GIT_COMMITTER_NAME", "test")
         .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-        .stdin(Stdio::null())
         .output_with_deadline()
         .unwrap()
 }
@@ -1629,7 +1625,6 @@ fn confirm_keeps_a_worktree_whose_ignored_files_cannot_be_saved() {
         .current_dir(&fixture.wt_invoking)
         .env("TMPDIR", &fixture.tmpdir)
         .env("CLEANUP_BRANCHES_IGNORED_MAX_BYTES", "15000")
-        .stdin(Stdio::null())
         .output_with_deadline()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
