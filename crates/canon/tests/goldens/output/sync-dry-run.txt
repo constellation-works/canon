@@ -5,6 +5,13 @@ Needs a decision (5)
   STD-02@2 §R1  deviation  its rule changed in v3; re-read docs/decisions.md#todo
   STD-03  retired  its rules moved or ended: STD-03 §R1: STD-01 §R1; STD-03 §R2: CP-1
 Comes along
+  Standards (2)
+    STD-01  v3 -> v4
+    STD-02  v2 -> v4
+  Changelog (2)
+    STD-02  v3  - v3 (2026-04-01): more rules.
+      - run the migration before you sync.
+    STD-02  v4  - v4 (2026-05-01): sharper.
   New and changed rules a script checks (2)
     STD-02 §R1  changed  MUST  checks/todo-item.sh checks it
     STD-02 §R5  new  MUST  checks/new.py checks it

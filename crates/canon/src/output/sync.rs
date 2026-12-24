@@ -128,6 +128,10 @@ pub(crate) struct SyncDeviation {
 ///   STD-02 §R3  changed  SHOULD  no script checks it; compare ...
 ///   STD-02@1 §R1  deviation  its rule changed in v2; re-read docs/d.md#x
 /// Comes along
+///   Standards (1)
+///     STD-02  v1 -> v2
+///   Changelog (1)
+///     STD-02  v2  - v2 (2026-04-01): changed R3.
 ///   New and changed rules a script checks (1)
 ///     STD-02 §R1  changed  MUST  checks/todo-item.sh checks it
 /// ```
@@ -157,6 +161,35 @@ pub(super) fn preview_text(sync: &SyncPayload) -> String {
         };
         format!("{}  retired  its rules moved or ended: {went}", retired.id)
     }));
+    let standards: Vec<String> = sync
+        .standards
+        .iter()
+        .map(|standard| match standard.from {
+            Some(from) => format!("{}  v{from} -> v{}", standard.id, standard.version),
+            None => format!("{}  v{}  newly vendored", standard.id, standard.version),
+        })
+        .collect();
+    let changelog: Vec<String> = sync
+        .changelog
+        .iter()
+        .map(|entry| {
+            let mut lines = entry
+                .text
+                .lines()
+                .map(str::trim_end)
+                .filter(|line| !line.trim().is_empty());
+            let first = lines.next().map_or("", str::trim);
+            let mut item = if first.is_empty() {
+                format!("{}  v{}", entry.id, entry.version)
+            } else {
+                format!("{}  v{}  {first}", entry.id, entry.version)
+            };
+            for line in lines {
+                let _infallible = write!(item, "\n    {line}");
+            }
+            item
+        })
+        .collect();
     let along = |keep: fn(&SyncRule) -> bool| -> Vec<String> {
         sync.rules
             .iter()
@@ -173,6 +206,8 @@ pub(super) fn preview_text(sync: &SyncPayload) -> String {
     list(&mut out, "", "Needs a decision", &decisions);
     out.push_str("Comes along\n");
     for (title, lines) in [
+        ("Standards", standards),
+        ("Changelog", changelog),
         (
             "New and changed rules a script checks",
             along(|rule| rule.scripted),
