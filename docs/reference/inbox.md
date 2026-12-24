@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 ---
 
 # Inbox
@@ -226,7 +226,7 @@ What `canon` saves depends on the command that made the call:
 
 When a command exits non-zero or ends by signal:
 
-- **Decoding and redaction:** Captured stderr is decoded lossily as UTF-8 (replacing invalid byte sequences with U+FFFD) and passed through canon's single redactor before shortening or persistence, masking live `SECRET_VARS` values, `Bearer` tokens, and provider key shapes while keeping ordinary words and identifier substrings.
+- **Decoding and redaction:** Captured stderr is decoded lossily as UTF-8 (replacing invalid byte sequences with U+FFFD) and passed through canon's single redactor before shortening or persistence, masking live `SECRET_VARS` values, `Authorization` header credentials, standalone `Bearer` tokens, and provider key shapes while keeping ordinary words and identifier substrings.
 - **Short single-line stderr:** Empty stderr or a complete single non-empty line up to 256 characters (with no capture overflow or incomplete pipe) is returned inline without a truncation marker and writes no diagnostic file.
 - **Shortened, overflowing, or incomplete stderr:** If stderr has multiple non-empty lines, a first line longer than 256 characters, exceeds the 64 KiB capture cap, or ends before EOF, `canon` keeps a bounded first-line preview (at most 256 characters) and appends an explicit marker that distinguishes display shortening from 64 KiB capture overflow. From a command that writes, the marker names the saved file path for retrieval and never implies bytes beyond the 64 KiB capture cap were saved. From a command that only reads, it says `the rest was not saved because this command only reads` and names no saved path. `status` and `health` report only the error's code.
 - **Retrieval and permissions:** Saved diagnostics are written atomically to `<root>/diagnostics/<YYYYMMDD>T<HHMMSS>-<nanos>Z-<source>-<pid>-<seq>.log` (where `<source>` is `inbox-backend` or `scribe`), with `0700` directory and `0600` file permissions verified through `cw-fs`. Each file opens with capture metadata (`source`, `program`, `outcome`, `captured_bytes`, `capture_cap_bytes`, `capture_overflow`, `capture_complete`, and an explicit cap-overflow note when bytes beyond 64 KiB were discarded) followed by the entire redacted capture within the 64 KiB cap.

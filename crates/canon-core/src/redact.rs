@@ -9,8 +9,8 @@ use cw_app::Env;
 /// What a masked live value or provider key becomes. `from_env` keeps only
 /// values of at least [`MIN_VALUE_CHARS`] characters (`with_values` does not
 /// filter), and a provider key is longer than this, so the mask does not
-/// outgrow either. A bearer token is masked by [`mask_for`] instead, which
-/// cuts this mask to a shorter token.
+/// outgrow either. An `Authorization` header credential or bearer token is
+/// masked by [`mask_for`] instead, which cuts this mask to a shorter token.
 const MASK: &str = "***";
 
 /// A value shorter than this is not masked: a short value is a word, and
