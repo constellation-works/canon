@@ -10,6 +10,7 @@
 #![cfg(unix)]
 #![expect(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "a test sets up fixture files and runs the script in a temp root"
 )]
 
@@ -532,7 +533,7 @@ fn confirm_saves_dirty_worktree_patches_and_removes_selected_items() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let patch_dir = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("Dirty worktree patches saved in: "))
+        .find_map(|line| line.strip_prefix("Worktree backups saved in: "))
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("missing reported patch dir in:\n{stdout}"));
     assert!(
@@ -886,7 +887,7 @@ fn confirm_preserves_staged_only_worktree_in_index() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let patch_dir = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("Dirty worktree patches saved in: "))
+        .find_map(|line| line.strip_prefix("Worktree backups saved in: "))
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("missing reported patch dir in:\n{stdout}"));
     let staged_patch =
@@ -1117,7 +1118,7 @@ fn assert_backup_survives_tmpdir(fixture: &RepoFixture, tmpdir: &Path, label: &s
     let stdout = String::from_utf8_lossy(&out.stdout);
     let patch_dir = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("Dirty worktree patches saved in: "))
+        .find_map(|line| line.strip_prefix("Worktree backups saved in: "))
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("{label}: missing reported patch dir in:\n{stdout}"));
     assert!(
@@ -1528,4 +1529,127 @@ fn confirm_saves_untracked_symlink_to_file_as_a_symlink() {
         fs::read_to_string(verify_wt.join("tracked.txt")).unwrap(),
         "v2 uncommitted\n"
     );
+}
+
+/// Makes Git ignore `patterns` in every worktree of the fixture.
+fn ignore(fixture: &RepoFixture, patterns: &str) {
+    fs::write(fixture.primary.join(".git/info/exclude"), patterns).unwrap();
+}
+
+/// Writes `body` to `path` below `dir`, with its parents.
+fn write_below(dir: &Path, path: &str, body: &str) {
+    let file = dir.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, body).unwrap();
+}
+
+/// The dry run's line for the worktree `name`.
+fn listed(fixture: &RepoFixture, name: &str) -> String {
+    let out = run_cleanup(fixture, &fixture.wt_invoking, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut lines = stdout.lines();
+    lines.find(|line| line.contains(name)).unwrap().to_owned()
+}
+
+#[test]
+fn ignored_files_are_marked_saved_and_recoverable_but_build_output_is_not() {
+    const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "*.local\n-odd\ntarget/\nbuilt/\n");
+    let clean = &fixture.wt_merged;
+    let clean_path = clean.canonicalize().unwrap();
+    write_below(clean, "target/CACHEDIR.TAG", TAG);
+    write_below(clean, "target/debug/out", "rebuildable\n");
+    let line = listed(&fixture, "wt-merged");
+    assert!(line.contains("[clean]"), "build output alone: {line}");
+
+    let kept = [
+        (".env.local", "secret\n"),
+        ("notes/deep file\nname.local", "nested\n"),
+        ("-odd", "a name like an option\n"),
+        ("sub/target/data", "no tag\n"),
+        ("built/CACHEDIR.TAG", "Signature: another\n"),
+    ];
+    for (path, body) in kept {
+        write_below(clean, path, body);
+    }
+    write_below(&fixture.wt_dirty, "beside.local", "beside an edit\n");
+    let line = listed(&fixture, "wt-merged");
+    assert!(line.contains("[IGNORED]"), "{line}");
+    let line = listed(&fixture, "wt-dirty");
+    assert!(line.contains("DIRTY, IGNORED"), "{line}");
+    assert_eq!(fs::read_dir(&fixture.tmpdir).unwrap().count(), 0);
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!clean.exists() && !fixture.wt_dirty.exists());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let not_saved = format!("Not saving build output: {}/target", clean_path.display());
+    assert!(stdout.lines().any(|line| line == not_saved), "{stdout}");
+
+    let restored = fixture.temp.elsewhere("restored");
+    fs::create_dir_all(&restored).unwrap();
+    for hint in ["wt-merged", "wt-dirty"] {
+        let archive = reported_patch_for(&stdout, "Saved ignored files: ", hint);
+        let out = fixture
+            .temp
+            .command("tar")
+            .arg("-xf")
+            .arg(&archive)
+            .current_dir(&restored)
+            .output_with_deadline()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    for (path, body) in kept {
+        let found = fs::read_to_string(restored.join(path)).unwrap();
+        assert_eq!(found, body, "{path}");
+    }
+    assert!(restored.join("beside.local").is_file());
+    assert!(!restored.join("target").exists(), "build output was saved");
+}
+
+#[test]
+fn confirm_keeps_a_worktree_whose_ignored_files_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "*.local\n");
+    let large = fixture.wt_merged.join("large.local");
+    fs::write(&large, vec![b'x'; 20_000]).unwrap();
+    let unreadable = fixture.wt_detached.join("unreadable.local");
+    fs::write(&unreadable, "mine\n").unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("CLEANUP_BRANCHES_IGNORED_MAX_BYTES", "15000")
+        .stdin(Stdio::null())
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("ignored files hold over 15000 bytes"),
+        "{stderr}"
+    );
+    for (kept, file) in [
+        (&fixture.wt_merged, &large),
+        (&fixture.wt_detached, &unreadable),
+    ] {
+        let said = format!(
+            "failed to save ignored files; keeping worktree: {}",
+            kept.canonicalize().unwrap().display()
+        );
+        assert!(stderr.contains(&said), "{stderr}");
+        assert!(file.exists(), "{file:?} is gone");
+    }
+    assert!(!fixture.wt_dirty.exists(), "a savable worktree was kept");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("Saved ignored files"), "{stdout}");
 }

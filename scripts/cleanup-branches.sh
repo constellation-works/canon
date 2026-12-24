@@ -2,13 +2,16 @@
 # Default (dry run): lists every linked worktree and local branch that would
 # be removed (every linked worktree and local branch except the primary and
 # invoking checkouts, main, agent-main and their checked-out branches),
-# marking DIRTY worktrees, UNMERGED worktrees/branches, and orbit/* branches,
-# and changes nothing.
+# marking DIRTY worktrees, worktrees with IGNORED files, UNMERGED
+# worktrees/branches, and orbit/* branches, and changes nothing.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
-# (not deleted), then force-removes the selected worktrees and force-deletes
-# the selected local branches. Before a worktree or branch whose tip is not
+# (not deleted) and its ignored files, which may be user data, as a
+# .ignored.tar beside them, then force-removes the selected worktrees and
+# force-deletes the selected local branches. A directory with a valid
+# CACHEDIR.TAG (Cargo's target/) is build output: it is named and not saved.
+# A worktree whose ignored files cannot be saved is kept and reported. Before a worktree or branch whose tip is not
 # merged into main or agent-main is removed, its tip is pinned under
 # refs/cleanup-backups/<run>/ in the repository and reported with its SHA; when
 # the ref cannot be created the worktree or branch is kept. Each saved patch
@@ -36,14 +39,19 @@ Lists every linked worktree and local branch except the primary and invoking
 checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
-              marking DIRTY, UNMERGED, and ORBIT items; change nothing.
+              marking DIRTY, IGNORED, UNMERGED, and ORBIT items; change nothing.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
-              working-tree) as patch files in a reported directory, pin the
+              working-tree) as patch files in a reported directory, and the
+              files Git ignores as a .ignored.tar beside them, pin the
               tip of every unmerged worktree and branch under
               refs/cleanup-backups/<run>/ (restore with
               `git branch <name> <ref>`), then force-remove selected
               worktrees and force-delete selected local branches
-              (DESTRUCTIVE).
+              (DESTRUCTIVE). A directory with a valid CACHEDIR.TAG, such as
+              Cargo's target/, is build output: it is named, not saved. A
+              worktree is kept when its other ignored files cannot be saved
+              or hold more than CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default
+              268435456).
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -122,16 +130,15 @@ is_merged_commit() {
     return 1
 }
 
-# Porcelain status of a worktree, used as its dirty marker. Untracked files are
-# always listed: `--untracked-files=all` overrides a user's
-# status.showUntrackedFiles=no, which would otherwise hide them from the gates.
-# `--no-optional-locks` stops status from refreshing and writing back the
+# Runs a reading Git command ($2 and on) in worktree $1 and changes nothing
+# there. `--no-optional-locks` stops status from refreshing and writing back the
 # worktree's index when its stat cache is stale; the dry run changes nothing.
 # Git still freshens the mtime of a split index's `sharedindex.*` file on every
 # read, whatever the options, so the mtimes are recorded first and put back
 # afterwards.
-worktree_status() {
+read_worktree() {
     local wt_path=$1
+    shift
     local git_dir=""
     local shared ref
     local -a shared_files=()
@@ -149,13 +156,85 @@ worktree_status() {
         done
     fi
 
-    git --no-optional-locks -C "$wt_path" status --porcelain --untracked-files=all </dev/null || rc=$?
+    git --no-optional-locks -C "$wt_path" "$@" </dev/null || rc=$?
 
     for i in ${shared_files[@]+"${!shared_files[@]}"}; do
         touch -m -r "${shared_refs[i]}" "${shared_files[i]}" 2>/dev/null || true
         rm -f "${shared_refs[i]}"
     done
     return "$rc"
+}
+
+# Porcelain status of a worktree, used as its dirty marker. Untracked files are
+# always listed: `--untracked-files=all` overrides a user's
+# status.showUntrackedFiles=no, which would otherwise hide them from the gates.
+worktree_status() {
+    read_worktree "$1" status --porcelain --untracked-files=all
+}
+
+# Sets ignored_paths to the ignored files of worktree $1 under the pathspecs $2
+# and on. Held in memory, not in a file: TMPDIR may lie inside a worktree
+# removed earlier in this run. NUL becomes \001 so bash keeps it, and pipefail
+# fails the capture when the listing fails.
+list_ignored() {
+    local wt_path=$1
+    shift
+    local listing path
+    ignored_paths=()
+    listing=$(read_worktree "$wt_path" ls-files --others --ignored --exclude-standard -z -- "$@" |
+        tr '\0' '\001') || return 1
+    while IFS= read -r -d $'\001' path; do
+        ignored_paths+=("$path")
+    done <<<"$listing"
+}
+
+# The first bytes of a CACHEDIR.TAG that marks its directory as rebuildable
+# output (https://bford.info/cachedir/). Cargo writes one into target/.
+cachedir_signature="Signature: 8a477f597d28d172789f06886806bc55"
+
+# Sets ignored_paths to the ignored files of worktree $1 that may be user data,
+# and build_dirs to the directories left out because they hold a valid, ignored
+# CACHEDIR.TAG (a regular file that starts with the signature). A target/
+# without one is user data, and a tag in the worktree's root does not count.
+list_saveable_ignored() {
+    local wt_path=$1
+    local tag sig
+    local -a excludes=()
+    build_dirs=()
+    list_ignored "$wt_path" ':(glob)**/CACHEDIR.TAG' || return 1
+    for tag in ${ignored_paths[@]+"${ignored_paths[@]}"}; do
+        [[ "$tag" == */CACHEDIR.TAG && -f "$wt_path/$tag" && ! -L "$wt_path/$tag" ]] || continue
+        sig=$(head -c "${#cachedir_signature}" "$wt_path/$tag" 2>/dev/null | tr -d '\0') || continue
+        [[ "$sig" == "$cachedir_signature" ]] || continue
+        build_dirs+=("${tag%/CACHEDIR.TAG}")
+        excludes+=(":(exclude,literal)${tag%/CACHEDIR.TAG}")
+    done
+    list_ignored "$wt_path" . ${excludes[@]+"${excludes[@]}"}
+}
+
+# Archives ignored_paths of worktree $1 into $2 (restore with `tar -xf` in a
+# checkout). Writes at most one byte over the size limit, and fails when the
+# archive is larger or a file cannot be read.
+save_worktree_ignored() {
+    local wt_path=$1
+    local archive=$2
+    local max=${CLEANUP_BRANCHES_IGNORED_MAX_BYTES:-268435456}
+    local size
+    local -a rcs
+    if [[ ! "$max" =~ ^[1-9][0-9]{0,17}$ ]]; then
+        echo "cleanup-branches: CLEANUP_BRANCHES_IGNORED_MAX_BYTES must be a number of bytes: $max" >&2
+        return 1
+    fi
+    printf '%s\0' "${ignored_paths[@]}" |
+        tar -cf - -C "$wt_path" --null -T - |
+        head -c "$((max + 1))" >"$archive"
+    rcs=("${PIPESTATUS[@]}")
+    size=$(wc -c <"$archive") || return 1
+    if [[ "$size" -gt "$max" ]]; then
+        echo "cleanup-branches: ignored files hold over $max bytes; move them, or raise CLEANUP_BRANCHES_IGNORED_MAX_BYTES" >&2
+        return 1
+    fi
+    [[ "${rcs[*]}" == "0 0 0" ]]
 }
 
 save_worktree_patch() {
@@ -477,6 +556,13 @@ if [[ "$confirm" -eq 0 ]]; then
                 elif [[ -n "$status_out" ]]; then
                     marks+=("DIRTY")
                 fi
+                if [[ "$status_rc" -eq 0 ]]; then
+                    if ! list_saveable_ignored "$wt_path" 2>/dev/null; then
+                        marks+=("UNREADABLE")
+                    elif [[ "${#ignored_paths[@]}" -gt 0 ]]; then
+                        marks+=("IGNORED")
+                    fi
+                fi
 
                 if wt_head=$(git -C "$wt_path" rev-parse --verify -q HEAD </dev/null 2>/dev/null); then
                     if ! is_merged_commit "$wt_head"; then
@@ -560,7 +646,7 @@ pinned_refs=()
 detached_idx=0
 patch_dir=""
 patch_idx=0
-saved_patches=0
+saved_files=0
 
 for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
     wt_path=${wt_paths[i]}
@@ -604,6 +690,16 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         continue
     fi
 
+    if ! list_saveable_ignored "$wt_path"; then
+        echo "cleanup-branches: failed to list ignored files; keeping: $wt_path" >&2
+        failed_items+=("worktree: $wt_path")
+        failures=$((failures + 1))
+        continue
+    fi
+    for build_dir in ${build_dirs[@]+"${build_dirs[@]}"}; do
+        echo "Not saving build output: $wt_path/$build_dir"
+    done
+
     # Pin the checkout's tip before anything is removed. A dirty patch applies
     # against this commit, so it is pinned even when the checkout is clean.
     wt_base=""
@@ -630,11 +726,11 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         continue
     fi
 
-    if [[ -n "$status_out" ]]; then
+    if [[ -n "$status_out" || "${#ignored_paths[@]}" -gt 0 ]]; then
         if [[ -z "$patch_dir" ]]; then
             if ! patch_dir=$(make_surviving_patch_dir); then
                 patch_dir=""
-                echo "cleanup-branches: no backup location outside the selected worktrees; keeping dirty worktree: $wt_path" >&2
+                echo "cleanup-branches: no backup location outside the selected worktrees; keeping worktree: $wt_path" >&2
                 failed_items+=("worktree: $wt_path")
                 failures=$((failures + 1))
                 continue
@@ -644,7 +740,7 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
                 scratch_dir=""
                 rmdir "$patch_dir" 2>/dev/null || true
                 patch_dir=""
-                echo "cleanup-branches: failed to create patch directory; keeping dirty worktree: $wt_path" >&2
+                echo "cleanup-branches: failed to create patch directory; keeping worktree: $wt_path" >&2
                 failed_items+=("worktree: $wt_path")
                 failures=$((failures + 1))
                 continue
@@ -656,24 +752,38 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         patch_prefix="$patch_dir/$(printf '%03d' "$patch_idx")-${safe_label}"
         patch_file="${patch_prefix}.patch"
         staged_patch_file="${patch_prefix}.staged.patch"
-        if ! save_worktree_patch "$wt_path" "$patch_file" "$staged_patch_file"; then
-            rm -f "$patch_file" "$staged_patch_file"
-            echo "cleanup-branches: failed to save uncommitted changes; keeping dirty worktree: $wt_path" >&2
-            failed_items+=("worktree: $wt_path")
-            failures=$((failures + 1))
-            continue
+        ignored_archive="${patch_prefix}.ignored.tar"
+        if [[ -n "$status_out" ]]; then
+            if ! save_worktree_patch "$wt_path" "$patch_file" "$staged_patch_file"; then
+                rm -f "$patch_file" "$staged_patch_file"
+                echo "cleanup-branches: failed to save uncommitted changes; keeping dirty worktree: $wt_path" >&2
+                failed_items+=("worktree: $wt_path")
+                failures=$((failures + 1))
+                continue
+            fi
+            if [[ -s "$staged_patch_file" ]]; then
+                saved_files=$((saved_files + 1))
+                echo "Saved dirty worktree staged patch: $staged_patch_file (worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
+            else
+                rm -f "$staged_patch_file"
+            fi
+            if [[ -s "$patch_file" ]]; then
+                saved_files=$((saved_files + 1))
+                echo "Saved dirty worktree patch: $patch_file (worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
+            else
+                rm -f "$patch_file"
+            fi
         fi
-        if [[ -s "$staged_patch_file" ]]; then
-            saved_patches=$((saved_patches + 1))
-            echo "Saved dirty worktree staged patch: $staged_patch_file (worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
-        else
-            rm -f "$staged_patch_file"
-        fi
-        if [[ -s "$patch_file" ]]; then
-            saved_patches=$((saved_patches + 1))
-            echo "Saved dirty worktree patch: $patch_file (worktree: $wt_path, branch: $label, base: ${wt_base:-none})"
-        else
-            rm -f "$patch_file"
+        if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
+            if ! save_worktree_ignored "$wt_path" "$ignored_archive"; then
+                rm -f "$ignored_archive"
+                echo "cleanup-branches: failed to save ignored files; keeping worktree: $wt_path" >&2
+                failed_items+=("worktree: $wt_path")
+                failures=$((failures + 1))
+                continue
+            fi
+            saved_files=$((saved_files + 1))
+            echo "Saved ignored files: $ignored_archive (worktree: $wt_path, branch: $label; restore with tar -xf in a checkout)"
         fi
     fi
 
@@ -722,8 +832,8 @@ fi
 if [[ "${#pinned_refs[@]}" -gt 0 ]]; then
     echo "Unmerged tips preserved under: $recovery_ns/ (restore with: git branch <name> <ref>)"
 fi
-if [[ "$saved_patches" -gt 0 ]]; then
-    echo "Dirty worktree patches saved in: $patch_dir"
+if [[ "$saved_files" -gt 0 ]]; then
+    echo "Worktree backups saved in: $patch_dir"
 elif [[ -n "$patch_dir" ]]; then
     rmdir "$patch_dir" 2>/dev/null || true
 fi
