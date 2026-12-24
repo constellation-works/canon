@@ -451,7 +451,7 @@ impl Refusal {
     }
 }
 
-/// Parse `canon.toml` for a format 1 command such as `adopt` or `amend`. Read each table's format
+/// Parse `canon.toml` for a format 1 command such as `foresight list`. Read each table's format
 /// before its fields are parsed strictly, so a later format's new keys are
 /// reported as the format, not as unknown keys. `[canon]` is read first;
 /// `[adopt]`'s `format` may be absent, which means [`FORMAT`].

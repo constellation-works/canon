@@ -1,4 +1,8 @@
-use crate::format::adopt::{Change, Citation, change, lint, parse_citation};
+//! The splice and lint of `[adopt]` as pure functions over its text.
+//!
+//! STD-04 R23: comma, comment and layout cases are text tables; a command needs a repo per case.
+
+use crate::format::adopt::{self, Change, Citation, Refusal, lint, parse_citation};
 use crate::format::config;
 
 const DECLARED: &str = "\
@@ -16,6 +20,16 @@ path = \"docs/standards\"
 
 fn ids(list: &[&str]) -> Vec<String> {
     list.iter().map(|&id| id.to_owned()).collect()
+}
+
+/// The new text, a new table in the first format.
+fn change(
+    text: Option<&str>,
+    change: Change,
+    ids: &[String],
+    canon: Option<&str>,
+) -> Result<String, Refusal> {
+    adopt::change(text, change, ids, canon, config::FORMAT).map(|edited| edited.text)
 }
 
 fn codes(text: &str) -> Vec<&'static str> {

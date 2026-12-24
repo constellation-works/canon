@@ -5,7 +5,9 @@
 //! mirror, which it fetches only when there is none, and refuses one the
 //! canon does not offer; `--list` shows the ones it does and writes nothing
 //! anywhere; a change is audited; and `canon lint` then validates the
-//! declaration, beside a canon's own table too.
+//! declaration, beside a canon's own table too. A format 2 table is edited
+//! the same way, a change that would give it a lint error is refused, and a
+//! new table takes the canon's format.
 #![cfg_attr(
     test,
     allow(
@@ -48,6 +50,34 @@ standards = [
 
 [adopt.gates]
 \"STD-01 §R5\" = \"make cli-contract\"
+";
+
+/// A format 2 adopter that hosts a format 2 canon, with a deviation from
+/// STD-01 and a decline of STD-09.
+const DECLARED_TWO: &str = "\
+[canon]
+format = 2
+name = \"team\" # its own table stays
+
+# What it adopts.
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [
+  \"STD-01\", # cli
+  \"STD-02\",
+]
+
+[[adopt.deviation]]
+rule = \"STD-01@3 §R5\"
+decision = \"docs/decisions.md#cli\"
+
+# Not for us.
+[[adopt.declined]]
+standard = \"STD-09\"
+version = 1
+reason = \"a draft\"
+decision = \"docs/decisions.md#draft\"
 ";
 
 /// The goldens folder.
@@ -183,6 +213,104 @@ fn adopt_edits_only_the_list_and_keeps_every_other_byte() {
             "   # cli\n  \"STD-02\" \n"
         )
     );
+}
+
+#[test]
+fn a_format_two_record_changes_only_its_list_and_takes_no_new_lint_error() {
+    let fx = Fixture::new();
+    canon(&fx, "canon", &[URL]);
+    let dir = repo(&fx, "repo", Some(DECLARED_TWO));
+
+    let added = run_in(&fx, &dir, &["adopt", "STD-05"]);
+
+    assert_eq!(added.status.code(), Some(0), "{}", text(&added.stderr));
+    assert!(!text(&added.stderr).contains("warning:"));
+    assert_eq!(
+        config(&dir),
+        DECLARED_TWO.replace("  \"STD-02\",\n", "  \"STD-02\", \"STD-05\",\n")
+    );
+
+    // A deviation that names a dropped standard is a lint warning.
+    std::fs::write(dir.join("canon.toml"), DECLARED_TWO).unwrap();
+    let removed = run_in(&fx, &dir, &["adopt", "--remove", "STD-01"]);
+
+    let said = text(&removed.stderr);
+    assert_eq!(removed.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("warning: not_adopted: canon.toml: [[adopt.deviation]] names STD-01"),
+        "{said}"
+    );
+    assert_eq!(
+        config(&dir),
+        DECLARED_TWO.replace("  \"STD-01\", # cli\n", "   # cli\n")
+    );
+
+    // Adopting what the record declines is a lint error: nothing is written.
+    let before = config(&dir);
+    let refused = run_in(&fx, &dir, &["adopt", "STD-05", "STD-09", "--json"]);
+
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
+    let error = json(&refused.stderr);
+    assert_eq!(error["code"], "declined_invalid", "{error}");
+    assert_eq!(config(&dir), before);
+
+    // An error the record already had does not block another change.
+    let broken = DECLARED_TWO.replace("[\n  \"STD-01\"", "[\n  \"STD-09\", \"STD-01\"");
+    std::fs::write(dir.join("canon.toml"), &broken).unwrap();
+    let kept = run_in(&fx, &dir, &["adopt", "STD-05"]);
+
+    assert_eq!(kept.status.code(), Some(0), "{}", text(&kept.stderr));
+}
+
+#[test]
+fn a_new_table_takes_the_format_of_its_canon_and_passes_sync_check_and_lint() {
+    let fx = Fixture::new();
+    let source = fx.elsewhere("canon");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &source,
+    );
+    fx.git(&source, &["init", "-q", "-b", "main"]);
+    fx.git(&source, &["add", "-A"]);
+    fx.git(&source, &["commit", "-q", "-m", "canon"]);
+    fx.serve(URL, &source);
+    let dir = repo(&fx, "new", None);
+    std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+    fx.git(&dir, &["init", "-q"]);
+
+    let out = run_in(
+        &fx,
+        &dir,
+        &["adopt", "STD-01", "STD-02", "--canon-url", URL],
+    );
+
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("has no profile, so every part applies")
+            && said.contains("for the profile key(s) rust;")
+            && said.contains("[adopt] profile narrows what applies"),
+        "{said}"
+    );
+    assert_eq!(
+        config(&dir),
+        format!("[adopt]\nformat = 2\ncanon = \"{URL}\"\nstandards = [\"STD-01\", \"STD-02\"]\n")
+    );
+    for args in [&["sync"][..], &["check"], &["lint"]] {
+        let out = run_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+
+    // A later change joins the table and says nothing of a profile.
+    let later = run_in(&fx, &dir, &["adopt", "--remove", "STD-02"]);
+    assert_eq!(later.status.code(), Some(0), "{}", text(&later.stderr));
+    assert!(!text(&later.stderr).contains("profile"));
 }
 
 #[test]
@@ -707,6 +835,8 @@ fn a_canon_no_mirror_can_hold_is_adopted_from_unchecked_and_not_listed() {
         let said = text(&added.stderr);
         assert!(said.contains("STD-55 not checked"), "{said}");
         assert!(config(&dir).contains("STD-55"));
+        // Its format is unknown, so the new table is format 1.
+        assert!(!config(&dir).contains("format"), "{url}");
         assert_eq!(calls, "", "{url}");
     }
     assert_eq!(mirrors(&fx), 0);

@@ -30,7 +30,14 @@ and says so; --list only reads, so run 'canon fetch' first, with --canon-url
 when there is no [adopt] table. 'canon fetch' also brings a mirror up to
 date. An id the canon lacks or retired is refused. A canon at a local path
 or a file:// URL has no mirror: ids are added unchecked, with a warning, and
---list is refused. --remove reads no canon.";
+--list is refused. --remove reads no canon.
+
+Format 1 and 2 [adopt] tables are edited alike. A change that would give the
+table a 'canon lint' error, such as adding a declined standard, is refused
+and writes nothing; a new lint warning is printed. A new table takes the
+canon's format, or format 1 when the canon has no mirror. A new format 2
+table has no profile, so every part applies; a notice names the profile keys
+whose detect globs match the repository.";
 
 /// Arguments to `adopt`, and the `adopt` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -153,6 +160,8 @@ fn output(outcome: Outcome) -> Output {
             standards,
             created,
             checked,
+            warnings,
+            detected,
         } => {
             let root = root.display().to_string();
             let (verb, change) = match change {
@@ -177,6 +186,9 @@ fn output(outcome: Outcome) -> Output {
             if let Some(url) = &fetched_from {
                 notice.push_str(&format!("; {}", fetched(url)));
             }
+            if let Some(keys) = &detected {
+                notice.push_str(&format!("; {}", unprofiled(keys)));
+            }
             let mut output = Output::new(Payload::Adopt(AdoptPayload {
                 root,
                 change: change.to_owned(),
@@ -187,6 +199,11 @@ fn output(outcome: Outcome) -> Output {
             }));
             output.notice = Some(notice);
             output.warnings.extend(warning);
+            output.warnings.extend(
+                warnings
+                    .into_iter()
+                    .map(|finding| format!("{}: {}", finding.code, finding.message)),
+            );
             output
         }
         Outcome::Listed {
@@ -226,6 +243,23 @@ fn output(outcome: Outcome) -> Output {
 /// What a run that filled the canon's first mirror says.
 fn fetched(url: &str) -> String {
     format!("fetched the canon {url} into the data directory")
+}
+
+/// What a run that started a format 2 table says of its profile, given the
+/// keys whose `detect` globs match the repository.
+fn unprofiled(keys: &[String]) -> String {
+    let matched = if keys.is_empty() {
+        "no profile key's detect globs match this repository".to_owned()
+    } else {
+        format!(
+            "detect globs match this repository for the profile key(s) {}",
+            keys.join(", ")
+        )
+    };
+    format!(
+        "the new format 2 [adopt] table has no profile, so every part applies; {matched}; \
+         [adopt] profile narrows what applies"
+    )
 }
 
 /// The warning for ids written without reading their canon. The URL is left

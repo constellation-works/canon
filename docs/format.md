@@ -114,7 +114,8 @@ deviation is a recorded decision not to follow one rule here.
 | `[adopt.gates]` | A map from a citation `STD-nn §Rn` to the command or CI job that enforces that `local` rule here (section 4) |
 | `[[adopt.deviation]]` | One table per deviation, with `rule` (`STD-nn@<version> §Rn`) and `decision` (a path, optionally with an `#anchor`, to the decision in this repository's design docs) |
 
-`canon adopt` edits `standards` and nothing else.
+`canon adopt` edits `standards` and nothing else; it writes the other keys only in a table it
+starts ([reference/adopt.md](reference/adopt.md#a-new-table)).
 
 #### What `lint` and `check` report for `[adopt]`
 
@@ -815,10 +816,12 @@ format 2 with `[canon] format = 2`, and an adopter with `[adopt] format = 2`.
 
 ### 9.1 Who reads format 2
 
-The `lint`, `resolve`, `sync`, `fetch`, `check`, `status` and `certify` commands read formats 1 and 2.
+The `lint`, `resolve`, `sync`, `fetch`, `check`, `status`, `certify` and `adopt` commands read formats 1 and 2.
 
 `amend` edits a canon of either format, with the operations [reference/amend.md](reference/amend.md#amend) lists
-under *Amend* for each. Its `create`, and `upkeep` and `adopt`, still write format 1 only.
+under *Amend* for each. Its `create`, and `upkeep`, still write format 1 only.
+`adopt` edits `[adopt] standards` in either format, and starts a new table in the format of the
+canon it names ([reference/adopt.md](reference/adopt.md#a-new-table)).
 
 #### Name lookup in `gap` and `inbox`
 

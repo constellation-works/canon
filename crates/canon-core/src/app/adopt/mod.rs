@@ -6,7 +6,8 @@
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The flows are `declare.rs` and `list.rs`; both read the canon
 //! through `canon.rs`, and `rule.rs` decides which ids it offers. The edit
-//! itself is `format::adopt::change`, a pure function over the file's text.
+//! itself is `format::adopt::change`, a pure function over the file's text,
+//! which also refuses a change that would give the table a lint error.
 
 mod canon;
 mod declare;
@@ -25,7 +26,7 @@ use crate::app::sync::Refusal as CanonRefusal;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::adopt::Refusal;
 
-pub use crate::format::adopt::Change;
+pub use crate::format::adopt::{Change, Finding};
 
 /// What the `adopt` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +110,11 @@ pub enum Outcome {
         created: bool,
         /// Whether the ids were looked up in the canon.
         checked: Checked,
+        /// The lint warnings the change causes.
+        warnings: Vec<Finding>,
+        /// For a new format 2 table, the profile keys whose `detect` globs
+        /// match the repository; `None` for any other change.
+        detected: Option<Vec<String>>,
     },
     /// The canon's standards were listed; the repository was not written.
     Listed {
@@ -199,9 +205,10 @@ impl Error {
             Self::Refused { refusal, .. } => match refusal {
                 Refusal::Config(_) | Refusal::Unsupported(_) => Kind::Config,
                 Refusal::Invalid(_) | Refusal::NoIds | Refusal::CanonUrlWithRemove => Kind::Usage,
-                Refusal::NotDeclared | Refusal::Duplicate(_) | Refusal::NotAdopted(_) => {
-                    Kind::Refused
-                }
+                Refusal::NotDeclared
+                | Refusal::Duplicate(_)
+                | Refusal::NotAdopted(_)
+                | Refusal::Lint(_) => Kind::Refused,
             },
             Self::Canon { refusal, .. } => refusal.kind(),
             Self::NotFetched { .. } => Kind::Refused,

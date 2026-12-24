@@ -35,7 +35,7 @@ canon adopt --remove STD-03 STD-04
 
 `adopt` edits only `canon.toml` and vendors nothing; run `canon sync` afterwards to copy the standards into your repository.
 
-`adopt` edits format 1 only; `--list` reads formats 1 and 2. When adding or removing ids, it refuses a `canon.toml` whose `[adopt]` or `[canon]` table declares `format = 2` (`format_unsupported`); edit `[adopt] standards` in that file by hand.
+`adopt` reads formats 1 and 2, in `[adopt]` and in `[canon]`, and edits both formats of `[adopt]` the same way. It edits only `[adopt]`: a `[canon]` table in the same file keeps its bytes, and an existing `[adopt]` table keeps its format.
 
 ### Adopt flags and MCP input
 
@@ -67,17 +67,31 @@ An added id the canon does not have is refused with `standard_unknown`, naming t
 
 ### How adopt edits canon.toml
 
-All requested ids change or none do. In an existing `[adopt]` table, only the bytes inside `standards` change: added ids append after the last element, and removed ids leave along with their comma. Without a table, `--canon-url` appends a new one, creating `canon.toml` if it is missing.
+All requested ids change or none do. In an existing `[adopt]` table, only the bytes inside `standards` change: added ids append after the last element, and removed ids leave along with their comma. Without a table, `--canon-url` appends a new one, creating `canon.toml` if it is missing ([A new table](#a-new-table)).
 
 Comments, key order and layout everywhere else stay untouched, including comments inside the `standards` array. `adopt` parses the new text back before replacing `canon.toml` whole by staging and renaming it, preserving its file mode.
 
-`adopt` checks each id's form (`STD-nn`), that no id is repeated in the request, and that an existing `canon.toml` parses. Adding an id that is already declared fails with `standard_duplicate`; removing an id that is not declared fails with `standard_not_adopted`. These checks run before any fetch. Run [canon lint](lint.md) next to validate the declaration ([format.md §2.2](../format.md#22-adopt)); for a format 1 record, `lint` does not read the vendored copy.
+`adopt` checks each id's form (`STD-nn`), that no id is repeated in the request, and that an existing `canon.toml` parses. Adding an id that is already declared fails with `standard_duplicate`; removing an id that is not declared fails with `standard_not_adopted`. These checks run before any fetch.
+
+`adopt` also lints the `[adopt]` table before and after the change, with the checks [`canon lint`](lint.md) makes of the table itself ([format.md §2.2](../format.md#22-adopt)):
+
+- An error that only the new table has refuses the change with that error's code, before any fetch, and writes nothing. For example, adding a standard that a `[[adopt.declined]]` without a `subgroup` declines is refused with `declined_invalid`.
+- A warning that only the new table has is printed on stderr, and the change is written. For example, dropping a standard that a deviation, bind, gate or subgroup decline still names warns `not_adopted`. Through the [MCP server](mcp.md), this warning goes to the server's log and is not in the tool result.
+- A problem the table already had does not block the change.
+
+`adopt` does not run the rest of `lint`. Its other checks of a format 2 record read the files beside it against parts of the record that `adopt` does not edit in an existing table. Run `canon lint` next to see every problem; for a format 1 record, `lint` does not read the vendored copy.
+
+#### A new table
+
+A new table takes the format of the canon it names: a format 2 canon gives `format = 2`, and a format 1 canon gives a table with no `format` key, which means format 1. A canon that has no mirror, such as one at a local path or a `file://` URL, is not read, so its table is format 1.
+
+A new format 2 table has no `profile`, so every part of each adopted standard applies. A notice on stderr names the profile keys of the canon's `vocabulary.toml` whose `detect` globs match a file in the repository, or says that none does, and that `[adopt] profile` narrows what applies. A `profile` you write should list the matched keys: they bind with or without it, and `lint` reports each one it leaves out (`profile_undeclared`). The notice is not in the `--json` payload or the MCP tool result. If that canon's `vocabulary.toml` is missing or invalid, `adopt` refuses with `canon_invalid` and writes nothing.
 
 `canon sync` resolves each id again, against the canon commit it vendors, and refuses an unknown id (`standard_unknown`) or an id that a format 1 canon retired (`standard_retired`), writing nothing. Run [canon check](check.md) to verify the vendored copy's integrity.
 
 ### Adopt locking and concurrent edits
 
-`adopt` reads the canon, and fetches it when needed, without a lock. Then it makes a nonblocking attempt to take an exclusive lock on the repository directory, reads `canon.toml` again and holds the lock through the write. If the lock is held, `adopt` fails with `concurrent_edit`. It fails the same way if `[adopt] canon` came to name another canon than the one the ids were checked against. `--list` takes no lock, is not audited, and works when the data directory is read-only.
+`adopt` reads the canon, and fetches it when needed, without a lock. Then it makes a nonblocking attempt to take an exclusive lock on the repository directory, reads `canon.toml` again and holds the lock through the write. If the lock is held, `adopt` fails with `concurrent_edit`. It fails the same way if `[adopt] canon` came to name another canon than the one the ids were checked against, or if the `[adopt]` table they were to join is gone. `--list` takes no lock, is not audited, and works when the data directory is read-only.
 
 Other holders of that lock include another `adopt` on the same repository (even across different Canon [data directories](settings.md)), a `sync` while it compares and writes, and a `check` during its locked pin recheck and stamp before or after `check.sh` runs.
 
@@ -125,6 +139,7 @@ Every refusal below leaves `canon.toml` unchanged:
 | `path_link` | 1 | `canon.toml` is a symbolic link |
 | `concurrent_edit` | 1 | Repository lock is held or `canon.toml` changed before rename |
 | `config_invalid` | 1 | Existing `canon.toml` does not parse, its `standards` cannot be edited in place, or a new table's `--canon-url` is blank or holds a control character |
+| Lint code, such as `declined_invalid` | 1 | The change would give the `[adopt]` table a lint error it did not have |
 | `standard_unknown` | 1 | An added id is not in the canon at the mirror's default commit |
 | `standard_retired` | 1 | The canon retired an added id |
 | `canon_not_fetched` | 1 | `--list` for a canon that has no mirror yet |
@@ -134,10 +149,10 @@ Every refusal below leaves `canon.toml` unchanged:
 | `git_failed` | 1 | The first fetch failed, or git could not read the mirror |
 | `mirror_mismatch` | 1 | The mirror has no single `remote.origin.url` matching the canon's URL |
 | `rev_unknown` | 1 | The mirror has no default commit |
-| `canon_invalid` | 1 | The canon's default commit lacks `canon.toml`, `[canon]` or its standards directory |
+| `canon_invalid` | 1 | The canon's default commit lacks `canon.toml`, `[canon]` or its standards directory, or a new table's format 2 canon has a missing or invalid `vocabulary.toml` |
 | Lint code | 1 | `--list` read an `[adopt]` declaration `canon lint` rejects |
 | `canon_url_invalid` | 2 | The declared canon URL, or a new table's `--canon-url`, starts with `-`, embeds credentials, escapes its authority or names a remote helper |
-| `format_unsupported` | 1 | Adding or removing ids when `[adopt]` or `[canon]` declares a format other than 1; with `--list`, a format this tool does not read, there or in the canon |
+| `format_unsupported` | 1 | `[adopt]` or `[canon]` declares a format this tool does not read; when adding ids or with `--list`, also the canon's |
 | `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl`; not for `--list` |
 
 ## Fetch and sync
