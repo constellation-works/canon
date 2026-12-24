@@ -99,10 +99,10 @@ pub(super) fn run<R>(
 }
 
 /// The app's outcome as the payload every output mode renders. The notice
-/// names what was changed (STD-01 R30); each changelog entry, added or
-/// added, changed or removed check script and deviation to re-read is a warning, so the
-/// reader of the sync's PR sees them. A preview's text holds these itself,
-/// so it warns of nothing.
+/// names what was changed (STD-01 R30); each retired standard, changelog
+/// entry, added, changed or removed check script, and deviation to re-read
+/// is a warning, so the reader of the sync's PR sees them. A preview's
+/// text holds all four itself, so it warns of nothing.
 fn output(outcome: Outcome) -> Output {
     match outcome {
         Outcome::Synced {

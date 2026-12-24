@@ -173,7 +173,7 @@ fn evolve(repos: &Repos) {
     edit(
         &two.join("CHANGELOG.md"),
         "- v2",
-        "- v3 (2026-04-01): more rules.\n- v2",
+        "- v3 (2026-04-01): more rules.\n  - run the migration before you sync.\n- v2",
     );
     write(
         &two.join("checks/new.py"),
@@ -376,13 +376,32 @@ fn a_rule_whose_part_the_canon_put_in_force_needs_a_decision_with_its_text_uncha
 #[test]
 fn a_first_sync_and_a_step_back_list_what_they_bring() {
     let repos = Repos::new("[\"cli\"]", "");
+    let first_shown = repos.run(&["--dry-run"]);
     let first = repos.json(&["--dry-run"]);
     repos.json(&[]);
     evolve(&repos);
     repos.json(&[]);
 
+    let back_shown = repos.run(&["--dry-run", "--to", "HEAD~2"]);
     let back = repos.json(&["--dry-run", "--to", "HEAD~2"]);
 
+    assert!(
+        first_shown.status.success(),
+        "{}",
+        text(&first_shown.stderr)
+    );
+    let first_stdout = text(&first_shown.stdout);
+    assert!(
+        first_stdout.contains("STD-01  v3  newly vendored")
+            && first_stdout.contains("STD-02  v2  newly vendored"),
+        "{first_stdout}"
+    );
+    assert!(back_shown.status.success(), "{}", text(&back_shown.stderr));
+    let back_stdout = text(&back_shown.stdout);
+    assert!(
+        back_stdout.contains("STD-01  v4 -> v3") && back_stdout.contains("STD-02  v4 -> v2"),
+        "{back_stdout}"
+    );
     assert_eq!(
         verdicts(&first),
         [
