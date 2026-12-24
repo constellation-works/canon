@@ -4,7 +4,7 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 ---
 
 # Using canon
@@ -131,7 +131,7 @@ In an Orbit workspace, the canon Orbit adapter adds intake and the inbox bridge;
 | `canon sync --mirrors` or `canon.sync` refuses with `canon_not_fetched` or `canon_commit_not_fetched` | The host's mirror is missing or older than the commit. Land the change in the canon if you have not, run `canon fetch` on that host, then sync again. |
 | `canon sync` refuses with `canon_source_unreadable` | Git could not read the canon's URL with your credentials (needed even with `--canon`). Restore read access to the URL, then run `canon sync` again. |
 | An Orbit standards task stopped because its run could not read a private canon | Do not edit `docs/standards/` by hand or give the task credentials, a canon clone, or wider access. Run the `canon.sync` preflight from the workspace and follow its hold's route on the host, or re-pin natively yourself; see [A task already blocked on the source](../plugin/.orbit-plugin/README.md#a-task-already-blocked-on-the-source). `canon.drift` files a sync task only after that preflight is ready, and holds an unstarted one until then. |
-| `canon sync` refuses with `shallow_clone` | The canon clone is shallow, so ancestry cannot be proved. Run `git fetch --unshallow` in that clone, then run `canon sync` again. |
+| `canon sync` refuses with `shallow_clone` | The clone canon reads is shallow, so ancestry cannot be proved. The refusal names it: the canon clone, or with `--mirrors` the mirror in that directory. Run `git fetch --unshallow` in the canon clone; for a mirror, complete the source first if it is itself shallow, then remove that directory and run `canon fetch` on that host. Then run `canon sync` again. |
 | `status` says a repository is current, but it isn't | `status` fetches nothing. Check the adopter's `fetched` time in `canon status --json`, then run `git fetch` in that clone. |
 | A permission refusal on a file | Follow the remedy in the error. Canon keeps its own data directory and files owner-only. |
 | The skill or MCP tools do not show up | Run `canon setup` again and open a new chat. |

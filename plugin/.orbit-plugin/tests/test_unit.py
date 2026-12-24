@@ -393,6 +393,31 @@ class SyncPreflight(unittest.TestCase):
         timed_out = sync.hold("program_timeout", "slow", True, "a" * 40, "/srv/canon")
         self.assertIn("within %d s" % sync.PREFLIGHT_TIMEOUT, timed_out["route"])
 
+    def test_a_shallow_clone_with_canon_mirrors_routes_to_the_mirror(self):
+        hold = sync.hold("shallow_clone", "the mirror is a shallow clone", False, "a" * 40,
+                         "/srv/canon", "/srv/mirrors/canons")
+        self.assertIn("/srv/mirrors/canons", hold["route"])
+        self.assertIn("canon fetch", hold["route"])
+        self.assertIn("canon.drift", hold["route"])
+        self.assertNotIn("/srv/canon", hold["route"])
+        self.assertIn("If the source is itself shallow", hold["route"])
+        self.assertIn("never edit docs/standards by hand", hold["route"])
+        other = sync.hold("rev_unknown", "no such commit", False, "b" * 40, "/srv/canon",
+                          "/srv/mirrors/canons")
+        self.assertIn("git -C /srv/canon fetch origin", other["route"])
+
+    def test_a_shallow_mirror_hold_from_the_preflight_names_the_mirror(self):
+        ctx = mock.MagicMock(config={"canon_mirrors": "/srv/mirrors/canons"},
+                             workspace_root="/srv/repo")
+        ctx.now.return_value = 0
+        refused = ToolError("shallow_clone", "the mirror /srv/mirrors/canons/c is a shallow clone")
+        with mock.patch.object(sync, "staged_sync", side_effect=refused):
+            record = sync.preflight(ctx, "/srv/canon", "a" * 40)
+        self.assertFalse(record["ready"])
+        self.assertEqual(record["hold"]["code"], "shallow_clone")
+        self.assertIn("/srv/mirrors/canons", record["hold"]["route"])
+        self.assertNotIn("git -C /srv/canon", record["hold"]["route"])
+
     def test_the_request_takes_a_boolean_preflight(self):
         request = schema.load("sync.request")
         self.assertEqual(schema.validate(request, {"preflight": True}), [])

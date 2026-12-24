@@ -506,7 +506,11 @@ fn confirmed(
             commit,
             fetched: found.fetched,
         }),
-        None => Err(Refusal::Shallow { url, commit }),
+        None => Err(Refusal::MirrorShallow {
+            url,
+            commit,
+            mirror: mirror.path().display().to_string(),
+        }),
     })
 }
 

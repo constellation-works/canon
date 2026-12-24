@@ -3025,7 +3025,10 @@ fn a_shallow_clone_that_cannot_show_the_pin_on_its_source_never_calls_it_unpubli
     assert_eq!(refusal["code"], "shallow_clone", "{refusal}");
     let message = refusal["error"].as_str().unwrap_or_default();
     assert!(message.contains(&first), "names the commit: {message}");
-    assert!(message.contains("shallow"), "{message}");
+    assert!(
+        message.contains("the canon clone is shallow"),
+        "without --mirrors the refusal names the canon clone: {message}"
+    );
     assert!(!message.contains("is not on"), "{message}");
     assert_eq!(after_refusal, before, "the undecided sync wrote");
     assert_eq!(whole, Some(0), "{synced}");
@@ -3033,6 +3036,99 @@ fn a_shallow_clone_that_cannot_show_the_pin_on_its_source_never_calls_it_unpubli
     // A tip the source advertises is proven on it, shallow or not.
     assert_eq!(tip, Some(0), "{at_tip}");
     assert_eq!(at_tip["commit"], later.as_str(), "{at_tip}");
+}
+
+#[test]
+fn a_shallow_mirror_that_cannot_show_the_pin_is_named_as_the_mirror() {
+    let fx = Fixture::new();
+    let (upstream, first) = canon(&fx);
+    // The source moves on, so the default branch's tip is a commit the
+    // depth-one mirror holds while `first` is cut off from its history.
+    std::fs::write(upstream.join("NOTES.md"), "second\n").unwrap();
+    let later = commit(&fx, &upstream, "later");
+    // The --canon clone is complete, so only the mirror is shallow.
+    let full = fx.elsewhere("full");
+    fx.git(
+        fx.base(),
+        &[
+            "clone",
+            "-q",
+            &upstream.display().to_string(),
+            &full.display().to_string(),
+        ],
+    );
+    let url = served(&fx, "canon", &upstream);
+    let dir = adopter_of(&fx, "repo", &url, &["STD-01"]);
+    let mirror = PathBuf::from(fetched(&fx, &dir)["mirror"].as_str().unwrap());
+    let stamp = std::fs::read_to_string(mirror.join(".canon-fetched")).unwrap();
+    // A mirror `canon fetch` made is whole; this one is a depth-one clone of
+    // the source, declared at the same URL, with the stamp a fetch wrote.
+    std::fs::remove_dir_all(&mirror).unwrap();
+    fx.git(
+        fx.base(),
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--depth",
+            "1",
+            &format!("file://{}", upstream.display()),
+            &mirror.display().to_string(),
+        ],
+    );
+    fx.git(&mirror, &["config", "remote.origin.url", &url]);
+    std::fs::write(mirror.join(".canon-fetched"), &stamp).unwrap();
+    let mirrors = fx.root().join("canons");
+    let sync = |to: &str| {
+        run_in(
+            &fx,
+            &dir,
+            &[
+                "sync",
+                "--json",
+                "--canon",
+                &full.display().to_string(),
+                "--mirrors",
+                &mirrors.display().to_string(),
+                "--to",
+                to,
+            ],
+        )
+    };
+
+    let out = sync(&first);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let refusal: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(refusal["code"], "shallow_clone", "{refusal}");
+    let message = refusal["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(&mirror.display().to_string()),
+        "names the mirror that is shallow: {message}"
+    );
+    assert!(
+        !message.contains("the canon clone is shallow"),
+        "the --canon clone is complete and is not the shallow one: {message}"
+    );
+    // A fetch clones whole, so a shallow source is the likely cause, and
+    // fetching from it again would change nothing.
+    assert!(message.contains("source is itself shallow"), "{message}");
+    assert!(message.contains("canon fetch"), "{message}");
+    assert!(!dir.join("docs").exists(), "a refusal wrote the adopter");
+
+    // The mirror still proves a tip it holds.
+    let out = sync(&later);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let synced: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(synced["commit"], later.as_str(), "{synced}");
+
+    // The remedy the refusal names: remove that mirror and fetch it again,
+    // which clones the source whole, so the older commit is proven too.
+    std::fs::remove_dir_all(&mirror).unwrap();
+    fetched(&fx, &dir);
+    let out = sync(&first);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let whole: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(whole["commit"], first.as_str(), "{whole}");
 }
 
 /// Copy the directory tree `from` to `to`.
