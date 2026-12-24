@@ -4,7 +4,7 @@ reader: Developers and operators connecting an MCP client to canon.
 question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 ---
 
 # MCP server
@@ -67,13 +67,15 @@ Each tool accepts its command's arguments as JSON fields and returns the same JS
 
 ## Errors, warnings and auditing
 
-The `writes` annotation says a tool may change state, including through external scripts the client cannot see. It does not decide whether Canon appends an audit record: each command decides that itself ([Audit log](settings.md#audit-log)). A `writes` tool appends an audit record, a `started` line before it runs and an `outcome` line after it finishes, with `surface` set to `mcp` and the client's name as `self_reported_actor`, except `check`:
+The `writes` annotation says a tool may change state, including through external scripts the client cannot see. It does not decide whether Canon appends an audit record: each command decides that itself ([Audit log](settings.md#audit-log)). A `writes` tool appends an audit record, a `started` line before it runs and an `outcome` line after it finishes, with `surface` set to `mcp` and the client's name as `self_reported_actor`, except for the calls listed below:
 
 - **`check`** runs vendored `check.sh` scripts, so it is annotated `writes`. Canon writes nothing for it and appends no audit line.
+- **`sync` with `dry_run: true`** is a `writes` call that previews a sync. It writes nothing in the repository (it may add objects to the mirror or `--canon` clone), runs no script of the canon, and appends no audit line, so it never fails with `audit_start_failed` ([Previewing a sync](adopt.md#previewing-a-sync)).
+- **`adopt` with `list: true`** is a `writes` call that lists the standards a canon offers. It takes no lock, works when the data directory is read-only, and appends no audit line, so it never fails with `audit_start_failed` ([Adopt locking and concurrent edits](adopt.md#adopt-locking-and-concurrent-edits)).
 - **`status`** is a read-only tool and appends no audit line.
 
 A `reads` tool appends nothing. The two audit failures below apply only to audited calls:
 
-- **Audit start failure:** if an audited call's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`. `check` and every `reads` tool never write that line, so they cannot fail this way.
+- **Audit start failure:** if an audited call's `started` line cannot be written to `audit.jsonl`, the tool runs nothing and fails with `audit_start_failed`. `check`, `sync` with `dry_run`, `adopt` with `list`, and every `reads` tool never write that line, so they cannot fail this way.
 - **Audit outcome warning:** if an audited call succeeds but its `outcome` line cannot be written, the tool result includes the warning in a `warnings` array.
 - **Tool errors:** a failed call returns an MCP tool error carrying the same `code` the CLI reports, along with `message`, `kind`, and `retryable` (`true` only for `busy` errors).
