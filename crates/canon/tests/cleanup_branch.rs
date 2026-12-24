@@ -1630,7 +1630,7 @@ fn confirm_keeps_a_worktree_whose_ignored_files_cannot_be_saved() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("ignored files hold over 15000 bytes"),
+        stderr.contains("the .ignored.tar holds over 15000 bytes"),
         "{stderr}"
     );
     for (kept, file) in [
