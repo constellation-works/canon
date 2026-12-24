@@ -3,7 +3,7 @@
 //! maps the arguments to the `adopt` app's `Command`, calls
 //! `app::adopt::exec`, and turns the `Outcome` into a payload (STD-02 R2).
 
-use canon_core::app::adopt::{self, Change, Checked, Outcome};
+use canon_core::app::adopt::{self, Change, Checked, Detected, Outcome};
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
 use cw_mcp::schemars::JsonSchema;
@@ -37,7 +37,8 @@ table a 'canon lint' error, such as adding a declined standard, is refused
 and writes nothing; a new lint warning is printed. A new table takes the
 canon's format, or format 1 when the canon has no mirror. A new format 2
 table has no profile, so every part applies; a notice names the profile keys
-whose detect globs match the repository.";
+whose detect globs match the repository, or why they could not be
+determined.";
 
 /// Arguments to `adopt`, and the `adopt` tool's input.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
@@ -186,8 +187,8 @@ fn output(outcome: Outcome) -> Output {
             if let Some(url) = &fetched_from {
                 notice.push_str(&format!("; {}", fetched(url)));
             }
-            if let Some(keys) = &detected {
-                notice.push_str(&format!("; {}", unprofiled(keys)));
+            if let Some(detected) = &detected {
+                notice.push_str(&format!("; {}", unprofiled(detected)));
             }
             let mut output = Output::new(Payload::Adopt(AdoptPayload {
                 root,
@@ -245,16 +246,20 @@ fn fetched(url: &str) -> String {
     format!("fetched the canon {url} into the data directory")
 }
 
-/// What a run that started a format 2 table says of its profile, given the
-/// keys whose `detect` globs match the repository.
-fn unprofiled(keys: &[String]) -> String {
-    let matched = if keys.is_empty() {
-        "no profile key's detect globs match this repository".to_owned()
-    } else {
-        format!(
+/// What a run that started a format 2 table says of its profile, given what
+/// profile detection found in the repository.
+fn unprofiled(detected: &Detected) -> String {
+    let matched = match detected {
+        Detected::Matched(keys) if keys.is_empty() => {
+            "no profile key's detect globs match this repository".to_owned()
+        }
+        Detected::Matched(keys) => format!(
             "detect globs match this repository for the profile key(s) {}",
             keys.join(", ")
-        )
+        ),
+        Detected::Unread { reason } => {
+            format!("matching profile keys could not be determined ({reason})")
+        }
     };
     format!(
         "the new format 2 [adopt] table has no profile, so every part applies; {matched}; \

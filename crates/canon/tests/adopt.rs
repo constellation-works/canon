@@ -136,6 +136,20 @@ fn canon(fx: &Fixture, name: &str, urls: &[&str]) -> PathBuf {
     dir
 }
 
+/// A format 2 canon committed at `name` and served at `url`.
+fn canon_two(fx: &Fixture, name: &str, url: &str) -> PathBuf {
+    let source = fx.elsewhere(name);
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &source,
+    );
+    fx.git(&source, &["init", "-q", "-b", "main"]);
+    fx.git(&source, &["add", "-A"]);
+    fx.git(&source, &["commit", "-q", "-m", "canon"]);
+    fx.serve(url, &source);
+    source
+}
+
 /// The binary with `args`, run in `dir` with a `git` first on its PATH that
 /// logs its arguments, runs `hook` and then the real one, and the log.
 fn run_logged(fx: &Fixture, dir: &Path, args: &[&str], hook: &str) -> (Output, String) {
@@ -265,15 +279,7 @@ fn a_format_two_record_changes_only_its_list_and_takes_no_new_lint_error() {
 #[test]
 fn a_new_table_takes_the_format_of_its_canon_and_passes_sync_check_and_lint() {
     let fx = Fixture::new();
-    let source = fx.elsewhere("canon");
-    support::copy_dir(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
-        &source,
-    );
-    fx.git(&source, &["init", "-q", "-b", "main"]);
-    fx.git(&source, &["add", "-A"]);
-    fx.git(&source, &["commit", "-q", "-m", "canon"]);
-    fx.serve(URL, &source);
+    canon_two(&fx, "canon", URL);
     let dir = repo(&fx, "new", None);
     std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
     fx.git(&dir, &["init", "-q"]);
@@ -311,6 +317,64 @@ fn a_new_table_takes_the_format_of_its_canon_and_passes_sync_check_and_lint() {
     let later = run_in(&fx, &dir, &["adopt", "--remove", "STD-02"]);
     assert_eq!(later.status.code(), Some(0), "{}", text(&later.stderr));
     assert!(!text(&later.stderr).contains("profile"));
+}
+
+#[test]
+fn a_new_format_two_table_is_written_when_the_repository_cannot_be_walked() {
+    let fx = Fixture::new();
+    canon_two(&fx, "canon", URL);
+    let dir = repo(&fx, "unreadable", None);
+    std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+    let blocked = dir.join("db");
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let out = run_in(&fx, &dir, &["adopt", "STD-01", "--canon-url", URL]);
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert_eq!(
+        config(&dir),
+        format!("[adopt]\nformat = 2\ncanon = \"{URL}\"\nstandards = [\"STD-01\"]\n")
+    );
+    assert!(
+        said.contains("has no profile, so every part applies")
+            && said.contains("matching profile keys could not be determined (db:")
+            && said.to_lowercase().contains("permission denied")
+            && said.contains("[adopt] profile narrows what applies"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("no profile key"),
+        "should not claim that no key matches: {said}"
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let odd = repo(&fx, "non-utf8", None);
+        std::fs::write(odd.join(std::ffi::OsStr::from_bytes(b"bad-\xff")), "x\n").unwrap();
+
+        let out = run_in(&fx, &odd, &["adopt", "STD-01", "--canon-url", URL]);
+
+        let said = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        assert_eq!(
+            config(&odd),
+            format!("[adopt]\nformat = 2\ncanon = \"{URL}\"\nstandards = [\"STD-01\"]\n")
+        );
+        assert!(
+            said.contains(
+                "matching profile keys could not be determined (.: holds a name that is not UTF-8)"
+            ),
+            "{said}"
+        );
+        assert!(
+            !said.contains("no profile key"),
+            "should not claim that no key matches: {said}"
+        );
+    }
 }
 
 #[test]

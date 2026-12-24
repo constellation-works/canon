@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Change, Checked, Error, Outcome, canon, rule};
+use super::{Change, Checked, Detected, Error, Outcome, canon, rule};
 use crate::app::sync::{Head, Refusal as CanonRefusal};
 use crate::composition::Ctx;
 use crate::format::adopt::{self, Edited, Refusal};
@@ -34,9 +34,9 @@ struct LookedUp {
     format: u32,
     /// Whether there was no `[adopt]` table then.
     started: bool,
-    /// The profile keys the repository matches, when a format 2 table is to
-    /// be started.
-    detected: Option<Vec<String>>,
+    /// What profile detection found in the repository, when a format 2 table
+    /// is to be started.
+    detected: Option<Detected>,
 }
 
 /// Change `ids` in the declaration at `root`. Ids to add are first looked
@@ -185,8 +185,9 @@ fn look_up(
 }
 
 /// The profile keys of the format 2 canon `head` whose `detect` globs match
-/// a file in `worktree`. A vocabulary `sync` would refuse is refused.
-fn matched(worktree: &Worktree, root: &Path, head: &Head) -> Result<Vec<String>, Error> {
+/// a file in `worktree`, or why walking `worktree` failed. A vocabulary
+/// `sync` would refuse is refused.
+fn matched(worktree: &Worktree, root: &Path, head: &Head) -> Result<Detected, Error> {
     let invalid = |reason: String| Error::Canon {
         root: root.to_path_buf(),
         refusal: Box::new(CanonRefusal::Canon(reason)),
@@ -200,7 +201,12 @@ fn matched(worktree: &Worktree, root: &Path, head: &Head) -> Result<Vec<String>,
     if let Some(problem) = problems.into_iter().next() {
         return Err(invalid(problem));
     }
-    Ok(adopter::detected(&found, &worktree.file_names()?)
-        .into_iter()
-        .collect())
+    match worktree.file_names() {
+        Ok(names) => Ok(Detected::Matched(
+            adopter::detected(&found, &names).into_iter().collect(),
+        )),
+        Err(err) => Ok(Detected::Unread {
+            reason: err.to_string(),
+        }),
+    }
 }
