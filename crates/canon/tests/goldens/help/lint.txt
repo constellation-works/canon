@@ -1,4 +1,4 @@
-Check that a canon follows the format
+Check that a canon or adopter declaration follows the format
 
 Usage: canon lint [OPTIONS] [DIR]
 

@@ -37,7 +37,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Check that a canon follows the format",
+    "description": "Check that a canon or adopter declaration follows the format",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -396,7 +396,7 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Run the vendored check.sh and say how far each pin is from the canon",
+    "description": "Run check.sh, check the declaration, and report pin distances",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

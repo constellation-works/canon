@@ -345,7 +345,7 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         ("amend", "fetch"),
         ("baseline", "sync"),
         ("certify", "sync"),
-        ("check", "lint"),
+        ("check", "status"),
         ("due", "fetch"),
         ("fetch", "sync"),
         ("foresight", "lint"),

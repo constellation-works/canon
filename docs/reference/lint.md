@@ -4,7 +4,7 @@ summary: Command reference for canon lint, checking a canon, adopter declaration
 reader: "Someone writing a canon, or keeping an adopter's canon.toml in order"
 question: "How do I check that a canon or an adopter's declaration follows the format, and what does each row of the report mean?"
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-24
 ---
 
 # Lint
@@ -41,6 +41,12 @@ What `lint` prints, and how it exits, depends on the worst problem:
 | No problem | Nothing on stdout, and a notice on stderr | 0 |
 | Warnings or notes only | The rows | 0 |
 | Any error | The rows, then a failure with `lint_failed` | 1 |
+
+When nothing is wrong, the stderr notice says what `lint` read:
+
+- For a canon (including one that also has `[adopt]`): `<dir>: no problems in <N> standard(s)`.
+- For an adopter-only repository (`[adopt]` and no `[canon]`): `<dir>: no problems in the declaration of <N> adopted standard(s)`.
+- For a format 1 adopter-only repository, the notice adds `(format 1: decision anchors were not checked)` because format 1 does not inspect the files beside `canon.toml`.
 
 ## What `lint` checks
 

@@ -2356,3 +2356,269 @@ fn check_by_rule_rejects_conflicting_flags() {
     );
     assert!(out.stdout.is_empty(), "--standard: {}", text(&out.stdout));
 }
+
+/// A format 2 canon (copied from `canon-two`, committed) and a synced
+/// adopter writing `record` as its `canon.toml`, after running `prepare`
+/// on the adopter directory before `canon sync`.
+fn synced_format_two_adopter(
+    fx: &Fixture,
+    record: &str,
+    prepare: impl FnOnce(&Path),
+) -> (PathBuf, PathBuf) {
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    fx.git(&canon, &["init", "-q"]);
+    commit(fx, &canon, "canon v2");
+    fx.serve("https://example.invalid/canon", &canon);
+
+    let dir = fx.elsewhere("adopter-two");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("canon.toml"), record).unwrap();
+    prepare(&dir);
+    let at = canon.display().to_string();
+    let out = run_in_deadline(fx, &dir, &["sync", "--canon", &at]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    (canon, dir)
+}
+
+#[test]
+fn check_warns_on_missing_decision_file_and_keeps_exit_status() {
+    let fx = Fixture::new();
+    let record = "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"rust\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions/missing.md\"
+kind = \"waiver\"
+";
+    let (canon, dir) = synced_format_two_adopter(&fx, record, |_| {});
+    let at = canon.display().to_string();
+
+    let plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    assert!(
+        text(&plain.stderr).contains("warning: deviation_decision_missing:"),
+        "{}",
+        text(&plain.stderr)
+    );
+    assert!(
+        text(&plain.stderr).contains("docs/decisions/missing.md does not exist"),
+        "{}",
+        text(&plain.stderr)
+    );
+
+    let json_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        json_out.status.code(),
+        Some(0),
+        "{}",
+        text(&json_out.stderr)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let declaration = payload["declaration"].as_array().unwrap();
+    assert_eq!(declaration.len(), 1, "{payload}");
+    assert_eq!(declaration[0]["severity"], "error");
+    assert_eq!(declaration[0]["code"], "deviation_decision_missing");
+    assert!(
+        declaration[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("docs/decisions/missing.md does not exist"),
+        "{payload}"
+    );
+
+    // A sound record prints no extra warning and gives an empty declaration array.
+    std::fs::create_dir_all(dir.join("docs/decisions")).unwrap();
+    std::fs::write(dir.join("docs/decisions/missing.md"), "# Decision\n").unwrap();
+    let sound_plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    assert_eq!(
+        sound_plain.status.code(),
+        Some(0),
+        "{}",
+        text(&sound_plain.stderr)
+    );
+    assert_eq!(text(&sound_plain.stderr), "");
+    let sound_json = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(sound_json.status.code(), Some(0));
+    let sound_payload: serde_json::Value = serde_json::from_slice(&sound_json.stdout).unwrap();
+    assert_eq!(sound_payload["declaration"], serde_json::json!([]));
+
+    // Removing the decision file while tampering with a vendored file keeps exit 1
+    // and still reports the declaration problem.
+    std::fs::remove_file(dir.join("docs/decisions/missing.md")).unwrap();
+    let vendored = dir.join("docs/standards/STD-02-todo-comments/STD-02.md");
+    let before = std::fs::read_to_string(&vendored).unwrap();
+    std::fs::write(&vendored, format!("{before}\nTampered.\n")).unwrap();
+    let failing = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(failing.status.code(), Some(1), "{}", text(&failing.stderr));
+    let failing_payload: serde_json::Value = serde_json::from_slice(&failing.stdout).unwrap();
+    assert_eq!(
+        failing_payload["declaration"][0]["code"],
+        "deviation_decision_missing"
+    );
+}
+
+#[test]
+fn check_and_lint_report_the_same_declaration_problems_for_an_adopter() {
+    let fx = Fixture::new();
+    let record = "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"cli\"]
+
+[adopt.binds]
+\"STD-99\" = [\"src/**\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions.md#missing-anchor\"
+kind = \"waiver\"
+";
+    let (canon, dir) = synced_format_two_adopter(&fx, record, |adopter| {
+        std::fs::create_dir_all(adopter.join("src")).unwrap();
+        std::fs::write(adopter.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::create_dir_all(adopter.join("docs")).unwrap();
+        std::fs::write(
+            adopter.join("docs/decisions.md"),
+            "# Decisions\n\n## Other\n",
+        )
+        .unwrap();
+        std::fs::write(
+            adopter.join("canon.baseline"),
+            "STD-02 §R2\t1\tsrc/main.rs\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(adopter.join("canon.certified")).unwrap();
+        std::fs::write(
+            adopter.join("canon.certified/STD-02.tsv"),
+            "# canon certified 1 STD-02\nsrc/main.rs\tnot-a-blob\n",
+        )
+        .unwrap();
+    });
+    let at = canon.display().to_string();
+
+    let lint_out = run_in_deadline(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(
+        lint_out.status.code(),
+        Some(1),
+        "{}",
+        text(&lint_out.stderr)
+    );
+    let lint_json: serde_json::Value = serde_json::from_slice(&lint_out.stdout).unwrap();
+    let expected: Vec<serde_json::Value> = lint_json["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            serde_json::json!({
+                "severity": problem["severity"],
+                "code": problem["code"],
+                "message": problem["message"],
+            })
+        })
+        .collect();
+    assert!(expected.len() >= 5, "{expected:?}");
+
+    let check_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "{}",
+        text(&check_out.stderr)
+    );
+    let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    let actual = check_json["declaration"].as_array().unwrap();
+    assert_eq!(actual, &expected);
+
+    let stderr = text(&check_out.stderr);
+    for problem in &expected {
+        let line = format!(
+            "warning: {}: {}",
+            problem["code"].as_str().unwrap(),
+            problem["message"].as_str().unwrap()
+        );
+        assert!(stderr.contains(&line), "missing {line:?} in:\n{stderr}");
+    }
+
+    // `--by-rule` omits `declaration`.
+    let by_rule = run_in_deadline(&fx, &dir, &["check", "--by-rule", "--json"]);
+    assert_eq!(by_rule.status.code(), Some(0), "{}", text(&by_rule.stderr));
+    let by_rule_json: serde_json::Value = serde_json::from_slice(&by_rule.stdout).unwrap();
+    assert!(by_rule_json.get("declaration").is_none(), "{by_rule_json}");
+}
+
+#[test]
+fn check_reports_format_one_declaration_warnings_as_lint_does() {
+    let fx = Fixture::new();
+    let (canon, _) = canon(&fx);
+    let dir = fx.elsewhere("adopter-one");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "\
+[adopt]
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-01\"]
+
+[adopt.binds]
+\"STD-99\" = [\"src/**\"]
+
+[[adopt.deviation]]
+rule = \"STD-01@1 §R1\"
+decision = \"docs/missing.md\"
+",
+    )
+    .unwrap();
+    let at = canon.display().to_string();
+    let synced = run_in_deadline(&fx, &dir, &["sync", "--canon", &at]);
+    assert_eq!(synced.status.code(), Some(0), "{}", text(&synced.stderr));
+
+    let lint_out = run_in_deadline(&fx, &dir, &["lint", "--json"]);
+    assert_eq!(
+        lint_out.status.code(),
+        Some(0),
+        "{}",
+        text(&lint_out.stderr)
+    );
+    let lint_json: serde_json::Value = serde_json::from_slice(&lint_out.stdout).unwrap();
+    let expected: Vec<serde_json::Value> = lint_json["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            serde_json::json!({
+                "severity": problem["severity"],
+                "code": problem["code"],
+                "message": problem["message"],
+            })
+        })
+        .collect();
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert_eq!(expected[0]["severity"], "warning");
+    assert_eq!(expected[0]["code"], "not_adopted");
+
+    let check_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "{}",
+        text(&check_out.stderr)
+    );
+    let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    assert_eq!(check_json["declaration"].as_array().unwrap(), &expected);
+    assert!(
+        text(&check_out.stderr).contains("warning: not_adopted:"),
+        "{}",
+        text(&check_out.stderr)
+    );
+}

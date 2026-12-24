@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 ---
 
 # Check
@@ -22,6 +22,7 @@ Run `canon check` to execute your vendored `check.sh` integrity and rule checks 
 - [Writing canon.baseline with canon baseline](#writing-canonbaseline-with-canon-baseline)
 - [Refusing a raised baseline with --base](#refusing-a-raised-baseline-with---base)
 - [Pin distance reporting](#pin-distance-reporting)
+- [Declaration checks](#declaration-checks)
 - [Locking and concurrent edits](#locking-and-concurrent-edits)
 - [Output, exit codes and refusals](#output-exit-codes-and-refusals)
 
@@ -138,7 +139,8 @@ of them; `total` counts every finding of the rows, listed or not; `cut` is
 true when `total` is above `limit`, and a notice on stderr says so;
 `output_cut` is true when the scripts printed past the output cap or ended
 with a pipe still open, so each count is a lower bound, and a warning says
-so. The MCP `check` tool with `by_rule: true` (and `standard`, an array of
+so. `--by-rule` does not run the declaration check and omits `declaration`
+from its JSON output. The MCP `check` tool with `by_rule: true` (and `standard`, an array of
 ids) returns that same JSON.
 
 Findings never fail it: it exits 0 whatever the scripts found, a finding
@@ -269,6 +271,14 @@ With an explicit `--to` or `--canon`, the chosen revision or clone must be reada
 | Missing | Supplies no pins; with generated `SHA256SUMS`, `check.sh` reports an integrity failure |
 | Not UTF-8, or not a valid lock | Supplies no pins without a lock-read notice (`standards` is `[]`); `check.sh`, which does not parse the lock, reports an integrity failure because its bytes differ from the generated lock |
 
+## Declaration checks
+
+After `check.sh` finishes, `canon check` also reads the adopter's record the same way [`canon lint`](lint.md#the-adopt-declaration) does: the `[adopt]` declaration and, for a format 2 record, the files beside it (profile keys against `vocabulary.toml`, undeclared detected profiles, each deviation and decline decision path and anchor, `check.sh`, `canon.baseline` and `canon.certified/` ledgers). A format 1 record checks only the `[adopt]` table.
+
+Every problem found — errors and warnings alike — is printed as a warning on stderr with lint's own code and message (`warning: <code>: <message>`), and returned in `--json`'s `declaration` array (and the MCP `check` tool's response). When the record is sound, `check` prints no extra warning and `declaration` is `[]`.
+
+These problems never change `canon check`'s exit status. Structural errors in `[adopt]` itself (such as an invalid standard id or unsupported format) are still refused before `check.sh` runs.
+
 ## Locking and concurrent edits
 
 `check` reads `canon.toml` and `canon.lock` and measures pin distances before taking any repository lock.
@@ -294,6 +304,7 @@ With `--json`, `check` returns one object:
 | `canon` | `{"url", "commit"}` measured against, or `null` when unavailable |
 | `standards` | Array of `{"id", "pinned", "current", "distance"}` |
 | `base` | With `--base`, `{"rev", "commit", "admitted"}`, `admitted` listing the `{"rule", "path", "count", "was"}` a moved pin admitted; `null` without it |
+| `declaration` | Array of `{"severity", "code", "message"}` for problems in `[adopt]` and, for format 2, the files beside it, as `canon lint` reports them; present and `[]` when sound |
 
 ### Exit codes and refusals
 

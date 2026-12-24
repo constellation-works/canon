@@ -5,6 +5,7 @@
 //! the script's exit as the command's (STD-02 R2).
 
 use canon_core::app::check::{self, ByRule, Outcome};
+use canon_core::format::lint::Severity;
 use canon_core::format::vendor::distance::Distance;
 use canon_core::script::Ended;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
@@ -15,8 +16,8 @@ use std::path::PathBuf;
 
 use crate::error;
 use crate::output::{
-    CheckBase, CheckByRulePayload, CheckCanon, CheckFinding, CheckPayload, CheckRaised, CheckRule,
-    CheckStandard, Failure, Output, Payload,
+    CheckBase, CheckByRulePayload, CheckCanon, CheckDeclaration, CheckFinding, CheckPayload,
+    CheckRaised, CheckRule, CheckStandard, Failure, Output, Payload,
 };
 
 pub(super) const CHECK_EXAMPLES: &str = "\
@@ -42,7 +43,11 @@ read) exits 1 with no payload, or 2 when it is a usage error: a --to with
 no --canon whose canon URL names no mirror. With a mirror or
 --canon it also says how far each pin is from the canon: current, behind,
 editorial, ahead, missing or unreadable. A mirror that cannot be read is
-a notice, not a failure. It never fetches.
+a notice, not a failure. It never fetches. It also reads the [adopt]
+declaration and, for format 2, the files beside it (profile, decision
+anchors, canon.baseline, ledgers), reporting each lint problem as a warning
+on stderr and in --json's 'declaration' array without changing the exit
+status.
 
 With --base <rev>, a commit of this repository such as the branch a change
 merges into, it first compares canon.baseline with the one at <rev>, read
@@ -59,7 +64,8 @@ findings the scripts printed for it, the files they are in, and the total
 canon.baseline tolerates for it, over every path. --standard names the rows
 to print; the scripts still run whole. With --json it also lists the
 findings, by rule, path and line, at most 200, and says when the list is
-cut; 'total' counts every finding. Findings never fail it: it exits 0
+cut; 'total' counts every finding. It omits the 'declaration' array.
+Findings never fail it: it exits 0
 whatever the scripts found, and 1 or 2 only when they could not run. It
 cannot be combined with --to, --canon or --base, and --standard needs it.
 It writes and stores nothing and is not in the audit log.";
@@ -187,6 +193,7 @@ fn output(outcome: Outcome) -> Output {
             standards,
             unreachable,
             base,
+            declaration,
         } => {
             let failure = match ended {
                 Ended::Exited(0) => None,
@@ -254,6 +261,9 @@ fn output(outcome: Outcome) -> Output {
                     ));
                 }
             }
+            for problem in &declaration {
+                warnings.push(format!("{}: {}", problem.code, problem.message));
+            }
             let notice = match (&canon, unreachable) {
                 (_, Some(why)) => Some(format!("the pins are not measured: {why}")),
                 (Some(_), None) => None,
@@ -295,6 +305,18 @@ fn output(outcome: Outcome) -> Output {
                         })
                         .collect(),
                 }),
+                declaration: declaration
+                    .into_iter()
+                    .map(|problem| CheckDeclaration {
+                        severity: match problem.severity {
+                            Severity::Error => "error",
+                            Severity::Warning => "warning",
+                            Severity::Note => "note",
+                        },
+                        code: problem.code,
+                        message: problem.message,
+                    })
+                    .collect(),
             };
             let mut output = Output::new(Payload::Check(payload));
             output.notice = notice;

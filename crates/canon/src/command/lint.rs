@@ -63,15 +63,24 @@ fn output(outcome: Outcome) -> Output {
             dir,
             commit,
             report,
+            adopter,
         } => {
             let dir = dir.display().to_string();
             let payload = LintPayload::new(dir.clone(), commit, &report);
             let standards = payload.standards.len();
             let errors = payload.error_count;
-            let notice = payload
-                .problems
-                .is_empty()
-                .then(|| format!("{dir}: no problems in {standards} standard(s)"));
+            let notice = payload.problems.is_empty().then(|| match adopter {
+                Some(adopted) if adopted.format < 2 => format!(
+                    "{dir}: no problems in the declaration of {} adopted standard(s) \
+                     (format {}: decision anchors were not checked)",
+                    adopted.standards, adopted.format
+                ),
+                Some(adopted) => format!(
+                    "{dir}: no problems in the declaration of {} adopted standard(s)",
+                    adopted.standards
+                ),
+                None => format!("{dir}: no problems in {standards} standard(s)"),
+            });
             let mut output = Output::new(Payload::Lint(payload));
             output.notice = notice;
             output.failure = (errors > 0).then_some(Failure::Lint { dir, errors });

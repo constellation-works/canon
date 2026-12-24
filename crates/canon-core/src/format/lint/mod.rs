@@ -10,7 +10,7 @@ mod structure;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::format::adopt;
-use crate::format::config::{self, Canon};
+use crate::format::config::{self, Adopt, Canon, Config};
 use crate::format::index::{self, Check, Dated, Entry, Index, Stamp, State};
 use crate::format::rule::{self, Bullet};
 use crate::format::{FileKind, Tree, date, frontmatter, wrap};
@@ -147,13 +147,24 @@ impl Findings<'_> {
 /// read in format 1 or 2 ([`config::read`]).
 #[must_use]
 pub fn canon(config: &str, tree: &Tree) -> Report {
+    let (mut report, parsed) = canon_without_adopt(config, tree);
+    if let Some(adopt) = parsed.as_ref().and_then(|parsed| parsed.adopt.as_ref()) {
+        report.problems.extend(adopt_problems(adopt));
+    }
+    report
+}
+
+/// Lint `canon.toml` and any `[canon]` standards in `tree`, returning the
+/// parsed configuration so the caller can lint `[adopt]` together with the
+/// files beside it.
+pub(crate) fn canon_without_adopt(config: &str, tree: &Tree) -> (Report, Option<Config>) {
     let mut report = Report::default();
     let parsed = match config::read(config) {
         Ok(parsed) => parsed,
         Err(refusal) => {
             let message = refusal.message_for(config::LATEST);
             report.findings("canon").error(refusal.code(), message);
-            return report;
+            return (report, None);
         }
     };
     if parsed.canon.is_none() && parsed.adopt.is_none() {
@@ -165,18 +176,25 @@ pub fn canon(config: &str, tree: &Tree) -> Report {
     if let Some(canon) = &parsed.canon {
         lint_canon(canon, tree, &mut report);
     }
-    if let Some(adopt) = &parsed.adopt {
-        let mut findings = report.findings("adopt");
-        for finding in adopt::lint(adopt) {
-            let severity = if finding.warning {
+    (report, Some(parsed))
+}
+
+/// The problems of an `[adopt]` table alone, under `adopt`.
+#[must_use]
+pub(crate) fn adopt_problems(adopt: &Adopt) -> Vec<Problem> {
+    adopt::lint(adopt)
+        .into_iter()
+        .map(|finding| Problem {
+            standard: "adopt".to_owned(),
+            code: finding.code,
+            severity: if finding.warning {
                 Severity::Warning
             } else {
                 Severity::Error
-            };
-            findings.push(finding.code, severity, finding.message);
-        }
-    }
-    report
+            },
+            message: finding.message,
+        })
+        .collect()
 }
 
 /// Lint the canon `[canon]` declares and the standards in `tree`.

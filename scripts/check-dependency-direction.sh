@@ -364,7 +364,7 @@ adopt:
 amend:
 baseline: check fetch
 certify: fetch resolve
-check: fetch resolve sync
+check: fetch lint resolve sync
 due: resolve
 fetch:
 foresight:

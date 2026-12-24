@@ -428,3 +428,61 @@ fn init_refuses_when_its_audit_line_cannot_be_started() {
     assert_eq!(reply["structuredContent"]["kind"], "refused", "{reply}");
     assert!(!dir.join("canon.toml").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn check_tool_returns_declaration_problems_matching_the_command_line() {
+    let fx = Fixture::new();
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    fx.git(&canon, &["init", "-q"]);
+    fx.git(&canon, &["add", "-A"]);
+    fx.git(&canon, &["commit", "-q", "-m", "canon v2"]);
+    fx.serve("https://example.invalid/canon", &canon);
+
+    let dir = fx.elsewhere("adopter-two");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"rust\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions/missing.md\"
+kind = \"waiver\"
+",
+    )
+    .unwrap();
+    let canon_arg = canon.to_str().unwrap();
+    let dir_arg = dir.to_str().unwrap();
+    let synced = fx.run(&["sync", "--dir", dir_arg, "--canon", canon_arg]);
+    assert_eq!(
+        synced.status.code(),
+        Some(0),
+        "{}",
+        support::text(&synced.stderr)
+    );
+
+    let cli = fx.run(&["check", "--dir", dir_arg, "--canon", canon_arg, "--json"]);
+    assert_eq!(cli.status.code(), Some(0), "{}", support::text(&cli.stderr));
+    let printed: Value = serde_json::from_slice(&cli.stdout).unwrap();
+
+    let mut session = Session::start(&fx);
+    let result = session.call("check", &json!({"dir": dir_arg, "canon": canon_arg}));
+    session.close();
+
+    assert_eq!(structured(&result), printed);
+    assert_eq!(
+        printed["declaration"][0]["code"],
+        json!("deviation_decision_missing")
+    );
+}
