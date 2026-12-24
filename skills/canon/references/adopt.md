@@ -5,7 +5,7 @@ Run every command from the adopting repository's root. A sync's diff is reviewed
 ## Adopting standards
 
 1. Run `canon fetch` first when the repository has no mirror yet. Then see what the canon offers: `canon adopt --list`, with `--canon-url <url>` in a repository with no `[adopt]` table. Then add the standards to the declaration: `canon adopt STD-nn [STD-nn…]`.
-   - `canon adopt --list` never fetches: with no mirror it refuses `canon_not_fetched` until `canon fetch` has run. With no `[adopt]` table, `canon fetch` takes the same `--canon-url <url>`.
+   - `canon adopt --list` never fetches: for a canon that can be mirrored, with no mirror it refuses `canon_not_fetched` until `canon fetch` has run; for a local path, `file://` URL or other unsupported URL it refuses `canon_url_unsupported`, and `canon fetch` cannot help. With no `[adopt]` table, `canon fetch` takes the same `--canon-url <url>`.
    - In a repository with no `[adopt]` table, add `--canon-url <the canon's https, ssh or git URL>`. An existing `[adopt]` table keeps its own URL: `--canon-url` changes nothing when ids are added, and `--list` and `canon fetch` refuse another one.
    - `adopt` checks the URL of a new table only. It refuses that URL with `canon_url_invalid` (exit 2) when it starts with `-`, embeds a password or, outside SSH, any login, percent-escapes its authority, or names a remote helper (`ext::…`). SSH logins are accepted (`ssh://git@host/canon`, `git@host:canon.git`).
    - A new table takes the canon's format (format 1 when the canon has no mirror). A new format 2 table has no `profile`, so every part applies; the notice names the profile keys the repository matches.
