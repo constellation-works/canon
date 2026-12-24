@@ -297,6 +297,64 @@ fn an_unsafe_path_is_config_invalid_without_reading_it() {
     }
 }
 
+#[test]
+fn a_script_name_with_a_control_character_is_index_invalid() {
+    let (fx, dir) = canon();
+    let rules_path = dir.join("standards/STD-01-todo-comments/rules.toml");
+    let valid = std::fs::read_to_string(&rules_path).unwrap();
+    let ok = lint_in(&fx, &dir, &["--json"]);
+    assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stderr));
+
+    for script in [
+        "checks/todo\\u0001item.sh",
+        "checks/todo\\u001bitem.py",
+        "checks/todo\\u007fitem.sh",
+    ] {
+        let (fx, dir) = canon();
+        let rules_path = dir.join("standards/STD-01-todo-comments/rules.toml");
+        let broken = valid.replace("checks/todo-item.sh", script);
+        std::fs::write(&rules_path, broken).unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+        for rev in [false, true] {
+            let codes = lint_codes(&fx, &dir, rev);
+            assert!(
+                codes.contains(&("STD-01".to_owned(), "index_invalid".to_owned())),
+                "{script} rev={rev}: {codes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_retired_entry_with_a_control_character_is_config_invalid() {
+    let retired_toml = [
+        r#"retired = [{ id = "STD-0\u00012" }]"#,
+        r#"retired = [{ id = "STD-02", into = "STD-0\u001b3" }]"#,
+        r#"retired = [{ id = "STD-02", rules = { "R\u00011" = ["STD-01 §R1"] } }]"#,
+        r#"retired = [{ id = "STD-02", rules = { R1 = ["STD-01 §R\u001b1"] } }]"#,
+        r#"retired = [{ id = "STD-02", rules = { R1 = [] }, relocated = { "R\u00011" = "runbook.md" } }]"#,
+        r#"retired = [{ id = "STD-02", rules = { R1 = [] }, relocated = { R1 = "runbook\u001b.md" } }]"#,
+    ];
+    for retired in retired_toml {
+        let config = format!("[canon]\nformat = 2\nname = \"example\"\n{retired}\n");
+        let (fx, dir) = canon();
+        std::fs::write(dir.join("canon.toml"), &config).unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+        for rev in [false, true] {
+            let codes = lint_codes(&fx, &dir, rev);
+            assert_eq!(
+                codes,
+                vec![("canon".to_owned(), "config_invalid".to_owned())],
+                "{retired} rev={rev}"
+            );
+        }
+    }
+}
+
 /// The `(standard, code)` pairs of a `--json` lint, working tree or commit.
 fn lint_codes(fx: &Fixture, dir: &Path, rev: bool) -> Vec<(String, String)> {
     let args: Vec<&str> = if rev {

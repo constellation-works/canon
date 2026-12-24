@@ -247,6 +247,7 @@ pub(crate) fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
 #[must_use]
 pub fn is_script_name(name: &str) -> bool {
     !name.contains('/')
+        && !name.chars().any(char::is_control)
         && SCRIPT_EXTENSIONS.iter().any(|extension| {
             name.strip_suffix(extension)
                 .is_some_and(|stem| stem.len() > 1 && stem.ends_with('.'))
