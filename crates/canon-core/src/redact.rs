@@ -280,8 +280,9 @@ fn mask_authorization(text: &str) -> String {
 /// [`SCHEMES`]. Each scheme word that a gap and more text follow is part of
 /// the scheme, so the credential is the run after the last of them.
 ///
-/// After `Bearer` any run is the credential. After another scheme, or after a
-/// comma, the words can be prose, so the run must look like one ([`Runs`]).
+/// After `Bearer` any run is the credential. After another scheme, a comma or
+/// a line break that is not a fold ([`unfolded`]), the words can be prose, so
+/// the run must look like one ([`Runs`]).
 fn credential(
     text: &str,
     lower: &str,
@@ -290,17 +291,14 @@ fn credential(
 ) -> Option<std::ops::Range<usize>> {
     let named = lower[name_end..].trim_start_matches(QUOTES);
     let quoted = named.len() < lower.len() - name_end;
-    let mut value = named
+    let value = named
         .trim_start_matches([' ', '\t'])
         .strip_prefix(|ch| ch == ':' || ch == '=' || ch == ',' && quoted)?;
-    loop {
-        value = value.trim_start_matches(|ch| ch == ' ' || ch == '\t' || QUOTES.contains(&ch));
-        let Some(folded) = strip_folded(value) else {
-            break;
-        };
-        value = folded;
-    }
-    let mut from = lower.len() - value.len();
+    let start = lower.len() - value.len();
+    let mut from = lower.len()
+        - value
+            .trim_start_matches(|ch: char| ch.is_whitespace() || QUOTES.contains(&ch))
+            .len();
     let mut certain = false;
     let mut first = true;
     while let Some(scheme) = SCHEMES.into_iter().find(|scheme| {
@@ -324,21 +322,37 @@ fn credential(
     if first {
         return None;
     }
+    certain = certain && !unfolded(&lower[start..from]);
     let (end, random) = runs.at(text, from);
     (end > from && (certain || random)).then_some(from..end)
 }
 
+/// Whether `text` holds a line break that does not fold a header: one that no
+/// space or tab follows, so the header ended there. A blank line is two.
+fn unfolded(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(at) = rest.find(['\r', '\n']) {
+        rest = &rest[at..];
+        rest = rest.strip_prefix("\r\n").unwrap_or(&rest[1..]);
+        if !rest.starts_with([' ', '\t']) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where the gap after a scheme word that ends at `end` ends: spaces, tabs,
-/// `:`, `=`, commas and single folded line breaks (`\n` or `\r\n` followed by
-/// a space or tab), then the quotes that open what comes next. `end` itself
-/// when there is no gap; a quote right after the word closes it.
+/// `:`, `=`, commas and line breaks that a space or tab follows, then the
+/// quotes that open what comes next. `end` itself when there is no gap; a
+/// quote right after the word closes it.
 fn gap_end(text: &str, end: usize) -> usize {
     let mut rest = &text[end..];
     loop {
         rest = rest.trim_start_matches([' ', '\t', ':', '=', ',']);
-        let Some(folded) = strip_folded(rest) else {
+        let folded = rest.trim_start_matches(['\r', '\n']);
+        if folded.len() == rest.len() || !folded.starts_with([' ', '\t']) {
             break;
-        };
+        }
         rest = folded;
     }
     if rest.len() < text.len() - end {
@@ -347,14 +361,6 @@ fn gap_end(text: &str, end: usize) -> usize {
             .trim_start_matches([' ', '\t']);
     }
     text.len() - rest.len()
-}
-
-/// Strips one folded line break (`\n` or `\r\n` followed by a space or tab).
-fn strip_folded(text: &str) -> Option<&str> {
-    let after_break = text
-        .strip_prefix("\r\n")
-        .or_else(|| text.strip_prefix('\n'))?;
-    after_break.starts_with([' ', '\t']).then_some(after_break)
 }
 
 /// How many bytes at the start of `text` can be part of a header's token.
