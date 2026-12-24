@@ -29,8 +29,11 @@
 # or holds a different branch is kept and reported as changed since discovery.
 # Submodule content is never saved: a worktree is kept, and the submodule named,
 # when a submodule, nested ones included, holds modified, untracked or ignored
-# files (build output too) or commits its remote-tracking refs do not reach, or
-# when an unpopulated submodule directory holds files.
+# files (build output too) or commits its remote-tracking refs do not reach,
+# when an unpopulated submodule directory holds files, or when any submodule
+# gitdir under <worktree-git-dir>/modules/ (including after `git submodule
+# deinit` or switching to a branch without the submodule, nested ones included)
+# holds commits not reached by remote-tracking refs or cannot be read.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -67,7 +70,9 @@ checkouts, main, agent-main and their checked-out branches.
               or their .ignored.tar would hold more than
               CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456).
               Submodule content is never saved: a worktree is kept (marked
-              SUBMODULE) when a submodule holds modified, untracked or ignored
+              SUBMODULE, or UNREADABLE when unreadable) when a submodule or its
+              worktree module gitdir (including nested ones and unpopulated or
+              non-checked-out submodules) holds modified, untracked or ignored
               files (build output too) or commits its remote-tracking refs do
               not reach, or its unpopulated directory holds files.
   -h, --help  Show this help and exit.
@@ -214,15 +219,124 @@ list_ignored() {
   done <<<"$listing"
 }
 
+# Appends $1 to held_submodules if it is not already recorded.
+record_held_submodule() {
+  local name=$1
+  local existing
+  for existing in ${held_submodules[@]+"${held_submodules[@]}"}; do
+    [[ "$existing" != "$name" ]] || return 0
+  done
+  held_submodules+=("$name")
+}
+
+# True when $1 was already inspected via a populated submodule checkout.
+gitdir_is_checked() {
+  local gd=$1
+  local existing
+  for existing in ${checked_module_gitdirs[@]+"${checked_module_gitdirs[@]}"}; do
+    [[ "$existing" != "$gd" ]] || return 0
+  done
+  return 1
+}
+
+# Prints a commit in gitdir $1 that no remote-tracking ref reaches (empty when
+# all commits are reached), without touching the working tree or index. Fails
+# when refs or objects cannot be read.
+check_module_gitdir_commits() {
+  local mod_git_dir=$1
+  # `git rev-list --all` silently skips unreadable directories under `refs/`,
+  # so verify the ref store tree is traversable first.
+  if [[ -e "$mod_git_dir/refs" ]] && ! find "$mod_git_dir/refs" >/dev/null; then
+    return 1
+  fi
+  if [[ -e "$mod_git_dir/reftable" ]] && ! find "$mod_git_dir/reftable" >/dev/null; then
+    return 1
+  fi
+  git --no-optional-locks -c core.bare=false \
+    --git-dir="$mod_git_dir" --work-tree="$mod_git_dir" \
+    rev-list -n 1 --all --not --remotes </dev/null
+}
+
+# Walks a `modules/` gitdir tree ($1), recording any module gitdir (nested ones
+# included) whose commits are not all reached by `--remotes`. $2 is the owning
+# worktree path for diagnostics; $3 prefixes reported submodule names. Fails
+# (after naming the affected submodule on stderr) when a directory or module
+# gitdir under $1 cannot be read.
+add_held_module_gitdirs() {
+  local dir=${1%/}
+  local wt_path=$2
+  local prefix=$3
+  local listing entry name commits
+
+  if [[ ! -d "$dir" || -L "$dir" ]]; then
+    if [[ -n "$prefix" ]]; then
+      warn "failed to read submodule: $wt_path/${prefix%/}"
+    else
+      warn "failed to read submodule gitdirs: $dir"
+    fi
+    return 1
+  fi
+  if ! listing=$(find "$dir" -mindepth 1 -maxdepth 1 -print0 | tr '\0' '\001'); then
+    if [[ -n "$prefix" ]]; then
+      warn "failed to read submodule: $wt_path/${prefix%/}"
+    else
+      warn "failed to read submodule gitdirs: $dir"
+    fi
+    return 1
+  fi
+
+  # Inside a `modules/` namespace, only intermediate directories and module
+  # gitdirs belong. Any regular file or symlink here means a corrupt or
+  # unreadable module gitdir (e.g. broken HEAD or unreadable config/refs) or an
+  # unexpected entry.
+  while IFS= read -r -d $'\001' entry; do
+    if [[ ! -d "$entry" || -L "$entry" ]]; then
+      if [[ -n "$prefix" ]]; then
+        warn "failed to read submodule: $wt_path/${prefix%/}"
+      else
+        name=${entry#"$dir"/}
+        warn "failed to read submodule: $wt_path/$name"
+      fi
+      return 1
+    fi
+  done <<<"$listing"
+
+  while IFS= read -r -d $'\001' entry; do
+    name=${entry#"$dir"/}
+    if git --no-optional-locks -c core.bare=false \
+      --git-dir="$entry" --work-tree="$entry" \
+      rev-parse --git-dir </dev/null >/dev/null 2>&1; then
+      if ! gitdir_is_checked "$entry"; then
+        if ! commits=$(check_module_gitdir_commits "$entry"); then
+          warn "failed to read submodule: $wt_path/$prefix$name"
+          return 1
+        fi
+        [[ -z "$commits" ]] || record_held_submodule "$prefix$name"
+      fi
+      if [[ -e "$entry/modules" || -L "$entry/modules" ]]; then
+        add_held_module_gitdirs "$entry/modules" "$wt_path" "$prefix$name/" || return 1
+      fi
+    else
+      add_held_module_gitdirs "$entry" "$wt_path" "$prefix$name/" || return 1
+    fi
+  done <<<"$listing"
+}
+
 # Appends to held_submodules the submodules of checkout $1, nested ones
 # included, that hold something removal would destroy and no patch or archive
 # here saves: modified, untracked or ignored files, commits no remote-tracking
-# ref reaches, or files in an unpopulated directory. $2 prefixes their paths.
-# Fails when a submodule cannot be read.
+# ref reaches (including inside `<worktree-git-dir>/modules/` after deinit or
+# branch switches), or files in an unpopulated directory. $2 prefixes their
+# paths; $3 carries the owning worktree path for diagnostics. Fails when a
+# submodule or module gitdir cannot be read.
 add_held_submodules() {
   local repo=$1
   local prefix=$2
-  local listing entry path last="" dir inner files commits
+  local wt_root=${3:-$1}
+  local listing entry path last="" dir inner mod_git_dir files commits repo_git_dir
+  if [[ -z "$prefix" ]]; then
+    checked_module_gitdirs=()
+  fi
   listing=$(read_worktree "$repo" ls-files --stage -z | tr '\0' '\001') || return 1
   while IFS= read -r -d $'\001' entry; do
     # Mode 160000 is a submodule; an unmerged one is listed once per stage.
@@ -233,19 +347,48 @@ add_held_submodules() {
     dir="$repo/$path"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     if [[ ! -e "$dir/.git" ]]; then
-      files=$(ls -A "$dir") || return 1
-      [[ -z "$files" ]] || held_submodules+=("$prefix$path")
+      if ! files=$(ls -A "$dir"); then
+        warn "failed to read submodule: $wt_root/$prefix$path"
+        return 1
+      fi
+      [[ -z "$files" ]] || record_held_submodule "$prefix$path"
       continue
     fi
     # A broken .git can make Git answer for the enclosing repository instead.
-    inner=$(git -C "$dir" rev-parse --show-prefix </dev/null) || return 1
-    [[ -z "$inner" ]] || return 1
-    files=$(read_worktree "$dir" status --porcelain --untracked-files=all \
-      --ignored --ignore-submodules=none) || return 1
-    commits=$(read_worktree "$dir" rev-list -n 1 --all --not --remotes) || return 1
-    [[ -z "$files$commits" ]] || held_submodules+=("$prefix$path")
-    add_held_submodules "$dir" "$prefix$path/" || return 1
+    if ! inner=$(git -C "$dir" rev-parse --show-prefix </dev/null) || [[ -n "$inner" ]]; then
+      warn "failed to read submodule: $wt_root/$prefix$path"
+      return 1
+    fi
+    if ! mod_git_dir=$(git -C "$dir" rev-parse --absolute-git-dir </dev/null && printf '\001'); then
+      warn "failed to read submodule: $wt_root/$prefix$path"
+      return 1
+    fi
+    mod_git_dir=${mod_git_dir%$'\001'}
+    mod_git_dir=${mod_git_dir%$'\n'}
+    if ! files=$(read_worktree "$dir" status --porcelain --untracked-files=all \
+      --ignored --ignore-submodules=none) ||
+      ! commits=$(check_module_gitdir_commits "$mod_git_dir"); then
+      warn "failed to read submodule: $wt_root/$prefix$path"
+      return 1
+    fi
+    checked_module_gitdirs+=("$mod_git_dir")
+    [[ -z "$files$commits" ]] || record_held_submodule "$prefix$path"
+    add_held_submodules "$dir" "$prefix$path/" "$wt_root" || return 1
+    # Unabsorbed submodules keep nested module gitdirs inside their own .git/.
+    if [[ -d "$dir/.git" && ! -L "$dir/.git" ]] &&
+      [[ -e "$dir/.git/modules" || -L "$dir/.git/modules" ]]; then
+      add_held_module_gitdirs "$dir/.git/modules" "$wt_root" "$prefix$path/" || return 1
+    fi
   done <<<"$listing"
+  if [[ -z "$prefix" ]]; then
+    repo_git_dir=$(git -C "$repo" rev-parse --absolute-git-dir </dev/null && printf '\001') ||
+      return 1
+    repo_git_dir=${repo_git_dir%$'\001'}
+    repo_git_dir=${repo_git_dir%$'\n'}
+    if [[ -e "$repo_git_dir/modules" || -L "$repo_git_dir/modules" ]]; then
+      add_held_module_gitdirs "$repo_git_dir/modules" "$wt_root" "" || return 1
+    fi
+  fi
 }
 
 # The first bytes of a CACHEDIR.TAG that marks its directory as rebuildable

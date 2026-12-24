@@ -35,6 +35,19 @@ struct RepoFixture {
     wt_detached: PathBuf,
 }
 
+/// Restores directory permissions on drop so `TempRoot` cleanup succeeds even on panic.
+struct ModeGuard(Vec<PathBuf>);
+
+impl Drop for ModeGuard {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        for path in &self.0 {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
 fn git_in(temp: &cw_testkit::TempRoot, dir: &Path, args: &[&str]) -> Output {
     let output = temp
         .command("git")
@@ -1786,4 +1799,316 @@ fn confirm_keeps_a_worktree_with_files_in_an_unpopulated_submodule() {
     write_below(stray, "m/stray.txt", "s\n");
 
     assert_submodule_work_is_kept(&fixture, &[(stray, "m/stray.txt")], &[empty]);
+}
+
+/// Absolute git directory of `dir` (`.git/worktrees/<name>` for a linked worktree).
+fn worktree_git_dir(temp: &cw_testkit::TempRoot, dir: &Path) -> PathBuf {
+    let out = git_in(temp, dir, &["rev-parse", "--absolute-git-dir"]);
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+}
+
+/// Commits an unpushed change on a new local branch in `repo`, then switches back to `main`.
+fn commit_unpushed_on_branch(temp: &cw_testkit::TempRoot, repo: &Path, branch: &str) -> String {
+    git_in(temp, repo, &["checkout", "-q", "-b", branch]);
+    commit_file(temp, repo, "f", "local wip\n", "local wip");
+    let sha = head_rev(temp, repo);
+    git_in(temp, repo, &["checkout", "-q", "main"]);
+    sha
+}
+
+#[test]
+fn confirm_keeps_unpushed_submodule_commits_in_worktree_modules_gitdirs() {
+    const FILE_OK: &str = "protocol.file.allow=always";
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+    let outer = submodule_source(&fixture, "outer-source");
+    add_submodule(&fixture, &outer, &source);
+
+    // Put submodule `m` on `agent-main` so worktrees checked out there are merged (`[clean]`).
+    add_submodule(&fixture, &fixture.wt_agent, &source);
+
+    // 1. Plain `git submodule deinit m` after committing unpushed work on `local-wip`.
+    let wt_deinit = &fixture.wt_merged;
+    git_in(
+        &fixture.temp,
+        wt_deinit,
+        &["merge", "-q", "--ff-only", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_deinit,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    let deinit_sha = commit_unpushed_on_branch(&fixture.temp, &wt_deinit.join("m"), "local-wip");
+    git_in(
+        &fixture.temp,
+        wt_deinit,
+        &["submodule", "deinit", "-q", "m"],
+    );
+    assert!(!wt_deinit.join("m/.git").exists());
+
+    // 2. `git checkout --recurse-submodules` to a branch without the submodule (`main`).
+    let wt_absent = &fixture.wt_detached;
+    git_in(
+        &fixture.temp,
+        wt_absent,
+        &["checkout", "-q", "--detach", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_absent,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    let absent_sha = commit_unpushed_on_branch(&fixture.temp, &wt_absent.join("m"), "local-work");
+    git_in(
+        &fixture.temp,
+        wt_absent,
+        &[
+            "checkout",
+            "-q",
+            "--recurse-submodules",
+            "--detach",
+            "refs/heads/main",
+        ],
+    );
+    assert!(!wt_absent.join("m").exists());
+
+    // 3. Nested submodule unpushed commit preserved in `modules/m/modules/m` after checkout.
+    let wt_nested = &fixture.wt_dirty;
+    git_in(&fixture.temp, wt_nested, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt_nested.join("untracked.txt")).unwrap();
+    git_in(
+        &fixture.temp,
+        wt_nested,
+        &["checkout", "-q", "-b", "no-nested", "refs/heads/main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_nested,
+        &["checkout", "-q", "--detach", "refs/heads/main"],
+    );
+    let nested_mod = add_submodule(&fixture, wt_nested, &outer);
+    let nested_sha = commit_unpushed_on_branch(&fixture.temp, &nested_mod.join("m"), "nested-wip");
+    git_in(
+        &fixture.temp,
+        wt_nested,
+        &["checkout", "-q", "--recurse-submodules", "no-nested"],
+    );
+    assert!(!wt_nested.join("m").exists());
+
+    // 4. Clean control: deinit'd submodule with no unpushed commits is still removed.
+    let wt_clean = fixture.temp.elsewhere("wt-clean-deinit");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "clean-deinit",
+            wt_clean.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_clean,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_clean,
+        &["submodule", "deinit", "-q", "m"],
+    );
+
+    for wt in [wt_deinit, wt_absent, wt_nested] {
+        let line = listed(&fixture, wt.file_name().unwrap().to_str().unwrap());
+        assert!(line.contains("[SUBMODULE]"), "{line}");
+    }
+    let clean_line = listed(&fixture, "wt-clean-deinit");
+    assert!(clean_line.contains("[clean]"), "{clean_line}");
+
+    let deinit_gitdir = worktree_git_dir(&fixture.temp, wt_deinit).join("modules/m");
+    let absent_gitdir = worktree_git_dir(&fixture.temp, wt_absent).join("modules/m");
+    let nested_gitdir = worktree_git_dir(&fixture.temp, wt_nested).join("modules/m/modules/m");
+    let held_cases = [
+        (
+            wt_deinit.canonicalize().unwrap(),
+            "m",
+            &deinit_gitdir,
+            "local-wip",
+            &deinit_sha,
+        ),
+        (
+            wt_absent.canonicalize().unwrap(),
+            "m",
+            &absent_gitdir,
+            "local-work",
+            &absent_sha,
+        ),
+        (
+            wt_nested.canonicalize().unwrap(),
+            "m/m",
+            &nested_gitdir,
+            "nested-wip",
+            &nested_sha,
+        ),
+    ];
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    for (wt, sub, mod_gitdir, branch, expected_sha) in held_cases {
+        let said = format!("submodule: {}/{sub}", wt.display());
+        assert!(stderr.lines().any(|line| line.ends_with(&said)), "{stderr}");
+        assert!(wt.exists(), "{} was removed: {stderr}", wt.display());
+        let resolved = git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "--git-dir",
+                mod_gitdir.to_str().unwrap(),
+                "rev-parse",
+                "--verify",
+                &format!("refs/heads/{branch}^{{commit}}"),
+            ],
+        );
+        assert_eq!(
+            String::from_utf8(resolved.stdout).unwrap().trim(),
+            expected_sha
+        );
+    }
+    assert!(
+        !wt_clean.exists(),
+        "clean deinit worktree was kept: {stderr}"
+    );
+}
+
+#[test]
+fn unreadable_module_gitdir_is_marked_unreadable_and_kept_on_confirm() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const FILE_OK: &str = "protocol.file.allow=always";
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+    add_submodule(&fixture, &fixture.wt_agent, &source);
+
+    // 1. Unreadable module gitdir (`chmod 000 modules/m`) after `git submodule deinit`.
+    let wt_chmod_dir = &fixture.wt_merged;
+    git_in(
+        &fixture.temp,
+        wt_chmod_dir,
+        &["merge", "-q", "--ff-only", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_chmod_dir,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        wt_chmod_dir,
+        &["submodule", "deinit", "-q", "m"],
+    );
+    let dir_mod_gitdir = worktree_git_dir(&fixture.temp, wt_chmod_dir).join("modules/m");
+
+    // 2. Unreadable `refs/heads` inside a module gitdir after switching off the submodule.
+    let wt_chmod_refs = &fixture.wt_detached;
+    git_in(
+        &fixture.temp,
+        wt_chmod_refs,
+        &["checkout", "-q", "--detach", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_chmod_refs,
+        &[
+            "-c",
+            FILE_OK,
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        ],
+    );
+    commit_unpushed_on_branch(&fixture.temp, &wt_chmod_refs.join("m"), "hidden-wip");
+    git_in(
+        &fixture.temp,
+        wt_chmod_refs,
+        &[
+            "checkout",
+            "-q",
+            "--recurse-submodules",
+            "--detach",
+            "refs/heads/main",
+        ],
+    );
+    let refs_heads = worktree_git_dir(&fixture.temp, wt_chmod_refs).join("modules/m/refs/heads");
+
+    // Clean `wt-dirty` so we confirm unrelated removable worktrees are still cleaned up.
+    git_in(
+        &fixture.temp,
+        &fixture.wt_dirty,
+        &["reset", "--hard", "-q", "HEAD"],
+    );
+    fs::remove_file(fixture.wt_dirty.join("untracked.txt")).unwrap();
+
+    let _guard = ModeGuard(vec![dir_mod_gitdir.clone(), refs_heads.clone()]);
+    fs::set_permissions(&dir_mod_gitdir, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(&refs_heads, fs::Permissions::from_mode(0o000)).unwrap();
+
+    for wt in [wt_chmod_dir, wt_chmod_refs] {
+        let line = listed(&fixture, wt.file_name().unwrap().to_str().unwrap());
+        assert!(line.contains("UNREADABLE"), "{line}");
+        assert!(!line.contains("[clean]"), "{line}");
+    }
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    for wt in [wt_chmod_dir, wt_chmod_refs] {
+        let expected = format!("{}/m", wt.canonicalize().unwrap().display());
+        assert!(stderr.contains(&expected), "{stderr}");
+        assert!(wt.exists(), "{} was removed: {stderr}", wt.display());
+    }
+    assert!(
+        !fixture.wt_dirty.exists(),
+        "clean worktree was kept: {stderr}"
+    );
 }
