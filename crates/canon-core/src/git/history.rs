@@ -1,10 +1,11 @@
 //! What a repository's history and tree say about rule citations, for
 //! upkeep's signals and health's counts: the citations in the tree at a
 //! commit, the commit messages that cite a rule, the commits that changed
-//! a path, and when a commit, a file or a line was made. Each read is one
-//! bounded `git` call.
+//! a path, and when a commit, a file or a line was made. Every `git` call is
+//! bounded.
 
 use cw_git::{Call, Rev};
+use std::collections::BTreeSet;
 
 use super::{Error, Repository, log_options, object, plain, translate};
 
@@ -163,43 +164,38 @@ impl Repository {
         let git = self.git(CALL)?;
         let commit = object(&git, commit)?;
         let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, ""))?;
-        // ls-tree marks missing blob sizes BAD without fetching (the sealed
-        // Git disables lazy fetch). Some Git builds make `grep` die on such a
-        // blob instead of skipping it, so an incomplete tree is not grepped:
-        // every available blob is a candidate, and status reads each whole.
-        let listing = git
+        // Asking for a missing blob's size makes some Git builds die, and so
+        // does `grep`, so the walk names what is missing first; the sealed
+        // Git fetches none of it. An incomplete tree is not grepped: every
+        // available blob is a candidate, and status reads each whole.
+        let walk = git
             .run(
-                &Call::new("ls-tree")
-                    .flag("-r")
-                    .flag("-l")
-                    .flag("-z")
+                &Call::new("rev-list")
+                    .flag("--objects")
+                    .flag("--no-walk")
+                    .flag("--missing=print")
                     .rev(&rev)
                     .stdout_cap(HISTORY_CAP),
             )
             .map_err(|err| translate(err, ""))?;
-        let mut incomplete = false;
-        let mut available = Vec::new();
-        for entry in listing.stdout.split(|byte| *byte == 0) {
-            let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
-                continue;
-            };
-            let (meta, path) = (&entry[..tab], &entry[tab + 1..]);
-            let mut parts = meta
-                .split(|byte| *byte == b' ')
-                .filter(|part| !part.is_empty());
-            let kind = parts.nth(1);
-            if parts.next_back() == Some(b"BAD".as_slice()) {
-                incomplete = true;
-            } else if kind == Some(b"blob".as_slice())
-                && let Ok(path) = std::str::from_utf8(path)
-            {
-                available.push(path.to_owned());
-            }
-        }
-        if incomplete {
+        let missing: BTreeSet<&[u8]> = walk
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| line.strip_prefix(b"?"))
+            .collect();
+        if !missing.is_empty() {
+            let listing = git
+                .run(
+                    &Call::new("ls-tree")
+                        .flag("-r")
+                        .flag("-z")
+                        .rev(&rev)
+                        .stdout_cap(HISTORY_CAP),
+                )
+                .map_err(|err| translate(err, ""))?;
             return Ok(CitationPaths {
-                paths: available,
-                incomplete,
+                paths: available(&listing.stdout, &missing),
+                incomplete: true,
             });
         }
         let reply = git
@@ -227,7 +223,10 @@ impl Repository {
                 Some(path.to_owned())
             })
             .collect();
-        Ok(CitationPaths { paths, incomplete })
+        Ok(CitationPaths {
+            paths,
+            incomplete: false,
+        })
     }
 
     /// Every commit reachable from `commit` whose message holds a citation
@@ -367,4 +366,21 @@ impl Repository {
 /// A committer time printed by `%ct`.
 fn time(stdout: &[u8]) -> Option<i64> {
     std::str::from_utf8(stdout).ok()?.trim().parse().ok()
+}
+
+/// The path of every blob in an `ls-tree -r -z` listing whose id `missing`
+/// does not hold; a path that is not UTF-8 is left out.
+fn available(listing: &[u8], missing: &BTreeSet<&[u8]>) -> Vec<String> {
+    listing
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let tab = entry.iter().position(|byte| *byte == b'\t')?;
+            let mut meta = entry[..tab].split(|byte| *byte == b' ').skip(1);
+            let (kind, id) = (meta.next()?, meta.next()?);
+            if kind != b"blob" || missing.contains(id) {
+                return None;
+            }
+            Some(std::str::from_utf8(&entry[tab + 1..]).ok()?.to_owned())
+        })
+        .collect()
 }
