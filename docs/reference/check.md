@@ -273,7 +273,7 @@ With an explicit `--to` or `--canon`, the chosen revision or clone must be reada
 
 ## Declaration checks
 
-After `check.sh` finishes, `canon check` also reads the adopter's record the same way [`canon lint`](lint.md#the-adopt-declaration) does: the `[adopt]` declaration and, for a format 2 record, the files beside it (profile keys against `vocabulary.toml`, undeclared detected profiles, each deviation and decline decision path and anchor, `check.sh`, `canon.baseline` and `canon.certified/` ledgers). A format 1 record checks only the `[adopt]` table.
+After `check.sh` finishes, and before it takes the [second stamp](#locking-and-concurrent-edits), `canon check` also reads the adopter's record the same way [`canon lint`](lint.md#the-adopt-declaration) does: the `[adopt]` declaration and, for a format 2 record, the files beside it (profile keys against `vocabulary.toml`, undeclared detected profiles, each deviation and decline decision path and anchor, `check.sh`, `canon.baseline` and `canon.certified/` ledgers). A format 1 record checks only the `[adopt]` table.
 
 Every problem found — errors and warnings alike — is printed as a warning on stderr with lint's own code and message (`warning: <code>: <message>`), and returned in `--json`'s `declaration` array (and the MCP `check` tool's response). When the record is sound, `check` prints no extra warning and `declaration` is `[]`.
 
@@ -293,9 +293,9 @@ Three reads happen before `check.sh` runs and still refuse the run (exit 1, no p
 
 Before launching `check.sh`, it takes a shared repository lock to recheck `canon.lock`, verify (with a format 2 lock) staleness (`checks_stale`) and `canon.toml` bytes, and stamp what a sync writes (`canon.toml`, the vendored directory and the instruction file, with any links it is reached through).
 
-It releases the lock while `check.sh` runs, then takes the shared lock again afterwards to stamp those paths once more.
+It releases the lock while `check.sh` runs and while it then reads the record for the [declaration checks](#declaration-checks), then takes the shared lock again to stamp those paths once more, so `declaration` and the script's output describe the same stamped files. The stamps do not cover the decision files, `canon.baseline`, `canon.certified/` or the repository file listing used for profile detection when they lie outside the stamped paths: a change to one of them during the run is not refused, and `declaration` may describe it beside output from before the write.
 
-`check` refuses with `concurrent_edit` — withholding the script's result and printing no payload — if pins changed during measurement, a writer holds the lock at either point, or the two stamps differ because a `sync`, `adopt` or outside edit changed a stamped file while `check.sh` ran. A `sync` that writes nothing leaves the result standing; wait for the writer to finish and run `canon check` again.
+`check` refuses with `concurrent_edit` — withholding the script's result and printing no payload — if pins changed during measurement, a writer holds the lock at either point, or the two stamps differ because a `sync`, `adopt` or outside edit changed a stamped file while `check.sh` ran or the record was read. A `sync` that writes nothing leaves the result standing; wait for the writer to finish and run `canon check` again.
 
 ## Output, exit codes and refusals
 
@@ -330,7 +330,7 @@ With `--json`, `check` returns one object:
 | 1 | Lint code | no | Declaration rejected by `canon lint` (including an unsupported `[adopt] format`) |
 | 1 | `format_unsupported` | no | `canon.lock` uses a format this tool does not read (a missing lock is not this) |
 | 1 | `checks_stale` | no | Format 2 `check.sh` was generated for another effective profile or decline list |
-| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran, or, with `--by-rule`, `canon.baseline` differs from its stamp when the scripts finish and the scan ran to a count (not seen if absent at both points; a baseline the checker cannot read or parse, including one made unreadable during the run, is `check_cannot_run` first) |
+| 1 | `concurrent_edit` | no | Writer holds repository lock, pins changed before launch, stamped files changed while `check.sh` ran or the record was read, or, with `--by-rule`, `canon.baseline` differs from its stamp when the scripts finish and the scan ran to a count (not seen if absent at both points; a baseline the checker cannot read or parse, including one made unreadable during the run, is `check_cannot_run` first) |
 | 1 | `canon_not_fetched` or canon read code | no | Explicit `--to` or `--canon` could not be read |
 | 1 | `baseline_raised` | no | With `--base`, a `canon.baseline` entry new or higher than at the base while its standard's pinned tree is unchanged |
 | 1 | `base_unreadable` | no | With `--base`, the base commit's `canon.toml` or `canon.lock` does not parse |

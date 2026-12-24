@@ -124,7 +124,7 @@ app/                 Defines one app per subject; imports composition, format, g
     base.rs          with --base: the baseline and the lock's pinned trees at the base commit, read from git objects, then compared with the working tree's under the shared lock
     report.rs        with --by-rule: check.sh run via execute, its finding lines (scan, shared with baseline), the baseline stamped and read before it and refused as concurrent_edit if it differs from the stamp after a scan that ran to a count, then the counts
     rule.rs          pure: the ratchet for --base, and for --by-rule the finding line's grammar, the counts per rule with the baseline's total, and the bounded list
-    run.rs           two flows: check (declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked, then the stamp again under the lock (refused as concurrent_edit if changed)); execute, the run without the measuring or --base, for --by-rule and baseline
+    run.rs           two flows: check (declaration, each pin measured against the canon when reachable, then the shared repository lock with the pins re-read (refused as concurrent_edit if changed) and the generation stamped, then check.sh unlocked and the declaration's problems read, then the stamp again under the lock (refused as concurrent_edit if changed)); execute, the run without the measuring or --base, for --by-rule and baseline
   fetch/
     mod.rs           Command, Outcome, Error, exec, as for init; FetchApp (audited); the declaration's reading
     update.rs        one flow: the declared URL, then its mirror cloned or updated
