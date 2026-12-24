@@ -1889,30 +1889,10 @@ fn confirm_keeps_unpushed_submodule_commits_in_worktree_modules_gitdirs() {
     );
     assert!(!wt_absent.join("m").exists());
 
-    // 3. Nested submodule unpushed commit preserved in `modules/m/modules/m` after checkout.
-    let wt_nested = &fixture.wt_dirty;
-    git_in(&fixture.temp, wt_nested, &["reset", "--hard", "-q", "HEAD"]);
-    fs::remove_file(wt_nested.join("untracked.txt")).unwrap();
-    git_in(
-        &fixture.temp,
-        wt_nested,
-        &["checkout", "-q", "-b", "no-nested", "refs/heads/main"],
-    );
-    git_in(
-        &fixture.temp,
-        wt_nested,
-        &["checkout", "-q", "--detach", "refs/heads/main"],
-    );
-    let nested_mod = add_submodule(&fixture, wt_nested, &outer);
-    let nested_sha = commit_unpushed_on_branch(&fixture.temp, &nested_mod.join("m"), "nested-wip");
-    git_in(
-        &fixture.temp,
-        wt_nested,
-        &["checkout", "-q", "--recurse-submodules", "no-nested"],
-    );
-    assert!(!wt_nested.join("m").exists());
-
-    // 4. Clean control: deinit'd submodule with no unpushed commits is still removed.
+    // 3. Clean control: deinit'd submodule with no unpushed commits is still removed.
+    // Set up before the nested submodule: `submodule add` of `outer` below rewrites
+    // `submodule.m.url` in the repository's shared `.git/config`, so an update after it
+    // would clone `outer`, which lacks the gitlink commit.
     let wt_clean = fixture.temp.elsewhere("wt-clean-deinit");
     git_in(
         &fixture.temp,
@@ -1945,6 +1925,29 @@ fn confirm_keeps_unpushed_submodule_commits_in_worktree_modules_gitdirs() {
         &wt_clean,
         &["submodule", "deinit", "-q", "m"],
     );
+
+    // 4. Nested submodule unpushed commit preserved in `modules/m/modules/m` after checkout.
+    let wt_nested = &fixture.wt_dirty;
+    git_in(&fixture.temp, wt_nested, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt_nested.join("untracked.txt")).unwrap();
+    git_in(
+        &fixture.temp,
+        wt_nested,
+        &["checkout", "-q", "-b", "no-nested", "refs/heads/main"],
+    );
+    git_in(
+        &fixture.temp,
+        wt_nested,
+        &["checkout", "-q", "--detach", "refs/heads/main"],
+    );
+    let nested_mod = add_submodule(&fixture, wt_nested, &outer);
+    let nested_sha = commit_unpushed_on_branch(&fixture.temp, &nested_mod.join("m"), "nested-wip");
+    git_in(
+        &fixture.temp,
+        wt_nested,
+        &["checkout", "-q", "--recurse-submodules", "no-nested"],
+    );
+    assert!(!wt_nested.join("m").exists());
 
     for wt in [wt_deinit, wt_absent, wt_nested] {
         let line = listed(&fixture, wt.file_name().unwrap().to_str().unwrap());
