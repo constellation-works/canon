@@ -202,6 +202,8 @@ impl Fixture {
 
 /// A command whose output is collected with a deadline.
 pub trait CommandDeadline {
+    /// Run with a null stdin and piped stdout and stderr, waiting for exit and
+    /// both pipes under [`CHILD_TIMEOUT`].
     fn output_with_deadline(&mut self) -> std::io::Result<Output>;
 
     /// Spawn with a null stdin and a piped stdout, owned by a guard that kills
@@ -211,7 +213,11 @@ pub trait CommandDeadline {
 
 impl CommandDeadline for Command {
     fn output_with_deadline(&mut self) -> std::io::Result<Output> {
-        let child = self.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let child = self
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
         Ok(ChildGuard::new(child).finish())
     }
 

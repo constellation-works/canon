@@ -550,6 +550,65 @@ fn published_executable_runs_with_an_inherited_writer() {
     assert_eq!(missing.kind(), ErrorKind::NotFound);
 }
 
+/// A command that reads stdin ends at once under `output_with_deadline` even
+/// when the test process itself holds an open stdin pipe (as under `cargo test`
+/// in a terminal).
+#[test]
+fn output_with_deadline_gives_the_child_an_empty_input() {
+    use support::CommandDeadline as _;
+
+    const CHILD_ENV: &str = "CANON_TEST_OUTPUT_DEADLINE_CHILD";
+    let fx = Fixture::new();
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let out = fx.command("cat").output_with_deadline().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        return;
+    }
+    let runner = "\
+import os, signal, subprocess, sys
+read_fd, write_fd = os.pipe()
+env = dict(os.environ, CANON_TEST_OUTPUT_DEADLINE_CHILD='1')
+proc = subprocess.Popen(
+    [sys.argv[1], '--exact', 'output_with_deadline_gives_the_child_an_empty_input', '--nocapture'],
+    stdin=read_fd,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    env=env,
+    start_new_session=True,
+)
+os.close(read_fd)
+try:
+    stdout, stderr = proc.communicate(timeout=5)
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    stdout, stderr = proc.communicate()
+    sys.stderr.write('child hung reading open stdin\\n')
+    sys.stderr.write(stderr.decode('utf-8', 'replace'))
+    sys.exit(1)
+finally:
+    os.close(write_fd)
+sys.stdout.write(stdout.decode('utf-8', 'replace'))
+sys.stderr.write(stderr.decode('utf-8', 'replace'))
+sys.exit(proc.returncode)
+";
+    let out = fx
+        .command("python3")
+        .args(["-I", "-c", runner])
+        .arg(std::env::current_exe().unwrap())
+        .output_with_deadline()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+}
+
 /// A copier that never finishes fails the fixture at its deadline. The `exec`
 /// makes `sleep` the copier process itself, so killing the guarded child ends
 /// the stall.
