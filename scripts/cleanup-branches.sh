@@ -11,16 +11,18 @@
 # .ignored.tar beside them, then force-removes the selected worktrees and
 # force-deletes the selected local branches. A directory with a valid
 # CACHEDIR.TAG (Cargo's target/) is build output: it is named and not saved. A
-# worktree whose ignored files cannot be saved is kept and reported. Before a
-# worktree or branch whose tip is not merged into main or agent-main is
-# removed, its tip is pinned under refs/cleanup-backups/<run>/ in the
-# repository and reported with its SHA; when the ref cannot be created the
-# worktree or branch is kept. Each saved patch reports the base commit it
-# applies to. The patch directory is created under TMPDIR, /tmp or /var/tmp,
-# whichever is the first whose canonical path lies outside every selected
-# worktree; when none does, the dirty worktree is kept and the failure is
-# reported. A dirty worktree whose changes cannot all be captured as a patch,
-# such as an untracked symlink to a directory, is kept and reported. A
+# worktree whose ignored files cannot be saved, or whose .ignored.tar would
+# hold more than CLEANUP_BRANCHES_IGNORED_MAX_BYTES bytes (default 268435456),
+# is kept and reported. Before a worktree or branch whose tip is not merged
+# into main or agent-main is removed, its tip is pinned under
+# refs/cleanup-backups/<run>/ in the repository and reported with its SHA; when
+# the ref cannot be created the worktree or branch is kept. Each saved patch
+# reports the base commit it applies to. The patch directory is created under
+# TMPDIR, /tmp or /var/tmp, whichever is the first whose canonical path lies
+# outside every selected worktree; when none does, the dirty worktree is kept
+# and the failure is reported, and a worktree with only ignored files is kept
+# too. A dirty worktree whose changes cannot all be captured as a patch, such
+# as an untracked symlink to a directory, is kept and reported. A
 # selected worktree is rechecked against Git's current registration before it
 # is removed; one that is no longer registered, now holds main or agent-main,
 # or holds a different branch is kept and reported as changed since discovery.
@@ -56,8 +58,8 @@ checkouts, main, agent-main and their checked-out branches.
               (DESTRUCTIVE). A directory with a valid CACHEDIR.TAG, such as
               Cargo's target/, is build output: it is named, not saved. A
               worktree is kept when its other ignored files cannot be saved
-              or hold more than CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default
-              268435456).
+              or their .ignored.tar would hold more than
+              CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456).
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -245,7 +247,7 @@ save_worktree_ignored() {
   rcs=("${PIPESTATUS[@]}")
   size=$(wc -c <"$archive") || return 1
   if [[ "$size" -gt "$max" ]]; then
-    warn "ignored files hold over $max bytes;" \
+    warn "the .ignored.tar holds over $max bytes;" \
       "move them, or raise CLEANUP_BRANCHES_IGNORED_MAX_BYTES"
     return 1
   fi
