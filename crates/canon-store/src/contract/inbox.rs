@@ -41,10 +41,10 @@ pub enum InboxError {
     /// A one-line field held a control character, tab or line break.
     #[error("{0} contains a control character or line break; it is one line of plain text")]
     NotSingleLine(&'static str),
-    /// The kind was not one of [`Kind::NAMES`].
+    /// The kind was not one of gap, miss, correction.
     #[error("invalid kind {0:?}: expected one of gap, miss, correction")]
     InvalidKind(String),
-    /// The state was not one of [`StateName::NAMES`].
+    /// The state was not one of open, drafted, applied, rejected, covered.
     #[error("invalid state {0:?}: expected one of open, drafted, applied, rejected, covered")]
     InvalidState(String),
     /// A rule reference did not parse.
@@ -277,10 +277,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Every kind's token, in order. Surfaces list allowed values from here
-    /// (STD-01 R25).
-    pub const NAMES: [&'static str; 3] = ["gap", "miss", "correction"];
-
     /// The lowercase token.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -487,9 +483,6 @@ pub enum StateName {
 }
 
 impl StateName {
-    /// Every state's token, in order (STD-01 R25).
-    pub const NAMES: [&'static str; 5] = ["open", "drafted", "applied", "rejected", "covered"];
-
     /// The lowercase token.
     #[must_use]
     pub fn as_str(self) -> &'static str {
