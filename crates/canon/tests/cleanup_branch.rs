@@ -2756,3 +2756,190 @@ fn dry_run_reports_missing_git_file_worktree_from_own_git_dir_not_enclosing_repo
     assert!(nested_detached_gitdir.is_dir(), "{stderr}");
     assert!(nested_merged_gitdir.is_dir(), "{stderr}");
 }
+
+#[test]
+fn nested_worktree_with_missing_git_file_keeps_outer_and_inner_on_confirm() {
+    let fixture = setup_repo_fixture();
+
+    // 1. Exact reproduction: detached worktree whose `.git` file is gone, nested
+    // untracked inside a selected detached worktree.
+    let outer = fixture.temp.elsewhere("wt-outer");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            outer.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let inner = outer.join("inner");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            inner.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let inner_file = inner.join("unsaved.txt");
+    fs::write(&inner_file, "keep inner\n").unwrap();
+    let inner_canon = inner.canonicalize().unwrap();
+    let outer_canon = outer.canonicalize().unwrap();
+    let inner_gitdir = worktree_git_dir(&fixture.temp, &inner);
+    fs::remove_file(inner.join(".git")).unwrap();
+
+    // 2. Damaged worktree nested inside a selected worktree that gitignores it
+    // (so the outer worktree looks clean to `git status`).
+    let outer_ignored = fixture.temp.elsewhere("wt-outer-ignored");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            outer_ignored.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let outer_ignored_gitdir = worktree_git_dir(&fixture.temp, &outer_ignored);
+    let info_dir = outer_ignored_gitdir.join("info");
+    fs::create_dir_all(&info_dir).unwrap();
+    fs::write(info_dir.join("exclude"), "inner/\n").unwrap();
+    let inner_ignored = outer_ignored.join("inner");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            inner_ignored.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let inner_ignored_file = inner_ignored.join("unsaved-ignored.txt");
+    fs::write(&inner_ignored_file, "keep ignored inner\n").unwrap();
+    let inner_ignored_canon = inner_ignored.canonicalize().unwrap();
+    let outer_ignored_canon = outer_ignored.canonicalize().unwrap();
+    let inner_ignored_gitdir = worktree_git_dir(&fixture.temp, &inner_ignored);
+    fs::remove_file(inner_ignored.join(".git")).unwrap();
+
+    // 3. Control: a clean selected worktree whose path is a string prefix of a
+    // sibling outer directory containing a damaged worktree must still be removed.
+    let prefix_control = fixture.temp.elsewhere("wt-outer-pre");
+    let prefix_holder = fixture.temp.elsewhere("wt-outer-pre-holder");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            prefix_control.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            prefix_holder.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let prefix_inner = prefix_holder.join("inner");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            prefix_inner.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    fs::write(prefix_inner.join("unsaved.txt"), "keep holder inner\n").unwrap();
+    fs::remove_file(prefix_inner.join(".git")).unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    // Both inner directories, their files, and their admin gitdirs survive.
+    assert!(
+        inner.is_dir(),
+        "nested damaged worktree directory was deleted: {stderr}"
+    );
+    assert_eq!(fs::read_to_string(&inner_file).unwrap(), "keep inner\n");
+    assert!(inner_gitdir.is_dir(), "{stderr}");
+    assert!(outer.is_dir(), "outer worktree was deleted: {stderr}");
+    assert!(
+        stderr.contains(&format!("keeping: {}", outer_canon.display())),
+        "outer worktree was not reported as kept:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("keeping: {}", inner_canon.display())),
+        "inner worktree was not reported as kept:\n{stderr}"
+    );
+
+    assert!(
+        inner_ignored.is_dir(),
+        "gitignored nested damaged worktree directory was deleted: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(&inner_ignored_file).unwrap(),
+        "keep ignored inner\n"
+    );
+    assert!(inner_ignored_gitdir.is_dir(), "{stderr}");
+    assert!(
+        outer_ignored.is_dir(),
+        "outer worktree ignoring damaged inner was deleted: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("keeping: {}", outer_ignored_canon.display())),
+        "ignored outer worktree was not reported as kept:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("keeping: {}", inner_ignored_canon.display())),
+        "ignored inner worktree was not reported as kept:\n{stderr}"
+    );
+
+    // Every kept worktree stays registered, while the sibling-prefix control
+    // and unrelated healthy worktree are removed.
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    for kept in [
+        &outer_canon,
+        &inner_canon,
+        &outer_ignored_canon,
+        &inner_ignored_canon,
+    ] {
+        assert!(registered.contains(kept), "{registered:?}");
+    }
+    assert!(
+        prefix_inner.is_dir() && prefix_holder.is_dir(),
+        "prefix holder or its inner worktree was deleted: {stderr}"
+    );
+    assert!(
+        !prefix_control.exists(),
+        "sibling-prefix control worktree was wrongly kept: {stderr}"
+    );
+    assert!(!fixture.wt_merged.exists(), "{stderr}");
+}
