@@ -26,6 +26,19 @@ fn fixture(temp: &TempRoot) -> Worktree {
     Worktree::new(root)
 }
 
+/// Returns once the file system gives a later time than any it gave before.
+/// Some kernels advance file times only every few milliseconds, so two changes
+/// within one step carry the same time.
+fn next_file_time(temp: &TempRoot) {
+    let probe = temp.path().join("probe");
+    let time = || {
+        std::fs::write(&probe, "x").unwrap();
+        std::fs::metadata(&probe).unwrap().modified().unwrap()
+    };
+    let first = time();
+    while time() <= first {}
+}
+
 #[test]
 fn a_stamp_is_equal_until_something_is_written() {
     let temp = TempRoot::new("CANON").unwrap();
@@ -49,6 +62,7 @@ fn a_captured_stamp_detects_directory_entry_changes() {
     let before = worktree.stamp(&PATHS).unwrap();
     assert_eq!(worktree.changed_since(&before).unwrap(), None);
 
+    next_file_time(&temp);
     let scratch = worktree.root().join("docs/standards/.scratch");
     std::fs::write(&scratch, "x").unwrap();
     std::fs::remove_file(&scratch).unwrap();

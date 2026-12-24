@@ -1042,7 +1042,9 @@ fn fetched_is_when_the_ref_was_updated_not_when_its_commit_was_made() {
         .args(["log", "-1", "--format=%cI", &tip])
         .output()
         .unwrap();
-    assert_eq!(text(&date.stdout).trim(), "2020-01-01T00:00:00Z");
+    // Older Git writes UTC as `+00:00`, newer Git as `Z`.
+    let date = text(&date.stdout).trim().replace("+00:00", "Z");
+    assert_eq!(date, "2020-01-01T00:00:00Z");
 
     let before = tracking(&kept);
     let read = status(&fx, &dir, &clones);

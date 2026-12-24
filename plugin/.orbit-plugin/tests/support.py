@@ -470,8 +470,12 @@ class Sandbox(unittest.TestCase):
         self.bin_dir = self.mkdir("bin")
 
     def mkdir(self, *parts):
-        path = os.path.join(self.tmp, *parts)
-        os.makedirs(path, exist_ok=True)
+        """An owner-only directory whatever the shell's umask: canon refuses a shared one."""
+        path = self.tmp
+        for part in parts:
+            path = os.path.join(path, part)
+            os.makedirs(path, exist_ok=True)
+            os.chmod(path, 0o700)
         return path
 
     def save_db(self):
