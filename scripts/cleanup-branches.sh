@@ -4,7 +4,10 @@
 # invoking checkouts, main, agent-main and their checked-out branches),
 # marking DIRTY worktrees, worktrees with IGNORED files, worktrees kept for
 # SUBMODULE work, UNREADABLE worktrees, MISSING worktrees (PRUNABLE or LOCKED),
-# UNMERGED worktrees/branches, and orbit/* branches, and changes nothing.
+# UNMERGED worktrees/branches, and orbit/* branches, and changes nothing. A
+# selected worktree that exists with a valid .git link is also marked
+# CONTAINS_DAMAGED when it contains a damaged registered worktree, or
+# CONTAINS_PRIMARY when it contains the primary worktree; --confirm keeps it.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -62,7 +65,11 @@ checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
               marking DIRTY, IGNORED, SUBMODULE, UNREADABLE, MISSING,
-              UNMERGED, and ORBIT items; change nothing.
+              UNMERGED, and ORBIT items; change nothing. A selected
+              worktree that exists with a valid .git link is also marked
+              CONTAINS_DAMAGED when it contains a damaged registered
+              worktree, or CONTAINS_PRIMARY when it contains the primary
+              worktree; --confirm keeps it.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -1251,6 +1258,15 @@ if [[ "$confirm" -eq 0 ]]; then
               marks+=("SUBMODULE")
             fi
           fi
+        fi
+
+        # The same check --confirm makes before it removes a worktree.
+        if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+          case "$contained_reason" in
+            "contains damaged worktree "*) marks+=("CONTAINS_DAMAGED") ;;
+            "contains primary worktree "*) marks+=("CONTAINS_PRIMARY") ;;
+            *) marks+=("UNREADABLE") ;;
+          esac
         fi
 
         if wt_head=$(git -C "$wt_path" rev-parse --verify -q HEAD </dev/null 2>/dev/null); then
