@@ -546,6 +546,12 @@ impl Ready {
 /// words.
 type Args = fn(&Ready) -> (Value, Vec<String>);
 
+/// One command/tool parity success case.
+type AnswerCase = (&'static str, Setup, Args);
+
+/// One command/tool parity refusal case.
+type RefusalCase = (&'static str, Setup, Args, &'static str);
+
 /// How a case's twin is built.
 type Setup = fn(&Fixture) -> Ready;
 
@@ -599,6 +605,29 @@ fn parity(
         assert_eq!(left.get(key), right.get(key), "{tool}: the effect on {key}");
     }
     tool_answer
+}
+
+/// Run the success cases assigned to one bounded test group.
+fn answer_cases(cases: &[AnswerCase]) -> std::collections::BTreeMap<String, Value> {
+    let mut payloads = std::collections::BTreeMap::new();
+    for (tool, setup, args) in cases {
+        let answer = parity(tool, *setup, *args);
+        payloads.insert((*tool).to_owned(), payload(&answer));
+    }
+    payloads
+}
+
+/// Run the refusal cases assigned to one bounded test group.
+fn refusal_cases(cases: &[RefusalCase]) {
+    let mut wrong = Vec::new();
+    for (tool, setup, args, code) in cases {
+        match parity(tool, *setup, *args) {
+            Answer::Refused(got) if got == *code => {}
+            Answer::Refused(got) => wrong.push(format!("{tool}: refused with {got}")),
+            Answer::Payload(payload) => wrong.push(format!("{tool}: answered {payload}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// What a twin holds after a call: each file under its directory, by its
@@ -1019,44 +1048,77 @@ fn no_scribe(fx: &Fixture) -> Ready {
 }
 
 #[test]
-fn each_tool_answers_as_its_command_with_the_same_effects() {
+fn each_tool_answers_group_1_of_4() {
     // STD-01 R6, R10: the payload `--json` prints, and the same files, inbox
     // rows and audit lines afterwards.
-    let mut payloads = std::collections::BTreeMap::new();
-    for (tool, setup, args) in ANSWERS {
-        let answer = parity(tool, setup, args);
-        payloads.insert(tool, payload(&answer));
-    }
+    let payloads = answer_cases(&ANSWERS[..6]);
     assert!(payloads["init"]["files"].is_array());
+}
+
+#[test]
+fn each_tool_answers_group_2_of_4() {
+    answer_cases(&ANSWERS[6..12]);
+}
+
+#[test]
+fn each_tool_answers_group_3_of_4() {
+    answer_cases(&ANSWERS[12..18]);
+}
+
+#[test]
+fn each_tool_answers_group_4_of_4() {
+    let payloads = answer_cases(&ANSWERS[18..24]);
     assert_eq!(
         payloads["inbox_import"]["filed"].as_array().unwrap().len(),
         1
     );
+}
+
+#[test]
+fn every_tool_has_an_answer_and_refusal_case() {
+    let listed = listed();
     let covered: BTreeSet<String> = ANSWERS
         .iter()
         .map(|(tool, ..)| (*tool).to_owned())
         .collect();
-    assert_eq!(listed(), covered, "a success case per listed tool");
-}
-
-#[test]
-fn each_tool_refuses_with_its_commands_code() {
-    // STD-01 R19: the code the command line reports, from the command's own
-    // logic, with the same effects.
-    let mut wrong = Vec::new();
-    for (tool, setup, args, code) in REFUSALS {
-        match parity(tool, setup, args) {
-            Answer::Refused(got) if got == code => {}
-            Answer::Refused(got) => wrong.push(format!("{tool}: refused with {got}")),
-            Answer::Payload(payload) => wrong.push(format!("{tool}: answered {payload}")),
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(listed, covered, "a success case per listed tool");
     let covered: BTreeSet<String> = REFUSALS
         .iter()
         .map(|(tool, ..)| (*tool).to_owned())
         .collect();
-    assert_eq!(listed(), covered, "a refusal case per listed tool");
+    assert_eq!(listed, covered, "a refusal case per listed tool");
+    assert_eq!(
+        ANSWERS.len(),
+        24,
+        "assign every success case to a test group"
+    );
+    assert_eq!(
+        REFUSALS.len(),
+        23,
+        "assign every refusal case to a test group"
+    );
+}
+
+#[test]
+fn each_tool_refuses_group_1_of_4() {
+    // STD-01 R19: the code the command line reports, from the command's own
+    // logic, with the same effects.
+    refusal_cases(&REFUSALS[..6]);
+}
+
+#[test]
+fn each_tool_refuses_group_2_of_4() {
+    refusal_cases(&REFUSALS[6..12]);
+}
+
+#[test]
+fn each_tool_refuses_group_3_of_4() {
+    refusal_cases(&REFUSALS[12..18]);
+}
+
+#[test]
+fn each_tool_refuses_group_4_of_4() {
+    refusal_cases(&REFUSALS[18..23]);
 }
 
 #[test]
