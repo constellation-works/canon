@@ -147,6 +147,16 @@ fn a_header_credential_is_masked_however_the_header_is_written() {
         ),
         ("Authorization: Bearer\n\t<>\nHost: x", "alphabetic-token"),
         ("Authorization: Bearer bearer\r\n  <>", "alphabetic-token"),
+        // A line break that is no fold ends the header, yet what follows it
+        // is masked when it looks like a credential.
+        ("Authorization:\nBearer <>", "abcDefghijkl"),
+        ("Authorization:\r\n\r\nBasic <>", "dXNlcjpwYXNz"),
+        ("Authorization:\rtoken <>", "0123456789abcdef"),
+        ("Authorization: Bearer\n\n  <>", "abc123def456"),
+        ("\"Authorization\":\n\"Basic <>\"", "dXNlcjpwYXNz"),
+        ("'Authorization',\n'Basic <>'", "dXNlcjpwYXNz"),
+        // Other white space is no line break.
+        ("Authorization:\u{a0}Bearer <>", "alphabetic-token"),
         // The other schemes, and a scheme word before the token.
         ("Authorization: Basic <>", "dXNlcjpwYXNz"),
         ("Authorization: token <>", "0123456789abcdef"),
@@ -188,6 +198,16 @@ fn prose_about_a_header_stays_readable() {
         "Authorization: Bearer <token>; `Authorization: Bearer` is missing",
         "Authorization: Bearer\nHost: example.invalid",
         "Authorization:\nHost: example.invalid",
+        "Authorization:\nBearer authentication is required",
+        "Authorization:\r\nBearer authentication is required",
+        "Authorization:\n\nBearer authentication is required",
+        "Authorization:\n\n  Bearer authentication is required",
+        "Authorization:\r\n\r\n  Bearer authentication is required",
+        "Authorization: Bearer\ntokens are required",
+        "Authorization: Bearer\r\ntokens are required",
+        "Authorization: Bearer\n\n  tokens are required",
+        "Authorization: Bearer\r\n\r\n  tokens are required",
+        "Authorization: Bearer bearer\n\n  tokens are required",
         "Authorization: Basic authentication, Authorization: token expired today",
         "Authorization: Bearer, then retry; no Authorization header",
         "preauthorization: Bearer alphabetic-token",

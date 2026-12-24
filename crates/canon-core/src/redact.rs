@@ -280,8 +280,9 @@ fn mask_authorization(text: &str) -> String {
 /// [`SCHEMES`]. Each scheme word that a gap and more text follow is part of
 /// the scheme, so the credential is the run after the last of them.
 ///
-/// After `Bearer` any run is the credential. After another scheme, or after a
-/// comma, the words can be prose, so the run must look like one ([`Runs`]).
+/// After `Bearer` any run is the credential. After another scheme, a comma or
+/// a line break that is not a fold ([`unfolded`]), the words can be prose, so
+/// the run must look like one ([`Runs`]).
 fn credential(
     text: &str,
     lower: &str,
@@ -292,9 +293,12 @@ fn credential(
     let quoted = named.len() < lower.len() - name_end;
     let value = named
         .trim_start_matches([' ', '\t'])
-        .strip_prefix(|ch| ch == ':' || ch == '=' || ch == ',' && quoted)?
-        .trim_start_matches(|ch: char| ch.is_whitespace() || QUOTES.contains(&ch));
-    let mut from = lower.len() - value.len();
+        .strip_prefix(|ch| ch == ':' || ch == '=' || ch == ',' && quoted)?;
+    let start = lower.len() - value.len();
+    let mut from = lower.len()
+        - value
+            .trim_start_matches(|ch: char| ch.is_whitespace() || QUOTES.contains(&ch))
+            .len();
     let mut certain = false;
     let mut first = true;
     while let Some(scheme) = SCHEMES.into_iter().find(|scheme| {
@@ -318,8 +322,23 @@ fn credential(
     if first {
         return None;
     }
+    certain = certain && !unfolded(&lower[start..from]);
     let (end, random) = runs.at(text, from);
     (end > from && (certain || random)).then_some(from..end)
+}
+
+/// Whether `text` holds a line break that does not fold a header: one that no
+/// space or tab follows, so the header ended there. A blank line is two.
+fn unfolded(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(at) = rest.find(['\r', '\n']) {
+        rest = &rest[at..];
+        rest = rest.strip_prefix("\r\n").unwrap_or(&rest[1..]);
+        if !rest.starts_with([' ', '\t']) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where the gap after a scheme word that ends at `end` ends: spaces, tabs,
