@@ -206,8 +206,10 @@ impl Store {
     }
 
     /// Where truncated subprocess diagnostics are stored: `<root>/diagnostics`.
+    /// Unit tests only.
+    #[cfg(test)]
     #[must_use]
-    pub fn diagnostics_dir(&self) -> PathBuf {
+    pub(crate) fn diagnostics_dir(&self) -> PathBuf {
         self.root.join(diagnostic::DIAGNOSTICS_DIR)
     }
 

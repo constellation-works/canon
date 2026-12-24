@@ -4,7 +4,7 @@ summary: "The canon-store library as it is: the data directory, the SQLite datab
 reader: "Someone adding a persisted record, schema migration or store query in canon-store"
 question: "What does canon-store own, how are its driver, repositories and contracts separated, and how do reads and writes stay safe?"
 created_date: 2026-11-25
-updated_date: 2026-12-21
+updated_date: 2026-12-24
 ---
 
 # canon-store
@@ -29,7 +29,7 @@ The store holds two records: the inbox item (schema step 1) and the row of `cano
 
 | Module | Role |
 |---|---|
-| [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, `host_config_path`, `diagnostics_dir`, and `save_diagnostic` |
+| [store.rs](../../crates/canon-store/src/store.rs) | `Store::open`, `read` (strict snapshot), `read_before_write` (ordinary snapshot), `write` (one transaction), `try_hold` (`Hold`), `host_config`, `host_config_path`, and `save_diagnostic` |
 | [diagnostic.rs](../../crates/canon-store/src/diagnostic.rs) | Private owner-only durable storage for truncated subprocess diagnostics (`DIAGNOSTICS_DIR`, `DIAGNOSTIC_RETENTION`) |
 | [prune.rs](../../crates/canon-store/src/prune.rs) | Removes one recorded file only while it holds what canon wrote: renames it aside, verifies it there, then unlinks it or puts it back; the crate's one `std::fs` module |
 | [driver/sqlite/](../../crates/canon-store/src/driver/sqlite/) | Database file name (`store.db`), `open()`, immutable damage probe (`damage.rs`), and `schema/` with `MIGRATIONS` |
