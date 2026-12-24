@@ -13,7 +13,8 @@ The format requires each file of a canon, and of the copy an adopter vendors, to
 place and grammar its section below gives, and `canon lint` reports a file that breaks them with
 a stable code from [section 8](#8-lint-codes) or [section 9.9](#99-lint-codes-added). For an
 adopter, `canon check` also reports the `[adopt]` declaration and format 2 record-file codes
-without changing its exit status (after refusing `[adopt]` errors before `check.sh` runs).
+without changing its exit status (after refusing `[adopt]` errors — and, with a readable
+format 2 `canon.lock`, `checks_stale` — before `check.sh` runs).
 
 A canon is a git repository that keeps versioned engineering rules, grouped into standards. An
 adopter is a repository that follows some of those standards. It keeps a pinned copy of them,
@@ -118,10 +119,11 @@ deviation is a recorded decision not to follow one rule here.
 #### What `lint` and `check` report for `[adopt]`
 
 `canon lint` reports these problems under the standard `adopt`, and `canon check` reports them
-too (refusing `[adopt]` errors before `check.sh` runs, and reporting warnings such as
-`not_adopted` — along with every format 2 record-file problem — as `warning: <code>: <message>`
-on stderr and in `--json`'s `declaration` array without changing its exit status;
-[Check](reference/check.md#declaration-checks)):
+too (refusing `[adopt]` errors — and, with a readable format 2 `canon.lock`, `checks_stale` —
+before `check.sh` runs, and reporting warnings such as `not_adopted` — along with the
+format 2 record-file problems found by the post-script declaration check — as
+`warning: <code>: <message>` on stderr and in `--json`'s `declaration` array without changing
+its exit status; [Check](reference/check.md#declaration-checks)):
 
 | Code | Reported when |
 |---|---|
@@ -653,10 +655,18 @@ same as at `<rev>`; a sync that moves the pin admits the counts it brings.
 #### What `lint` and `check` report for a baseline
 
 A format 2 record is an `[adopt]` declaration with `format = 2`. For one, `canon lint` reads the
-file, from the working tree or the commit `--rev` names, and `canon check` reads it from the
-working tree after `check.sh` finishes (without changing its exit status; a failed read is
-reported as that error entry in `declaration` rather than failing the check). They report under
-the standard `adopt`:
+file, from the working tree or the commit `--rev` names. `canon check` reads it from the
+working tree after `check.sh` finishes and reports what it finds there as warnings on stderr
+and in `--json`'s `declaration` array without changing its exit status — except for the reads
+it makes before `check.sh` runs ([Check](reference/check.md#declaration-checks)). With
+`--base`, `check` reads `canon.baseline` before `check.sh` runs and refuses the run (exit 1,
+no payload) when it is a symlink (`path_link`), not a regular file (`path_not_regular`), over
+the read cap (`file_too_large`), or unreadable (`io_failed`); a missing file counts as empty.
+Without `--base`, `check.sh` itself reads `canon.baseline`: a symlink or non-regular file
+exits 2 before any script runs, and an unreadable or unparsable file exits 2 as a check that
+cannot run. A post-script `declaration` read that fails with `io_failed` or `file_too_large`
+is reported as that one `error` entry instead of failing the check (symlinks and non-regular
+files are skipped as absent). They report under the standard `adopt`:
 
 | Code | Reported for |
 |---|---|
@@ -740,9 +750,11 @@ The lint checks the shape of a row and the order of the file. It does not check 
 
 `canon lint` reports each problem as one line with a stable code: an error, a warning or a note.
 A warning or a note does not fail the lint. For an adopter, `canon check` also reports the
-`[adopt]` codes below (errors in `[adopt]` itself refuse before `check.sh` runs; warnings and
-format 2 record-file problems are printed as warnings on stderr and returned in `--json`'s
-`declaration` array without changing its exit status). Section 9.9 lists the codes format 2 adds.
+`[adopt]` codes below (errors in `[adopt]` itself refuse before `check.sh` runs — and, with a
+readable format 2 `canon.lock`, `checks_stale` does too; warnings and the format 2
+record-file problems found by the post-script declaration check are printed as warnings on
+stderr and returned in `--json`'s `declaration` array without changing its exit status).
+Section 9.9 lists the codes format 2 adds.
 
 | Code | Kind | Reported when |
 |---|---|---|
@@ -1039,10 +1051,20 @@ whose `detect` globs match a file of the repository.
 A third line, `# canon effective profile: [<keys>]`, records the effective profile.
 
 In an adopter, `lint` reads these beside a format 2 record, from the working tree or the commit
-`--rev` names, and `check` reads the same files from the working tree after `check.sh` finishes
-(reporting every problem as a warning on stderr and in `--json`'s `declaration` array without
-changing its exit status; a failed read is reported there as one `error` entry instead of
-failing the check). A vendored file that is missing is not checked.
+`--rev` names. A missing `<path>/check.sh` is always refused before `check.sh` runs
+(`check_cannot_run`, exit 2, no payload). With a readable format 2 `canon.lock`, `check` reads
+`<path>/check.sh` and `<path>/vocabulary.toml` before `check.sh` runs
+([Check](reference/check.md#declaration-checks)): a missing `<path>/vocabulary.toml`
+(`file_not_found`), a symlink (`path_link`), non-regular file (`path_not_regular`), over-cap
+(`file_too_large`) or unreadable (`io_failed`) either file, or a stale generation
+(`checks_stale`, including an effective profile mismatch) refuses the run (exit 1, no payload)
+rather than reporting a `declaration` entry. Only when `canon.lock` is not a readable format 2
+lock are `<path>/vocabulary.toml` and `<path>/check.sh` read solely by the post-script
+declaration check, which reads the same files from the working tree after `check.sh` finishes
+and reports every problem found there as a warning on stderr and in `--json`'s `declaration`
+array without changing its exit status; a failed `io_failed` or `file_too_large` read is
+reported there as one `error` entry instead of failing the check (symlinks and non-regular
+files are skipped as absent). A vendored file that is missing is not checked.
 
 | File | Read for |
 |---|---|
