@@ -100,11 +100,11 @@ fn a_bearer_token_and_a_provider_key_are_masked() {
             )
         );
     }
-    // A repeat that no space or tab follows is the token itself, whether a
-    // line break, punctuation, token characters or the end of the text follows.
+    // A repeat that no space, tab or line break follows is the token itself,
+    // whether punctuation, token characters or the end of the text follows.
     assert_eq!(
         redactor().text(
-            "Authorization: Bearer bearer\nHost: example.invalid; \
+            "Authorization: Bearer bearer9999\nHost: example.invalid; \
              Authorization: Bearer bearer; next; 'Authorization: Bearer bearer'; \
              Authorization: Bearer bearer99999 next; Authorization: Bearer bearer"
         ),
@@ -155,6 +155,19 @@ fn a_header_credential_is_masked_however_the_header_is_written() {
         ("Authorization: Bearer\n\n  <>", "abc123def456"),
         ("\"Authorization\":\n\"Basic <>\"", "dXNlcjpwYXNz"),
         ("'Authorization',\n'Basic <>'", "dXNlcjpwYXNz"),
+        // A break without an indent after the scheme word is treated like
+        // one before it, for every scheme: masked when it looks like a token.
+        ("Authorization: Bearer\n<>", "abc123def456"),
+        ("Authorization: Bearer\r\n<>", "abc123def456"),
+        ("Authorization: Bearer\n\n<>", "abc123def456"),
+        ("Authorization: Basic\n<>", "dXNlcjpwYXNz"),
+        ("Authorization: Basic\r\n\r\n<>", "dXNlcjpwYXNz"),
+        ("Authorization: token\n<>", "0123456789abcdef"),
+        ("Authorization: ApiKey\n<>", "abc123def456"),
+        // A colon behind it, or a hyphen in it, makes no header name of it.
+        ("Authorization: Bearer\n<>: refused", "abc-123-def456"),
+        ("Authorization: Bearer\n<>: refused", "abcdEFGHijkl"),
+        ("Authorization: Bearer\n<> refused", "abcd-EFGH-ijkl"),
         // Other white space is no line break.
         ("Authorization:\u{a0}Bearer <>", "alphabetic-token"),
         // The other schemes, and a scheme word before the token.
@@ -209,6 +222,21 @@ fn prose_about_a_header_stays_readable() {
         "Authorization: Bearer\r\n\r\n  tokens are required",
         "Authorization: Bearer bearer\n\n  tokens are required",
         "Authorization: Basic authentication, Authorization: token expired today",
+        "Authorization: Basic\ntokens are required",
+        "Authorization: token\ntokens are required",
+        "Authorization: ApiKey\ntokens are required",
+        "Authorization: Basic\n\ntokens are required",
+        "Authorization: Bearer\n\ntokens are required",
+        "Authorization: Bearer\n\nHost: example.invalid",
+        "Authorization: Basic\nHost: example.invalid",
+        "Authorization: token\nHost: example.invalid",
+        "Authorization: ApiKey\nHost: example.invalid",
+        "Authorization: Basic\n\nHost: example.invalid",
+        "Authorization: Bearer bearer\nHost: example.invalid",
+        "Authorization: Bearer\nUser-Agent: curl",
+        "Authorization: Basic\r\nContent-Type: text/plain",
+        "Authorization: token\n\nX-Request-Id: 5",
+        "Authorization: ApiKey\nProxy-Authorization: none",
         "Authorization: Bearer, then retry; no Authorization header",
         "preauthorization: Bearer alphabetic-token",
     ] {

@@ -280,9 +280,11 @@ fn mask_authorization(text: &str) -> String {
 /// [`SCHEMES`]. Each scheme word that a gap and more text follow is part of
 /// the scheme, so the credential is the run after the last of them.
 ///
-/// After `Bearer` any run is the credential. After another scheme, a comma or
-/// a line break that is not a fold ([`unfolded`]), the words can be prose, so
-/// the run must look like one ([`Runs`]).
+/// After `Bearer` any run is the credential, unless a comma or an unfolded
+/// break stands in any gap ([`unfolded`]): then, as after another scheme, the
+/// words can be prose, so the run must look like one ([`Runs`]). Right after an
+/// unfolded break the run can also be the name of the next header
+/// ([`header_name`]), which is no credential.
 fn credential(
     text: &str,
     lower: &str,
@@ -301,6 +303,7 @@ fn credential(
             .len();
     let mut certain = false;
     let mut first = true;
+    let mut broken = false;
     while let Some(scheme) = SCHEMES.into_iter().find(|scheme| {
         lower[from..]
             .strip_prefix(scheme)
@@ -316,6 +319,7 @@ fn credential(
             return None;
         }
         certain = (certain || scheme == BEARER) && !lower[end..next].contains(',');
+        broken = unfolded(&lower[end..next]);
         from = next;
         first = false;
     }
@@ -324,7 +328,21 @@ fn credential(
     }
     certain = certain && !unfolded(&lower[start..from]);
     let (end, random) = runs.at(text, from);
+    if broken && header_name(&text[from..end], &text[end..]) {
+        return None;
+    }
     (end > from && (certain || random)).then_some(from..end)
+}
+
+/// Whether `run`, with `after` the text behind it, is a header's name such as
+/// `User-Agent`: letters and at least one hyphen, then `:`. A name that holds a
+/// digit is not told apart from a token.
+fn header_name(run: &str, after: &str) -> bool {
+    after.starts_with(':')
+        && run.contains('-')
+        && run
+            .bytes()
+            .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
 }
 
 /// Whether `text` holds a line break that does not fold a header: one that no
@@ -342,18 +360,19 @@ fn unfolded(text: &str) -> bool {
 }
 
 /// Where the gap after a scheme word that ends at `end` ends: spaces, tabs,
-/// `:`, `=`, commas and line breaks that a space or tab follows, then the
-/// quotes that open what comes next. `end` itself when there is no gap; a
-/// quote right after the word closes it.
+/// `:`, `=`, commas and line breaks, then the quotes that open what comes
+/// next. A break without an indent is crossed like one before the scheme
+/// word; [`credential`] treats either as uncertain (see [`unfolded`]). `end`
+/// itself when there is no gap; a quote right after the word closes it.
 fn gap_end(text: &str, end: usize) -> usize {
     let mut rest = &text[end..];
     loop {
         rest = rest.trim_start_matches([' ', '\t', ':', '=', ',']);
-        let folded = rest.trim_start_matches(['\r', '\n']);
-        if folded.len() == rest.len() || !folded.starts_with([' ', '\t']) {
+        let after = rest.trim_start_matches(['\r', '\n']);
+        if after.len() == rest.len() {
             break;
         }
-        rest = folded;
+        rest = after;
     }
     if rest.len() < text.len() - end {
         rest = rest
