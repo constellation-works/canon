@@ -65,11 +65,13 @@ pub(super) fn declare(
             let format = head
                 .as_ref()
                 .map_or(config::FORMAT, |head| head.canon.format);
-            let detected = match head {
-                Some(head) if first.started && head.canon.format >= 2 => {
-                    Some(matched(&worktree, &root, &head)?)
+            let detected = match (&checked, head) {
+                (Checked::Offered { fetched }, Some(head))
+                    if first.started && head.canon.format >= 2 =>
+                {
+                    Some(matched(&worktree, &root, &head, fetched.as_deref())?)
                 }
-                Some(_) | None => None,
+                _ => None,
             };
             Some(LookedUp {
                 url,
@@ -186,12 +188,18 @@ fn look_up(
 
 /// The profile keys of the format 2 canon `head` whose `detect` globs match
 /// a file in `worktree`, or why walking `worktree` failed. A vocabulary
-/// `sync` would refuse is refused.
-fn matched(worktree: &Worktree, root: &Path, head: &Head) -> Result<Detected, Error> {
+/// `sync` would refuse is refused, and the refusal names `fetched`, the
+/// canon's URL when this run fetched its first mirror.
+fn matched(
+    worktree: &Worktree,
+    root: &Path,
+    head: &Head,
+    fetched: Option<&str>,
+) -> Result<Detected, Error> {
     let invalid = |reason: String| Error::Canon {
         root: root.to_path_buf(),
         refusal: Box::new(CanonRefusal::Canon(reason)),
-        fetched: None,
+        fetched: fetched.map(str::to_owned),
     };
     let text = head
         .tree

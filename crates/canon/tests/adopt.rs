@@ -6,8 +6,9 @@
 //! canon does not offer; `--list` shows the ones it does and writes nothing
 //! anywhere; a change is audited; and `canon lint` then validates the
 //! declaration, beside a canon's own table too. A format 2 table is edited
-//! the same way, a change that would give it a lint error is refused, and a
-//! new table takes the canon's format.
+//! the same way, a change that would give it a lint error is refused, a new
+//! table takes the canon's format, and a refused vocabulary names the fetch
+//! only when that run made it.
 #![cfg_attr(
     test,
     allow(
@@ -138,11 +139,18 @@ fn canon(fx: &Fixture, name: &str, urls: &[&str]) -> PathBuf {
 
 /// A format 2 canon committed at `name` and served at `url`.
 fn canon_two(fx: &Fixture, name: &str, url: &str) -> PathBuf {
+    canon_two_edited(fx, name, url, |_| {})
+}
+
+/// A format 2 canon committed at `name` and served at `url`, after `edit`
+/// changes the copy of its fixture in the given directory.
+fn canon_two_edited(fx: &Fixture, name: &str, url: &str, edit: impl FnOnce(&Path)) -> PathBuf {
     let source = fx.elsewhere(name);
     support::copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
         &source,
     );
+    edit(&source);
     fx.git(&source, &["init", "-q", "-b", "main"]);
     fx.git(&source, &["add", "-A"]);
     fx.git(&source, &["commit", "-q", "-m", "canon"]);
@@ -673,6 +681,66 @@ fn adopt_refuses_an_id_the_canon_does_not_offer_writing_nothing() {
     assert!(text(&retired.stderr).contains("its successor is STD-05"));
     assert_eq!(config(&declared), DECLARED);
     assert!(!new.join("canon.toml").exists());
+}
+
+#[test]
+fn a_refused_vocabulary_names_the_fetch_only_when_this_run_made_it() {
+    const BROKEN: &str = "https://example.invalid/broken-canon";
+    let fx = Fixture::new();
+    canon_two_edited(&fx, "missing", URL, |dir| {
+        std::fs::remove_file(dir.join("standards/vocabulary.toml")).unwrap();
+    });
+    canon_two_edited(&fx, "invalid", BROKEN, |dir| {
+        std::fs::write(dir.join("standards/vocabulary.toml"), "[profile.rust\n").unwrap();
+    });
+
+    // This run makes the first fetch, then refuses the missing vocabulary.
+    let first = repo(&fx, "first", None);
+    let out = run_in(
+        &fx,
+        &first,
+        &["adopt", "STD-01", "--canon-url", URL, "--json"],
+    );
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(json(&out.stderr)["code"], "canon_invalid", "{said}");
+    assert!(said.contains("vocabulary.toml is missing"), "{said}");
+    assert!(
+        said.contains(&format!("this run fetched the canon {URL}")),
+        "{said}"
+    );
+    assert!(!first.join("canon.toml").exists());
+
+    // The mirror is there now, so the same refusal says nothing of a fetch.
+    let second = repo(&fx, "second", None);
+    let out = run_in(
+        &fx,
+        &second,
+        &["adopt", "STD-01", "--canon-url", URL, "--json"],
+    );
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(json(&out.stderr)["code"], "canon_invalid", "{said}");
+    assert!(said.contains("vocabulary.toml is missing"), "{said}");
+    assert!(!said.contains("fetched"), "{said}");
+    assert!(!second.join("canon.toml").exists());
+
+    // An invalid vocabulary is refused the same way on the first fetch.
+    let third = repo(&fx, "third", None);
+    let out = run_in(
+        &fx,
+        &third,
+        &["adopt", "STD-01", "--canon-url", BROKEN, "--json"],
+    );
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(json(&out.stderr)["code"], "canon_invalid", "{said}");
+    assert!(
+        said.contains(&format!("this run fetched the canon {BROKEN}")),
+        "{said}"
+    );
+    assert!(!third.join("canon.toml").exists());
+    assert_eq!(mirrors(&fx), 2);
 }
 
 #[test]
