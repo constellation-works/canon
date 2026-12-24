@@ -16,6 +16,7 @@ import json
 import os
 import re
 
+from .. import durable
 from ..errors import ToolError
 from . import notes
 
@@ -94,7 +95,4 @@ def _recorded(path):
 
 def _record(path, item):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    staged = path + ".tmp-%d" % os.getpid()
-    with open(staged, "w", encoding="utf-8") as handle:
-        json.dump(item, handle)
-    os.replace(staged, path)
+    durable.replace_file(path, json.dumps(item).encode("utf-8"), 0o600)

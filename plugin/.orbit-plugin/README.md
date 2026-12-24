@@ -259,9 +259,9 @@ it imports or files anything.
 ## Tests
 
 - `make orbit-plugin-check` runs the unit tests: schemas, config, scope checks, the note, the
-  friction form, the envelope and the export. It needs `python3`, `git` and a compatible system
-  `ps` (procps on Linux, BSD `ps` on macOS) in `/usr/bin` or `/bin`, the directories its process
-  probe searches. It runs in `make ci-fast`.
+  friction form, the envelope, the durable file write and the export. It needs `python3`, `git`
+  and a compatible system `ps` (procps on Linux, BSD `ps` on macOS) in `/usr/bin` or `/bin`, the
+  directories its process probe searches. It runs in `make ci-fast`.
 - The `ps` requirement belongs to the test fixtures, not to the shipped adapter. The native-child
   tests (`NativeChild` in `tests/test_unit.py`) start real child processes and read the process
   table through `tests/support.py`, which runs `ps -A -o pid=,ppid=,pgid=,stat=,lstart=`. Without a

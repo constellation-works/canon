@@ -14,7 +14,7 @@ import shutil
 import socket
 import stat
 
-from . import process
+from . import durable, process
 from .errors import ToolError
 
 PROGRAM = "canon"
@@ -111,11 +111,7 @@ def prepare_data_root(root):
                 return
     except OSError:
         pass
-    staged = path + ".tmp-%d" % os.getpid()
-    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(staged, path)
+    durable.replace_file(path, text.encode("utf-8"), 0o600)
 
 
 def inbox_config():
