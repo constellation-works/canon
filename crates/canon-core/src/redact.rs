@@ -280,9 +280,11 @@ fn mask_authorization(text: &str) -> String {
 /// [`SCHEMES`]. Each scheme word that a gap and more text follow is part of
 /// the scheme, so the credential is the run after the last of them.
 ///
-/// After `Bearer` any run is the credential. After another scheme, a comma or
-/// a line break that is not a fold ([`unfolded`]), the words can be prose, so
-/// the run must look like one ([`Runs`]).
+/// After `Bearer` any run is the credential, unless a comma or an unfolded
+/// break stands in any gap ([`unfolded`]): then, as after another scheme, the
+/// words can be prose, so the run must look like one ([`Runs`]). A line break
+/// without an indent is treated alike before and after the scheme word, for
+/// every scheme.
 fn credential(
     text: &str,
     lower: &str,
@@ -315,7 +317,9 @@ fn credential(
         if next == end || !lower[next..].starts_with(run_char) {
             return None;
         }
-        certain = (certain || scheme == BEARER) && !lower[end..next].contains(',');
+        certain = (certain || scheme == BEARER)
+            && !lower[end..next].contains(',')
+            && !unfolded(&lower[end..next]);
         from = next;
         first = false;
     }
@@ -342,18 +346,19 @@ fn unfolded(text: &str) -> bool {
 }
 
 /// Where the gap after a scheme word that ends at `end` ends: spaces, tabs,
-/// `:`, `=`, commas and line breaks that a space or tab follows, then the
-/// quotes that open what comes next. `end` itself when there is no gap; a
-/// quote right after the word closes it.
+/// `:`, `=`, commas and line breaks, then the quotes that open what comes
+/// next. A break without an indent is crossed like one before the scheme
+/// word; [`credential`] treats either as uncertain (see [`unfolded`]). `end`
+/// itself when there is no gap; a quote right after the word closes it.
 fn gap_end(text: &str, end: usize) -> usize {
     let mut rest = &text[end..];
     loop {
         rest = rest.trim_start_matches([' ', '\t', ':', '=', ',']);
-        let folded = rest.trim_start_matches(['\r', '\n']);
-        if folded.len() == rest.len() || !folded.starts_with([' ', '\t']) {
+        let after = rest.trim_start_matches(['\r', '\n']);
+        if after.len() == rest.len() {
             break;
         }
-        rest = folded;
+        rest = after;
     }
     if rest.len() < text.len() - end {
         rest = rest
