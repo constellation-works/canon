@@ -54,7 +54,7 @@ def file_miss(ctx, request, task_id, pins=None):
                         % request["rule"])
     std_id, rule = match.group(1), match.group(2)
     pins = pins or notes.Pins(ctx)
-    notes.review_extra(pins, [{"standard": std_id, "rule": rule}])
+    notes.require_rule(pins, std_id, rule)
     task = ctx.orbit.call("orbit.task.show", {"id": task_id,
                                               "fields": ["id", "status", "comments", "terminal"]})
     if task.get("terminal") or task.get("status") in notes.TERMINAL:
