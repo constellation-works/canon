@@ -2746,6 +2746,53 @@ kind = \"waiver\"
     assert_eq!(entry["code"], "deviation_decision_missing", "{payload}");
 }
 
+/// A FIFO at `canon.certified` is not the ledger directory either: `check`
+/// reads no ledger from it, so the other declaration problem, a missing
+/// decision file, stays the sole entry and the exit status is unchanged.
+#[test]
+fn a_special_file_at_the_ledger_directory_keeps_the_other_declaration_problems() {
+    use support::CommandDeadline as _;
+
+    let fx = Fixture::new();
+    let record = "\
+[adopt]
+format = 2
+canon = \"https://example.invalid/canon\"
+standards = [\"STD-02\"]
+profile = [\"rust\"]
+
+[[adopt.deviation]]
+rule = \"STD-02@1 §R1\"
+decision = \"docs/decisions/missing.md\"
+kind = \"waiver\"
+";
+    let (canon, dir) = synced_format_two_adopter(&fx, record, |_| {});
+    let made = fx
+        .command("mkfifo")
+        .arg(dir.join("canon.certified"))
+        .output_with_deadline()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let at = canon.display().to_string();
+
+    let plain = run_in_deadline(&fx, &dir, &["check", "--canon", &at]);
+    assert_eq!(plain.status.code(), Some(0), "{}", text(&plain.stderr));
+    let stderr = text(&plain.stderr);
+    assert!(
+        stderr.contains("warning: deviation_decision_missing:"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("path_not_regular"), "{stderr}");
+
+    let json = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
+    assert_eq!(json.status.code(), Some(0), "{}", text(&json.stderr));
+    let payload: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(payload["exit"], 0, "{payload}");
+    let entry = sole_declaration(&payload);
+    assert_eq!(entry["severity"], "error", "{payload}");
+    assert_eq!(entry["code"], "deviation_decision_missing", "{payload}");
+}
+
 /// A ledger the record reads and the process cannot read is one `error`
 /// declaration entry. `check` keeps the report, the pin distances and the exit
 /// status `check.sh` gave, and `canon lint` still fails on the file.

@@ -57,12 +57,13 @@ impl Files for Worktree {
     }
 
     fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, WorktreeError> {
-        // A regular file at the name is not the directory. `tree` would fail
-        // reading it as one (`read_dir` gives ENOTDIR, which is `NotRegular`,
-        // not `NotDirectory`), so it is checked first.
-        if self.is_file(ledger::DIRECTORY)? {
-            return Ok(Vec::new());
-        }
+        // Any entry at the name that is not a directory (such as a regular
+        // file, a FIFO or a socket) makes the walk's `read_dir` fail with
+        // ENOTDIR, which `classify` reports as `NotRegular` at the name. Only
+        // that error at the name itself is absent; the same error at a child
+        // (`canon.certified/<child>`) is still a failure. A pre-check with
+        // `is_file` would leave a window before the read, and would not catch
+        // a FIFO or a socket, which are not regular files.
         let tree = match self.tree(ledger::DIRECTORY) {
             Ok(tree) => tree,
             Err(
@@ -72,6 +73,9 @@ impl Files for Worktree {
                 | WorktreeError::OutsideRoot { .. }
                 | WorktreeError::NameInvalid { .. },
             ) => return Ok(Vec::new()),
+            Err(WorktreeError::NotRegular { ref path }) if path == ledger::DIRECTORY => {
+                return Ok(Vec::new());
+            }
             Err(other) => return Err(other),
         };
         Ok(ledger_entries(tree))
