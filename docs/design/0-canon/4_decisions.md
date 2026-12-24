@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 status: Accepted
 feature: 0-canon
 type: design
@@ -1058,11 +1058,12 @@ Keep the layout, and take waivers for the units as they are:
 - **STD-02@21 §R59, partly met.** The rule allows a pure decision, an app's one entry point and a
   utility leaf as free functions. Some functions shared between apps are none of these, such as
   `locate` in `app/sync` and `app/status`.
-- **STD-02@21 §R61, not met.** The apps do not declare which apps they may import, and no check
-  refuses a new import. A search of the imports found no cycle between them.
 
 **STD-02@21 §R60** has no waiver. Apps are application units, which it leaves out, and a search
 of the fields of the other units found none that keeps the runtime's state or context.
+**STD-02@21 §R61** has no waiver either: each `app/` and `format/` subdomain declares its allowed
+direct sibling imports in [docs/architecture/canon-core.md](../../architecture/canon-core.md), and
+`scripts/check-dependency-direction.sh` enforces them.
 
 Rejected: restructuring now, which the standard does not ask for and which would move most of the
 core for no change in behaviour.
@@ -1070,5 +1071,4 @@ core for no change in behaviour.
 ### Consequences
 
 - A new unit, and any unit being restructured, follows R58 to R61. A reviewer holds it to them.
-- A waiver ends for a unit when that unit is restructured, and for §R61 when the apps' imports are
-  declared and checked.
+- A waiver ends for a unit when that unit is restructured.
