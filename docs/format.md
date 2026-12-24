@@ -4,14 +4,16 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 ---
 
 # The canon format, versions 1 and 2
 
 The format requires each file of a canon, and of the copy an adopter vendors, to have the name,
 place and grammar its section below gives, and `canon lint` reports a file that breaks them with
-a stable code from [section 8](#8-lint-codes) or [section 9.9](#99-lint-codes-added).
+a stable code from [section 8](#8-lint-codes) or [section 9.9](#99-lint-codes-added). For an
+adopter, `canon check` also reports the `[adopt]` declaration and format 2 record-file codes
+without changing its exit status (after refusing `[adopt]` errors before `check.sh` runs).
 
 A canon is a git repository that keeps versioned engineering rules, grouped into standards. An
 adopter is a repository that follows some of those standards. It keeps a pinned copy of them,
@@ -113,9 +115,13 @@ deviation is a recorded decision not to follow one rule here.
 
 `canon adopt` edits `standards` and nothing else.
 
-#### What lint reports for `[adopt]`
+#### What `lint` and `check` report for `[adopt]`
 
-`canon lint` reports these problems under the standard `adopt`:
+`canon lint` reports these problems under the standard `adopt`, and `canon check` reports them
+too (refusing `[adopt]` errors before `check.sh` runs, and reporting warnings such as
+`not_adopted` — along with every format 2 record-file problem — as `warning: <code>: <message>`
+on stderr and in `--json`'s `declaration` array without changing its exit status;
+[Check](reference/check.md#declaration-checks)):
 
 | Code | Reported when |
 |---|---|
@@ -644,10 +650,13 @@ rule `--admit` names, which must have a deviation. `canon check --base <rev>` re
 that is new or higher than at `<rev>` while its standard's pinned tree in `canon.lock` is the
 same as at `<rev>`; a sync that moves the pin admits the counts it brings.
 
-#### What `lint` reports for a baseline
+#### What `lint` and `check` report for a baseline
 
 A format 2 record is an `[adopt]` declaration with `format = 2`. For one, `canon lint` reads the
-file, from the working tree or the commit `--rev` names. It reports under the standard `adopt`:
+file, from the working tree or the commit `--rev` names, and `canon check` reads it from the
+working tree after `check.sh` finishes (without changing its exit status; a failed read is
+reported as that error entry in `declaration` rather than failing the check). They report under
+the standard `adopt`:
 
 | Code | Reported for |
 |---|---|
@@ -697,13 +706,15 @@ since a lost row only makes one file due again.
 A line ends at a line feed: a carriage return before it is part of the line, so a CRLF line is
 malformed. A row has exactly six fields, and no blank line is allowed after the first line.
 
-#### What `lint` reports for a ledger
+#### What `lint` and `check` report for a ledger
 
 For a format 2 record, `canon lint` reads each file directly in `canon.certified/` named
-`STD-nn.tsv` (two or more digits), from the working tree or the commit `--rev` names. It reports
-under the standard `adopt`, naming the file and its location. Parsed ledger
-problems use a line number; invalid UTF-8 uses the zero-based byte offset from
-the start of the file.
+`STD-nn.tsv` (two or more digits), from the working tree or the commit `--rev` names, and
+`canon check` reads the same files from the working tree after `check.sh` finishes (without
+changing its exit status; a failed read is reported as that error entry in `declaration` rather
+than failing the check). They report under the standard `adopt`, naming the file and its
+location. Parsed ledger problems use a line number; invalid UTF-8 uses the zero-based byte
+offset from the start of the file.
 
 | Code | Reported for |
 |---|---|
@@ -728,7 +739,10 @@ The lint checks the shape of a row and the order of the file. It does not check 
 ## 8. Lint codes
 
 `canon lint` reports each problem as one line with a stable code: an error, a warning or a note.
-A warning or a note does not fail the lint. Section 9.9 lists the codes format 2 adds.
+A warning or a note does not fail the lint. For an adopter, `canon check` also reports the
+`[adopt]` codes below (errors in `[adopt]` itself refuse before `check.sh` runs; warnings and
+format 2 record-file problems are printed as warnings on stderr and returned in `--json`'s
+`declaration` array without changing its exit status). Section 9.9 lists the codes format 2 adds.
 
 | Code | Kind | Reported when |
 |---|---|---|
@@ -1025,11 +1039,14 @@ whose `detect` globs match a file of the repository.
 A third line, `# canon effective profile: [<keys>]`, records the effective profile.
 
 In an adopter, `lint` reads these beside a format 2 record, from the working tree or the commit
-`--rev` names. A vendored file that is missing is not checked.
+`--rev` names, and `check` reads the same files from the working tree after `check.sh` finishes
+(reporting every problem as a warning on stderr and in `--json`'s `declaration` array without
+changing its exit status; a failed read is reported there as one `error` entry instead of
+failing the check). A vendored file that is missing is not checked.
 
 | File | Read for |
 |---|---|
-| `<path>/vocabulary.toml` | The keys the record names |
+| `<path>/vocabulary.toml` | The keys the record names (and undeclared detected profiles when `profile` is set) |
 | Each decision file | Its path and anchor: a heading's slug, `id="…"` or `{#…}` |
 | `<path>/check.sh` | Its two record lines |
 
@@ -1048,7 +1065,10 @@ A retired `CP-n` resolves through each `Replaced by` to the live principles it e
 Format 2 adds these codes to section 8, and reports section 8's codes on subgroup files as on a
 standard's. A note, like a warning, does not fail the lint. The adopter's codes are reported
 under the standard `adopt`; `vocabulary.toml` and `principles/` are reported under their own
-names.
+names. Where `check` also reports an adopter code, it prints the problem as a warning on stderr
+and returns it in `--json`'s `declaration` array without changing its exit status (structural
+`[adopt]` errors refuse before `check.sh` runs, and with a format 2 lock `checks_stale` does
+too).
 
 | Code | Kind | Reported by | Reported when |
 |---|---|---|---|
@@ -1073,15 +1093,15 @@ names.
 | `refines_invalid` | error | `lint` | `refines` names an id that is not a live canon principle |
 | `vocabulary_invalid` | error | `lint` | `vocabulary.toml` is not UTF-8, not TOML, or breaks section 9.2 |
 | `subgroup_small`, `standard_small` | warning | `lint` | A standard has fewer live rules than `[canon.charter]` asks; every discovered subgroup below `subgroup_min` warns unless its status is draft or retired. A missing or unrecognized status in present `rules.md` frontmatter still qualifies and is diagnosed separately |
-| `profile_unknown` | error | `lint` | The record names a profile key, in `profile`, a decline or a bind, that is not a key or alias of the vendored vocabulary, or names one twice |
-| `declined_invalid` | error | `lint` | A decline lacks a field, its standard is also adopted, or it is listed twice |
-| `deviation_invalid` | error | `lint` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
-| `deviation_invalid` | error | `lint` | In format 2, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
-| `deviation_decision_missing` | error | `lint` | A deviation's or a decline's `decision` file or anchor does not exist |
-| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated, or the file is not valid UTF-8; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
-| `ledger_header`, `ledger_malformed`, `ledger_unordered`, `ledger_duplicate` | error | `lint` | A `canon.certified/STD-nn.tsv` first line is not `# canon certified 1 STD-nn` for its own standard; a row is not six tab-separated well-formed fields, or the file is not valid UTF-8; a row's path sorts before the path above it; a path appears twice (section 7.2) |
-| `checks_stale` | error | `lint` | The vendored `check.sh` was generated for another profile or decline list |
-| `profile_undeclared` | error | `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
+| `profile_unknown` | error | `lint`, `check` | The record names a profile key, in `profile`, a decline or a bind, that is not a key or alias of the vendored vocabulary, or names one twice |
+| `declined_invalid` | error | `lint`, `check` | A decline lacks a field, its standard is also adopted, or it is listed twice |
+| `deviation_invalid` | error | `lint`, `check` | Section 8's cases, and in format 2 a deviation with no `decision` or a `kind` other than waiver or debt |
+| `deviation_invalid` | error | `lint`, `check` | In format 2, a debt with no `until`, an `until` that is neither a task id nor a date, or a `scope` that is not one line |
+| `deviation_decision_missing` | error | `lint`, `check` | A deviation's or a decline's `decision` file or anchor does not exist |
+| `baseline_malformed`, `baseline_duplicate`, `baseline_no_deviation` | error | `lint`, `check` | A `canon.baseline` line is not `STD-nn §Rn`, a positive count and a path, tab-separated, or the file is not valid UTF-8; a rule and path repeat; a rule with entries has no `[[adopt.deviation]]` (section 7.1) |
+| `ledger_header`, `ledger_malformed`, `ledger_unordered`, `ledger_duplicate` | error | `lint`, `check` | A `canon.certified/STD-nn.tsv` first line is not `# canon certified 1 STD-nn` for its own standard; a row is not six tab-separated well-formed fields, or the file is not valid UTF-8; a row's path sorts before the path above it; a path appears twice (section 7.2) |
+| `checks_stale` | error | `lint`, `check` | The vendored `check.sh` was generated for another profile or decline list |
+| `profile_undeclared` | error | `lint`, `check`, `status`, `sync` | The repository matches a profile key's `detect` globs and does not declare it; the key binds all the same |
 | `unreviewed_standard` | warning | `status` | An active standard concerns the repository and is neither adopted nor declined |
 | `decline_due`, `debt_due` | warning | `status` | A decline's standard changed in a part that would bind the repository since the decline's version; a debt's date passed or its task closed |
 | `deviation_forwarded` | note | `status` | A deviation names a retired rule with one rule as successor; the message names it |
