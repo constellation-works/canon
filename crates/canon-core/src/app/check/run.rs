@@ -148,7 +148,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
     let observed = generation(&worktree, adopt)?;
     drop(hold);
     let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
-    let declaration = adopter_problems(adopt, &worktree)?;
+    let declaration = adopter_problems(adopt, &worktree);
     Ok(Outcome::Checked {
         root: root.to_path_buf(),
         path: adopt.path.clone(),
