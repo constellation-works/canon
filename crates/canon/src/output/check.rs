@@ -25,6 +25,21 @@ pub(crate) struct CheckPayload {
     /// The baseline compared with the base commit's; `null` without
     /// `--base`.
     pub(crate) base: Option<CheckBase>,
+    /// Problems in the `[adopt]` declaration and the files beside it, as
+    /// `canon lint` reports them; empty when nothing is wrong.
+    pub(crate) declaration: Vec<CheckDeclaration>,
+}
+
+/// One problem in the adopter's declaration or the files beside it, as
+/// `canon lint` reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CheckDeclaration {
+    /// `error`, `warning` or `note`.
+    pub(crate) severity: &'static str,
+    /// Its stable lint code (docs/format.md §8, §9.9).
+    pub(crate) code: &'static str,
+    /// One line naming the file and what is wrong.
+    pub(crate) message: String,
 }
 
 /// The baseline compared with the base commit's.

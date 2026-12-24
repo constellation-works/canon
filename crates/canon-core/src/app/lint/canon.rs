@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{Error, Outcome};
+use super::{Adopted, Error, Outcome};
 use crate::composition::Ctx;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt};
@@ -16,75 +16,90 @@ use crate::worktree::{Error as WorktreeError, Worktree};
 
 /// The repository files a format 2 adopter's record is checked against:
 /// read from the working tree or from one commit.
-enum Source<'source> {
-    /// The working tree.
-    Worktree(&'source Worktree),
-    /// A commit.
-    Commit(&'source Repository, &'source str),
-}
+trait Files {
+    /// How reading a file or listing paths can fail.
+    type Error;
 
-impl Source<'_> {
     /// The bytes of the regular file at `path`, or `None` when nothing
     /// readable as one is there: missing, a directory, a link or outside
     /// the root.
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
-        match self {
-            Self::Worktree(worktree) => match worktree.read(path) {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(
-                    WorktreeError::NotFound { .. }
-                    | WorktreeError::NotRegular { .. }
-                    | WorktreeError::Link { .. }
-                    | WorktreeError::OutsideRoot { .. }
-                    | WorktreeError::NotDirectory { .. }
-                    | WorktreeError::NameInvalid { .. },
-                ) => Ok(None),
-                Err(other) => Err(other.into()),
-            },
-            Self::Commit(repository, commit) => match repository.read(commit, path) {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(
-                    GitError::NotFound { .. }
-                    | GitError::NotRegular { .. }
-                    | GitError::OutsideRoot { .. }
-                    | GitError::NotDirectory { .. }
-                    | GitError::NameInvalid { .. },
-                ) => Ok(None),
-                Err(other) => Err(other.into()),
-            },
-        }
-    }
-}
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Self::Error>;
 
-impl Source<'_> {
+    /// The repository's relative file paths, for `detect` globs.
+    fn file_names(&self) -> Result<Vec<String>, Self::Error>;
+
     /// The regular files directly in `canon.certified/` named `STD-nn.tsv`,
     /// by path, with their bytes; none when the directory is absent, is a
     /// link or is not a directory.
-    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, Error> {
-        let tree = match self {
-            Self::Worktree(worktree) => match worktree.tree(ledger::DIRECTORY) {
-                Ok(tree) => tree,
-                Err(
-                    WorktreeError::NotFound { .. }
-                    | WorktreeError::NotDirectory { .. }
-                    | WorktreeError::Link { .. }
-                    | WorktreeError::OutsideRoot { .. }
-                    | WorktreeError::NameInvalid { .. },
-                ) => return Ok(Vec::new()),
-                Err(other) => return Err(other.into()),
-            },
-            Self::Commit(repository, commit) => {
-                repository.tree_or_empty(commit, ledger::DIRECTORY)?
-            }
+    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, Self::Error>;
+}
+
+impl Files for Worktree {
+    type Error = WorktreeError;
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, WorktreeError> {
+        match self.read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(
+                WorktreeError::NotFound { .. }
+                | WorktreeError::NotRegular { .. }
+                | WorktreeError::Link { .. }
+                | WorktreeError::OutsideRoot { .. }
+                | WorktreeError::NotDirectory { .. }
+                | WorktreeError::NameInvalid { .. },
+            ) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
+    fn file_names(&self) -> Result<Vec<String>, WorktreeError> {
+        self.file_names()
+    }
+
+    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, WorktreeError> {
+        let tree = match self.tree(ledger::DIRECTORY) {
+            Ok(tree) => tree,
+            Err(
+                WorktreeError::NotFound { .. }
+                | WorktreeError::NotDirectory { .. }
+                | WorktreeError::Link { .. }
+                | WorktreeError::OutsideRoot { .. }
+                | WorktreeError::NameInvalid { .. },
+            ) => return Ok(Vec::new()),
+            Err(other) => return Err(other),
         };
-        Ok(tree
-            .files
-            .into_iter()
-            .filter(|(name, file)| {
-                file.kind != FileKind::Other && ledger::standard_of(name).is_some()
-            })
-            .map(|(name, file)| (format!("{}/{name}", ledger::DIRECTORY), file.bytes))
-            .collect())
+        Ok(ledger_entries(tree))
+    }
+}
+
+/// One commit of a git repository, as a [`Files`] source.
+struct Commit<'source>(&'source Repository, &'source str);
+
+impl Files for Commit<'_> {
+    type Error = GitError;
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, GitError> {
+        match self.0.read(self.1, path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(
+                GitError::NotFound { .. }
+                | GitError::NotRegular { .. }
+                | GitError::OutsideRoot { .. }
+                | GitError::NotDirectory { .. }
+                | GitError::NameInvalid { .. },
+            ) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
+    fn file_names(&self) -> Result<Vec<String>, GitError> {
+        self.0.file_names(self.1)
+    }
+
+    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+        Ok(ledger_entries(
+            self.0.tree_or_empty(self.1, ledger::DIRECTORY)?,
+        ))
     }
 }
 
@@ -98,13 +113,24 @@ enum Read {
     Missing(String),
 }
 
+/// What linting the declaration and `[canon]` standards gave, before
+/// checking `[adopt]` against the repository files.
+struct Linted {
+    /// The report so far.
+    report: Report,
+    /// The `[adopt]` table, when present.
+    adopt: Option<Adopt>,
+    /// Present when `canon.toml` holds `[adopt]` and no `[canon]`.
+    adopter: Option<Adopted>,
+}
+
 /// Lint the canon in `dir`, from its working tree or at `rev`. When
 /// `canon.toml` cannot be parsed, the standards are not read and the lint
 /// reports the declaration's problem alone. A well-formed `path` that names
 /// no directory beneath the root is a problem in the report, not a failure.
 /// The `foresight.toml` in that directory is linted with the standards.
 pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<Outcome, Error> {
-    let (commit, report) = match rev {
+    let (commit, report, adopter) = match rev {
         None => {
             let worktree = Worktree::new(dir.clone());
             let config = match worktree.read(config::FILE) {
@@ -116,6 +142,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                             dir,
                             commit,
                             report,
+                            adopter: None,
                         });
                     }
                 },
@@ -137,9 +164,14 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                     Err(other) => return Err(other.into()),
                 },
             };
-            let report = linted(&config, read);
-            let report = with_adopter(report, &config, &Source::Worktree(&worktree))?;
-            (None, report)
+            let mut linted = linted(&config, read);
+            if let Some(adopt) = &linted.adopt {
+                linted
+                    .report
+                    .problems
+                    .extend(adopter_record(adopt, &worktree)?);
+            }
+            (None, linted.report, linted.adopter)
         }
         Some(rev) => {
             let search_path = ctx.state().search_path().cloned();
@@ -154,6 +186,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                             dir,
                             commit,
                             report,
+                            adopter: None,
                         });
                     }
                 },
@@ -181,86 +214,111 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
                     Err(other) => return Err(other.into()),
                 },
             };
-            let report = linted(&config, read);
-            let report = with_adopter(report, &config, &Source::Commit(&repository, &commit))?;
-            (Some(commit), report)
+            let mut linted = linted(&config, read);
+            if let Some(adopt) = &linted.adopt {
+                let source = Commit(&repository, &commit);
+                linted
+                    .report
+                    .problems
+                    .extend(adopter_record(adopt, &source)?);
+            }
+            (Some(commit), linted.report, linted.adopter)
         }
     };
     Ok(Outcome::Linted {
         dir,
         commit,
         report,
+        adopter,
     })
 }
 
-/// The lint of the declaration and of the standards `read` found.
-fn linted(config: &str, read: Read) -> Report {
-    match read {
-        Read::Nothing => lint::canon(config, &Tree::default()),
+/// Every problem in an adopter's `[adopt]` declaration and, for format 2,
+/// the files beside it in `worktree`. Shared by `lint` and `check`.
+pub(crate) fn adopter_problems(
+    adopt: &Adopt,
+    worktree: &Worktree,
+) -> Result<Vec<Problem>, WorktreeError> {
+    adopter_record(adopt, worktree)
+}
+
+/// The lint of the declaration and of the standards `read` found, leaving
+/// `[adopt]` for [`adopter_record`].
+fn linted(config: &str, read: Read) -> Linted {
+    let (report, parsed) = match read {
+        Read::Nothing => lint::canon_without_adopt(config, &Tree::default()),
         Read::Tree(tree) => {
-            let mut report = lint::canon(config, &tree);
+            let (mut report, parsed) = lint::canon_without_adopt(config, &tree);
             report.problems.extend(answers(config, &tree));
-            report
+            (report, parsed)
         }
         Read::Missing(path) => {
-            let mut report = lint::canon(config, &Tree::default());
+            let (mut report, parsed) = lint::canon_without_adopt(config, &Tree::default());
             report.problems.push(missing(&path));
-            report
+            (report, parsed)
         }
+    };
+    let (adopt, adopter) = match parsed {
+        Some(parsed) => {
+            let adopter = parsed.canon.is_none().then_some(()).and_then(|()| {
+                parsed.adopt.as_ref().map(|adopt| Adopted {
+                    standards: adopt.standards.len(),
+                    format: adopt.format(),
+                })
+            });
+            (parsed.adopt, adopter)
+        }
+        None => (None, None),
+    };
+    Linted {
+        report,
+        adopt,
+        adopter,
     }
 }
 
-/// `report` with a format 2 adopter's record checked against what the
-/// repository holds beside it: the vendored `vocabulary.toml` for its
-/// profile keys, each decision for its path and anchor, and the vendored
-/// `check.sh` for the profile it was generated for. A file the vendored copy
-/// lacks is not checked; a format 1 record is not read here.
-fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result<Report, Error> {
-    let Some(adopt) = config::read(config)
-        .ok()
-        .and_then(|parsed| parsed.adopt)
-        .filter(|adopt| adopt.format() >= 2)
-    else {
-        return Ok(report);
-    };
+/// Every problem in an adopter's `[adopt]` declaration and, for format 2,
+/// the files beside it: the vendored `vocabulary.toml` for its profile keys,
+/// each decision for its path and anchor, the vendored `check.sh` for the
+/// profile it was generated for, `canon.baseline`, and `canon.certified/`.
+/// A file the vendored copy lacks is not checked; a format 1 record checks
+/// only the `[adopt]` table.
+fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>, Src::Error> {
+    let mut problems = lint::adopt_problems(adopt);
+    if adopt.format() < 2 {
+        return Ok(problems);
+    }
     let vendored = |name: &str| format!("{}/{name}", adopt.path.trim_end_matches('/'));
-    if let Some(bytes) = source.read(&vendored(vocabulary::FILE))? {
+    if let Some(bytes) = files.read(&vendored(vocabulary::FILE))? {
         let (found, _) = vocabulary::parse(&String::from_utf8_lossy(&bytes));
         if adopt.profile.is_some() {
-            let names = match source {
-                Source::Worktree(worktree) => worktree.file_names()?,
-                Source::Commit(repository, commit) => repository.file_names(commit)?,
-            };
-            report
-                .problems
-                .extend(adopter::undeclared(&adopt, &found, &names));
+            let names = files.file_names()?;
+            problems.extend(adopter::undeclared(adopt, &found, &names));
         }
-        report
-            .problems
-            .extend(adopter::profile_keys(&adopt, &found));
+        problems.extend(adopter::profile_keys(adopt, &found));
     }
     let mut decisions = std::collections::BTreeMap::new();
-    for path in decision_paths(&adopt) {
-        let text = source
+    for path in decision_paths(adopt) {
+        let text = files
             .read(&path)?
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         decisions.insert(path, text);
     }
-    report.problems.extend(adopter::decisions(&adopt, |path| {
+    problems.extend(adopter::decisions(adopt, |path| {
         decisions.get(path).cloned().flatten()
     }));
-    if let Some(bytes) = source.read(&vendored("check.sh"))? {
-        report.problems.extend(adopter::checks_stale(
-            &adopt,
+    if let Some(bytes) = files.read(&vendored("check.sh"))? {
+        problems.extend(adopter::checks_stale(
+            adopt,
             &String::from_utf8_lossy(&bytes),
         ));
     }
-    if let Some(bytes) = source.read(baseline::FILE)? {
+    if let Some(bytes) = files.read(baseline::FILE)? {
         match std::str::from_utf8(&bytes) {
             Ok(text) => {
-                report.problems.extend(adopter::baseline(&adopt, text));
+                problems.extend(adopter::baseline(adopt, text));
             }
-            Err(err) => report.problems.push(Problem {
+            Err(err) => problems.push(Problem {
                 standard: "adopt".to_owned(),
                 code: "baseline_malformed",
                 severity: Severity::Error,
@@ -272,16 +330,14 @@ fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result
             }),
         }
     }
-    for (path, bytes) in source.ledgers()? {
+    for (path, bytes) in files.ledgers()? {
         let standard = path.rsplit('/').next().and_then(ledger::standard_of);
         if let Some(standard) = standard {
             match std::str::from_utf8(&bytes) {
                 Ok(text) => {
-                    report
-                        .problems
-                        .extend(adopter::ledger(&path, standard, text));
+                    problems.extend(adopter::ledger(&path, standard, text));
                 }
-                Err(err) => report.problems.push(Problem {
+                Err(err) => problems.push(Problem {
                     standard: "adopt".to_owned(),
                     code: "ledger_malformed",
                     severity: Severity::Error,
@@ -293,7 +349,17 @@ fn with_adopter(mut report: Report, config: &str, source: &Source<'_>) -> Result
             }
         }
     }
-    Ok(report)
+    Ok(problems)
+}
+
+/// The regular `STD-nn.tsv` ledger files in `tree`, prefixed with their
+/// directory.
+fn ledger_entries(tree: Tree) -> Vec<(String, Vec<u8>)> {
+    tree.files
+        .into_iter()
+        .filter(|(name, file)| file.kind != FileKind::Other && ledger::standard_of(name).is_some())
+        .map(|(name, file)| (format!("{}/{name}", ledger::DIRECTORY), file.bytes))
+        .collect()
 }
 
 /// The path of every decision the record names that is a path beneath the

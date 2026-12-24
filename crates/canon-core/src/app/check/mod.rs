@@ -31,6 +31,7 @@ use crate::app::fetch::Refusal as Declaration;
 use crate::app::resolve;
 use crate::app::sync::Refusal as CanonRefusal;
 use crate::composition::{Ctx, Runtime, State};
+use crate::format::lint::Problem;
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::lock::Unreadable;
 use crate::script::Ended;
@@ -207,6 +208,9 @@ pub enum Outcome {
         unreachable: Option<String>,
         /// The baseline compared with the base commit's, when one was given.
         base: Option<Base>,
+        /// Problems in the `[adopt]` declaration and the files beside it, as
+        /// `canon lint` reports them.
+        declaration: Vec<Problem>,
     },
     /// The scripts ran and their findings were counted per rule.
     ByRule(ByRule),

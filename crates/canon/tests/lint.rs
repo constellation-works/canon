@@ -737,3 +737,88 @@ fn a_malformed_ledger_row_reports_its_line_in_both_modes() {
         );
     }
 }
+
+#[test]
+fn an_adopter_only_notice_names_the_declaration_and_notes_format_one() {
+    // Format 2 adopter-only: names the declaration and count of adopted standards.
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(
+        dir.join("docs/design/history/4_decisions.md"),
+        "# Decisions\n\n## Long subjects\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        std::fs::read_to_string(dir.join("canon.toml"))
+            .unwrap()
+            .replace("[\"go\"]", "[\"rust\"]")
+            .replace("[\"STD-01\"]", "[\"STD-01\", \"STD-02\"]"),
+    )
+    .unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "clean format 2 adopter"]);
+    for args in [&["."][..], &["--rev", "HEAD"]] {
+        let out = lint_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(text(&out.stdout), "", "{args:?}");
+        assert_eq!(
+            text(&out.stderr),
+            ".: no problems in the declaration of 2 adopted standard(s)\n",
+            "{args:?}"
+        );
+    }
+
+    // Format 1 adopter-only (both implicit and explicit format = 1): also notes
+    // that decision anchors were not checked.
+    for header in ["[adopt]", "[adopt]\nformat = 1"] {
+        let fx = Fixture::new();
+        let dir = fx.elsewhere("adopter-one");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("canon.toml"),
+            format!(
+                "{header}\ncanon = \"https://example.invalid/canon\"\n\
+                 standards = [\"STD-01\", \"STD-02\", \"STD-03\"]\n"
+            ),
+        )
+        .unwrap();
+        fx.git(&dir, &["init", "-q"]);
+        fx.git(&dir, &["add", "-A"]);
+        fx.git(&dir, &["commit", "-q", "-m", "clean format 1 adopter"]);
+        for args in [&["."][..], &["--rev", "HEAD"]] {
+            let out = lint_in(&fx, &dir, args);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                text(&out.stderr)
+            );
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+            assert_eq!(
+                text(&out.stderr),
+                ".: no problems in the declaration of 3 adopted standard(s) \
+                 (format 1: decision anchors were not checked)\n",
+                "{args:?}"
+            );
+        }
+    }
+
+    // A repository holding both [canon] and [adopt] keeps the canon notice.
+    let (fx, dir) = canon();
+    let both = format!(
+        "{}\n[adopt]\ncanon = \"https://example.invalid/canon\"\nstandards = [\"STD-01\"]\n",
+        std::fs::read_to_string(dir.join("canon.toml")).unwrap()
+    );
+    std::fs::write(dir.join("canon.toml"), both).unwrap();
+    let out = lint_in(&fx, &dir, &["."]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), ".: no problems in 1 standard(s)\n");
+}

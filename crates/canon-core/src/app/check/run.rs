@@ -10,6 +10,7 @@ use std::path::Path;
 
 use super::{Canon, Error, Outcome, Refusal, Standard, base};
 use crate::app::fetch::{Declared, declared};
+use crate::app::lint::adopter_problems;
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
 use crate::composition::Ctx;
 use crate::format::config::Adopt;
@@ -147,6 +148,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
     let observed = generation(&worktree, adopt)?;
     drop(hold);
     let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
+    let declaration = adopter_problems(adopt, &worktree)?;
     Ok(Outcome::Checked {
         root: root.to_path_buf(),
         path: adopt.path.clone(),
@@ -163,6 +165,7 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
             (None, None) => None,
         },
         base,
+        declaration,
     })
 }
 

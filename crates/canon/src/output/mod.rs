@@ -36,8 +36,8 @@ pub(crate) use amend::AmendPayload;
 pub(crate) use baseline::{BaselineEntry, BaselinePayload, BaselineRemoved};
 pub(crate) use certify::{CertifyPayload, CertifyRow};
 pub(crate) use check::{
-    CheckBase, CheckByRulePayload, CheckCanon, CheckFinding, CheckPayload, CheckRaised, CheckRule,
-    CheckStandard,
+    CheckBase, CheckByRulePayload, CheckCanon, CheckDeclaration, CheckFinding, CheckPayload,
+    CheckRaised, CheckRule, CheckStandard,
 };
 pub(crate) use common::error::{fail, finish_parse_error};
 pub(crate) use common::payload::{Failure, Output, Payload};

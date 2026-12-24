@@ -62,7 +62,7 @@ pub(crate) enum Command {
     /// Set up Canon: canon.toml and the template for standards
     #[command(after_help = init::INIT_EXAMPLES)]
     Init(InitArgs),
-    /// Check that a canon follows the format
+    /// Check that a canon or adopter declaration follows the format
     #[command(after_help = lint::LINT_EXAMPLES)]
     Lint(LintArgs),
     /// Read each adopter's pins, integrity and block, and the upkeep due
@@ -89,7 +89,7 @@ pub(crate) enum Command {
     /// List the foresight questions and the canon's answer to each
     #[command(after_help = foresight::FORESIGHT_EXAMPLES)]
     Foresight(ForesightArgs),
-    /// Run the vendored check.sh and say how far each pin is from the canon
+    /// Run check.sh, check the declaration, and report pin distances
     #[command(after_help = check::CHECK_EXAMPLES)]
     Check(CheckArgs),
     /// Say which adopted standards bind a change, with their rule indexes
