@@ -41,4 +41,5 @@ table a 'canon lint' error, such as adding a declined standard, is refused
 and writes nothing; a new lint warning is printed. A new table takes the
 canon's format, or format 1 when the canon has no mirror. A new format 2
 table has no profile, so every part applies; a notice names the profile keys
-whose detect globs match the repository.
+whose detect globs match the repository, or why they could not be
+determined.

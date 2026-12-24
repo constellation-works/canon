@@ -187,7 +187,10 @@ impl Worktree {
             } else {
                 base.join(&rel)
             };
-            let shown = join(path, &rel);
+            let shown = match join(path, &rel) {
+                empty if empty.is_empty() => ".".to_owned(),
+                shown => shown,
+            };
             let entries = std::fs::read_dir(&dir).map_err(|source| classify(&shown, source))?;
             for entry in entries {
                 let entry = entry.map_err(|source| Error::Io {

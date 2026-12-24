@@ -78,6 +78,19 @@ pub enum Checked {
     },
 }
 
+/// What profile detection found in the repository for a new format 2 table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detected {
+    /// The profile keys whose `detect` globs match a file in the repository.
+    Matched(Vec<String>),
+    /// Walking the repository failed, so matching profile keys could not be
+    /// determined.
+    Unread {
+        /// Why the repository could not be walked.
+        reason: String,
+    },
+}
+
 /// One standard a canon offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offered {
@@ -112,9 +125,9 @@ pub enum Outcome {
         checked: Checked,
         /// The lint warnings the change causes.
         warnings: Vec<Finding>,
-        /// For a new format 2 table, the profile keys whose `detect` globs
-        /// match the repository; `None` for any other change.
-        detected: Option<Vec<String>>,
+        /// For a new format 2 table, what profile detection found in the
+        /// repository; `None` for any other change.
+        detected: Option<Detected>,
     },
     /// The canon's standards were listed; the repository was not written.
     Listed {
