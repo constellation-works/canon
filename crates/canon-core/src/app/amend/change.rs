@@ -7,6 +7,10 @@ use std::collections::BTreeMap;
 
 use super::Error;
 use crate::format::index::{Check, Origin};
+use crate::format::principle;
+use crate::format::rule;
+use crate::format::vocabulary;
+use crate::worktree::Worktree;
 
 /// The part name `place` takes for the common part.
 pub(super) const COMMON: &str = "common";
@@ -329,7 +333,7 @@ impl Change {
             ));
         }
         if let Some(rule) = &self.rule
-            && crate::format::rule::parse_rule_number(rule).is_none()
+            && rule::parse_rule_number(rule).is_none()
         {
             return Err(invalid(&format!("rule {rule:?} is not a rule such as R12")));
         }
@@ -407,14 +411,14 @@ impl Change {
             ));
         }
         if let Some(key) = &self.subgroup
-            && (!crate::format::vocabulary::is_key(key) || key == COMMON)
+            && (!vocabulary::is_key(key) || key == COMMON)
         {
             return Err(invalid(&format!(
                 "subgroup {key:?} is not a profile key such as rust; omit it for the common part"
             )));
         }
         for target in self.realizes.iter().flatten() {
-            if crate::format::rule::parse_rule_number(target).is_none() {
+            if rule::parse_rule_number(target).is_none() {
                 return Err(invalid(&format!(
                     "realizes entry {target:?} is not a rule of the standard such as R3"
                 )));
@@ -424,7 +428,7 @@ impl Change {
             Some(_) if op != Op::Retire => Err(invalid(
                 "to applies to retire (the canon principle the rule gives way to) and to transfer",
             )),
-            Some(to) if crate::format::principle::parse_id(to).is_none() => Err(invalid(&format!(
+            Some(to) if principle::parse_id(to).is_none() => Err(invalid(&format!(
                 "to {to:?} is not a canon principle such as CP-3; op transfer moves a rule to another standard"
             ))),
             Some(_) | None => Ok(()),
@@ -731,7 +735,7 @@ pub(super) fn bytes(input: &super::Input) -> Result<Vec<u8>, Error> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .ok_or_else(|| invalid(&format!("{} names no file", path.display())))?;
-            crate::worktree::Worktree::new(parent).read(&name)?
+            Worktree::new(parent).read(&name)?
         }
     })
 }

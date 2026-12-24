@@ -18,10 +18,10 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::app::inbox::{self, Filter, NewItem};
-use crate::app::setup::provider;
 use crate::app::setup::recovery::Decision;
 use crate::app::setup::rule::digest;
 use crate::app::setup::{self, Command, FileStatus, Outcome, Provider, ProviderState};
+use crate::app::setup::{file, provider};
 use crate::{Env, Origin, Runtime, State, Surface};
 
 /// The skill's entry file under Claude Code's directory.
@@ -592,7 +592,7 @@ fn removal_does_not_claim_a_preexisting_recovery_name() {
         .collect();
     let decision = Decision::remove(Provider::Claude, fx.claude(), recorded).unwrap();
     let pending = decision.pending().unwrap();
-    let aside = crate::app::setup::file::removal_aside(Provider::Claude, &pending.digest, SKILL);
+    let aside = file::removal_aside(Provider::Claude, &pending.digest, SKILL);
     let expected = std::fs::read(fx.claude().join(SKILL)).unwrap();
     std::fs::write(fx.claude().join(&aside), &expected).unwrap();
 

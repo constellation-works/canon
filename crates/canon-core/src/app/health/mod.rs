@@ -13,6 +13,7 @@ mod rule;
 use cw_app::{App, AuditMeta, Finished, Origin};
 use std::path::PathBuf;
 
+use crate::app::status;
 use crate::composition::{Ctx, Runtime, State};
 
 pub use crate::app::status::Error;
@@ -223,7 +224,7 @@ pub struct Pass {
 pub struct Upkeep {
     /// `status`'s reading: the changes since the last pass and whether
     /// one is due.
-    pub due: crate::app::status::Upkeep,
+    pub due: status::Upkeep,
     /// The last pass's line.
     pub last: Reading<Pass>,
 }

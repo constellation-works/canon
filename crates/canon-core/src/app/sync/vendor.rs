@@ -9,14 +9,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::{Error, Outcome, Pinned, Refusal};
+use crate::app::fetch;
 use crate::app::fetch::declared;
 use crate::composition::{Ctx, State};
+use crate::format::adopt::code::CONFIG_INVALID;
+use crate::format::lint::adopter;
+use crate::format::vendor::lock::Lock;
+use crate::format::vendor::lock::Pin;
 use crate::format::vendor::{
     self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, report,
 };
-use crate::format::{FileKind, Tree, config, standard_id};
+use crate::format::vocabulary::FILE;
+use crate::format::{FileKind, Tree, adopt, config, lint, principle, standard_id, vocabulary};
 use crate::git::mirror::{DEFAULT_REV, Mirror};
-use crate::git::{Error as GitError, Repository};
+use crate::git::{Error as GitError, Repository, mirror};
 use crate::worktree::{Error as WorktreeError, Mode, Stamp, Worktree};
 
 #[cfg(test)]
@@ -56,10 +62,7 @@ pub(crate) struct Head {
 impl Head {
     /// Read the recorded commit without fetching. An absent object or an
     /// older canon without parts cannot establish inapplicable drift.
-    pub(crate) fn pinned(
-        repository: &Repository,
-        lock: &crate::format::vendor::lock::Lock,
-    ) -> Option<Self> {
+    pub(crate) fn pinned(repository: &Repository, lock: &Lock) -> Option<Self> {
         let commit = &lock.canon.commit;
         if lock.format != 2
             || !matches!(commit.len(), 40 | 64)
@@ -75,7 +78,7 @@ impl Head {
     pub(crate) fn same_binding(
         &self,
         repository: &Repository,
-        pin: &crate::format::vendor::lock::Pin,
+        pin: &Pin,
         current: &Tree,
         adopt: &config::Adopt,
         names: &[String],
@@ -152,9 +155,7 @@ pub(super) fn vendor(
         probe();
     }
     if !exists {
-        return Err(refused(Refusal::Declaration(
-            crate::app::fetch::Refusal::NotDeclared,
-        )));
+        return Err(refused(Refusal::Declaration(fetch::Refusal::NotDeclared)));
     }
     // Everything up to the lock runs without it (STD-03 R1): the sealed git
     // reads of the canon and the publication probe are slow work. What a
@@ -173,9 +174,7 @@ pub(super) fn vendor(
             }));
         }
         Located::NoDataDir => {
-            return Err(refused(Refusal::Declaration(
-                crate::app::fetch::Refusal::NoDataDir,
-            )));
+            return Err(refused(Refusal::Declaration(fetch::Refusal::NoDataDir)));
         }
     };
     let old = match worktree.tree(&adopt.path) {
@@ -198,21 +197,17 @@ pub(super) fn vendor(
     let structure = if read.canon.format == 2 {
         let vocabulary = read
             .tree
-            .text(crate::format::vocabulary::FILE)
+            .text(FILE)
             .ok_or_else(|| refused(Refusal::Canon("vocabulary.toml is missing".into())))?;
-        let (vocabulary, problems) = crate::format::vocabulary::parse(&vocabulary);
+        let (vocabulary, problems) = vocabulary::parse(&vocabulary);
         if let Some(message) = problems.first() {
             return Err(refused(Refusal::Canon(message.clone())));
         }
-        if let Some(problem) =
-            crate::format::lint::adopter::profile_keys(adopt, &vocabulary).first()
-        {
-            return Err(refused(Refusal::Declaration(
-                crate::app::fetch::Refusal::Declaration {
-                    code: problem.code,
-                    message: problem.message.clone(),
-                },
-            )));
+        if let Some(problem) = adopter::profile_keys(adopt, &vocabulary).first() {
+            return Err(refused(Refusal::Declaration(fetch::Refusal::Declaration {
+                code: problem.code,
+                message: problem.message.clone(),
+            })));
         }
         let names = if adopt.profile.is_some() {
             worktree.file_names()?
@@ -222,7 +217,7 @@ pub(super) fn vendor(
         Some(vendor::Structure {
             canon: &read.canon,
             binding: adopt.canonical_parts(&vocabulary),
-            profile: crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, &names),
+            profile: adopter::profile_in_effect(adopt, &vocabulary, &names),
         })
     } else {
         None
@@ -233,7 +228,7 @@ pub(super) fn vendor(
         let source = std::str::from_utf8(&declared.bytes)
             .map_err(|_| refused(Refusal::Canon("invalid declaration encoding".into())))?;
         Some(
-            crate::format::adopt::remove_retired(source, &adopt.standards, &read.removed_ids)
+            adopt::remove_retired(source, &adopt.standards, &read.removed_ids)
                 .map_err(|reason| refused(Refusal::Canon(reason.message())))?,
         )
     };
@@ -264,12 +259,10 @@ pub(super) fn vendor(
                 adopt.instruction_file, instruction, overlap, adopt.path
             )
         };
-        return Err(refused(Refusal::Declaration(
-            crate::app::fetch::Refusal::Declaration {
-                code: crate::format::adopt::code::CONFIG_INVALID,
-                message,
-            },
-        )));
+        return Err(refused(Refusal::Declaration(fetch::Refusal::Declaration {
+            code: CONFIG_INVALID,
+            message,
+        })));
     }
     let current = match worktree.read(&instruction) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
@@ -388,7 +381,7 @@ pub(super) fn vendor(
     }
     let mut retirements = Vec::new();
     if let Some(updated) = updated_config {
-        let view = crate::format::lint::view(&read.canon, &read.tree);
+        let view = lint::view(&read.canon, &read.tree);
         for id in &read.removed_ids {
             retirements.push(format!("removed retired {id} from [adopt] standards"));
             let forwarded_id = read
@@ -482,7 +475,7 @@ fn published(
     url: &str,
     commit: &str,
 ) -> Result<(), Published> {
-    match crate::git::mirror::published(repository, url, commit, state.fetch_vars().to_vec()) {
+    match mirror::published(repository, url, commit, state.fetch_vars().to_vec()) {
         Ok(Some(true)) => Ok(()),
         Ok(Some(false)) => Err(Published::No),
         Ok(None) => Err(Published::Shallow),
@@ -557,7 +550,7 @@ fn read(
             repository.standard_tree_id(&commit, &directory, canon.format)?,
         );
     }
-    if canon.format == 2 && tree.text(crate::format::principle::FILE).is_some() {
+    if canon.format == 2 && tree.text(principle::FILE).is_some() {
         trees.insert(
             "principles".into(),
             repository.tree_id(&commit, &format!("{}/principles", canon.path))?,
@@ -589,14 +582,14 @@ pub(crate) fn locate(
 ) -> Result<Located, GitError> {
     let search_path = state.search_path().cloned();
     if let Some(dir) = canon {
-        crate::git::mirror::validate_publication(url)?;
+        mirror::validate_publication(url)?;
         return Ok(Located::Found(
             Repository::new(dir.to_path_buf(), search_path),
             to.unwrap_or("HEAD").to_owned(),
         ));
     }
     let Some(canons) = state.canons().cloned() else {
-        crate::git::mirror::validate_url(url)?;
+        mirror::validate_url(url)?;
         return Ok(Located::NoDataDir);
     };
     let mirror = Mirror::new(url, canons, Vec::new())?;
@@ -605,7 +598,7 @@ pub(crate) fn locate(
     }
     let repository = mirror.repository(search_path)?;
     let rev = match to {
-        Some(to) => crate::git::mirror::commit(&repository, to)?,
+        Some(to) => mirror::commit(&repository, to)?,
         None => DEFAULT_REV.to_owned(),
     };
     Ok(Located::Found(repository, rev))

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::{Source, Standard};
-use crate::format::config::FORMAT;
+use crate::format::config::{FORMAT, LATEST};
 use crate::format::toml_error;
 use crate::format::toml_string as quoted;
 
@@ -105,7 +105,7 @@ impl Lock {
         let invalid = |err: toml::de::Error| Unreadable::Invalid(toml_error(text, err));
         let table: toml::Table = toml::from_str(text).map_err(invalid)?;
         if let Some(found) = table.get("format").and_then(toml::Value::as_integer)
-            && !(1..=i64::from(crate::format::config::LATEST)).contains(&found)
+            && !(1..=i64::from(LATEST)).contains(&found)
         {
             return Err(Unreadable::FormatUnsupported(found));
         }

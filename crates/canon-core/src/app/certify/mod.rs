@@ -17,6 +17,7 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
+use crate::app::resolve;
 use crate::composition::{Ctx, Runtime, State};
 
 /// What the `certify` app can be asked to do.
@@ -266,7 +267,7 @@ pub enum Error {
     /// The declaration or the vendored copy cannot be read, as `resolve`
     /// refuses it.
     #[error(transparent)]
-    Resolve(#[from] crate::app::resolve::Error),
+    Resolve(#[from] resolve::Error),
     /// Listing the tracked files or hashing a file failed.
     #[error(transparent)]
     Git(#[from] crate::git::Error),

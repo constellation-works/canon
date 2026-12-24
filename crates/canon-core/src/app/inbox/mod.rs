@@ -28,6 +28,7 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
+use crate::app::amend;
 use crate::app::amend::{Amended, Input};
 use crate::composition::{Ctx, Runtime, State};
 use crate::script::Call;
@@ -360,7 +361,7 @@ pub enum Error {
     Relay(#[from] RelayError),
     /// The amend app refused the change, or failed writing it.
     #[error(transparent)]
-    Amend(#[from] crate::app::amend::Error),
+    Amend(#[from] amend::Error),
     /// The directory's `canon.toml` or lock could not be read.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),

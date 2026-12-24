@@ -13,10 +13,12 @@ use crate::app::fetch::{Declared, declared};
 use crate::app::sync::{Failure, Head, Located, Refusal as CanonRefusal, generation, head, locate};
 use crate::composition::Ctx;
 use crate::format::config::Adopt;
-use crate::format::frontmatter;
+use crate::format::lint::adopter;
 use crate::format::vendor::distance::{self, Distance, Found};
 use crate::format::vendor::lock::{Lock, Unreadable};
 use crate::format::vendor::{self, CHECK, LOCK, Refusal as VendorRefusal};
+use crate::format::vocabulary::FILE;
+use crate::format::{config, frontmatter, vocabulary};
 use crate::git::{Error as GitError, Repository};
 use crate::script::{Ran, Script};
 use crate::worktree::{Error as WorktreeError, Stamp, Worktree};
@@ -235,21 +237,17 @@ fn fresh(
     };
     let adopt = &declared.adopt;
     let script = worktree.read(&format!("{}/{CHECK}", adopt.path))?;
-    let vocabulary = worktree.read(&format!(
-        "{}/{}",
-        adopt.path,
-        crate::format::vocabulary::FILE
-    ))?;
-    let (vocabulary, _) = crate::format::vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
-    let effective = crate::format::lint::adopter::profile_in_effect(adopt, &vocabulary, names);
+    let vocabulary = worktree.read(&format!("{}/{}", adopt.path, FILE))?;
+    let (vocabulary, _) = vocabulary::parse(&String::from_utf8_lossy(&vocabulary));
+    let effective = adopter::profile_in_effect(adopt, &vocabulary, names);
     let expected = vendor::check::effective_record(&effective);
     let script = String::from_utf8_lossy(&script);
     if !script.lines().any(|line| line == expected)
-        || crate::format::lint::adopter::checks_stale(adopt, &script).is_some()
+        || adopter::checks_stale(adopt, &script).is_some()
     {
         return Err(refused(Refusal::ChecksStale));
     }
-    if worktree.read(crate::format::config::FILE)? != declared.bytes {
+    if worktree.read(config::FILE)? != declared.bytes {
         return Err(refused(Refusal::Changed));
     }
     Ok(())

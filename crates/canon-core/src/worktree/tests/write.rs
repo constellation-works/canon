@@ -15,7 +15,7 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use crate::worktree::{Mode, Worktree};
+use crate::worktree::{Error, Mode, Worktree};
 
 /// Clears the thread-local probe, including when the test panics.
 struct ClearAfterLink;
@@ -68,7 +68,7 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
         "create_undo_failed",
         "failed create and failed cleanup must both be reported"
     );
-    let crate::worktree::Error::Undo {
+    let Error::Undo {
         cause,
         cleanup,
         remaining,
@@ -76,7 +76,7 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     else {
         panic!("a failed undo must keep the create failure and the cleanup failure");
     };
-    let crate::worktree::Error::Io { path, source } = cause.as_ref() else {
+    let Error::Io { path, source } = cause.as_ref() else {
         panic!("the create failure must name the destination, got {cause:?}");
     };
     assert_eq!(path, "docs/rules.toml");
@@ -84,7 +84,7 @@ fn a_replacement_survives_failed_create_cleanup_and_the_failure_is_reported() {
     assert!(
         cleanup.iter().any(|error| matches!(
             error,
-            crate::worktree::Error::Io { path, source }
+            Error::Io { path, source }
                 if path == "docs" && source.kind() == std::io::ErrorKind::PermissionDenied
         )),
         "directory sync cleanup must be named by the directory, got {cleanup:?}"
@@ -121,7 +121,7 @@ fn a_post_link_failure_whose_undo_succeeds_reports_only_that_failure() {
         .create("docs/rules.toml", b"created\n", Mode::Plain)
         .unwrap_err();
     assert_eq!(error.code(), "io_failed");
-    let crate::worktree::Error::Io { path, source } = error else {
+    let Error::Io { path, source } = error else {
         panic!("successful undo must keep only the post-link failure, got {error:?}");
     };
     assert_eq!(path, "docs/rules.toml");

@@ -21,7 +21,8 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::app::amend::canon::{Canon, Step, open_for as open_canon_for};
+use crate::app::amend::canon::{BEFORE_ROLLBACK_UNDO, Canon, Step, open_for as open_canon_for};
+use crate::app::amend::edit::BEFORE_WRITE;
 use crate::app::amend::{self, Command, Error, Input};
 use crate::worktree::{Mode, Worktree};
 use crate::{Origin, Runtime, State, Surface};
@@ -77,7 +78,7 @@ impl Drop for ClearProbes {
         crate::worktree::install_before_compare(None);
         crate::worktree::install_after_compare(|| {});
         crate::worktree::fail_undo_cleanup_when(None);
-        crate::app::amend::canon::BEFORE_ROLLBACK_UNDO.with(|slot| slot.set(None));
+        BEFORE_ROLLBACK_UNDO.with(|slot| slot.set(None));
         CANON_CHECK.with(|slot| slot.set(None));
         COMPARE_PROBE.with(|slot| slot.set(None));
     }
@@ -130,7 +131,7 @@ fn set_before_compare(probe: impl FnMut(&Path) + 'static) {
 
 /// Install a closure-backed `BEFORE_ROLLBACK_UNDO` probe on this thread.
 fn set_before_rollback_undo(probe: impl FnMut(&str) + 'static) {
-    crate::app::amend::canon::BEFORE_ROLLBACK_UNDO.with(|slot| slot.set(Some(Box::new(probe))));
+    BEFORE_ROLLBACK_UNDO.with(|slot| slot.set(Some(Box::new(probe))));
 }
 
 /// Copy and commit the format 2 fixture with `STD-01` missing `INDEX.md` and
@@ -340,7 +341,7 @@ fn changed_foresight_after_validation_refuses_before_writing() {
     let before = files(&dir.join("standards/STD-02-todo-comments"));
     let replacement = "[Q-test]\nrule = \"STD-02 §R1\"\n";
     let target = answers.clone();
-    crate::app::amend::edit::BEFORE_WRITE.with(|slot| {
+    BEFORE_WRITE.with(|slot| {
         slot.set(Some(Box::new(move || {
             let staged = target.with_extension("new");
             std::fs::write(&staged, replacement).unwrap();
@@ -398,7 +399,7 @@ fn new_foresight_after_validation_refuses_before_writing() {
     let before = files(&dir.join("standards/STD-02-todo-comments"));
     let answer = "[Q-secrets-1]\nrule = \"STD-02 §R1\"\n";
     let target = answers.clone();
-    crate::app::amend::edit::BEFORE_WRITE.with(|slot| {
+    BEFORE_WRITE.with(|slot| {
         slot.set(Some(Box::new(move || {
             let staged = target.with_extension("new");
             std::fs::write(&staged, answer).unwrap();
@@ -473,7 +474,7 @@ fn a_directory_at_foresight_after_validation_does_not_refuse() {
     commit_fixture(&temp, &dir);
     let before = files(&dir.join("standards/STD-02-todo-comments"));
     let answers = dir.join("standards/foresight.toml");
-    crate::app::amend::edit::BEFORE_WRITE.with(|slot| {
+    BEFORE_WRITE.with(|slot| {
         slot.set(Some(Box::new(move || {
             std::fs::create_dir(answers).unwrap()
         })))

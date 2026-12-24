@@ -15,6 +15,7 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
+use crate::app::resolve;
 use crate::app::resolve::Line;
 use crate::composition::{Ctx, Runtime, State};
 
@@ -232,7 +233,7 @@ pub enum Error {
     /// The declaration or the vendored copy cannot be read, as `resolve`
     /// refuses it.
     #[error(transparent)]
-    Resolve(#[from] crate::app::resolve::Error),
+    Resolve(#[from] resolve::Error),
     /// Listing the tracked files, hashing them or walking the history failed.
     #[error(transparent)]
     Git(#[from] crate::git::Error),

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::format::config::Adopt;
+use crate::format::config::{Adopt, Config};
 use crate::format::vendor::{Refusal, Selected, Source, generate, select};
 use crate::format::{FileKind, Tree};
 
@@ -16,12 +16,10 @@ fn canon() -> Tree {
 }
 
 fn adopt() -> Adopt {
-    toml::from_str::<crate::format::config::Config>(
-        "[adopt]\ncanon = \"u\"\nstandards = [\"STD-02\", \"STD-01\"]\n",
-    )
-    .ok()
-    .and_then(|config| config.adopt)
-    .unwrap_or_else(|| panic!("adopt"))
+    toml::from_str::<Config>("[adopt]\ncanon = \"u\"\nstandards = [\"STD-02\", \"STD-01\"]\n")
+        .ok()
+        .and_then(|config| config.adopt)
+        .unwrap_or_else(|| panic!("adopt"))
 }
 
 #[test]

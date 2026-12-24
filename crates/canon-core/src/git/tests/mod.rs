@@ -5,6 +5,7 @@ mod mirror;
 use cw_testkit::TempRoot;
 use std::ffi::OsString;
 
+use crate::format::Tree;
 use crate::git::{Error, Repository};
 
 /// The system's program directories, where the test finds `git`.
@@ -63,7 +64,7 @@ fn a_tree_or_empty_is_empty_where_the_path_is_absent_and_reads_the_rest_as_tree_
     assert_eq!(present.text("a.md").as_deref(), Some("a\n"));
     for path in ["missing", "file"] {
         let tree = repository.tree_or_empty(&head, path).unwrap();
-        assert_eq!(tree, crate::format::Tree::default(), "{path}");
+        assert_eq!(tree, Tree::default(), "{path}");
     }
     let unknown = repository.tree_or_empty(&"0".repeat(40), "standards");
     assert!(

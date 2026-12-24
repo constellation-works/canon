@@ -10,15 +10,19 @@ use std::path::{Path, PathBuf};
 
 use super::rule::{self, Recorded};
 use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
+use crate::app::inbox;
 use crate::app::lint::{answers, missing};
+use crate::app::sync::Head;
 use crate::composition::Ctx;
-use crate::format::Tree;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt, Canon, Refusal};
 use crate::format::lint::{self, Report};
+use crate::format::principle::FILE;
+use crate::format::principle::Principles;
 use crate::format::vendor::integrity::{self, Integrity, State};
 use crate::format::vendor::lock::{Lock, PrinciplesPin, Unreadable};
 use crate::format::vendor::{CHECK, LOCK, block, report};
+use crate::format::{Tree, principle, vocabulary};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
 
@@ -56,7 +60,7 @@ struct Comparison<'a> {
     principles: Option<PrinciplesPin>,
     /// The canon's principles, which an adopter's citation of a retired one
     /// is resolved against.
-    principle_set: Option<crate::format::principle::Principles>,
+    principle_set: Option<Principles>,
     today: String,
     closed_tasks: std::collections::BTreeSet<String>,
 }
@@ -88,8 +92,8 @@ pub(super) fn read(
     }
     let current = (canon.format == 2).then_some(&tree);
     let principle_set = current
-        .and_then(|tree| tree.text(crate::format::principle::FILE))
-        .map(|text| crate::format::principle::parse(&text).0);
+        .and_then(|tree| tree.text(FILE))
+        .map(|text| principle::parse(&text).0);
     let active_version = principle_set
         .as_ref()
         .filter(|item| item.status.as_deref() == Some("active"))
@@ -125,7 +129,7 @@ pub(super) fn read(
     // Fail open: the inbox is a side channel of a reading of git objects,
     // so a store that cannot be read is reported by its code, and the rest
     // of the reading stands (STD-02 R31).
-    let inbox = crate::app::inbox::unresolved(ctx.state(), &canon.name).map_err(|err| err.code());
+    let inbox = inbox::unresolved(ctx.state(), &canon.name).map_err(|err| err.code());
     Ok(Outcome::Read {
         dir,
         commit,
@@ -456,8 +460,8 @@ fn vendored(
             Vec::new()
         };
         let vocabulary = current
-            .text(crate::format::vocabulary::FILE)
-            .map(|text| crate::format::vocabulary::parse(&text).0)
+            .text(vocabulary::FILE)
+            .map(|text| vocabulary::parse(&text).0)
             .unwrap_or_default();
         let profile = lint::adopter::profile_in_effect(adopt, &vocabulary, &names);
         findings.extend(lint::adopter::undeclared(adopt, &vocabulary, &names));
@@ -485,7 +489,7 @@ fn vendored(
                 if pin.distance == Distance::Behind
                     && let Some(record) = lock.standard.iter().find(|record| record.id == pin.id)
                     && pinned
-                        .get_or_init(|| crate::app::sync::Head::pinned(comparison.repository, lock))
+                        .get_or_init(|| Head::pinned(comparison.repository, lock))
                         .as_ref()
                         .is_some_and(|old| {
                             old.same_binding(comparison.repository, record, current, adopt, &names)
@@ -527,7 +531,7 @@ fn citations(
     commit: &str,
     path: &str,
     view: &lint::View,
-    principles: Option<&crate::format::principle::Principles>,
+    principles: Option<&Principles>,
 ) -> Result<Vec<lint::Problem>, GitError> {
     let vendored = format!("{path}/");
     let mut notes = Vec::new();

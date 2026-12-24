@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
+use crate::format::config::LATEST;
 use crate::format::vendor::Refusal as VendorRefusal;
 use crate::format::vendor::lock::Unreadable;
 use crate::format::vendor::report::{Changed, Entry, Script};
@@ -221,10 +222,7 @@ impl Refusal {
                 format!("the canon {url} has no mirror yet; run canon fetch, or pass --canon <dir>")
             }
             Self::Canon(reason) => format!("the canon: {reason}"),
-            Self::Format(refusal) => format!(
-                "the canon's {}",
-                refusal.message_for(crate::format::config::LATEST)
-            ),
+            Self::Format(refusal) => format!("the canon's {}", refusal.message_for(LATEST)),
             Self::LockFormat(found) => Unreadable::FormatUnsupported(*found).message(),
             Self::Vendor(refusal) => refusal.message(),
             Self::Block { file } => format!(

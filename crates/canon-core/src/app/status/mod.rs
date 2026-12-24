@@ -17,7 +17,7 @@ use crate::app::inbox::Unresolved;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::baseline::Total;
 use crate::format::config;
-use crate::format::lint::Report;
+use crate::format::lint::{Problem, Report};
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::integrity::Integrity;
 use crate::format::vendor::report::Script;
@@ -158,7 +158,7 @@ pub struct Vendored {
     /// The declaration read at the same commit as the pins.
     pub adopt: Box<config::Adopt>,
     /// Declines and deviations that need review.
-    pub findings: Vec<crate::format::lint::Problem>,
+    pub findings: Vec<Problem>,
     /// Distance of the active principles, when the canon holds them.
     pub principles_distance: Option<&'static str>,
     /// Whether the vendored copy has a `canon.lock`; without one the pins

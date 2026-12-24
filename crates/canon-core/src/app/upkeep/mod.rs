@@ -17,6 +17,9 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
+use crate::app::amend;
+use crate::app::inbox;
+use crate::app::status;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
 use crate::format::index::{Check, Origin as RuleOrigin};
@@ -299,13 +302,13 @@ pub enum Error {
     Config(config::Refusal),
     /// Opening or writing the working tree failed, as amend's would.
     #[error(transparent)]
-    Canon(crate::app::amend::Error),
+    Canon(amend::Error),
     /// The repository could not be read.
     #[error(transparent)]
     Git(#[from] crate::git::Error),
     /// The inbox could not be read, as `canon inbox list` would fail.
     #[error(transparent)]
-    Inbox(#[from] crate::app::inbox::Error),
+    Inbox(#[from] inbox::Error),
 }
 
 impl Error {
@@ -340,8 +343,8 @@ impl Error {
     }
 }
 
-impl From<crate::app::status::Error> for Error {
-    fn from(err: crate::app::status::Error) -> Self {
+impl From<status::Error> for Error {
+    fn from(err: status::Error) -> Self {
         use crate::app::status::Error as Status;
         match err {
             Status::NoCanon { dir, commit } => Self::NoCanon { dir, commit },
@@ -351,8 +354,8 @@ impl From<crate::app::status::Error> for Error {
     }
 }
 
-impl From<crate::app::amend::Error> for Error {
-    fn from(err: crate::app::amend::Error) -> Self {
+impl From<amend::Error> for Error {
+    fn from(err: amend::Error) -> Self {
         Self::Canon(err)
     }
 }

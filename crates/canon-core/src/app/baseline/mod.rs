@@ -18,6 +18,7 @@ use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
 use std::path::PathBuf;
 
+use crate::app::check;
 use crate::app::fetch::Refusal as Declaration;
 use crate::composition::{Ctx, Runtime, State};
 
@@ -188,7 +189,7 @@ pub enum Error {
     },
     /// The scripts did not run to a count, as `check` refuses it.
     #[error(transparent)]
-    Check(#[from] crate::app::check::Error),
+    Check(#[from] check::Error),
     /// The working tree could not be read or written.
     #[error(transparent)]
     Worktree(#[from] crate::worktree::Error),
