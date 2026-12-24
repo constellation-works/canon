@@ -2,9 +2,9 @@
 //! against the canon when it is reachable, then, under the worktree's
 //! shared lock, recheck the pins and stamp the vendor generation, and run
 //! `check.sh` without the lock; a generation stamped differently after the
-//! run is refused. The canon is measured first, so a `--to` that names no
-//! commit is refused before anything runs; it is read from git objects and
-//! never fetched.
+//! run and the read of the record beside `canon.toml` is refused. The canon
+//! is measured first, so a `--to` that names no commit is refused before
+//! anything runs; it is read from git objects and never fetched.
 
 use std::path::Path;
 
@@ -147,8 +147,9 @@ pub(super) fn check(ctx: &Ctx<'_>, root: &Path, against: &Against<'_>) -> Result
     };
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
-    let declaration = adopter_problems(adopt, &worktree);
+    let (ran, declaration) = run_unlocked(ctx, &worktree, adopt, root, &observed, || {
+        adopter_problems(adopt, &worktree)
+    })?;
     Ok(Outcome::Checked {
         root: root.to_path_buf(),
         path: adopt.path.clone(),
@@ -199,7 +200,7 @@ pub(super) fn execute(ctx: &Ctx<'_>, root: &Path) -> Result<Executed, Error> {
     fresh(&worktree, root, &declared, pins.as_ref(), &names)?;
     let observed = generation(&worktree, adopt)?;
     drop(hold);
-    let ran = run_unlocked(ctx, &worktree, adopt, root, &observed)?;
+    let (ran, ()) = run_unlocked(ctx, &worktree, adopt, root, &observed, || ())?;
     Ok(Executed {
         path: adopt.path.clone(),
         ran,
@@ -256,22 +257,26 @@ fn fresh(
     Ok(())
 }
 
-/// Run `check.sh` without the worktree's lock, then refuse the run when the
-/// vendor generation is not the one `observed`.
+/// Run `check.sh` and then `read` without the worktree's lock, then refuse
+/// the run when the vendor generation is not the one `observed`.
 ///
 /// The script is slow work, so it runs without the lock (STD-03 R1): a
 /// writer may replace the generation meanwhile. The stamp is taken again
 /// under the shared lock afterwards, and a run that spans a write is
-/// refused rather than reported, so no result describes two generations.
-fn run_unlocked(
+/// refused rather than reported. Whatever the result takes from the vendored
+/// files after the script is read in `read`, before that stamp, so no result
+/// describes two generations.
+fn run_unlocked<T>(
     ctx: &Ctx<'_>,
     worktree: &Worktree,
     adopt: &Adopt,
     root: &Path,
     observed: &Stamp,
-) -> Result<Ran, Error> {
+    read: impl FnOnce() -> T,
+) -> Result<(Ran, T), Error> {
     let ran =
         Script::new(root.to_path_buf(), ctx.state().check_vars().to_vec()).run(&adopt.path)?;
+    let read = read();
     let hold = worktree.hold_root_shared()?;
     let changed = generation(worktree, adopt)?.changed_since(observed);
     drop(hold);
@@ -280,7 +285,7 @@ fn run_unlocked(
             root: root.to_path_buf(),
             refusal: Refusal::Superseded { path },
         }),
-        None => Ok(ran),
+        None => Ok((ran, read)),
     }
 }
 
