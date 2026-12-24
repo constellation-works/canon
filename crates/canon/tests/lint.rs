@@ -515,6 +515,30 @@ fn a_format_two_record_is_checked_against_the_files_beside_it_in_both_modes() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
 
+/// A regular file at `canon.certified` is not the ledger directory, so lint
+/// reads no ledger from it: the problems are those of the same record with no
+/// `canon.certified` at all, in both modes.
+#[test]
+fn a_regular_file_at_the_ledger_directory_is_not_read_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    std::fs::write(dir.join("canon.certified"), "not a ledger directory\n").unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "adopter"]);
+    let expected: Vec<(String, String)> = [
+        "profile_unknown",
+        "deviation_decision_missing",
+        "checks_stale",
+    ]
+    .iter()
+    .map(|code| ("adopt".to_owned(), (*code).to_owned()))
+    .collect();
+
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+    assert_eq!(lint_codes(&fx, &dir, true), expected);
+}
+
 #[test]
 fn a_baseline_is_linted_for_a_missing_deviation_a_malformed_line_and_a_duplicate_key() {
     let fx = Fixture::new();

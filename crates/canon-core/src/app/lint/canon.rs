@@ -57,6 +57,12 @@ impl Files for Worktree {
     }
 
     fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, WorktreeError> {
+        // A regular file at the name is not the directory. `tree` would fail
+        // reading it as one (`read_dir` gives ENOTDIR, which is `NotRegular`,
+        // not `NotDirectory`), so it is checked first.
+        if self.is_file(ledger::DIRECTORY)? {
+            return Ok(Vec::new());
+        }
         let tree = match self.tree(ledger::DIRECTORY) {
             Ok(tree) => tree,
             Err(
