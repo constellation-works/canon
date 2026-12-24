@@ -734,8 +734,8 @@ offset from the start of the file.
 | `ledger_duplicate` | A path that appears in an earlier row; reported in place of `ledger_unordered` |
 
 A repository with no `canon.certified/` has no problem. Nor has one whose `canon.certified` is a
-link or a regular file (not a directory), or whose directory holds only other names, nested files
-or entries that are not regular files: those are not read.
+link or any other non-directory (such as a regular file, a FIFO or a socket), or whose directory
+holds only other names, nested files or entries that are not regular files: those are not read.
 
 The lint checks the shape of a row and the order of the file. It does not check that:
 

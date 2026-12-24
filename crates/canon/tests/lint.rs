@@ -539,6 +539,38 @@ fn a_regular_file_at_the_ledger_directory_is_not_read_in_both_modes() {
     assert_eq!(lint_codes(&fx, &dir, true), expected);
 }
 
+/// A FIFO or a socket at `canon.certified` is not the ledger directory either,
+/// as a regular file is not: lint reads no ledger from it, so the working tree
+/// reports the problems of the same record with no `canon.certified` at all.
+#[test]
+fn a_special_file_at_the_ledger_directory_is_not_read_in_the_working_tree() {
+    use support::CommandDeadline as _;
+
+    let fx = Fixture::new();
+    let dir = format_two_adopter(&fx);
+    let certified = dir.join("canon.certified");
+    let expected: Vec<(String, String)> = [
+        "profile_unknown",
+        "deviation_decision_missing",
+        "checks_stale",
+    ]
+    .iter()
+    .map(|code| ("adopt".to_owned(), (*code).to_owned()))
+    .collect();
+
+    let made = fx
+        .command("mkfifo")
+        .arg(&certified)
+        .output_with_deadline()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+
+    std::fs::remove_file(&certified).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(&certified).unwrap();
+    assert_eq!(lint_codes(&fx, &dir, false), expected);
+}
+
 #[test]
 fn a_baseline_is_linted_for_a_missing_deviation_a_malformed_line_and_a_duplicate_key() {
     let fx = Fixture::new();
