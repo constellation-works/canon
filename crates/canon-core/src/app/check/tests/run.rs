@@ -110,6 +110,7 @@ fn synced_adopter(temp: &TempRoot) -> (Runtime, PathBuf) {
             to: None,
             canon: Some(canon),
             mirrors: None,
+            effect: sync::Effect::Write,
         },
     )
     .into_parts()

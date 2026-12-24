@@ -2,12 +2,47 @@
   "changelog": [],
   "commit": "<commit>",
   "deviations": [],
+  "dry_run": false,
   "fetched": null,
   "instruction_file": "AGENTS.md",
   "name": "example",
   "path": "docs/standards",
   "removed": [],
   "root": ".",
+  "rules": [
+    {
+      "change": "new",
+      "check": "portable",
+      "level": "MUST",
+      "needs_decision": false,
+      "reason": "checks/todo-item.sh checks it",
+      "rule": "STD-01 §R1"
+    },
+    {
+      "change": "new",
+      "check": "review",
+      "level": "SHOULD",
+      "needs_decision": true,
+      "reason": "no script checks it; compare the repository with the rule",
+      "rule": "STD-01 §R2"
+    },
+    {
+      "change": "new",
+      "check": "portable",
+      "level": "MUST",
+      "needs_decision": false,
+      "reason": "checks/todo-item.sh checks it",
+      "rule": "STD-02 §R1"
+    },
+    {
+      "change": "new",
+      "check": "review",
+      "level": "SHOULD",
+      "needs_decision": true,
+      "reason": "no script checks it; compare the repository with the rule",
+      "rule": "STD-02 §R2"
+    }
+  ],
   "scripts": [
     {
       "change": "added",
@@ -39,5 +74,29 @@
     }
   ],
   "url": "<canon>",
-  "written": 22
+  "written": 22,
+  "written_files": [
+    "docs/standards/README.md",
+    "docs/standards/STD-01-todo-comments/CHANGELOG.md",
+    "docs/standards/STD-01-todo-comments/STD-01.md",
+    "docs/standards/STD-01-todo-comments/checks.md",
+    "docs/standards/STD-01-todo-comments/checks/broken.sh",
+    "docs/standards/STD-01-todo-comments/checks/ran.sh",
+    "docs/standards/STD-01-todo-comments/checks/todo-item.sh",
+    "docs/standards/STD-01-todo-comments/exemplars.md",
+    "docs/standards/STD-01-todo-comments/rules.toml",
+    "docs/standards/STD-01-todo-comments/why.md",
+    "docs/standards/STD-02-copy/CHANGELOG.md",
+    "docs/standards/STD-02-copy/STD-02.md",
+    "docs/standards/STD-02-copy/checks.md",
+    "docs/standards/STD-02-copy/checks/todo-item.sh",
+    "docs/standards/STD-02-copy/exemplars.md",
+    "docs/standards/STD-02-copy/rules.toml",
+    "docs/standards/STD-02-copy/why.md",
+    "docs/standards/canon.lock",
+    "docs/standards/check.sh",
+    "docs/standards/instructions/task-implement.md",
+    "docs/standards/instructions/task-review.md",
+    "docs/standards/SHA256SUMS"
+  ]
 }

@@ -3,7 +3,10 @@
 //! `sync` app's `Command`, calls `app::sync::exec`, and turns the `Outcome`
 //! into a payload (STD-02 R2).
 
-use canon_core::app::sync::{self, Outcome};
+use canon_core::app::sync::{self, Effect, Outcome, Retirement};
+use canon_core::format::index::Check;
+use canon_core::format::rule::Level;
+use canon_core::format::vendor::incoming::Reason;
 use canon_core::format::vendor::report::Change;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
@@ -12,11 +15,13 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 use crate::output::{
-    Output, Payload, SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard,
+    Output, Payload, SyncChangelog, SyncDeviation, SyncPayload, SyncRetired, SyncRule, SyncScript,
+    SyncStandard,
 };
 
 pub(super) const SYNC_EXAMPLES: &str = "\
 Examples:
+  canon sync --dry-run
   canon sync
   canon sync --canon . --to HEAD
   canon sync --json
@@ -25,6 +30,9 @@ It writes the standards canon.toml declares, read from git objects at one
 commit, with README.md, canon.lock, check.sh and SHA256SUMS, and rewrites
 the managed block in the instruction file. Nothing from the canon runs.
 It warns of each check script the sync adds, changes or removes.
+With --dry-run it reads and refuses as a sync does, then writes nothing
+to the repository and prints what the sync brings: first each rule,
+deviation and retired standard that needs a decision, then the rest.
 It never fills or updates the mirror; 'canon fetch' does. It refuses a
 commit the canon's declared URL does not have, asking that URL with your
 git credentials, so land a change in the canon before syncing it. That
@@ -51,6 +59,10 @@ pub(crate) struct SyncArgs {
     #[arg(long, value_name = "DIR")]
     #[serde(default)]
     pub(crate) mirrors: Option<PathBuf>,
+    /// Print what the sync would bring, and write nothing [default: false]
+    #[arg(long)]
+    #[serde(default)]
+    pub(crate) dry_run: bool,
     /// The repository's root, where canon.toml is [default: .]
     #[arg(
         long,
@@ -75,6 +87,11 @@ pub(super) fn run<R>(
         to: args.to,
         canon: args.canon,
         mirrors: args.mirrors,
+        effect: if args.dry_run {
+            Effect::Preview
+        } else {
+            Effect::Write
+        },
     };
     let (outcome, audit) = sync::exec(runtime, origin, command).into_parts();
     let rendered = finish(outcome.map(output));
@@ -84,10 +101,12 @@ pub(super) fn run<R>(
 /// The app's outcome as the payload every output mode renders. The notice
 /// names what was changed (STD-01 R30); each changelog entry, added or
 /// added, changed or removed check script and deviation to re-read is a warning, so the
-/// reader of the sync's PR sees them.
+/// reader of the sync's PR sees them. A preview's text holds these itself,
+/// so it warns of nothing.
 fn output(outcome: Outcome) -> Output {
     match outcome {
         Outcome::Synced {
+            effect,
             root,
             url,
             name,
@@ -102,18 +121,37 @@ fn output(outcome: Outcome) -> Output {
             changelog,
             scripts,
             deviations,
+            rules,
         } => {
             let root = root.display().to_string();
             let confirmed = fetched
                 .as_ref()
                 .map(|at| format!("; commit confirmed by the canon fetch of {at}"))
                 .unwrap_or_default();
-            let notice = format!(
-                "{root}: vendored {} standard(s) from the {name} canon at {commit} into {path}; \
-                 {written} file(s) written, {} removed, block in {instruction_file}{confirmed}",
-                standards.len(),
-                removed.len()
-            );
+            let (count, files, gone) = (standards.len(), written.len(), removed.len());
+            let notice = match effect {
+                Effect::Write => format!(
+                    "{root}: vendored {count} standard(s) from the {name} canon at {commit} into \
+                     {path}; {files} file(s) written, {gone} removed, block in \
+                     {instruction_file}{confirmed}"
+                ),
+                Effect::Preview => format!(
+                    "{root}: dry run, nothing written; a sync would vendor {count} standard(s) \
+                     from the {name} canon at {commit} into {path}: {files} file(s) to write, \
+                     {gone} to remove, block in {instruction_file}{confirmed}"
+                ),
+            };
+            let retired = retirements
+                .iter()
+                .map(|retired| SyncRetired {
+                    id: retired.id.clone(),
+                    rules: retired.rules.clone(),
+                })
+                .collect();
+            let retirements: Vec<String> = retirements
+                .iter()
+                .flat_map(|retired| retirement(retired, effect))
+                .collect();
             let mut warnings = retirements.clone();
             for entry in &changelog {
                 for note in entry
@@ -143,6 +181,7 @@ fn output(outcome: Outcome) -> Output {
                 ));
             }
             let payload = SyncPayload {
+                dry_run: effect == Effect::Preview,
                 root,
                 url,
                 name,
@@ -159,8 +198,10 @@ fn output(outcome: Outcome) -> Output {
                     })
                     .collect(),
                 retirements,
+                retired,
                 removed,
-                written,
+                written: written.len(),
+                written_files: written,
                 changelog: changelog
                     .into_iter()
                     .map(|entry| SyncChangelog {
@@ -184,11 +225,44 @@ fn output(outcome: Outcome) -> Output {
                         version: deviation.version,
                     })
                     .collect(),
+                rules: rules
+                    .into_iter()
+                    .map(|rule| SyncRule {
+                        rule: format!("{} §R{}", rule.standard, rule.number),
+                        change: rule.change.as_str(),
+                        level: rule.level.map(Level::as_str),
+                        check: rule.check.map(Check::name),
+                        needs_decision: rule.reason.needs_decision(),
+                        reason: rule.reason.message(),
+                        scripted: matches!(rule.reason, Reason::Script(_)),
+                    })
+                    .collect(),
             };
             let mut output = Output::new(Payload::Sync(payload));
             output.notice = Some(notice);
-            output.warnings = warnings;
+            output.warnings = match effect {
+                Effect::Write => warnings,
+                Effect::Preview => Vec::new(),
+            };
             output
         }
     }
+}
+
+/// One retired standard as lines: that it leaves the declaration, then where
+/// each of its rules went.
+fn retirement(retired: &Retirement, effect: Effect) -> Vec<String> {
+    let removed = match effect {
+        Effect::Write => "removed",
+        Effect::Preview => "would remove",
+    };
+    let id = &retired.id;
+    std::iter::once(format!("{removed} retired {id} from [adopt] standards"))
+        .chain(
+            retired
+                .rules
+                .iter()
+                .map(|(citation, went)| format!("{citation}: {went}")),
+        )
+        .collect()
 }

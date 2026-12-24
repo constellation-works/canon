@@ -46,6 +46,7 @@ fn declaration_created_after_absent_observation_is_not_vendored_unlocked() {
         to: None,
         canon: None,
         mirrors: None,
+        effect: sync::Effect::Write,
     };
     let error = sync::exec(&runtime, &origin, command)
         .into_parts()

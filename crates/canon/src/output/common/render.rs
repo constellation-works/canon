@@ -80,6 +80,9 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::AdoptList(listed) => sink.emit(payload, |_| adopt::list_table(listed)),
         Payload::Amend(amended) => sink.emit(payload, |_| amend::to_table(amended)),
         Payload::Fetch(fetched) => sink.emit(payload, |_| fetch::to_table(fetched)),
+        Payload::Sync(synced) if synced.dry_run => {
+            sink.emit_text(payload, |_| sync::preview_text(synced))
+        }
         Payload::Sync(synced) => sink.emit(payload, |_| sync::to_table(synced)),
         Payload::Foresight(listed) => sink.emit(payload, |_| foresight::to_table(listed)),
         Payload::Check(checked) => sink.emit_text(payload, |_| check::to_text(checked)),

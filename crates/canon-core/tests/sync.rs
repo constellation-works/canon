@@ -23,7 +23,7 @@
 )]
 #![cfg(unix)]
 
-use canon_core::app::sync::{self, Command, Outcome};
+use canon_core::app::sync::{self, Command, Effect, Outcome};
 use canon_core::{Origin, Runtime, State, Surface};
 use canon_store::Store;
 use cw_testkit::TempRoot;
@@ -190,6 +190,7 @@ fn a_second_sync_while_one_holds_the_lock_is_refused_and_writes_nothing() {
         to: Some(to.to_owned()),
         canon: Some(canon.clone()),
         mirrors: None,
+        effect: Effect::Write,
     };
 
     // A sync at the first commit completes: the adopter is at one pin.
@@ -246,6 +247,7 @@ fn different_data_roots_cannot_sync_the_same_adopter_at_once() {
         to: Some(to.to_owned()),
         canon: Some(canon.clone()),
         mirrors: None,
+        effect: Effect::Write,
     };
     let (done, _) = sync::exec(&runtime(&data_a), &origin, command(&first)).into_parts();
     done.expect("initial sync");
@@ -283,6 +285,7 @@ fn adopters_whose_names_differ_only_in_non_utf8_bytes_sync_independently() {
         to: Some(first.clone()),
         canon: Some(canon.clone()),
         mirrors: None,
+        effect: Effect::Write,
     };
 
     // While `one` holds its lock, a sync of `other` under the same data
@@ -331,6 +334,7 @@ fn alternate_spellings_of_one_non_utf8_adopter_share_one_sync_scope() {
             to: Some(first.clone()),
             canon: Some(canon.clone()),
             mirrors: None,
+            effect: Effect::Write,
         };
         let (refused, _) = sync::exec(&runtime, &origin, command).into_parts();
         let err = refused.expect_err("a sync under another spelling is refused");

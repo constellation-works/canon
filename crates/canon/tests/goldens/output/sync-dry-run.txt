@@ -1,0 +1,35 @@
+Needs a decision (5)
+  STD-02 §R2  changed  SHOULD  no script checks it; compare the repository with the rule
+  STD-02 §R4  new  SHOULD  no script checks it; compare the repository with the rule
+  STD-02 §R6  new  MUST  a gate this repository owns can check only part of it; compare the repository with the rule
+  STD-02@2 §R1  deviation  its rule changed in v3; re-read docs/decisions.md#todo
+  STD-03  retired  its rules moved or ended: STD-03 §R1: STD-01 §R1; STD-03 §R2: CP-1
+Comes along
+  New and changed rules a script checks (2)
+    STD-02 §R1  changed  MUST  checks/todo-item.sh checks it
+    STD-02 §R5  new  MUST  checks/new.py checks it
+  New and changed rules that do not apply here (1)
+    STD-02 §R7  new  MUST  its part does not apply here: the profile, a decline or its status leaves it out
+  Editorial changes (1)
+    STD-01 §R1  editorial  MUST  its wording changed and its meaning did not
+  Retired rules (1)
+    STD-01 §R4  retired  MUST  it is no longer in force
+  Check scripts (2)
+    docs/standards/STD-02-todo-comments/checks/mark.sh  removed
+    docs/standards/STD-02-todo-comments/checks/new.py  added
+  Files written (13)
+    docs/standards/README.md
+    docs/standards/STD-01-commit-messages/INDEX.md
+    docs/standards/STD-01-commit-messages/STD-01.md
+    docs/standards/STD-01-commit-messages/rules.toml
+    docs/standards/STD-02-todo-comments/CHANGELOG.md
+    docs/standards/STD-02-todo-comments/INDEX.md
+    docs/standards/STD-02-todo-comments/STD-02.md
+    docs/standards/STD-02-todo-comments/checks/new.py
+    docs/standards/STD-02-todo-comments/rules.toml
+    docs/standards/STD-02-todo-comments/rust/rules.md
+    docs/standards/canon.lock
+    docs/standards/check.sh
+    docs/standards/SHA256SUMS
+  Files removed (1)
+    docs/standards/STD-02-todo-comments/checks/mark.sh

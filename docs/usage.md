@@ -28,6 +28,7 @@ Canon keeps your engineering standards in one git repository (a *canon*) and cop
 | A repository to follow a standard | "adopt STD-03 in orbit" | `canon adopt`, then `canon sync` and `canon check` |
 | To see which standards a canon offers | "what can orbit adopt?" | `canon adopt --list`, after `canon fetch`; both with `--canon-url <url>` in a repository that adopts none yet |
 | The new version of a standard everywhere | "sync STD-12 v10 in formation and the template" | `canon sync --to <rev>`, fixing what the new check finds |
+| To see what a new version brings before it lands | "what would syncing orbit bring?" | `canon sync --dry-run`, after `canon fetch` |
 | To know which rules apply to a change | Nothing: agents look this up before they edit | `canon resolve --paths <files>` |
 | A missing or wrong rule recorded | "file that as a canon gap" | `canon gap`, or an Orbit friction through the plugin |
 | Which repositories are behind | "canon status" | `canon status --clones <dir>` |
@@ -98,6 +99,8 @@ canon inbox list --all
 
 `canon baseline` writes `canon.baseline` and is audited. It runs the checks as `check --by-rule` does, then lowers each entry to its current count and removes an entry at zero; it never adds or raises one. `--admit <RULE>` also records that rule's current counts, and only for a rule with an `[[adopt.deviation]]`. `canon check --base <rev>` refuses (`baseline_raised`) an entry that is new or higher than at `<rev>`, unless the standard's pinned tree moved since then. See [Check](reference/check.md#writing-canonbaseline-with-canon-baseline).
 
+`canon sync --dry-run` writes nothing in the repository and says what the sync would bring. It lists first what needs a decision: each rule that is new or changed, applies here and has no script that fully checks it; each deviation whose rule changed; and each declared standard the canon retired. Then it counts and names what comes along: rules a script checks, editorial changes, check scripts and files. It refuses where a sync would refuse, runs no script of the canon, and `--json` gives the same facts. See [Previewing a sync](reference/adopt.md#previewing-a-sync).
+
 `canon sync` warns of each check script it adds, changes or removes, because a script's bytes can change with no version change and the adopter approves that code by merging the sync; a sync that changes no script says nothing about scripts. `status --clones` shows the same difference for each adopter as it stands, without running anything.
 
 Add `--json` to any of these commands for scripting or to paste structured output into an agent chat.
@@ -105,7 +108,7 @@ Add `--json` to any of these commands for scripting or to paste structured outpu
 The output format comes from `--format`, or from `--json` (the same as `--format json`). When neither is given it comes from `CANON_FORMAT`, and failing that it is `auto`.
 
 - Most commands print a table. `auto` aligns it under a header row when stdout is a terminal, and prints tab-separated lines when stdout is piped. `table` prints the aligned form wherever stdout goes. A table with no records prints nothing, not even the header row.
-- `check` without `--by-rule`, `resolve`, `due`, `health`, `upkeep`, `gap` and the `inbox` commands that print one item write text instead. It is the same under `auto` and `table`, with no header row and no tab-separated rows.
+- `check` without `--by-rule`, `sync --dry-run`, `resolve`, `due`, `health`, `upkeep`, `gap` and the `inbox` commands that print one item write text instead. It is the same under `auto` and `table`, with no header row and no tab-separated rows.
 - `json` prints one JSON document for all of these.
 - `canon completions <shell>` prints its script and `canon mcp` speaks the MCP protocol, whatever the format.
 

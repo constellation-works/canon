@@ -146,6 +146,7 @@ Mirror the canon, or update its mirror, with `canon fetch`, then vendor pinned f
 
 ```sh
 canon fetch
+canon sync --dry-run
 canon sync
 canon sync --canon . --to HEAD --json
 ```
@@ -199,6 +200,7 @@ With `--json`, `fetch` returns one object:
 | `--to <REV>` | Mirror's `origin/HEAD`, or `HEAD` of `--canon` | Canon commit, branch or tag to vendor |
 | `--canon <DIR>` | None (uses the mirror from `canon fetch`) | Local clone of the canon to read instead of the mirror |
 | `--mirrors <DIR>` | None (asks the canon's URL) | Confirm the commit in the mirrors `canon fetch` filled in `DIR`, such as `~/.canon/canons`; see [Without a network](#without-a-network) |
+| `--dry-run` | Off | Print what the sync would bring and write nothing in the repository; see [Previewing a sync](#previewing-a-sync) |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
 `sync` never updates a mirror's refs; only `canon fetch` does. Its publication check may add objects to a mirror (see above). Without a mirror (and without `--canon`), it fails with `canon_not_fetched`.
@@ -218,12 +220,43 @@ A script's bytes can change with no version change, and an adopter approves cano
 
 After reviewing the diff, run `sh docs/standards/check.sh` (or your configured `<path>/check.sh`); [format.md §7](../format.md#7-an-adopters-vendored-copy) describes what it checks and how it exits.
 
+### Previewing a sync
+
+`canon sync --dry-run` (`dry_run: true` in the MCP tool) shows which rules a sync brings and which of them need a decision, before anything is written. It takes the same `--to`, `--canon`, `--mirrors` and `--dir`, runs the same steps in the same order, the publication check included, and stops before the first write. It writes nothing in the repository, runs no script of the canon, and is not [audited](#audit-log). Like a sync, its publication check may add objects to the mirror or `--canon` clone.
+
+It refuses with the code `sync` would give for the same state, with two exceptions. It takes the repository lock shared, not exclusive, so a `check` that holds the lock at that moment refuses a `sync` (`concurrent_edit`) and not a preview. As it is not audited, it never fails with `audit_start_failed`.
+
+It prints text in two groups. **Needs a decision** has one line for each of these:
+
+| Case | Why |
+|---|---|
+| A rule that is new, changed or newly in force, that applies here, and that no script fully checks | Compare the repository with it |
+| A `[[adopt.deviation]]` whose rule changed after the version it cites | Read the deviation again |
+| A declared standard that a format 2 canon retired | Its rules moved or ended; the line says where each went |
+
+A rule and a deviation from it are separate decisions, so such a rule can have two lines. A deviation from a rule of a retired standard has no line of its own; the standard's line says where the rule went. **Comes along** gives a count and the names of the rest: new and changed rules that a script checks, those that do not apply here, editorial changes, retired rules, check scripts added, changed or removed, and the files written and removed. The files are those under `[adopt] path`; the managed block and, when a retired standard is removed, `canon.toml` are edited besides.
+
+A rule *applies here* as in [`canon resolve`](resolve.md): in format 2, the standard's common part and the rule's own part are active or deprecated, match the profile in effect and are not declined. In format 1 every rule applies. A script *fully checks* a rule whose `check` in `rules.toml` is `portable`. A `local` rule needs a decision even when it is not `partial`, because the gate is your repository's own.
+
+The rules come from comparing the vendored copy's `rules.toml` and rule text with the new ones, each rule once:
+
+| `change` | Meaning |
+|---|---|
+| `new` | In force now, under a number the old copy had no live rule for; every rule of a newly vendored standard |
+| `changed` | Its meaning changed: `rules.toml` dates its last normative change after the old pin. When the new copy has no facts for the rule, there is no old pin, or the sync goes back to an earlier version, any difference in its text counts |
+| `now_applies` | Its meaning is the same, but the canon made its part apply here, such as by taking a subgroup out of draft |
+| `editorial` | Its text changed and its meaning did not; it never needs a decision |
+| `retired` | It was in force in the old copy and is retired or absent in the new one |
+
+A rule added and retired between the two pins was never in force here and is not listed.
+
 ### Sync output
 
-With `--json`, `sync` returns one object:
+With `--json`, `sync` returns one object, the same with and without `--dry-run`. In a dry run each field says what a sync would do:
 
 | Field | Value |
 |---|---|
+| `dry_run` | `true` with `--dry-run`, when nothing was written; otherwise `false` |
 | `root` | Repository root, as given |
 | `url` | Declared canon URL |
 | `name` | Canon name from `[canon]` |
@@ -232,12 +265,16 @@ With `--json`, `sync` returns one object:
 | `path` | Vendored directory relative to root |
 | `instruction_file` | Instruction file holding the managed block (symlinks followed) |
 | `standards` | Array of `{"id", "version", "from"}` (`from` is `null` if newly vendored) |
-| `retirements` | Removed retired ids and rule destinations; omitted when empty |
+| `retirements` | Removed retired ids and rule destinations; omitted when empty. In a dry run the id's line starts `would remove`, not `removed` |
 | `removed` | Paths removed relative to root |
-| `written` | Count of files written |
+| `written` | Count of files written under `path` |
+| `written_files` | Those files, relative to root |
 | `changelog` | Array of `{"id", "version", "text"}` entries between old and new pins |
 | `scripts` | Array of `{"path", "change"}` (`"added"`, `"changed"` or `"removed"`), one per `.sh` or `.py` file directly under a standard's `checks/` whose bytes differ between the old pin and the new; the array is empty, and no warning prints, when no script differs |
 | `deviations` | Array of `{"rule", "decision", "version"}` needing re-review |
+| `rules` | Array of `{"rule", "change", "level", "check", "needs_decision", "reason"}` by standard and rule number: `rule` is `STD-nn §Rn`, `change` is a value from [Previewing a sync](#previewing-a-sync), `level` is the strongest of `MUST`, `SHOULD` and `MAY` in the rule's text outside code (`null` when it has none), `check` is `portable`, `local` or `review` (`null` when `rules.toml` does not say), and `reason` is one line on why it does or does not need a decision |
+
+`needs_decision` covers rules only: every entry of `deviations`, and every standard in `retirements`, needs a decision too.
 
 ## Publication check and worktree locking
 
@@ -279,7 +316,7 @@ The managed block gives agents the same rule: `"If a vendored standards file is 
 
 Before reading the canon or checking the source URL, `sync` stamps what it will touch without holding a lock: `canon.toml`, the vendored directory and the instruction file (recording each entry's kind, size and change identity).
 
-After computing every output file and passing the publication check, `sync` takes a nonblocking exclusive advisory lock on the repository directory (shared across all data directories). It writes only when the lock is free and neither `canon.toml` nor any stamped entry changed since observation.
+After computing every output file and passing the publication check, `sync` takes a nonblocking exclusive advisory lock on the repository directory (shared across all data directories). It writes only when the lock is free and neither `canon.toml` nor any stamped entry changed since observation. With `--dry-run` it takes the lock shared, makes the same comparison and stops there.
 
 If the lock is busy or anything stamped changed, `sync` fails with `concurrent_edit` and writes nothing; run it again once the other operation finishes. On Linux, `sync`'s lock-busy error includes one shared or exclusive holder's process ID when the kernel exposes it; that identity is diagnostic and may be unavailable or change as the lock releases.
 
@@ -289,7 +326,7 @@ Because `canon check` holds the lock shared only while reading and stamping, a `
 
 ## Audit log
 
-Each `adopt` (except `--list`), `fetch` and `sync` writes two lines to `audit.jsonl` in the [data directory](settings.md): a `started` line before running and an `outcome` line after finishing, sharing one id.
+Each `adopt` (except `--list`), `fetch` and `sync` (except `--dry-run`) writes two lines to `audit.jsonl` in the [data directory](settings.md): a `started` line before running and an `outcome` line after finishing, sharing one id.
 
 If the `started` line cannot be written, the command runs nothing and fails with `audit_start_failed`. If the `outcome` line cannot be written, the command has already run, succeeds or fails on its own, and prints a warning on stderr after its output. For the MCP tools, see [errors, warnings and auditing](mcp.md#errors-warnings-and-auditing).
 
@@ -321,4 +358,4 @@ Every refusal below leaves your repository unchanged, except a `concurrent_edit`
 | `shallow_clone` | 1 | Shallow canon clone, or with `--mirrors` the shallow mirror it names, cannot confirm an advertised branch or tag reaches the commit |
 | `canon_source_unreadable` | 1 | `[adopt] canon` could not be reached or read to verify the commit |
 | `concurrent_edit` | 1 | Repository lock is held, `canon.toml` changed, or stamped paths changed |
-| `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl` |
+| `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl`; not for `--dry-run` |
