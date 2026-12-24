@@ -9,7 +9,8 @@
 //!
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `vendor.rs`; what it writes is
-//! `format::vendor`, pure functions over the commit's files.
+//! `format::vendor`, pure functions over the commit's files. A preview
+//! ([`Effect::Preview`]) is the same flow stopped before its first write.
 
 mod vendor;
 
@@ -25,10 +26,20 @@ use crate::composition::{Ctx, Runtime, State};
 use crate::format::config;
 use crate::format::config::LATEST;
 use crate::format::vendor::Refusal as VendorRefusal;
+use crate::format::vendor::incoming::Incoming;
 use crate::format::vendor::lock::Unreadable;
 use crate::format::vendor::report::{Changed, Entry, Script};
 
 pub(crate) use vendor::{Failure, Head, Located, generation, head, locate};
+
+/// What a sync does with what it computed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Write it.
+    Write,
+    /// Report it and write nothing.
+    Preview,
+}
 
 /// What the `sync` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,15 +56,25 @@ pub enum Command {
         /// A directory of mirrors `fetch` filled, one of which says whether
         /// the canon's URL has the commit; `None` to ask the URL.
         mirrors: Option<PathBuf>,
+        /// Whether to write what was computed, or only report it.
+        effect: Effect,
     },
 }
 
 impl Command {
-    /// What the audit log records: the command, never its arguments.
+    /// What the audit log records: the command, never its arguments. A
+    /// preview only reports, so it records nothing (STD-01 R31).
     /// Exhaustive, so a new command decides (STD-02 R27).
     pub(crate) fn audit(&self) -> Option<AuditMeta> {
         match self {
-            Self::Vendor { .. } => Some(AuditMeta::new("sync")),
+            Self::Vendor {
+                effect: Effect::Write,
+                ..
+            } => Some(AuditMeta::new("sync")),
+            Self::Vendor {
+                effect: Effect::Preview,
+                ..
+            } => None,
         }
     }
 }
@@ -69,11 +90,24 @@ pub struct Pinned {
     pub from: Option<u32>,
 }
 
+/// A declared standard that the canon retired.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retirement {
+    /// The id that leaves `[adopt] standards`.
+    pub id: String,
+    /// Each of its rules as cited, with where it went: the ids and places
+    /// that took it over, or `deleted`.
+    pub rules: Vec<(String, String)>,
+}
+
 /// What a `sync` command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The vendored directory equals the declaration at `commit`.
+    /// The vendored directory equals the declaration at `commit`, or, for a
+    /// preview, would after a sync at that commit.
     Synced {
+        /// Whether the sync wrote what follows, or only reports it.
+        effect: Effect,
         /// The root, as given.
         root: PathBuf,
         /// The canon's URL.
@@ -91,18 +125,22 @@ pub enum Outcome {
         instruction_file: String,
         /// Each vendored standard.
         standards: Vec<Pinned>,
-        /// Removed retired ids and the destinations of their rules.
-        retirements: Vec<String>,
+        /// Each retired standard removed from the declaration.
+        retirements: Vec<Retirement>,
         /// Each file and directory removed, relative to the root.
         removed: Vec<String>,
-        /// How many files were written.
-        written: usize,
+        /// Each file written under the vendored directory, relative to the
+        /// root.
+        written: Vec<String>,
         /// The changelog entries between the old pins and the new.
         changelog: Vec<Entry>,
         /// The check scripts added, changed or removed.
         scripts: Vec<Script>,
         /// The deviations whose rule changed since they were decided.
         deviations: Vec<Changed>,
+        /// The rules that are new, changed, newly binding, reworded or
+        /// retired, by standard and number.
+        rules: Vec<Incoming>,
     },
 }
 
@@ -407,12 +445,14 @@ impl App for SyncApp {
                 to,
                 canon,
                 mirrors,
+                effect,
             } => vendor::vendor(
                 ctx,
                 &root,
                 to.as_deref(),
                 canon.as_deref(),
                 mirrors.as_deref(),
+                effect,
             ),
         }
     }

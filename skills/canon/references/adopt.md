@@ -23,11 +23,12 @@ To drop a standard, run `canon adopt --remove STD-nn`, then `canon sync`; the sy
 
 ## Moving the pins
 
-1. Run `canon fetch`, then `canon sync`. Use `canon sync --canon <a local clone> --to <rev>` to vendor a commit that is not the mirror's default; that commit must already be on the canon's URL, or the sync refuses it (`canon_commit_unpublished`); a shallow clone that cannot show it there is refused as `shallow_clone`, so pass a full clone. Never commit a fix in a local canon clone and sync from it: attach a patch for the canon to the task and stop.
-2. Read every warning the sync prints: each changelog entry between the old and new pin, each check script added, changed or removed, and each `[[adopt.deviation]]` whose rule changed since its version.
-3. For each deviation the sync names, read the rule's new text and update the decision or drop the deviation.
-4. Review each added, changed or removed check script. Read added and changed scripts before running `canon check`, since it runs with your access.
-5. Run `canon check`, then commit the sync as its own change.
+1. Run `canon fetch`, then `canon sync --dry-run --json`. It writes nothing in the repository. Take each of these to the owner before the sync, or plan its work: every `rules` entry with `needs_decision`, every `deviations` entry and every standard in `retirements`.
+2. Run `canon sync`. Use `canon sync --canon <a local clone> --to <rev>` to vendor a commit that is not the mirror's default; that commit must already be on the canon's URL, or the sync refuses it (`canon_commit_unpublished`); a shallow clone that cannot show it there is refused as `shallow_clone`, so pass a full clone. Never commit a fix in a local canon clone and sync from it: attach a patch for the canon to the task and stop.
+3. Read every warning the sync prints: each changelog entry between the old and new pin, each check script added, changed or removed, and each `[[adopt.deviation]]` whose rule changed since its version.
+4. For each deviation the sync names, read the rule's new text and update the decision or drop the deviation.
+5. Review each added, changed or removed check script. Read added and changed scripts before running `canon check`, since it runs with your access.
+6. Run `canon check`, then commit the sync as its own change.
 
 ## The declaration beyond `standards`
 

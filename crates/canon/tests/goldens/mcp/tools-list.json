@@ -404,6 +404,11 @@
           "description": "The repository's root, where canon.toml is [default: .]",
           "type": "string"
         },
+        "dry_run": {
+          "default": false,
+          "description": "Print what the sync would bring, and write nothing [default: false]",
+          "type": "boolean"
+        },
         "mirrors": {
           "default": null,
           "description": "Confirm the commit in DIR's mirrors, offline [default: none; ask the URL]",

@@ -64,7 +64,7 @@ Each app declares the sibling apps it may import directly. The declared graph is
 | `resolve` | no | `fetch` | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` reads path selectors and matches bind globs |
 | `setup` | yes | none | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
 | `status` | no | `inbox`, `lint`, `sync` | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items |
-| `sync` | yes | `fetch` | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds |
+| `sync` | yes, except a preview | `fetch` | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds; a preview compares the stamp under a shared lock and writes nothing |
 | `upkeep` | `keep`, `close` | `amend`, `inbox`, `status` | Computes upkeep candidates from canon commit, `inbox::list`, and, when clones are given, adopters; writes `kept` and closing UPKEEP.md lines via `amend`'s lock and guarded write |
 
 ### Subdomains in `format/`
@@ -174,8 +174,8 @@ app/                 Defines one app per subject; imports composition, format, g
     read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep and health
     rule.rs          the pins' distance and the version bumps since the last upkeep pass
   sync/
-    mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited)
-    vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written; locate, head and generation, shared with check
+    mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited, except a preview); Effect, write or preview
+    vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written, or for a preview nothing; locate, head and generation, shared with check
   resolve/
     mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due, and the rules a portable script enforces, for check --by-rule
     read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of; the loaded reading a rule set is asked of
@@ -230,7 +230,7 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
     mod.rs           canon(): the declaration, then each standard by its format; Report, Problem, Severity
     structure.rs     format 2: the root, each standard's parts and facts, forwarding across the canon; view()
     adopter.rs       format 2: an adopter's record against its vocabulary, decisions, check.sh and the canon's view
-  vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report; a copy's integrity and a pin's distance
+  vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report, the rules it brings (incoming.rs); a copy's integrity and a pin's distance
   foresight/         foresight.toml: the answers, parsed, and the lint of the rules they name
     mod.rs           answers and lint
     question.rs      Question, TOPICS, questions(), parsed from the file below

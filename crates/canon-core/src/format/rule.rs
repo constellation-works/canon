@@ -39,6 +39,29 @@ pub struct Release {
     pub text: String,
 }
 
+/// The normative keyword of a rule, the strongest its text uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// MAY.
+    May,
+    /// SHOULD or SHOULD NOT.
+    Should,
+    /// MUST or MUST NOT.
+    Must,
+}
+
+impl Level {
+    /// The keyword.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::May => "MAY",
+            Self::Should => "SHOULD",
+            Self::Must => "MUST",
+        }
+    }
+}
+
 /// The rule bullets of `text`'s `## Rules` section, in order.
 #[must_use]
 pub fn bullets(text: &str) -> Vec<Bullet> {
@@ -73,6 +96,28 @@ pub fn summary(text: &str) -> String {
     }
     let cut: String = whole.chars().take(SUMMARY_LIMIT - 1).collect();
     format!("{}{ELLIPSIS}", cut.trim_end())
+}
+
+/// The strongest normative keyword (docs/format.md §1) in a bullet's text,
+/// outside code spans; `None` when it uses none.
+#[must_use]
+pub fn level(text: &str) -> Option<Level> {
+    let mut at = 0;
+    let mut strongest = None;
+    let spans = code_spans(text);
+    let ends = spans.iter().map(|span| (span.start, span.end));
+    for (start, next) in ends.chain([(text.len(), text.len())]) {
+        for word in text[at..start].split(|ch: char| !ch.is_alphanumeric() && ch != '_') {
+            strongest = strongest.max(match word {
+                "MUST" => Some(Level::Must),
+                "SHOULD" => Some(Level::Should),
+                "MAY" => Some(Level::May),
+                _ => None,
+            });
+        }
+        at = next;
+    }
+    strongest
 }
 
 /// The body with Markdown emphasis marks (`*`) dropped outside code spans.

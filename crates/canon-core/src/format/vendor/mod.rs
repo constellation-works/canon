@@ -7,7 +7,8 @@
 //! as its `check.sh` does, and [`distance`] measures a pin against the
 //! canon. [`report`] says what a sync
 //! changed for its reader: the changelog entries between the pins, the
-//! check scripts added or changed, the deviations whose rule changed.
+//! check scripts added or changed, the deviations whose rule changed; and
+//! [`incoming`] which rules it brings and which of them need a decision.
 //! Nothing here reads a file or runs anything; the same inputs give the
 //! same bytes.
 
@@ -15,6 +16,7 @@ pub mod block;
 pub mod check;
 mod checksum;
 pub mod distance;
+pub mod incoming;
 pub mod integrity;
 pub mod lock;
 pub mod readme;

@@ -67,7 +67,9 @@ pub(crate) use status::{
     PATHS_SHOWN, StatusAdopter, StatusBaseline, StatusInbox, StatusIntegrity, StatusLint,
     StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard, StatusUpkeep,
 };
-pub(crate) use sync::{SyncChangelog, SyncDeviation, SyncPayload, SyncScript, SyncStandard};
+pub(crate) use sync::{
+    SyncChangelog, SyncDeviation, SyncPayload, SyncRetired, SyncRule, SyncScript, SyncStandard,
+};
 pub(crate) use upkeep::{
     UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind, UpkeepPayload, UpkeepRule,
     UpkeepUnread,

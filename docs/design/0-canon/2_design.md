@@ -459,6 +459,13 @@ As built, settled by formation-0-capt:
   the old copy at a retained path, or removed when an old path is absent from the new copy; a
   deviation is listed when its rule's `added`, `changed` or `retired` version in the
   new `rules.toml` is later than the version it cites.
+- **What a preview is.** `canon sync --dry-run` is the same flow stopped before its first
+  write, so it refuses where a sync refuses and counts what a sync then writes. It lists each
+  rule the sync brings once, from the two copies' `rules.toml` and rule text, and separates
+  what needs a decision (a rule that applies here and that no script fully checks, a deviation
+  whose rule changed, a retired standard) from what comes along. It only reports, so it is not
+  audited and takes the lock shared, never exclusive (STD-01 R31). It names the check scripts
+  that differ and runs none. A `sync` gives the same `rules` in its JSON.
 - **check.sh** exits 2 when no SHA-256 tool is installed. An integrity failure exits 1, and
   no canon script runs after one. Otherwise each `checks/*.sh` runs from the repository root:
   any finding exits 1, else any other non-zero exit is 2, else 0.

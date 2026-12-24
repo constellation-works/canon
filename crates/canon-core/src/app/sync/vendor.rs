@@ -4,11 +4,13 @@
 //! refuse if the stamp changed, and write: the vendored files that changed,
 //! the removal of what sync owns and no longer vendors, and the managed
 //! block. Unchanged files are left alone, so a second run changes nothing.
+//! A preview takes the lock shared, refuses on the same comparison, and
+//! stops there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::{Error, Outcome, Pinned, Refusal};
+use super::{Effect, Error, Outcome, Pinned, Refusal, Retirement};
 use crate::app::fetch;
 use crate::app::fetch::declared;
 use crate::composition::{Ctx, State};
@@ -17,7 +19,8 @@ use crate::format::lint::adopter;
 use crate::format::vendor::lock::Lock;
 use crate::format::vendor::lock::Pin;
 use crate::format::vendor::{
-    self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, report,
+    self, INSTRUCTIONS, LEGACY_ROOT_FILES, SUMS, Selected, Source, Vendored, block, incoming,
+    report,
 };
 use crate::format::vocabulary::FILE;
 use crate::format::{FileKind, Tree, adopt, config, lint, principle, standard_id, vocabulary};
@@ -132,8 +135,33 @@ enum Published {
     Unknown(String),
 }
 
+/// What a sync writes, computed before it holds the lock.
+struct Writes<'sync> {
+    /// The vendored directory, relative to the root.
+    path: &'sync str,
+    /// Its files before.
+    old: &'sync Tree,
+    /// Its files after.
+    vendored: &'sync Vendored,
+    /// Each path under it to remove, and whether it is a directory.
+    stale: &'sync [(String, bool)],
+    /// Each path under it to write, in order.
+    differing: &'sync [String],
+    /// The instruction file, links followed.
+    instruction: &'sync str,
+    /// Its text before; `None` when it is absent.
+    current: Option<&'sync str>,
+    /// Its text after.
+    spliced: &'sync str,
+    /// The bytes of `canon.toml` as read.
+    declared: &'sync [u8],
+    /// `canon.toml` without the retired standards, when it lists any.
+    updated_config: Option<&'sync str>,
+}
+
 /// Vendor what `canon.toml` at `root` declares, at `to` or the default
-/// commit, from the local clone `canon` or the mirror. The commit is
+/// commit, from the local clone `canon` or the mirror, or with
+/// [`Effect::Preview`] only say what that would write. The commit is
 /// confirmed at the canon's URL, or in the directory of mirrors `mirrors`.
 pub(super) fn vendor(
     ctx: &Ctx<'_>,
@@ -141,6 +169,7 @@ pub(super) fn vendor(
     to: Option<&str>,
     canon: Option<&Path>,
     mirrors: Option<&Path>,
+    effect: Effect,
 ) -> Result<Outcome, Error> {
     let refused = |refusal| Error::Refused {
         root: root.to_path_buf(),
@@ -194,6 +223,7 @@ pub(super) fn vendor(
         commit: &read.commit,
         tree: &read.tree,
     };
+    let mut names = Vec::new();
     let structure = if read.canon.format == 2 {
         let vocabulary = read
             .tree
@@ -209,11 +239,9 @@ pub(super) fn vendor(
                 message: problem.message.clone(),
             })));
         }
-        let names = if adopt.profile.is_some() {
-            worktree.file_names()?
-        } else {
-            Vec::new()
-        };
+        if adopt.profile.is_some() {
+            names = worktree.file_names()?;
+        }
         Some(vendor::Structure {
             canon: &read.canon,
             binding: adopt.canonical_parts(&vocabulary),
@@ -281,6 +309,8 @@ pub(super) fn vendor(
     let changelog = report::changelog(&before, &vendored.standards, &vendored.files);
     let scripts = report::scripts(&old, &vendored.files);
     let deviations = report::deviations(&adopt.deviation, &vendored.standards, &vendored.files);
+    let rules = incoming::incoming(&old, &before, &vendored, adopt, structure.as_ref(), &names);
+    let retirements = retirements(&read, &before);
     if let Some(path) = linked(&old, &vendored) {
         return Err(refused(Refusal::Link {
             path: format!("{}/{path}", adopt.path),
@@ -297,6 +327,7 @@ pub(super) fn vendor(
         }
     }
     let stale = stale(&old, &vendored, &read.selected, &shadowing, &on_disk);
+    let differing = differing(&old, &vendored);
     // The last check before the lock: a lock never pins a commit its
     // declared source does not have, such as one made in a local clone and
     // never pushed. The source is asked with the operator's credentials,
@@ -330,8 +361,14 @@ pub(super) fn vendor(
 
     // Held until this function returns: the comparison and every write
     // happen under it, so a second sync of the same repository never sees
-    // or replaces half of this one's, and a check never stamps half of it.
-    let _hold = worktree.hold_root().map_err(|err| {
+    // or replaces half of this one's, and a check never stamps half of it. A
+    // preview writes nothing, so it takes the readers' lock (STD-01 R31),
+    // which a writer's still refuses.
+    let hold = match effect {
+        Effect::Write => worktree.hold_root(),
+        Effect::Preview => worktree.hold_root_shared(),
+    };
+    let _hold = hold.map_err(|err| {
         if let WorktreeError::Busy { holder, .. } = &err {
             refused(Refusal::Busy { holder: *holder })
         } else {
@@ -350,63 +387,27 @@ pub(super) fn vendor(
     if let Some(path) = generation(&worktree, adopt)?.changed_since(&observed) {
         return Err(WorktreeError::Changed { path }.into());
     }
-    // Removed first, so a path that turned from a file into a directory,
-    // or back, is free before the new files are written.
-    let mut removed = Vec::with_capacity(stale.len());
-    for (path, directory) in stale {
-        let full = format!("{}/{path}", adopt.path);
-        if directory {
-            worktree.remove_dir(&full)?;
-        } else {
-            worktree.remove_file(&full)?;
-        }
-        prune(&worktree, &adopt.path, &full)?;
-        removed.push(full);
+    match effect {
+        Effect::Write => write(
+            &worktree,
+            &Writes {
+                path: &adopt.path,
+                old: &old,
+                vendored: &vendored,
+                stale: &stale,
+                differing: &differing,
+                instruction: &instruction,
+                current: current.as_deref(),
+                spliced: &spliced,
+                declared: &declared.bytes,
+                updated_config: updated_config.as_deref(),
+            },
+        )?,
+        Effect::Preview => {}
     }
-    let written = write(&worktree, &adopt.path, &old, &vendored)?;
-    match &current {
-        None => worktree
-            .create(&instruction, spliced.as_bytes(), Mode::Plain)
-            .map_err(|err| {
-                if let WorktreeError::Exists { path } = err {
-                    WorktreeError::Changed { path }
-                } else {
-                    err
-                }
-            })?,
-        Some(text) if *text == spliced => {}
-        Some(text) => {
-            worktree.replace_unchanged(&instruction, text.as_bytes(), spliced.as_bytes())?;
-        }
-    }
-    let mut retirements = Vec::new();
-    if let Some(updated) = updated_config {
-        let view = lint::view(&read.canon, &read.tree);
-        for id in &read.removed_ids {
-            retirements.push(format!("removed retired {id} from [adopt] standards"));
-            let forwarded_id = read
-                .canon
-                .retired_for(id, before.get(id).copied())
-                .and_then(|entry| entry.until)
-                .map_or_else(|| id.clone(), |until| format!("{id}@{until}"));
-            for (citation, successors) in &view.forward {
-                if citation
-                    .split_once(" §")
-                    .is_some_and(|(standard, _)| standard == forwarded_id)
-                {
-                    let mut ends = successors.clone();
-                    ends.extend(view.relocated.get(citation).into_iter().flatten().cloned());
-                    let went = if ends.is_empty() {
-                        "deleted".to_owned()
-                    } else {
-                        ends.join(", ")
-                    };
-                    retirements.push(format!("{citation}: {went}"));
-                }
-            }
-        }
-        worktree.replace_unchanged(config::FILE, &declared.bytes, updated.as_bytes())?;
-    }
+    let full = |path: &String| format!("{}/{path}", adopt.path);
+    let removed = stale.iter().map(|(path, _)| full(path)).collect();
+    let written = differing.iter().map(full).collect();
     let standards = vendored
         .standards
         .iter()
@@ -417,6 +418,7 @@ pub(super) fn vendor(
         })
         .collect();
     Ok(Outcome::Synced {
+        effect,
         root: root.to_path_buf(),
         url: adopt.canon.clone(),
         name: read.canon.name,
@@ -431,7 +433,50 @@ pub(super) fn vendor(
         changelog,
         scripts,
         deviations,
+        rules,
     })
+}
+
+/// Each declared standard the canon of `read` retired, against the pins
+/// `before`, with where each of its rules went.
+fn retirements(read: &Read, before: &BTreeMap<String, u32>) -> Vec<Retirement> {
+    if read.removed_ids.is_empty() {
+        return Vec::new();
+    }
+    let view = lint::view(&read.canon, &read.tree);
+    let went = |citation: &String, successors: &[String]| {
+        let mut ends = successors.to_vec();
+        ends.extend(view.relocated.get(citation).into_iter().flatten().cloned());
+        if ends.is_empty() {
+            "deleted".to_owned()
+        } else {
+            ends.join(", ")
+        }
+    };
+    read.removed_ids
+        .iter()
+        .map(|id| {
+            let forwarded_id = read
+                .canon
+                .retired_for(id, before.get(id).copied())
+                .and_then(|entry| entry.until)
+                .map_or_else(|| id.clone(), |until| format!("{id}@{until}"));
+            let rules = view
+                .forward
+                .iter()
+                .filter(|(citation, _)| {
+                    citation
+                        .split_once(" §")
+                        .is_some_and(|(standard, _)| standard == forwarded_id)
+                })
+                .map(|(citation, successors)| (citation.clone(), went(citation, successors)))
+                .collect();
+            Retirement {
+                id: id.clone(),
+                rules,
+            }
+        })
+        .collect()
 }
 
 /// The stamp of what a sync writes in the adopter at `worktree`:
@@ -715,34 +760,82 @@ fn stale(
     stale
 }
 
-/// Write each vendored file whose bytes differ from `old`'s, creating its
-/// directories, with `SHA256SUMS` last. Returns how many were written.
-fn write(
-    worktree: &Worktree,
-    path: &str,
-    old: &Tree,
-    vendored: &Vendored,
-) -> Result<usize, WorktreeError> {
-    worktree.create_dir(path)?;
-    let mut ordered: Vec<_> = vendored
+/// Each vendored file whose bytes or mode differ from `old`'s, with
+/// `SHA256SUMS` last: what a sync writes, in order.
+fn differing(old: &Tree, vendored: &Vendored) -> Vec<String> {
+    let mut found: Vec<String> = vendored
         .files
         .files
         .iter()
-        .filter(|(rel, _)| rel.as_str() != SUMS)
+        .filter(|(rel, file)| {
+            old.files
+                .get(*rel)
+                .is_none_or(|before| before.bytes != file.bytes || before.kind != file.kind)
+        })
+        .map(|(rel, _)| rel.clone())
         .collect();
-    ordered.extend(vendored.files.files.get_key_value(SUMS));
-    let mut written = 0;
-    for (rel, file) in ordered {
+    found.sort_by_key(|rel| rel == SUMS);
+    found
+}
+
+/// Write `writes` to the repository at `worktree`, whose lock the caller
+/// holds.
+fn write(worktree: &Worktree, writes: &Writes<'_>) -> Result<(), WorktreeError> {
+    // Removed first, so a path that turned from a file into a directory,
+    // or back, is free before the new files are written.
+    for (path, directory) in writes.stale {
+        let full = format!("{}/{path}", writes.path);
+        if *directory {
+            worktree.remove_dir(&full)?;
+        } else {
+            worktree.remove_file(&full)?;
+        }
+        prune(worktree, writes.path, &full)?;
+    }
+    write_files(worktree, writes)?;
+    match writes.current {
+        None => worktree
+            .create(writes.instruction, writes.spliced.as_bytes(), Mode::Plain)
+            .map_err(|err| {
+                if let WorktreeError::Exists { path } = err {
+                    WorktreeError::Changed { path }
+                } else {
+                    err
+                }
+            })?,
+        Some(text) if text == writes.spliced => {}
+        Some(text) => {
+            worktree.replace_unchanged(
+                writes.instruction,
+                text.as_bytes(),
+                writes.spliced.as_bytes(),
+            )?;
+        }
+    }
+    if let Some(updated) = writes.updated_config {
+        worktree.replace_unchanged(config::FILE, writes.declared, updated.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Write each differing vendored file, creating its directories.
+fn write_files(worktree: &Worktree, writes: &Writes<'_>) -> Result<(), WorktreeError> {
+    let path = writes.path;
+    worktree.create_dir(path)?;
+    for rel in writes.differing {
+        let Some(file) = writes.vendored.files.files.get(rel) else {
+            continue;
+        };
         let full = format!("{path}/{rel}");
-        if let Some(before) = old.files.get(rel) {
-            if before.bytes == file.bytes && before.kind == file.kind {
-                continue;
-            }
-            // A replaced file keeps its mode, so one whose mode changes is
-            // removed first and written new.
-            if before.kind != file.kind {
-                worktree.remove_file(&full)?;
-            }
+        // A replaced file keeps its mode, so one whose mode changes is
+        // removed first and written new.
+        if writes
+            .old
+            .files
+            .get(rel)
+            .is_some_and(|before| before.kind != file.kind)
+        {
+            worktree.remove_file(&full)?;
         }
         if let Some((parent, _)) = full.rsplit_once('/') {
             worktree.create_dir(parent)?;
@@ -753,9 +846,8 @@ fn write(
             Mode::Plain
         };
         worktree.write(&full, &file.bytes, mode)?;
-        written += 1;
     }
-    Ok(written)
+    Ok(())
 }
 
 /// The vendored file the instruction file overlaps, when it does: the
