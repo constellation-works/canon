@@ -2797,7 +2797,8 @@ fn nested_worktree_with_missing_git_file_keeps_outer_and_inner_on_confirm() {
     fs::remove_file(inner.join(".git")).unwrap();
 
     // 2. Damaged worktree nested inside a selected worktree that gitignores it
-    // (so the outer worktree looks clean to `git status`).
+    // (so `git status` in the outer worktree does not show it).
+    ignore(&fixture, "ignored-inner/\n");
     let outer_ignored = fixture.temp.elsewhere("wt-outer-ignored");
     git_in(
         &fixture.temp,
@@ -2811,11 +2812,7 @@ fn nested_worktree_with_missing_git_file_keeps_outer_and_inner_on_confirm() {
             "refs/heads/agent-main",
         ],
     );
-    let outer_ignored_gitdir = worktree_git_dir(&fixture.temp, &outer_ignored);
-    let info_dir = outer_ignored_gitdir.join("info");
-    fs::create_dir_all(&info_dir).unwrap();
-    fs::write(info_dir.join("exclude"), "inner/\n").unwrap();
-    let inner_ignored = outer_ignored.join("inner");
+    let inner_ignored = outer_ignored.join("ignored-inner");
     git_in(
         &fixture.temp,
         &fixture.primary,
@@ -2878,6 +2875,18 @@ fn nested_worktree_with_missing_git_file_keeps_outer_and_inner_on_confirm() {
     );
     fs::write(prefix_inner.join("unsaved.txt"), "keep holder inner\n").unwrap();
     fs::remove_file(prefix_inner.join(".git")).unwrap();
+
+    // The dry run marks each outer worktree that `--confirm` then keeps.
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    for (path, marks) in [
+        (&outer_canon, "DIRTY, CONTAINS_DAMAGED"),
+        (&outer_ignored_canon, "IGNORED, CONTAINS_DAMAGED"),
+        (&prefix_control.canonicalize().unwrap(), "clean"),
+    ] {
+        let line = format!("  {}  branch=detached  [{marks}]\n", path.display());
+        assert!(plan.contains(&line), "missing {line:?} in:\n{plan}");
+    }
 
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
