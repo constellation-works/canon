@@ -21,8 +21,8 @@ impl Redactor {
         Self(redact::Redactor::from_env(env))
     }
 
-    /// `text` with every live secret value, bearer token and provider key
-    /// masked.
+    /// `text` with every live secret value, `Authorization` header
+    /// credential, standalone bearer token and provider key masked.
     #[cfg(test)]
     pub(super) fn text(&self, text: &str) -> String {
         self.0.text(text)
