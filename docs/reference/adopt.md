@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 ---
 
 # Adopt, fetch and sync
@@ -228,7 +228,7 @@ With `--mirrors <DIR>`, `sync` asks no URL, with or without `--canon`. It finds 
 | No mirror of the canon in `DIR`, or one that does not say when it was fetched, such as one an older `canon` fetched | `canon_not_fetched` |
 | The mirror's `remote.origin.url` is not `[adopt] canon` | `mirror_mismatch` |
 | No branch or tag reached the commit at the last fetch | `canon_commit_not_fetched` |
-| A shallow mirror cannot prove reachability | `shallow_clone` |
+| A shallow mirror cannot prove reachability; the refusal names the mirror, and removing that directory and running `canon fetch` refills it whole | `shallow_clone` |
 
 A commit the source has since withdrawn is accepted until the next `canon fetch`; `fetched` in the output says how old the answer is. Point `--mirrors` only at a directory you fetch into yourself: whoever can write it can vouch for any commit.
 
@@ -277,7 +277,7 @@ Every refusal below leaves your repository unchanged, except a `concurrent_edit`
 | `path_link` | 1 | `canon.toml` or `[adopt] path` is a symbolic link, or a directory above `[adopt] path` or the instruction file is one |
 | `canon_commit_not_fetched` | 1 | With `--mirrors`, no branch or tag of `[adopt] canon` reached the commit at the last `canon fetch` |
 | `canon_commit_unpublished` | 1 | Commit is not on any branch or tag of `[adopt] canon` |
-| `shallow_clone` | 1 | Shallow canon clone cannot confirm an advertised branch or tag reaches the commit |
+| `shallow_clone` | 1 | Shallow canon clone, or with `--mirrors` the shallow mirror it names, cannot confirm an advertised branch or tag reaches the commit |
 | `canon_source_unreadable` | 1 | `[adopt] canon` could not be reached or read to verify the commit |
 | `concurrent_edit` | 1 | Repository lock is held, `canon.toml` changed, or stamped paths changed |
 | `audit_start_failed` | 1 | Could not write the `started` line to `audit.jsonl` |

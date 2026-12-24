@@ -77,6 +77,14 @@ ROUTES = {
 }
 DEFAULT_ROUTE = ("Owner: clear the cause above on this host, outside any task, then run "
                  "canon.drift again.")
+# A shallow clone when `canon_mirrors` is set: the commit is confirmed in the mirror there, never
+# from canon_root's refs, so a shallow clone that refuses is that mirror; its remedy is a fresh
+# fetch.
+SHALLOW_MIRROR = (
+    "Owner, on this host and outside any task: the mirror of the canon's source in %(mirrors)s "
+    "is a shallow clone that cannot show the commit. Remove that mirror's directory, the one the "
+    "reason names, then run `canon fetch` as the account whose data directory [plugins.canon] "
+    "canon_mirrors names, which clones the source whole. Then run canon.drift again.")
 # What a reason must not carry: a URL's user information, a credential-looking assignment and
 # the shapes of GitHub tokens.
 _USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
@@ -162,7 +170,8 @@ def preflight(ctx, canon_root, to):
     except ToolError as refused:
         if refused.code == "sync_locked":
             raise
-        record["hold"] = hold(refused.code, refused.message, refused.retryable, to, canon_root)
+        record["hold"] = hold(refused.code, refused.message, refused.retryable, to, canon_root,
+                              ctx.config["canon_mirrors"])
         return record
     commit = payload.get("commit")
     if not isinstance(commit, str) or not FULL_COMMIT.match(commit) or (
@@ -185,12 +194,26 @@ def preflight(ctx, canon_root, to):
     return record
 
 
-def hold(code, message, retryable, to, canon_root):
-    """A hold's fields: the code, a reason with credentials removed and the owner's route."""
-    route = ROUTES.get(code, DEFAULT_ROUTE) % {
-        "commit": to, "canon_root": canon_root, "seconds": PREFLIGHT_TIMEOUT}
+def hold(code, message, retryable, to, canon_root, mirrors=""):
+    """A hold's fields: the code, a reason with credentials removed and the owner's route.
+
+    `mirrors` is the configured `canon_mirrors`, or empty.
+    """
+    route = owner_route(code, mirrors) % {
+        "commit": to, "canon_root": canon_root, "seconds": PREFLIGHT_TIMEOUT, "mirrors": mirrors}
     return {"code": code, "reason": redact(message)[:REASON_WIDTH], "route": route + NEVER,
             "retryable": bool(retryable)}
+
+
+def owner_route(code, mirrors):
+    """The owner's route for a refusal `code`, given the configured `canon_mirrors`.
+
+    With `canon_mirrors` set, each `canon sync` passes `--mirrors`, so the commit is confirmed in
+    that mirror, not from the refs of `canon_root`: a shallow clone is then the mirror.
+    """
+    if code == "shallow_clone" and mirrors:
+        return SHALLOW_MIRROR
+    return ROUTES.get(code, DEFAULT_ROUTE)
 
 
 def redact(text):

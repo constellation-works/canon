@@ -166,12 +166,26 @@ pub enum Refusal {
     /// The source was read, but the canon repository is a shallow clone and
     /// none of the source's branches or tags reaches the commit in the
     /// history it holds: a graft can cut off the ancestry that would, so
-    /// whether the commit is on the source is unknown.
+    /// whether the commit is on the source is unknown. Without `--mirrors`,
+    /// that repository is the `--canon` clone, or the mirror when there is
+    /// none.
     Shallow {
         /// The declared source.
         url: String,
         /// The commit.
         commit: String,
+    },
+    /// The source was read through the mirror `--mirrors` names, and that
+    /// mirror is a shallow clone none of whose source branches or tags
+    /// reaches the commit: the same undecided answer as [`Self::Shallow`],
+    /// about the mirror, which is the only repository read for the check.
+    MirrorShallow {
+        /// The declared source.
+        url: String,
+        /// The commit.
+        commit: String,
+        /// The mirror's directory, as it is read.
+        mirror: String,
     },
     /// The canon's declared source could not be read to confirm the commit
     /// is on it.
@@ -207,7 +221,7 @@ impl Refusal {
             Self::Link { .. } => "vendored_link",
             Self::Unpublished { .. } => "canon_commit_unpublished",
             Self::CommitNotFetched { .. } => "canon_commit_not_fetched",
-            Self::Shallow { .. } => "shallow_clone",
+            Self::Shallow { .. } | Self::MirrorShallow { .. } => "shallow_clone",
             Self::SourceUnreadable { .. } => "canon_source_unreadable",
             Self::Busy { .. } => "concurrent_edit",
         }
@@ -260,6 +274,18 @@ impl Refusal {
                  whole history (git fetch --unshallow), then run canon sync again; nothing \
                  was written to this repository"
             ),
+            Self::MirrorShallow {
+                url,
+                commit,
+                mirror,
+            } => format!(
+                "the mirror {mirror} of the canon's source {url} is a shallow clone, so no \
+                 branch or tag of that source can be shown to reach commit {commit}, nor shown \
+                 not to; the refs of the --canon clone are not used for this; remove that \
+                 directory, run canon fetch on the host that keeps the mirrors so it clones \
+                 the source whole, then run canon sync again; nothing was written to this \
+                 repository"
+            ),
             Self::SourceUnreadable { url, reason } => format!(
                 "the canon's source {url} could not be read to confirm the commit is on it \
                  ({reason}); nothing was written to this repository"
@@ -289,7 +315,8 @@ impl Refusal {
             | Self::Link { .. }
             | Self::Unpublished { .. }
             | Self::CommitNotFetched { .. }
-            | Self::Shallow { .. } => Kind::Refused,
+            | Self::Shallow { .. }
+            | Self::MirrorShallow { .. } => Kind::Refused,
             Self::SourceUnreadable { .. } => Kind::Io,
             Self::Busy { .. } => Kind::Busy,
         }
