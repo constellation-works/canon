@@ -553,7 +553,8 @@ pub fn citations(
 }
 
 /// Each profile key whose `detect` globs match one of `files`.
-fn detected(vocabulary: &Vocabulary, files: &[String]) -> BTreeSet<String> {
+#[must_use]
+pub fn detected(vocabulary: &Vocabulary, files: &[String]) -> BTreeSet<String> {
     vocabulary
         .profile
         .iter()

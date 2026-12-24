@@ -1,6 +1,7 @@
 //! An adopter's `[adopt]` declaration (docs/format.md §2.2): the problems
 //! the lint reports in it, and the edit `canon adopt` makes to its
-//! `standards` list, spliced into the text so every other byte is kept.
+//! `standards` list, spliced into the text so every other byte is kept, and
+//! refused when it would give the table a lint error it did not have.
 
 /// The stable codes of the `[adopt]` declaration's lint findings and of
 /// `canon adopt`'s refusals, in one place (docs/format.md §8, docs/reference.md).
@@ -89,6 +90,19 @@ pub enum Change {
     Remove,
 }
 
+/// A changed `canon.toml`, not yet written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    /// The whole new text.
+    pub text: String,
+    /// The `[adopt]` table the new text reads back as.
+    pub adopt: Adopt,
+    /// Whether the change started the table.
+    pub started: bool,
+    /// The lint warnings the table did not have before the change.
+    pub warnings: Vec<Finding>,
+}
+
 /// Why the list could not be changed; the text is unchanged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -108,6 +122,8 @@ pub enum Refusal {
     NotAdopted(String),
     /// The `standards` value is not an inline array this edit can splice.
     Unsupported(String),
+    /// The change would give the table this lint error.
+    Lint(Finding),
 }
 
 impl Refusal {
@@ -123,6 +139,7 @@ impl Refusal {
             Self::Duplicate(_) => code::STANDARD_DUPLICATE,
             Self::NotAdopted(_) => code::STANDARD_NOT_ADOPTED,
             Self::Unsupported(_) => code::CONFIG_INVALID,
+            Self::Lint(finding) => finding.code,
         }
     }
 
@@ -130,7 +147,7 @@ impl Refusal {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Config(refusal) => refusal.message(),
+            Self::Config(refusal) => refusal.message_for(config::LATEST),
             Self::NotDeclared => {
                 "canon.toml has no [adopt] table; pass --canon-url <url> to start one".to_owned()
             }
@@ -140,6 +157,10 @@ impl Refusal {
             Self::Duplicate(id) => format!("{id} is already in [adopt] standards"),
             Self::NotAdopted(id) => format!("{id} is not in [adopt] standards"),
             Self::Unsupported(reason) => format!("canon.toml: {reason}"),
+            Self::Lint(finding) => format!(
+                "the change would give canon.toml a lint error: {}",
+                finding.message
+            ),
         }
     }
 }
@@ -475,10 +496,16 @@ fn decision_path(decision: &str) -> bool {
 }
 
 /// `text` (the whole of `canon.toml`, or `None` when there is none) with
-/// `ids` added to or removed from `[adopt] standards`. Only the list's
-/// bytes change: an id is appended after the last element, or removed with
-/// its separating comma, so comments, order and layout elsewhere are kept.
-/// With no `[adopt]` table, `canon` starts one at the end of the file.
+/// `ids` added to or removed from `[adopt] standards`, in a table of format
+/// 1 or 2. Only the list's bytes change: an id is appended after the last
+/// element, or removed with its separating comma, so comments, order and
+/// layout elsewhere are kept. With no `[adopt]` table, `canon` starts one of
+/// format `format` at the end of the file; `format` is otherwise unused.
+///
+/// The table is linted ([`lint`]) before and after: an error only the new one
+/// has refuses the change, and a warning only the new one has is returned.
+/// The lint's other checks of a record read the files beside it against keys
+/// other than `standards`, so this edit cannot change what they report.
 ///
 /// # Errors
 ///
@@ -488,7 +515,8 @@ pub fn change(
     change: Change,
     ids: &[String],
     canon: Option<&str>,
-) -> Result<String, Refusal> {
+    format: u32,
+) -> Result<Edited, Refusal> {
     if ids.is_empty() {
         return Err(Refusal::NoIds);
     }
@@ -506,7 +534,9 @@ pub fn change(
         }
     }
     let source = text.unwrap_or("");
-    let parsed = config::parse(source).map_err(Refusal::Config)?;
+    let parsed = config::read(source).map_err(Refusal::Config)?;
+    let started = parsed.adopt.is_none();
+    let before = parsed.adopt.as_ref().map(lint).unwrap_or_default();
     let (text, expected) = match parsed.adopt {
         None => match (change, canon) {
             (Change::Add, Some(url)) => {
@@ -516,7 +546,7 @@ pub fn change(
                         "--canon-url must be a URL without control characters".to_owned(),
                     ));
                 }
-                (start(source, url, ids), ids.to_vec())
+                (start(source, url, ids, format), ids.to_vec())
             }
             (Change::Add, None) => return Err(Refusal::NotDeclared),
             (Change::Remove, _) => {
@@ -548,13 +578,31 @@ pub fn change(
         }
     };
     // The edit must read back as the list intended, or nothing is written.
-    let reread = config::parse(&text).ok().and_then(|config| config.adopt);
-    if reread.is_none_or(|adopt| adopt.standards != expected) {
+    let reread = config::read(&text).ok().and_then(|config| config.adopt);
+    let Some(adopt) = reread.filter(|adopt| adopt.standards == expected) else {
         return Err(Refusal::Unsupported(
             "[adopt] standards could not be changed in place".to_owned(),
         ));
+    };
+    let mut warnings = Vec::new();
+    for finding in lint(&adopt) {
+        if before.contains(&finding) {
+            continue;
+        }
+        if !finding.warning {
+            return Err(Refusal::Lint(finding));
+        }
+        // Two deviations of one dropped standard are one line.
+        if !warnings.contains(&finding) {
+            warnings.push(finding);
+        }
     }
-    Ok(text)
+    Ok(Edited {
+        text,
+        adopt,
+        started,
+        warnings,
+    })
 }
 
 /// Remove retired standards in place, preserving the rest of the adopter's declaration.
@@ -702,8 +750,10 @@ fn splice(source: &str, range: &Range<usize>, with: &str) -> String {
     text
 }
 
-/// The text with a new `[adopt]` table for `url` and `ids` at its end.
-fn start(source: &str, url: &str, ids: &[String]) -> String {
+/// The text with a new `[adopt]` table for `url` and `ids` at its end. A
+/// table of the first format leaves `format` out, and no table declares a
+/// `profile`, so every part applies.
+fn start(source: &str, url: &str, ids: &[String], format: u32) -> String {
     let quoted: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
     let mut text = source.to_owned();
     if !text.is_empty() && !text.ends_with('\n') {
@@ -713,8 +763,13 @@ fn start(source: &str, url: &str, ids: &[String]) -> String {
         text.push('\n');
     }
     let url = url.replace('\\', "\\\\").replace('"', "\\\"");
+    let format = if format > config::FORMAT {
+        format!("format = {format}\n")
+    } else {
+        String::new()
+    };
     text.push_str(&format!(
-        "[adopt]\ncanon = \"{url}\"\nstandards = [{}]\n",
+        "[adopt]\n{format}canon = \"{url}\"\nstandards = [{}]\n",
         quoted.join(", ")
     ));
     text
