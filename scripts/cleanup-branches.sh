@@ -2,8 +2,9 @@
 # Default (dry run): lists every linked worktree and local branch that would
 # be removed (every linked worktree and local branch except the primary and
 # invoking checkouts, main, agent-main and their checked-out branches),
-# marking DIRTY worktrees, worktrees with IGNORED files, UNMERGED
-# worktrees/branches, and orbit/* branches, and changes nothing.
+# marking DIRTY worktrees, worktrees with IGNORED files, worktrees kept for
+# SUBMODULE work, UNMERGED worktrees/branches, and orbit/* branches, and
+# changes nothing.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -26,6 +27,10 @@
 # selected worktree is rechecked against Git's current registration before it
 # is removed; one that is no longer registered, now holds main or agent-main,
 # or holds a different branch is kept and reported as changed since discovery.
+# Submodule content is never saved: a worktree is kept, and the submodule named,
+# when a submodule, nested ones included, holds modified, untracked or ignored
+# files (build output too) or commits its remote-tracking refs do not reach, or
+# when an unpopulated submodule directory holds files.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -47,7 +52,8 @@ Lists every linked worktree and local branch except the primary and invoking
 checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
-              marking DIRTY, IGNORED, UNMERGED, and ORBIT items; change nothing.
+              marking DIRTY, IGNORED, SUBMODULE, UNMERGED, and ORBIT items;
+              change nothing.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -60,6 +66,10 @@ checkouts, main, agent-main and their checked-out branches.
               worktree is kept when its other ignored files cannot be saved
               or their .ignored.tar would hold more than
               CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456).
+              Submodule content is never saved: a worktree is kept (marked
+              SUBMODULE) when a submodule holds modified, untracked or ignored
+              files (build output too) or commits its remote-tracking refs do
+              not reach, or its unpopulated directory holds files.
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -201,6 +211,40 @@ list_ignored() {
     tr '\0' '\001') || return 1
   while IFS= read -r -d $'\001' path; do
     ignored_paths+=("$path")
+  done <<<"$listing"
+}
+
+# Appends to held_submodules the submodules of checkout $1, nested ones
+# included, that hold something removal would destroy and no patch or archive
+# here saves: modified, untracked or ignored files, commits no remote-tracking
+# ref reaches, or files in an unpopulated directory. $2 prefixes their paths.
+# Fails when a submodule cannot be read.
+add_held_submodules() {
+  local repo=$1
+  local prefix=$2
+  local listing entry path last="" dir inner files commits
+  listing=$(read_worktree "$repo" ls-files --stage -z | tr '\0' '\001') || return 1
+  while IFS= read -r -d $'\001' entry; do
+    # Mode 160000 is a submodule; an unmerged one is listed once per stage.
+    [[ "$entry" == "160000 "* ]] || continue
+    path=${entry#*$'\t'}
+    [[ "$path" != "$last" ]] || continue
+    last=$path
+    dir="$repo/$path"
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    if [[ ! -e "$dir/.git" ]]; then
+      files=$(ls -A "$dir") || return 1
+      [[ -z "$files" ]] || held_submodules+=("$prefix$path")
+      continue
+    fi
+    # A broken .git can make Git answer for the enclosing repository instead.
+    inner=$(git -C "$dir" rev-parse --show-prefix </dev/null) || return 1
+    [[ -z "$inner" ]] || return 1
+    files=$(read_worktree "$dir" status --porcelain --untracked-files=all \
+      --ignored --ignore-submodules=none) || return 1
+    commits=$(read_worktree "$dir" rev-list -n 1 --all --not --remotes) || return 1
+    [[ -z "$files$commits" ]] || held_submodules+=("$prefix$path")
+    add_held_submodules "$dir" "$prefix$path/" || return 1
   done <<<"$listing"
 }
 
@@ -583,10 +627,17 @@ if [[ "$confirm" -eq 0 ]]; then
           marks+=("DIRTY")
         fi
         if [[ "$status_rc" -eq 0 ]]; then
-          if ! list_saveable_ignored "$wt_path" 2>/dev/null; then
+          held_submodules=()
+          if ! add_held_submodules "$wt_path" "" 2>/dev/null ||
+            ! list_saveable_ignored "$wt_path" 2>/dev/null; then
             marks+=("UNREADABLE")
-          elif [[ "${#ignored_paths[@]}" -gt 0 ]]; then
-            marks+=("IGNORED")
+          else
+            if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
+              marks+=("IGNORED")
+            fi
+            if [[ "${#held_submodules[@]}" -gt 0 ]]; then
+              marks+=("SUBMODULE")
+            fi
           fi
         fi
 
@@ -712,6 +763,23 @@ for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
   status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
   if [[ "$status_rc" -ne 0 ]]; then
     warn "failed to read worktree status; keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+
+  # Checked before anything is saved: a patch holds only a submodule's commit ID.
+  held_submodules=()
+  if ! add_held_submodules "$wt_path" ""; then
+    warn "failed to read submodules; keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+  if [[ "${#held_submodules[@]}" -gt 0 ]]; then
+    for held in "${held_submodules[@]}"; do
+      warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
+    done
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
     continue
