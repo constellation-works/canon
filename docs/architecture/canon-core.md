@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-22
+updated_date: 2026-12-24
 ---
 
 # canon-core
@@ -45,25 +45,37 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 ### Apps in `app/`
 
-| App | Audited | What it does |
+Each app declares the sibling apps it may import directly. The declared graph is acyclic, reaching a sibling transitively grants no edge, and `scripts/check-dependency-direction.sh` rejects any undeclared import, alias, qualified path or re-export (STD-02 R61).
+
+| App | Audited | Allowed sibling imports | What it does |
+|---|---|---|---|
+| `adopt` | yes | none | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
+| `amend` | yes | none | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
+| `baseline` | yes | `check`, `fetch` | Runs the scripts through `check`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
+| `certify` | yes | `fetch`, `resolve` | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked after the paths they read are stamped, and the worktree lock (the one `sync` takes) is held only to compare the stamps and write |
+| `check` | no | `fetch`, `resolve`, `sync` | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance; with `--base`, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged; with `--by-rule`, counts findings, files and baseline totals per rule, stamping `canon.baseline` before the scripts and refusing `concurrent_edit` when it differs from that stamp after a scan that ran to a count (a baseline the checker cannot read or parse is `check_cannot_run` first; a file absent at both points is not seen) |
+| `due` | no | `resolve` | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
+| `fetch` | yes | none | Clones or updates the declared canon's mirror, and owns the declaration reader shared with `sync` |
+| `foresight` | no | none | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
+| `health` | no | `inbox`, `status` | Computes design §10 readings at one commit from `rules.toml` history, adopter `[adopt.gates]`, and inbox items; missing sources report unavailable |
+| `inbox` | mutating | `amend` | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
+| `init` | yes | none | Initializes a new canon with `canon.toml` and the shipped standard template |
+| `lint` | no | none | Reads a canon from its working tree or a git commit and lints it; owns the missing-directory check shared with `status` |
+| `resolve` | no | `fetch` | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` reads path selectors and matches bind globs |
+| `setup` | yes | none | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
+| `status` | no | `inbox`, `lint`, `sync` | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items |
+| `sync` | yes | `fetch` | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds |
+| `upkeep` | `keep`, `close` | `amend`, `inbox`, `status` | Computes upkeep candidates from canon commit, `inbox::list`, and, when clones are given, adopters; writes `kept` and closing UPKEEP.md lines via `amend`'s lock and guarded write |
+
+### Subdomains in `format/`
+
+`format/` keeps three multi-file subdomains beside its single-file format parsers. None of the single-file parsers imports a subdomain, and between the subdomains the allowed direct sibling imports are acyclic and enforced by `scripts/check-dependency-direction.sh` (STD-02 R61):
+
+| Subdomain | Allowed sibling subdomains | Role |
 |---|---|---|
-| `adopt` | yes | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory |
-| `amend` | yes | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
-| `baseline` | yes | Runs the scripts through `check`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
-| `certify` | yes | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked after the paths they read are stamped, and the worktree lock (the one `sync` takes) is held only to compare the stamps and write |
-| `check` | no | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ) and measures pin distance; with `--base`, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged; with `--by-rule`, counts findings, files and baseline totals per rule, stamping `canon.baseline` before the scripts and refusing `concurrent_edit` when it differs from that stamp after a scan that ran to a count (a baseline the checker cannot read or parse is `check_cannot_run` first; a file absent at both points is not seen) |
-| `due` | no | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
-| `fetch` | yes | Clones or updates the declared canon's mirror, and owns the declaration reader shared with `sync` |
-| `foresight` | no | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
-| `health` | no | Computes design §10 readings at one commit from `rules.toml` history, adopter `[adopt.gates]`, and inbox items; missing sources report unavailable |
-| `inbox` | mutating | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
-| `init` | yes | Initializes a new canon with `canon.toml` and the shipped standard template |
-| `lint` | no | Reads a canon from its working tree or a git commit and lints it; owns the missing-directory check shared with `status` |
-| `resolve` | no | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` reads path selectors and matches bind globs |
-| `setup` | yes | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
-| `status` | no | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items |
-| `sync` | yes | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds |
-| `upkeep` | `keep`, `close` | Computes upkeep candidates from canon commit, `inbox::list`, and, when clones are given, adopters; writes `kept` and closing UPKEEP.md lines via `amend`'s lock and guarded write |
+| `foresight` | `lint` | Parses foresight.toml, ships the foresight questions, and lints rule citations |
+| `lint` | none | Lints format 1 and 2 canons and adopter records with stable problem codes |
+| `vendor` | `lint` | Renders vendored copies, README.md, canon.lock, check.sh, SHA256SUMS, managed blocks, and integrity and distance reports |
 
 Additional per-app details:
 
@@ -252,7 +264,7 @@ Each app implements `cw_app::App` on a crate-private marker naming its runtime s
 
 A flow receives `Ctx` (`cw_app::Ctx<'_, State>`) for `State`, the clock, and the actor. Store-backed flows (`inbox` with the built-in store, and `setup`) read earlier state from `store.read()` or `read_before_write()` and commit in `store.write(|tx| …)`. `inbox` assigns ids and re-decides transitions inside the closure; `setup` instead holds the store's `setup` lock across its reads and writes.
 
-An app may call another app only through what the other app's `mod.rs` exports. Every app declares its submodules private (`mod name;`) and re-exports what other apps need with `pub(crate) use`; `scripts/check-dependency-direction.sh` rejects a `pub` or `pub(crate)` submodule in any `app/*/mod.rs`. There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
+An app may call another app only through what the other app's `mod.rs` exports. Every app declares its submodules private (`mod name;`) and re-exports what other apps need with `pub(crate) use`; `scripts/check-dependency-direction.sh` rejects a `pub` or `pub(crate)` submodule in any `app/*/mod.rs`. Each app may import only the sibling apps declared in [Apps in `app/`](#apps-in-app), and each `format/` subdomain only the sibling subdomains declared in [Subdomains in `format/`](#subdomains-in-format); `scripts/check-dependency-direction.sh` rejects any undeclared import, alias, qualified path or re-export and any declared cycle (STD-02 R61). There is no `common`, `shared`, or `util` app: shared code belongs in the lower app.
 
 ### Error translation
 
