@@ -32,6 +32,6 @@ Adding ids and --list read the canon's mirror in the data directory. With no
 mirror yet, adding ids fetches the canon there, with your git credentials,
 and says so; --list only reads, so run 'canon fetch' first, with --canon-url
 when there is no [adopt] table. 'canon fetch' also brings a mirror up to
-date. An id the canon lacks or retired is refused. A canon at a local path or a
-file:// URL has no mirror: ids are added unchecked, with a warning, and
+date. An id the canon lacks or retired is refused. A canon at a local path
+or a file:// URL has no mirror: ids are added unchecked, with a warning, and
 --list is refused. --remove reads no canon.

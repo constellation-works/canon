@@ -77,6 +77,10 @@ const HINTS: &[(&str, &str)] = &[
         "make the canon's URL in [adopt] canon readable by git with your credentials ('git ls-remote <url>' must list it), then run 'canon sync' again",
     ),
     (
+        "canon_url_conflict",
+        "drop --canon-url to use the declared canon, or pass --dir with the repository you mean",
+    ),
+    (
         "canon_url_invalid",
         "use the canon's repository URL, without credentials, as [adopt] canon in canon.toml or --canon-url",
     ),

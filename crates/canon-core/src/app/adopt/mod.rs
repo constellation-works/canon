@@ -18,7 +18,7 @@ mod tests;
 
 use cw_app::{App, AuditMeta, Finished, Origin};
 use cw_base::Kind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::app::fetch;
 use crate::app::sync::Refusal as CanonRefusal;
@@ -157,9 +157,9 @@ pub enum Error {
     },
     /// The canon has no mirror, and this command fetches none.
     #[error(
-        "{root}: the canon {url} has no mirror yet; run canon fetch --canon-url {argument}",
+        "{root}: the canon {url} has no mirror yet; run {command}",
         root = root.display(),
-        argument = shell_quoted(url)
+        command = fetch_command(root, url)
     )]
     NotFetched {
         /// The root, as given.
@@ -266,6 +266,18 @@ impl App for AdoptApp {
 /// settled by the caller once the outcome is shown.
 pub fn exec(runtime: &Runtime, origin: &Origin, command: Command) -> Finished<Outcome> {
     cw_app::exec::<AdoptApp>(runtime, origin, command)
+}
+
+/// The command that mirrors the canon at `url` for the repository at `root`,
+/// to run where this one ran.
+fn fetch_command(root: &Path, url: &str) -> String {
+    let mut command = format!("canon fetch --canon-url {}", shell_quoted(url));
+    if root != Path::new(".") {
+        let root = root.display().to_string();
+        command.push_str(" --dir ");
+        command.push_str(&shell_quoted(&root));
+    }
+    command
 }
 
 /// `value` as one word of a shell command a reader can paste, whatever a

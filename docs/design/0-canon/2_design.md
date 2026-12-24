@@ -325,6 +325,8 @@ mirror can hold, such as one at a local path, is not read: the ids are written w
 `--remove` reads no canon. `sync` still resolves each id at the commit it vendors. `--list` prints
 what the canon offers and writes nothing anywhere (STD-01 R31): without a mirror it refuses
 (`canon_not_fetched`), and `canon fetch --canon-url <url>` fills one before anything is declared.
+Beside a declaration, `fetch` and `--list` refuse another URL than the declared one
+(`canon_url_conflict`), so neither reads a canon the caller did not name.
 Refusals, each writing nothing: `adopt_not_declared` (an addition with no table and no
 `--canon-url`), `standard_invalid` (not `STD-nn`, a usage error), `standard_duplicate` (already
 declared, or named twice), `standard_not_adopted` (`--remove` of an id not declared; with no table,

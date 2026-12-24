@@ -614,7 +614,9 @@ fn fetch_takes_a_canon_url_only_where_no_canon_is_declared() {
     let cloned = fetch(&new, URL);
     fx.git(&source, &["commit", "-q", "--allow-empty", "-m", "later"]);
     let updated = fetch(&new, URL);
-    let own = fetch(&declared, other);
+    let same = fetch(&declared, URL);
+    let conflicting = fetch(&declared, other);
+    let secret = fetch(&declared, "https://user:secret@example.invalid/other");
 
     assert_eq!(json(&refused.stderr)["code"], "config_invalid");
     assert_eq!(json(&credentialed.stderr)["code"], "canon_url_invalid");
@@ -628,9 +630,54 @@ fn fetch_takes_a_canon_url_only_where_no_canon_is_declared() {
         json(&updated.stdout)["commit"],
         json(&cloned.stdout)["commit"]
     );
-    assert_eq!(own.status.code(), Some(0), "{}", text(&own.stderr));
-    assert_eq!(json(&own.stdout)["url"], URL, "the declared canon wins");
+    assert_eq!(same.status.code(), Some(0), "{}", text(&same.stderr));
+    assert_other_canon(&conflicting, URL, other);
+    assert_eq!(json(&secret.stderr)["code"], "canon_url_invalid");
+    assert!(!text(&secret.stderr).contains("secret"));
+    assert_eq!(mirrors(&fx), 1, "no other canon was mirrored");
     assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0);
+}
+
+/// Asserts that `out` refuses `given` beside a declaration of `declared`.
+fn assert_other_canon(out: &std::process::Output, declared: &str, given: &str) {
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let error = json(&out.stderr);
+    assert_eq!(error["code"], "canon_url_conflict");
+    let said = error["error"].as_str().unwrap();
+    assert!(said.contains(declared) && said.contains(given), "{said}");
+}
+
+/// A listing of one repository, asked for from another that declares a
+/// canon of its own: the command it names reads the repository it meant.
+#[test]
+fn the_fetch_command_a_listing_names_works_beside_another_declaration() {
+    let fx = Fixture::new();
+    canon(&fx, "canon", &[URL]);
+    let new = repo(&fx, "it's new", None);
+    let other = "https://example.invalid/other";
+    let here = repo(&fx, "here", Some(&DECLARED.replace(URL, other)));
+    let dir = new.to_str().unwrap();
+    let list = |args: &[&str]| run_in(&fx, &here, &[&["adopt", "--list", "--json"], args].concat());
+    let theirs = ["--canon-url", URL, "--dir", dir];
+
+    assert_other_canon(&list(&["--canon-url", URL]), other, URL);
+    let refused = list(&theirs);
+    let error = json(&refused.stderr);
+    assert_eq!(error["code"], "canon_not_fetched");
+    let named = error["error"].as_str().unwrap();
+    let named = named.split_once("; run canon ").unwrap().1;
+    assert_eq!(
+        named,
+        format!(
+            "fetch --canon-url '{URL}' --dir '{}'",
+            dir.replace('\'', r"'\''")
+        )
+    );
+    let fetched = run_in(&fx, &here, &["fetch", "--canon-url", URL, "--dir", dir]);
+    assert_eq!(fetched.status.code(), Some(0), "{}", text(&fetched.stderr));
+    let listed = list(&theirs);
+    assert_eq!(listed.status.code(), Some(0), "{}", text(&listed.stderr));
+    assert_eq!(json(&listed.stdout)["url"], URL);
 }
 
 #[test]

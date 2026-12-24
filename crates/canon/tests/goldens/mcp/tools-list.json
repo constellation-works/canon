@@ -366,7 +366,7 @@
       "properties": {
         "canon_url": {
           "default": null,
-          "description": "Canon repository URL, used only without an [adopt] table\n[default: none]",
+          "description": "Canon repository URL, needed without an [adopt] table\n[default: none]",
           "type": [
             "string",
             "null"

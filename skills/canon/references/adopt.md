@@ -4,7 +4,7 @@ Run every command from the adopting repository's root. A sync's diff is reviewed
 
 ## Adopting standards
 
-1. See what the canon offers: `canon adopt --list`, with `--canon-url <url>` in a repository with no `[adopt]` table. Then add the standards to the declaration: `canon adopt STD-nn [STD-nn…]`. In a repository with no `[adopt]` table, add `--canon-url <the canon's https, ssh or git URL>`. An existing `[adopt]` table keeps its own URL, so `--canon-url` changes nothing.
+1. See what the canon offers: `canon adopt --list`, with `--canon-url <url>` in a repository with no `[adopt]` table. Then add the standards to the declaration: `canon adopt STD-nn [STD-nn…]`. In a repository with no `[adopt]` table, add `--canon-url <the canon's https, ssh or git URL>`. An existing `[adopt]` table keeps its own URL: `--canon-url` changes nothing when ids are added, and `--list` and `canon fetch` refuse another one.
    - `adopt` checks the URL of a new table only. It refuses that URL with `canon_url_invalid` (exit 2) when it starts with `-`, embeds a password or, outside SSH, any login, percent-escapes its authority, or names a remote helper (`ext::…`). SSH logins are accepted (`ssh://git@host/canon`, `git@host:canon.git`).
    - It looks each id up in the canon's mirror and refuses one the canon lacks (`standard_unknown`) or retired (`standard_retired`). With no mirror yet it fetches the canon first, over the network with your own git credentials, and says so; otherwise it stays offline.
    - It refuses a blank URL, or one with a control character, with `config_invalid` (exit 1).
@@ -35,6 +35,7 @@ To drop a standard, run `canon adopt --remove STD-nn`, then `canon sync`; the sy
 
 - `adopt_not_declared`: no `[adopt]` table yet; pass `--canon-url`.
 - `canon_not_fetched`: run `canon fetch` first.
+- `canon_url_conflict`: `--canon-url` is not the URL `canon.toml` declares; drop it, or pass `--dir` with the repository you mean.
 - `canon_url_invalid`: `adopt --canon-url` refuses a new table's URL that has credentials, a leading `-`, an escaped authority or a remote helper; `fetch` and `sync` refuse a declared URL with credentials, a leading `-` or an escaped authority. Remove the credentials from the URL and use a Git credential helper or SSH key.
 - `canon_url_unsupported`: `canon fetch`, `canon sync` without `--canon`, or `canon sync --mirrors` (even with `--canon`) cannot use a URL outside https, ssh and git (a local path, `file://` URL or remote helper; with `--canon`, a remote helper is `canon_url_invalid`); read a local clone with `canon sync --canon <dir>` without `--mirrors`.
 - `canon_commit_not_fetched`: `canon sync --mirrors` finds no branch or tag of the canon that held the commit at the last `canon fetch` on that host; land the commit on the canon, run `canon fetch` where the mirror lives, then sync again.

@@ -44,10 +44,10 @@ canon adopt --remove STD-03 STD-04
 | `<STD-nn>...` | required without `--list` | Standard ids to add, or to drop with `--remove` |
 | `--list` | off | List the standards the canon offers instead of changing the declaration. Takes no ids and conflicts with `--remove` |
 | `--remove` | add | Drop the listed ids from `[adopt] standards` |
-| `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent; with `--list`, the canon to read when there is no `[adopt]` table |
+| `--canon-url <URL>` | none | Create `[adopt]` at the end of `canon.toml` with this URL when absent; with `--list`, the canon to read when there is no `[adopt]` table, or the declared one |
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
 
-When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing. When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later. Without an `[adopt]` table, adding ids or `--list` without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
+When `canon.toml` already has an `[adopt]` table, `--canon-url` changes nothing when ids are added, and `--list` refuses a URL other than the declared one (`canon_url_conflict`). When it starts a table, the URL must meet the rules `sync` applies to a declared URL ([URL rules](#fetch-mirroring-a-canon)): one with embedded credentials or a remote helper is refused with `canon_url_invalid`. A local path is accepted, though `fetch` refuses it later. Without an `[adopt]` table, adding ids or `--list` without `--canon-url` fails with `adopt_not_declared`, while `--remove` fails with `standard_not_adopted` because no id is declared.
 
 Through the [MCP server](mcp.md), the `adopt` tool also rejects an empty `ids` list (`adopt_ids_empty`) and `remove: true` with a non-null `canon_url` (`adopt_remove_canon_url_conflict`), before writing `canon.toml`. On the command line, both are usage errors (`usage_error`, exit 2). `--list` with ids or `--remove` is `usage_error` on both surfaces.
 
@@ -57,7 +57,7 @@ Adding ids and `--list` read the canon at its default commit, from its mirror in
 
 | Mirror | What `adopt` does |
 |---|---|
-| None yet | Adding ids fetches it as [`canon fetch`](#fetch-mirroring-a-canon) does, with your git credentials, and names the URL it fetched in its output. If the fetch fails, `adopt` fails with the fetch's code and leaves `canon.toml` alone. `--list` fetches nothing and refuses with `canon_not_fetched`, naming the whole `canon fetch` command to run |
+| None yet | Adding ids fetches it as [`canon fetch`](#fetch-mirroring-a-canon) does, with your git credentials, and names the URL it fetched in its output. If the fetch fails, `adopt` fails with the fetch's code and leaves `canon.toml` alone. `--list` fetches nothing and refuses with `canon_not_fetched`, naming the whole `canon fetch` command to run, with `--dir` when one was given |
 | Present | Reads it as it is and uses no network. Run `canon fetch` to bring it up to date |
 | Cannot exist: the canon is a local path, a `file://` URL or another URL `fetch` does not take | Adds the ids unchecked and warns on stderr. `--list` refuses with `canon_url_unsupported` |
 
@@ -129,6 +129,7 @@ Every refusal below leaves `canon.toml` unchanged:
 | `standard_retired` | 1 | The canon retired an added id |
 | `canon_not_fetched` | 1 | `--list` for a canon that has no mirror yet |
 | `standard_ambiguous` | 1 | More than one directory in the canon matches an added id |
+| `canon_url_conflict` | 2 | `--list` with a `--canon-url` other than the declared URL; the message names both |
 | `canon_url_unsupported` | 2 | `--list` for a canon that has no mirror, such as a local path or a `file://` URL |
 | `git_failed` | 1 | The first fetch failed, or git could not read the mirror |
 | `mirror_mismatch` | 1 | The mirror has no single `remote.origin.url` matching the canon's URL |
@@ -151,12 +152,12 @@ canon sync --canon . --to HEAD --json
 
 ### Fetch: mirroring a canon
 
-`fetch` clones the repository URL in `[adopt] canon` into `<data dir>/canons/` (see [data directory](settings.md)), or updates that mirror if it already exists. In a repository with no `[adopt]` table, pass the URL with `--canon-url <URL>`; it declares nothing, and is ignored where a table names a canon. Each mirror is a git clone with no checkout, named after the URL and an 8-hex-digit hash of it.
+`fetch` clones the repository URL in `[adopt] canon` into `<data dir>/canons/` (see [data directory](settings.md)), or updates that mirror if it already exists. In a repository with no `[adopt]` table, pass the URL with `--canon-url <URL>`; it declares nothing. Beside a table, a URL other than the declared one is refused (`canon_url_conflict`, exit 2), so that `fetch` never mirrors another canon than the one you named. Each mirror is a git clone with no checkout, named after the URL and an 8-hex-digit hash of it.
 
 | Flag | Default | Effect |
 |---|---|---|
 | `--dir <DIR>` | `.` | Repository root containing `canon.toml` |
-| `--canon-url <URL>` | none | Canon to mirror when `canon.toml` has no `[adopt]` table |
+| `--canon-url <URL>` | none | Canon to mirror when `canon.toml` has no `[adopt]` table; beside one, only the declared URL is accepted |
 
 An update makes the mirror's branches and tags equal to the remote's: a moved one moves, and one the remote deleted is removed. The mirror keeps no branch of its own.
 
