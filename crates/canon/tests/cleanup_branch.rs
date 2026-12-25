@@ -3100,3 +3100,674 @@ fn confirm_keeps_a_worktree_containing_an_agent_main_checkout() {
     // Control: an unrelated selected worktree is still removed.
     assert!(!fixture.wt_merged.exists(), "{stderr}");
 }
+
+#[test]
+fn confirm_keeps_worktrees_with_skip_worktree_or_assume_unchanged_edits() {
+    let fixture = setup_repo_fixture();
+    let wt_skip = &fixture.wt_merged;
+    let wt_assume = &fixture.wt_detached;
+
+    // 1. Tracked file marked skip-worktree and edited.
+    git_in(
+        &fixture.temp,
+        wt_skip,
+        &["update-index", "--skip-worktree", "README.md"],
+    );
+    fs::write(wt_skip.join("README.md"), "hidden skip-worktree edit\n").unwrap();
+    assert!(
+        git_in(&fixture.temp, wt_skip, &["status", "--porcelain"])
+            .stdout
+            .is_empty(),
+        "skip-worktree edit must be hidden from git status"
+    );
+
+    // 2. Tracked file marked assume-unchanged and edited.
+    git_in(
+        &fixture.temp,
+        wt_assume,
+        &["update-index", "--assume-unchanged", "detach.txt"],
+    );
+    fs::write(wt_assume.join("detach.txt"), "hidden assume edit\n").unwrap();
+    assert!(
+        git_in(&fixture.temp, wt_assume, &["status", "--porcelain"])
+            .stdout
+            .is_empty(),
+        "assume-unchanged edit must be hidden from git status"
+    );
+
+    // 3. Absent file that is only assume-unchanged is a hidden deletion.
+    let wt_deleted = fixture.temp.elsewhere("wt-assume-deleted");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_deleted.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_deleted,
+        &["update-index", "--assume-unchanged", "README.md"],
+    );
+    fs::remove_file(wt_deleted.join("README.md")).unwrap();
+    assert!(
+        git_in(&fixture.temp, &wt_deleted, &["status", "--porcelain"])
+            .stdout
+            .is_empty(),
+        "assume-unchanged deletion must be hidden from git status"
+    );
+
+    // 4. Control: unedited files carrying skip-worktree and assume-unchanged stay clean.
+    let wt_unedited = fixture.temp.elsewhere("wt-flags-unedited");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_unedited.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_unedited,
+        &["update-index", "--skip-worktree", "README.md"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_unedited,
+        &["update-index", "--assume-unchanged", "agent.txt"],
+    );
+
+    // Dry run marks hidden edits (never [clean]) and leaves unedited flagged worktrees [clean].
+    for name in ["wt-merged", "wt-detached", "wt-assume-deleted"] {
+        let line = listed(&fixture, name);
+        assert!(line.contains("HIDDEN_EDITS"), "{name}: {line}");
+        assert!(!line.contains("[clean]"), "{name}: {line}");
+    }
+    let unedited_line = listed(&fixture, "wt-flags-unedited");
+    assert!(unedited_line.contains("[clean]"), "{unedited_line}");
+
+    let wt_skip_canon = wt_skip.canonicalize().unwrap();
+    let wt_assume_canon = wt_assume.canonicalize().unwrap();
+    let wt_deleted_canon = wt_deleted.canonicalize().unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    for kept in [&wt_skip_canon, &wt_assume_canon, &wt_deleted_canon] {
+        assert!(kept.is_dir(), "{} was removed:\n{stderr}", kept.display());
+        assert!(
+            stderr.contains(&kept.display().to_string()),
+            "{} not named in stderr:\n{stderr}",
+            kept.display()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(wt_skip.join("README.md")).unwrap(),
+        "hidden skip-worktree edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(wt_assume.join("detach.txt")).unwrap(),
+        "hidden assume edit\n"
+    );
+    assert!(
+        !wt_unedited.exists(),
+        "unedited flagged worktree was kept:\n{stderr}"
+    );
+}
+
+#[test]
+fn confirm_checks_hidden_mode_symlink_and_filtered_content() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = setup_repo_fixture();
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+
+    // Prepare agent-main with a symlink, a raw-CRLF blob committed before text=auto,
+    // and an eol=crlf file whose index stores LF while checkout writes CRLF.
+    fs::write(fixture.wt_agent.join("crlf_raw.txt"), "raw crlf\r\n").unwrap();
+    git_in(&fixture.temp, &fixture.wt_agent, &["add", "crlf_raw.txt"]);
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["commit", "-q", "-m", "add raw crlf before attributes"],
+    );
+    fs::write(
+        fixture.wt_agent.join(".gitattributes"),
+        "* text=auto\neol_lf.txt text eol=crlf\n",
+    )
+    .unwrap();
+    fs::write(fixture.wt_agent.join("eol_lf.txt"), "stored lf\n").unwrap();
+    std::os::unix::fs::symlink("README.md", fixture.wt_agent.join("link")).unwrap();
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["add", ".gitattributes", "eol_lf.txt", "link"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["commit", "-q", "-m", "add attributes and symlink"],
+    );
+
+    let add_detached = |name: &str| {
+        let dir = fixture.temp.elsewhere(name);
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                dir.to_str().unwrap(),
+                "refs/heads/agent-main",
+            ],
+        );
+        dir
+    };
+
+    // 1. Executable bit change detected when core.filemode=true.
+    let wt_mode_kept = add_detached("wt-mode-kept");
+    git_in(
+        &fixture.temp,
+        &wt_mode_kept,
+        &["config", "--worktree", "core.filemode", "true"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_mode_kept,
+        &["update-index", "--skip-worktree", "README.md"],
+    );
+    fs::set_permissions(
+        wt_mode_kept.join("README.md"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    // 2. Executable bit change ignored when core.filemode=false.
+    let wt_mode_ignored = add_detached("wt-mode-ignored");
+    git_in(
+        &fixture.temp,
+        &wt_mode_ignored,
+        &["config", "--worktree", "core.filemode", "false"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_mode_ignored,
+        &["update-index", "--skip-worktree", "README.md"],
+    );
+    fs::set_permissions(
+        wt_mode_ignored.join("README.md"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    // 3. Symlink target change detected when core.symlinks=true.
+    let wt_link_kept = add_detached("wt-link-kept");
+    git_in(
+        &fixture.temp,
+        &wt_link_kept,
+        &["config", "--worktree", "core.symlinks", "true"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_link_kept,
+        &["update-index", "--assume-unchanged", "link"],
+    );
+    fs::remove_file(wt_link_kept.join("link")).unwrap();
+    std::os::unix::fs::symlink("agent.txt", wt_link_kept.join("link")).unwrap();
+
+    // 4. Symlink replaced by regular file with same target bytes: kept under core.symlinks=true,
+    // removed under core.symlinks=false.
+    let wt_link_type_kept = add_detached("wt-link-type-kept");
+    git_in(
+        &fixture.temp,
+        &wt_link_type_kept,
+        &["config", "--worktree", "core.symlinks", "true"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_link_type_kept,
+        &["update-index", "--skip-worktree", "link"],
+    );
+    fs::remove_file(wt_link_type_kept.join("link")).unwrap();
+    fs::write(wt_link_type_kept.join("link"), "README.md").unwrap();
+
+    let wt_no_symlinks = add_detached("wt-no-symlinks");
+    git_in(
+        &fixture.temp,
+        &wt_no_symlinks,
+        &["config", "--worktree", "core.symlinks", "false"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_no_symlinks,
+        &["update-index", "--skip-worktree", "link"],
+    );
+    fs::remove_file(wt_no_symlinks.join("link")).unwrap();
+    fs::write(wt_no_symlinks.join("link"), "README.md").unwrap();
+
+    // 5. Filtered content (CRLF on disk matching LF in index) and raw content (raw CRLF in
+    // index matching raw bytes on disk) are both accepted as unchanged; an actual edit is kept.
+    let wt_filter_clean = add_detached("wt-filter-clean");
+    assert_eq!(
+        fs::read(wt_filter_clean.join("eol_lf.txt")).unwrap(),
+        b"stored lf\r\n"
+    );
+    assert_eq!(
+        fs::read(wt_filter_clean.join("crlf_raw.txt")).unwrap(),
+        b"raw crlf\r\n"
+    );
+    git_in(
+        &fixture.temp,
+        &wt_filter_clean,
+        &[
+            "update-index",
+            "--skip-worktree",
+            "eol_lf.txt",
+            "crlf_raw.txt",
+        ],
+    );
+
+    let wt_filter_edited = add_detached("wt-filter-edited");
+    git_in(
+        &fixture.temp,
+        &wt_filter_edited,
+        &["update-index", "--skip-worktree", "eol_lf.txt"],
+    );
+    fs::write(wt_filter_edited.join("eol_lf.txt"), "edited text\r\n").unwrap();
+
+    for name in [
+        "wt-mode-kept",
+        "wt-link-kept",
+        "wt-link-type-kept",
+        "wt-filter-edited",
+    ] {
+        let line = listed(&fixture, name);
+        assert!(line.contains("HIDDEN_EDITS"), "{name}: {line}");
+        assert!(!line.contains("[clean]"), "{name}: {line}");
+    }
+    for name in ["wt-mode-ignored", "wt-no-symlinks", "wt-filter-clean"] {
+        let line = listed(&fixture, name);
+        assert!(line.contains("[clean]"), "{name}: {line}");
+    }
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    for kept in [
+        &wt_mode_kept,
+        &wt_link_kept,
+        &wt_link_type_kept,
+        &wt_filter_edited,
+    ] {
+        assert!(kept.is_dir(), "{} was removed:\n{stderr}", kept.display());
+    }
+    for removed in [&wt_mode_ignored, &wt_no_symlinks, &wt_filter_clean] {
+        assert!(
+            !removed.exists(),
+            "{} was wrongly kept:\n{stderr}",
+            removed.display()
+        );
+    }
+}
+
+#[test]
+fn confirm_keeps_worktree_with_hidden_edit_in_populated_submodule() {
+    let fixture = setup_repo_fixture();
+    let source = submodule_source(&fixture, "sub-source");
+    let (wt_skip, wt_assume, wt_clean) =
+        (&fixture.wt_merged, &fixture.wt_detached, &fixture.wt_dirty);
+
+    // Clean wt_dirty so it serves as the unedited flagged-submodule control.
+    git_in(&fixture.temp, wt_clean, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt_clean.join("untracked.txt")).unwrap();
+
+    let mod_skip = add_submodule(&fixture, wt_skip, &source);
+    git_in(
+        &fixture.temp,
+        &mod_skip,
+        &["update-index", "--skip-worktree", "f"],
+    );
+    fs::write(mod_skip.join("f"), "hidden sub skip edit\n").unwrap();
+    assert!(
+        git_in(&fixture.temp, &mod_skip, &["status", "--porcelain"])
+            .stdout
+            .is_empty()
+    );
+
+    let mod_assume = add_submodule(&fixture, wt_assume, &source);
+    git_in(
+        &fixture.temp,
+        &mod_assume,
+        &["update-index", "--assume-unchanged", "f"],
+    );
+    fs::write(mod_assume.join("f"), "hidden sub assume edit\n").unwrap();
+    assert!(
+        git_in(&fixture.temp, &mod_assume, &["status", "--porcelain"])
+            .stdout
+            .is_empty()
+    );
+
+    let mod_clean = add_submodule(&fixture, wt_clean, &source);
+    git_in(
+        &fixture.temp,
+        &mod_clean,
+        &["update-index", "--skip-worktree", "f"],
+    );
+
+    assert_submodule_work_is_kept(
+        &fixture,
+        &[(wt_skip, "m/f"), (wt_assume, "m/f")],
+        &[wt_clean],
+    );
+}
+
+#[test]
+fn sparse_checkout_with_absent_skip_worktree_files_is_removed() {
+    let fixture = setup_repo_fixture();
+    write_below(&fixture.wt_agent, "nested/sparse.txt", "sparse content\n");
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["add", "nested/sparse.txt"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["commit", "-q", "-m", "add nested file for sparse checkout"],
+    );
+
+    // 1. Standard cone sparse checkout: nested/sparse.txt is absent and marked S.
+    let wt_sparse = fixture.temp.elsewhere("wt-sparse");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_sparse.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_sparse,
+        &["sparse-checkout", "init", "--cone"],
+    );
+    assert!(!wt_sparse.join("nested/sparse.txt").exists());
+    let ls_sparse = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &wt_sparse,
+            &["ls-files", "-v", "--stage", "nested/sparse.txt"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert!(ls_sparse.starts_with("S "), "{ls_sparse}");
+
+    // 2. Absent file carrying both skip-worktree and assume-unchanged (tag `s`) is still sparse.
+    let wt_sparse_both = fixture.temp.elsewhere("wt-sparse-both");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_sparse_both.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_sparse_both,
+        &["sparse-checkout", "init", "--cone"],
+    );
+    git_in(
+        &fixture.temp,
+        &wt_sparse_both,
+        &["update-index", "--assume-unchanged", "nested/sparse.txt"],
+    );
+    let ls_both = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &wt_sparse_both,
+            &["ls-files", "-v", "--stage", "nested/sparse.txt"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert!(ls_both.starts_with("s "), "{ls_both}");
+
+    // 3. Sparse checkout inside a populated submodule whose skip-worktree file is absent.
+    let sub_source = submodule_source(&fixture, "sub-sparse-source");
+    write_below(&sub_source, "deep/file.txt", "deep\n");
+    git_in(&fixture.temp, &sub_source, &["add", "deep/file.txt"]);
+    git_in(
+        &fixture.temp,
+        &sub_source,
+        &["commit", "-q", "-m", "add deep file"],
+    );
+    let wt_sub_sparse = fixture.temp.elsewhere("wt-sub-sparse");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt_sub_sparse.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let mod_dir = add_submodule(&fixture, &wt_sub_sparse, &sub_source);
+    git_in(
+        &fixture.temp,
+        &mod_dir,
+        &["sparse-checkout", "init", "--cone"],
+    );
+    assert!(!mod_dir.join("deep/file.txt").exists());
+
+    for name in ["wt-sparse", "wt-sparse-both"] {
+        let line = listed(&fixture, name);
+        assert!(line.contains("[clean]"), "{name}: {line}");
+    }
+    let sub_line = listed(&fixture, "wt-sub-sparse");
+    assert!(
+        !sub_line.contains("SUBMODULE") && !sub_line.contains("HIDDEN_EDITS"),
+        "{sub_line}"
+    );
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt_sparse.exists(), "sparse checkout was kept:\n{stderr}");
+    assert!(
+        !wt_sparse_both.exists(),
+        "sparse checkout with s tag was kept:\n{stderr}"
+    );
+    assert!(
+        !wt_sub_sparse.exists(),
+        "sparse submodule worktree was kept:\n{stderr}"
+    );
+}
+
+#[test]
+fn confirm_keeps_detached_and_branch_worktrees_whose_head_moved_after_pin() {
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "*.local\n");
+
+    // Put an ignored file in both a detached worktree and a branch worktree so `--confirm`
+    // invokes `tar` AFTER pinning `wt_base` and BEFORE the last `selection_unchanged` check.
+    write_below(&fixture.wt_detached, "note.local", "ignored detached\n");
+    write_below(&fixture.wt_merged, "note.local", "ignored branch\n");
+
+    let wt_detached_canon = fixture.wt_detached.canonicalize().unwrap();
+    let wt_merged_canon = fixture.wt_merged.canonicalize().unwrap();
+    let detached_before = head_rev(&fixture.temp, &fixture.wt_detached);
+    let merged_before = head_rev(&fixture.temp, &fixture.wt_merged);
+
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let find_on_path = |program: &str| {
+        std::env::split_paths(&inherited)
+            .map(|dir| dir.join(program))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("{program} must be on PATH"))
+    };
+    let real_tar = find_on_path("tar");
+    let real_git = find_on_path("git");
+
+    let shim_dir = fixture.temp.elsewhere("tar-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    let detached_marker = shim_dir.join("detached-fired");
+    let merged_marker = shim_dir.join("merged-fired");
+    let tar_shim = shim_dir.join("tar");
+    support::write_executable(
+        &tar_shim,
+        format!(
+            "#!/bin/sh\n\
+target=\"\"\n\
+prev=\"\"\n\
+for arg in \"$@\"; do\n\
+  if [ \"$prev\" = \"-C\" ]; then\n\
+    target=\"$arg\"\n\
+    break\n\
+  fi\n\
+  prev=\"$arg\"\n\
+done\n\
+if [ \"$target\" = '{det}' ] && [ ! -e '{det_mark}' ]; then\n\
+  : > '{det_mark}'\n\
+  printf 'committed after pin\\n' > '{det}/after-pin.txt'\n\
+  '{git}' -C '{det}' add after-pin.txt >&2 || exit 99\n\
+  '{git}' -C '{det}' commit -q -m 'detached commit after pin' >&2 || exit 99\n\
+elif [ \"$target\" = '{mrg}' ] && [ ! -e '{mrg_mark}' ]; then\n\
+  : > '{mrg_mark}'\n\
+  printf 'branch committed after pin\\n' > '{mrg}/branch-after-pin.txt'\n\
+  '{git}' -C '{mrg}' add branch-after-pin.txt >&2 || exit 99\n\
+  '{git}' -C '{mrg}' commit -q -m 'branch commit after pin' >&2 || exit 99\n\
+fi\n\
+exec '{tar}' \"$@\"\n",
+            det = wt_detached_canon.display(),
+            det_mark = detached_marker.display(),
+            mrg = wt_merged_canon.display(),
+            mrg_mark = merged_marker.display(),
+            git = real_git.display(),
+            tar = real_tar.display(),
+        ),
+    );
+
+    let mut path = shim_dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(&inherited);
+
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("PATH", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        detached_marker.exists(),
+        "tar wrapper did not fire for wt-detached:\n{stderr}"
+    );
+    assert!(
+        merged_marker.exists(),
+        "tar wrapper did not fire for wt-merged:\n{stderr}"
+    );
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    // Both worktrees must survive, stay registered, report the HEAD move, and keep the new commits.
+    for (kept, before, file, body) in [
+        (
+            &wt_detached_canon,
+            &detached_before,
+            "after-pin.txt",
+            "committed after pin\n",
+        ),
+        (
+            &wt_merged_canon,
+            &merged_before,
+            "branch-after-pin.txt",
+            "branch committed after pin\n",
+        ),
+    ] {
+        assert!(kept.is_dir(), "{} was removed:\n{stderr}", kept.display());
+        let after = head_rev(&fixture.temp, kept);
+        assert_ne!(
+            &after,
+            before,
+            "HEAD should have advanced in {}",
+            kept.display()
+        );
+        assert!(
+            stderr.contains("changed since discovery")
+                && stderr.contains(&kept.display().to_string())
+                && stderr.contains(before)
+                && stderr.contains(&after),
+            "expected HEAD-change report for {}:\n{stderr}",
+            kept.display()
+        );
+        assert_eq!(fs::read_to_string(kept.join(file)).unwrap(), body);
+    }
+
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(registered.contains(&wt_detached_canon), "{registered:?}");
+    assert!(registered.contains(&wt_merged_canon), "{registered:?}");
+    assert!(
+        list_branches(&fixture.temp, &fixture.primary).contains(&"merged-topic".to_string()),
+        "kept branch was deleted"
+    );
+
+    // Ensure the detached commit remains reachable even after pruning unreachable objects.
+    let detached_after = head_rev(&fixture.temp, &wt_detached_canon);
+    expire_unreachable(&fixture);
+    let obj_type = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["cat-file", "-t", &detached_after],
+    );
+    assert_eq!(String::from_utf8(obj_type.stdout).unwrap().trim(), "commit");
+
+    // Control: an unrelated selected worktree whose HEAD did not move is still removed.
+    assert!(
+        !fixture.wt_dirty.exists(),
+        "wt-dirty was wrongly kept:\n{stderr}"
+    );
+}

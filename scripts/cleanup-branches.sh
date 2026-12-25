@@ -2,7 +2,9 @@
 # Default (dry run): lists every linked worktree and local branch that would
 # be removed (every linked worktree and local branch except the primary and
 # invoking checkouts, main, agent-main and their checked-out branches),
-# marking DIRTY worktrees, worktrees with IGNORED files, worktrees kept for
+# marking DIRTY worktrees, worktrees with HIDDEN_EDITS (tracked files edited
+# while marked skip-worktree or assume-unchanged, or absent while only
+# assume-unchanged), worktrees with IGNORED files, worktrees kept for
 # SUBMODULE work, UNREADABLE worktrees, MISSING worktrees (PRUNABLE or LOCKED),
 # UNMERGED worktrees/branches, and orbit/* branches, and changes nothing. A
 # selected worktree that exists with a valid .git link is also marked
@@ -19,7 +21,13 @@
 # CACHEDIR.TAG (Cargo's target/) is build output: it is named and not saved. A
 # worktree whose ignored files cannot be saved, or whose .ignored.tar would
 # hold more than CLEANUP_BRANCHES_IGNORED_MAX_BYTES bytes (default 268435456),
-# is kept and reported. Before a worktree or branch whose tip is not merged
+# is kept and reported. Tracked edits hidden from git status/diff by
+# skip-worktree or assume-unchanged (including content, symlink target,
+# executable bit as far as core.symlinks and core.filemode allow, or an absent
+# file marked only assume-unchanged) are not captured by patches: such a
+# worktree is kept, named and counted as a failed removal; an absent
+# skip-worktree file is a sparse checkout, not an edit, and is removed as
+# before. Before a worktree or branch whose tip is not merged
 # into main or agent-main is removed (including a missing worktree whose
 # registration is about to be pruned), its tip is pinned under
 # refs/cleanup-backups/<run>/ in the repository and reported with its SHA; when
@@ -32,9 +40,11 @@
 # as an untracked symlink to a directory, is kept and reported. A
 # selected worktree is rechecked against Git's current registration before it
 # is removed; one that is no longer registered, now holds main or agent-main,
-# or holds a different branch is kept and reported as changed since discovery.
+# holds a different branch, or whose HEAD moved from the pinned commit (whether
+# detached or on a branch) is kept and reported as changed since discovery.
 # Submodule content is never saved: a worktree is kept, and the submodule named,
-# when a submodule, nested ones included, holds modified, untracked or ignored
+# when a submodule, nested ones included, holds modified (including edits
+# hidden by skip-worktree or assume-unchanged), untracked or ignored
 # files (build output too) or commits its remote-tracking refs do not reach,
 # when an unpopulated submodule directory holds files, or when any submodule
 # gitdir under <worktree-git-dir>/modules/ (including after `git submodule
@@ -67,14 +77,17 @@ Lists every linked worktree and local branch except the primary and invoking
 checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
-              marking DIRTY, IGNORED, SUBMODULE, UNREADABLE, MISSING,
-              UNMERGED, and ORBIT items; change nothing. A selected
-              worktree that exists with a valid .git link is also marked
-              CONTAINS_DAMAGED when it contains a damaged registered
-              worktree, CONTAINS_PRIMARY when it contains the primary
-              worktree, CONTAINS_INVOKING when it contains the invoking
-              checkout, or CONTAINS_PROTECTED when it contains a checkout
-              on main or agent-main; --confirm keeps it.
+              marking DIRTY, HIDDEN_EDITS, IGNORED, SUBMODULE, UNREADABLE,
+              MISSING, UNMERGED, and ORBIT items; change nothing. HIDDEN_EDITS
+              marks a worktree holding tracked edits hidden by skip-worktree
+              or assume-unchanged (or deletions of files marked only
+              assume-unchanged; absent skip-worktree files are a sparse
+              checkout and stay clean). A selected worktree that exists with a
+              valid .git link is also marked CONTAINS_DAMAGED when it contains
+              a damaged registered worktree, CONTAINS_PRIMARY when it contains
+              the primary worktree, CONTAINS_INVOKING when it contains the
+              invoking checkout, or CONTAINS_PROTECTED when it contains a
+              checkout on main or agent-main; --confirm keeps it.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -86,21 +99,29 @@ checkouts, main, agent-main and their checked-out branches.
               Cargo's target/, is build output: it is named, not saved. A
               worktree is kept when its other ignored files cannot be saved
               or their .ignored.tar would hold more than
-              CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456).
-              Submodule content is never saved: a worktree (or a missing or
-              damaged worktree's git directory) is kept (marked SUBMODULE, or
-              UNREADABLE when unreadable) when a submodule or its worktree
-              module gitdir (including nested ones and unpopulated,
-              non-checked-out, damaged, or missing worktrees) holds modified,
-              untracked or ignored files (build output too) or commits its
-              remote-tracking refs do not reach, or its unpopulated
-              directory holds files. A registered worktree whose directory
-              exists without a valid .git link to its own git directory is
-              marked UNREADABLE from its own git directory and kept along
-              with that git directory, as is any selected worktree that
-              contains it. A selected worktree that contains the invoking
-              checkout or a checkout on main or agent-main is kept the same
-              way.
+              CLEANUP_BRANCHES_IGNORED_MAX_BYTES (default 268435456). A
+              worktree holding tracked edits hidden by skip-worktree or
+              assume-unchanged (or deletions of files marked only
+              assume-unchanged) is kept, named and counted as a failed
+              removal; a sparse checkout whose skip-worktree files are merely
+              absent is removed as before. Before removal, each worktree is
+              rechecked against Git's current registration and pinned HEAD
+              commit (detached or on a branch); one whose registration,
+              branch, or HEAD changed is kept and reported. Submodule content
+              is never saved: a worktree (or a missing or damaged worktree's
+              git directory) is kept (marked SUBMODULE, or UNREADABLE when
+              unreadable) when a submodule or its worktree module gitdir
+              (including nested ones and unpopulated, non-checked-out,
+              damaged, or missing worktrees) holds modified (including edits
+              hidden by skip-worktree or assume-unchanged), untracked or
+              ignored files (build output too) or commits its remote-tracking
+              refs do not reach, or its unpopulated directory holds files. A
+              registered worktree whose directory exists without a valid .git
+              link to its own git directory is marked UNREADABLE from its own
+              git directory and kept along with that git directory, as is any
+              selected worktree that contains it. A selected worktree that
+              contains the invoking checkout or a checkout on main or
+              agent-main is kept the same way.
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -235,6 +256,246 @@ read_worktree() {
 # status.showUntrackedFiles=no, which would otherwise hide them from the gates.
 worktree_status() {
   read_worktree "$1" status --porcelain --untracked-files=all
+}
+
+# Reads boolean Git config $2 in repo $1, printing $3 when unset. Fails on
+# invalid values or unreadable config.
+read_git_bool() {
+  local repo=$1
+  local key=$2
+  local default=$3
+  local val rc=0
+  val=$(git --no-optional-locks -C "$repo" config --bool --get "$key" </dev/null 2>/dev/null) ||
+    rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    printf '%s\n' "$val"
+    return 0
+  elif [[ "$rc" -eq 1 ]]; then
+    printf '%s\n' "$default"
+    return 0
+  fi
+  return 1
+}
+
+# Sets hidden_edits to the tracked paths in checkout $1 whose skip-worktree or
+# assume-unchanged index bit hides a working-tree modification or deletion from
+# `git status` and `git diff`. Absent skip-worktree files are a sparse checkout
+# (not an edit); absent files marked only assume-unchanged are hidden deletions.
+# Fails closed when the index, config, or an inspected path cannot be read.
+list_hidden_edits() {
+  local repo=$1
+  local listing entry meta tag rest mode oid stage path file
+  local is_skip_worktree config_loaded=0 use_filemode="true" use_symlinks="true"
+  local rel_dir cur seg raw_oid stored_oid target link_oid sub_prefix sub_head
+  local last_hidden=""
+
+  hidden_edits=()
+  listing=$(
+    read_worktree "$repo" -c advice.sparseIndexExpanded=false ls-files -v --stage -z |
+      tr '\0' '\001'
+  ) || return 1
+
+  while IFS= read -r -d $'\001' entry; do
+    meta=${entry%%$'\t'*}
+    path=${entry#*$'\t'}
+    tag=${meta%% *}
+    case "$tag" in
+      S | s)
+        is_skip_worktree=1
+        ;;
+      [abcdefghijklmnopqrstuvwxyz])
+        is_skip_worktree=0
+        ;;
+      *)
+        continue
+        ;;
+    esac
+
+    if [[ "$config_loaded" -eq 0 ]]; then
+      use_filemode=$(read_git_bool "$repo" core.filemode true) || return 1
+      use_symlinks=$(read_git_bool "$repo" core.symlinks true) || return 1
+      config_loaded=1
+    fi
+
+    rest=${meta#* }
+    mode=${rest%% *}
+    rest=${rest#* }
+    oid=${rest%% *}
+    stage=${rest#* }
+
+    if [[ "$stage" != "0" ]]; then
+      if [[ "$path" != "$last_hidden" ]]; then
+        hidden_edits+=("$path")
+        last_hidden=$path
+      fi
+      continue
+    fi
+
+    file="$repo/$path"
+    if [[ ! -e "$file" && ! -L "$file" ]]; then
+      # Distinguish truly absent paths from EACCES on an ancestor directory.
+      if [[ "$path" == */* ]]; then
+        rel_dir=${path%/*}
+        cur=$repo
+        rest=$rel_dir
+        while [[ -n "$rest" ]]; do
+          if [[ "$rest" == */* ]]; then
+            seg=${rest%%/*}
+            rest=${rest#*/}
+          else
+            seg=$rest
+            rest=""
+          fi
+          cur="$cur/$seg"
+          if [[ -d "$cur" && ! -x "$cur" ]]; then
+            return 1
+          fi
+          [[ -d "$cur" ]] || break
+        done
+      fi
+      if [[ "$is_skip_worktree" -eq 1 ]]; then
+        continue
+      fi
+      if [[ "$path" != "$last_hidden" ]]; then
+        hidden_edits+=("$path")
+        last_hidden=$path
+      fi
+      continue
+    fi
+
+    case "$mode" in
+      100644 | 100755)
+        if [[ -L "$file" || ! -f "$file" ]]; then
+          if [[ "$path" != "$last_hidden" ]]; then
+            hidden_edits+=("$path")
+            last_hidden=$path
+          fi
+          continue
+        fi
+        if [[ ! -r "$file" ]]; then
+          return 1
+        fi
+        if [[ "$use_filemode" == "true" ]]; then
+          if [[ "$mode" == "100755" && ! -x "$file" ]]; then
+            if [[ "$path" != "$last_hidden" ]]; then
+              hidden_edits+=("$path")
+              last_hidden=$path
+            fi
+            continue
+          fi
+          if [[ "$mode" == "100644" && -x "$file" ]]; then
+            if [[ "$path" != "$last_hidden" ]]; then
+              hidden_edits+=("$path")
+              last_hidden=$path
+            fi
+            continue
+          fi
+        fi
+        raw_oid=$(
+          git --no-optional-locks -C "$repo" hash-object --no-filters --stdin <"$file" 2>/dev/null
+        ) || return 1
+        if [[ "$raw_oid" == "$oid" ]]; then
+          continue
+        fi
+        stored_oid=$(
+          git --no-optional-locks -C "$repo" hash-object --path="$path" --stdin <"$file" 2>/dev/null
+        ) || return 1
+        if [[ "$stored_oid" == "$oid" ]]; then
+          continue
+        fi
+        if [[ "$path" != "$last_hidden" ]]; then
+          hidden_edits+=("$path")
+          last_hidden=$path
+        fi
+        ;;
+      120000)
+        if [[ "$use_symlinks" == "true" ]]; then
+          if [[ ! -L "$file" ]]; then
+            if [[ "$path" != "$last_hidden" ]]; then
+              hidden_edits+=("$path")
+              last_hidden=$path
+            fi
+            continue
+          fi
+          target=$(readlink "$file" 2>/dev/null && printf '\001') || return 1
+          target=${target%$'\001'}
+          target=${target%$'\n'}
+          link_oid=$(
+            printf '%s' "$target" |
+              git --no-optional-locks -C "$repo" hash-object --no-filters --stdin 2>/dev/null
+          ) || return 1
+          if [[ "$link_oid" != "$oid" && "$path" != "$last_hidden" ]]; then
+            hidden_edits+=("$path")
+            last_hidden=$path
+          fi
+        elif [[ -L "$file" ]]; then
+          target=$(readlink "$file" 2>/dev/null && printf '\001') || return 1
+          target=${target%$'\001'}
+          target=${target%$'\n'}
+          link_oid=$(
+            printf '%s' "$target" |
+              git --no-optional-locks -C "$repo" hash-object --no-filters --stdin 2>/dev/null
+          ) || return 1
+          if [[ "$link_oid" != "$oid" && "$path" != "$last_hidden" ]]; then
+            hidden_edits+=("$path")
+            last_hidden=$path
+          fi
+        elif [[ -f "$file" ]]; then
+          if [[ ! -r "$file" ]]; then
+            return 1
+          fi
+          raw_oid=$(
+            git --no-optional-locks -C "$repo" hash-object --no-filters --stdin <"$file" 2>/dev/null
+          ) || return 1
+          if [[ "$raw_oid" != "$oid" && "$path" != "$last_hidden" ]]; then
+            hidden_edits+=("$path")
+            last_hidden=$path
+          fi
+        else
+          if [[ "$path" != "$last_hidden" ]]; then
+            hidden_edits+=("$path")
+            last_hidden=$path
+          fi
+        fi
+        ;;
+      160000)
+        if [[ -L "$file" || ! -d "$file" ]]; then
+          if [[ "$path" != "$last_hidden" ]]; then
+            hidden_edits+=("$path")
+            last_hidden=$path
+          fi
+          continue
+        fi
+        if [[ ! -e "$file/.git" && ! -L "$file/.git" ]]; then
+          continue
+        fi
+        if ! sub_prefix=$(
+          git --no-optional-locks -C "$file" rev-parse --show-prefix </dev/null 2>/dev/null
+        ) || [[ -n "$sub_prefix" ]]; then
+          return 1
+        fi
+        if ! sub_head=$(
+          git --no-optional-locks -C "$file" rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null
+        ); then
+          if git --no-optional-locks -C "$file" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+            if [[ "$path" != "$last_hidden" ]]; then
+              hidden_edits+=("$path")
+              last_hidden=$path
+            fi
+            continue
+          fi
+          return 1
+        fi
+        if [[ "$sub_head" != "$oid" && "$path" != "$last_hidden" ]]; then
+          hidden_edits+=("$path")
+          last_hidden=$path
+        fi
+        ;;
+      *)
+        return 1
+        ;;
+    esac
+  done <<<"$listing"
 }
 
 # Sets ignored_paths to the ignored files of worktree $1 under the pathspecs $2
@@ -399,14 +660,17 @@ add_held_submodules() {
     fi
     mod_git_dir=${mod_git_dir%$'\001'}
     mod_git_dir=${mod_git_dir%$'\n'}
+    hidden_edits=()
     if ! files=$(read_worktree "$dir" status --porcelain --untracked-files=all \
       --ignored --ignore-submodules=none) ||
-      ! commits=$(check_module_gitdir_commits "$mod_git_dir"); then
+      ! commits=$(check_module_gitdir_commits "$mod_git_dir") ||
+      ! list_hidden_edits "$dir"; then
       warn "failed to read submodule: $wt_root/$prefix$path"
       return 1
     fi
     checked_module_gitdirs+=("$mod_git_dir")
-    [[ -z "$files$commits" ]] || record_held_submodule "$prefix$path"
+    [[ -z "$files$commits" && "${#hidden_edits[@]}" -eq 0 ]] ||
+      record_held_submodule "$prefix$path"
     add_held_submodules "$dir" "$prefix$path/" "$wt_root" || return 1
     # Unabsorbed submodules keep nested module gitdirs inside their own .git/.
     if [[ -d "$dir/.git" && ! -L "$dir/.git" ]] &&
@@ -645,14 +909,22 @@ make_surviving_patch_dir() {
 }
 
 # Re-read Git's registration of the selected checkout $1 and compare it with
-# what discovery selected (branch $2, empty when detached). A checkout that is
-# no longer registered at that path, now holds main or agent-main, or holds a
-# different branch is no longer the selection: it is kept (STD-03 R29). Prints
-# the reason and returns 1 when the selection changed or cannot be re-read.
+# what discovery selected (branch $2, empty when detached) and, when $3 is
+# provided, with the pinned HEAD commit (empty when unborn). A checkout that is
+# no longer registered at that path, now holds main or agent-main, holds a
+# different branch, or whose HEAD moved from the pinned commit is no longer the
+# selection: it is kept (STD-03 R29). Prints the reason and returns 1 when the
+# selection changed or cannot be re-read.
 selection_unchanged() {
   local wt_path=$1
   local want_branch=$2
-  local listing field cur_path="" cur_branch="" found=0 cur_found_branch=""
+  local check_head=0 want_head=""
+  if [[ $# -ge 3 ]]; then
+    check_head=1
+    want_head=$3
+  fi
+  local listing field cur_path="" cur_branch="" cur_head="" found=0
+  local cur_found_branch="" cur_found_head="" cur_display=""
   # Held in memory, not in a file: the scratch directory may lie inside a
   # worktree removed earlier in this run. NUL becomes \001 so bash keeps it,
   # and pipefail fails the capture when the listing fails.
@@ -665,6 +937,10 @@ selection_unchanged() {
       "worktree "*)
         cur_path=${field#worktree }
         cur_branch=""
+        cur_head=""
+        ;;
+      "HEAD "*)
+        cur_head=${field#HEAD }
         ;;
       "branch "*)
         cur_branch=${field#branch }
@@ -674,15 +950,18 @@ selection_unchanged() {
         if [[ -n "$cur_path" && "$cur_path" == "$wt_path" ]]; then
           found=1
           cur_found_branch=$cur_branch
+          cur_found_head=$cur_head
         fi
         cur_path=""
         cur_branch=""
+        cur_head=""
         ;;
     esac
   done <<<"$listing"
   if [[ -n "$cur_path" && "$cur_path" == "$wt_path" ]]; then
     found=1
     cur_found_branch=$cur_branch
+    cur_found_head=$cur_head
   fi
   if [[ "$found" -eq 0 ]]; then
     echo "its registration is gone"
@@ -695,6 +974,25 @@ selection_unchanged() {
   if [[ "$cur_found_branch" != "$want_branch" ]]; then
     echo "its branch changed from ${want_branch:-detached} to ${cur_found_branch:-detached}"
     return 1
+  fi
+  if [[ "$check_head" -eq 1 ]]; then
+    if [[ -z "$cur_found_head" ]]; then
+      echo "its HEAD cannot be read"
+      return 1
+    fi
+    if [[ -z "$want_head" ]]; then
+      if [[ -n "${cur_found_head//0/}" ]]; then
+        echo "its HEAD changed from unborn to $cur_found_head"
+        return 1
+      fi
+    elif [[ "$cur_found_head" != "$want_head" ]]; then
+      cur_display=$cur_found_head
+      if [[ -z "${cur_found_head//0/}" ]]; then
+        cur_display="unborn"
+      fi
+      echo "its HEAD changed from $want_head to $cur_display"
+      return 1
+    fi
   fi
   return 0
 }
@@ -1110,7 +1408,7 @@ prune_missing_worktree() {
     return 0
   fi
 
-  if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
+  if ! changed=$(selection_unchanged "$wt_path" "$branch" "$wt_base"); then
     warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
     keep_missing_worktrees=1
     failed_items+=("worktree: $wt_path")
@@ -1278,10 +1576,15 @@ if [[ "$confirm" -eq 0 ]]; then
         fi
         if [[ "$status_rc" -eq 0 ]]; then
           held_submodules=()
+          hidden_edits=()
           if ! add_held_submodules "$wt_path" "" 2>/dev/null ||
-            ! list_saveable_ignored "$wt_path" 2>/dev/null; then
+            ! list_saveable_ignored "$wt_path" 2>/dev/null ||
+            ! list_hidden_edits "$wt_path" 2>/dev/null; then
             marks+=("UNREADABLE")
           else
+            if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
+              marks+=("HIDDEN_EDITS")
+            fi
             if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
               marks+=("IGNORED")
             fi
@@ -1453,6 +1756,24 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
+  # Checked before anything is saved: git diff omits skip-worktree and
+  # assume-unchanged edits, so patches cannot capture them.
+  hidden_edits=()
+  if ! list_hidden_edits "$wt_path"; then
+    warn "failed to check hidden edits (skip-worktree/assume-unchanged); keeping: $wt_path"
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+  if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
+    for hidden_path in "${hidden_edits[@]}"; do
+      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged): $wt_path/$hidden_path"
+    done
+    failed_items+=("worktree: $wt_path")
+    failures=$((failures + 1))
+    continue
+  fi
+
   if ! list_saveable_ignored "$wt_path"; then
     warn "failed to list ignored files; keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
@@ -1555,7 +1876,7 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
 
   # Pinning and saving patches take time: recheck the target right before
   # the removal that cannot be undone.
-  if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
+  if ! changed=$(selection_unchanged "$wt_path" "$branch" "$wt_base"); then
     warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
