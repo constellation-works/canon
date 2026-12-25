@@ -327,20 +327,40 @@ list_simulated_removed_index_deletions() {
   done <<<"$listing"
 }
 
-# Porcelain status of a worktree, used as its dirty marker. Untracked files are
-# always listed: `--untracked-files=all` overrides a user's
-# status.showUntrackedFiles=no, which would otherwise hide them from the gates.
-# During dry run, simulates each contained removable worktree as already gone
-# from disk: paths outside those directories come from `git status`, while
-# paths at or below them keep their staged diffs and missing tracked entries.
+# Porcelain status of a worktree (or submodule checkout), used as its dirty
+# marker. Untracked files are always listed: `--untracked-files=all` overrides
+# a user's status.showUntrackedFiles=no, which would otherwise hide them from
+# the gates. During dry run, simulates each contained removable worktree as
+# already gone from disk: paths outside those directories come from
+# `git status`, paths at or below them keep their staged diffs and missing
+# tracked entries, and populated submodules containing a simulated-removed
+# worktree are checked recursively so a clean submodule holding only a
+# removable worktree does not falsely mark its enclosing worktree dirty.
 worktree_status() {
   local wt_path=$1
-  local base=""
+  local base="" listing entry path last="" sm_dir sm_raw sm_commit inner sm_status
   local -a sim_removed_excludes=()
   local -a sim_removed_includes=()
+  local -a status_excludes=()
+  local -a sim_submodules=()
   collect_simulated_removed_excludes "$wt_path"
   if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
-    read_worktree "$wt_path" status --porcelain --untracked-files=all -- . "${sim_removed_excludes[@]}" || return 1
+    status_excludes=("${sim_removed_excludes[@]}")
+    listing=$(read_worktree "$wt_path" ls-files --stage -z | tr '\0' '\001') || return 1
+    while IFS= read -r -d $'\001' entry; do
+      [[ "$entry" == "160000 "* ]] || continue
+      path=${entry#*$'\t'}
+      [[ "$path" != "$last" ]] || continue
+      last=$path
+      sm_dir="$wt_path/$path"
+      [[ -d "$sm_dir" && ! -L "$sm_dir" && -e "$sm_dir/.git" ]] || continue
+      if has_simulated_removed_inside "$sm_dir"; then
+        sim_submodules+=("$path")
+        status_excludes+=(":(exclude,literal)$path")
+      fi
+    done <<<"$listing"
+
+    read_worktree "$wt_path" status --porcelain --untracked-files=all -- . "${status_excludes[@]}" || return 1
     if read_worktree "$wt_path" rev-parse --verify -q HEAD >/dev/null 2>&1; then
       base="HEAD"
     elif read_worktree "$wt_path" symbolic-ref -q HEAD >/dev/null 2>&1; then
@@ -350,6 +370,23 @@ worktree_status() {
     fi
     read_worktree "$wt_path" diff-index --cached --name-status --ita-invisible-in-index "$base" -- "${sim_removed_includes[@]}" || return 1
     list_simulated_removed_index_deletions "$wt_path" "${sim_removed_includes[@]}" || return 1
+
+    for path in ${sim_submodules[@]+"${sim_submodules[@]}"}; do
+      sm_raw=$(read_worktree "$wt_path" status --porcelain --untracked-files=all -- ":(literal)$path") || return 1
+      [[ -n "$sm_raw" ]] || continue
+      sm_commit=$(read_worktree "$wt_path" status --porcelain --untracked-files=all --ignore-submodules=dirty -- ":(literal)$path") || return 1
+      if [[ -n "$sm_commit" ]]; then
+        printf '%s\n' "$sm_commit"
+        continue
+      fi
+      sm_dir="$wt_path/$path"
+      inner=$(git --no-optional-locks -C "$sm_dir" rev-parse --show-prefix </dev/null) || return 1
+      [[ -z "$inner" ]] || return 1
+      sm_status=$(worktree_status "$sm_dir") || return 1
+      if [[ -n "$sm_status" ]]; then
+        printf ' M %s\n' "$path"
+      fi
+    done
   else
     read_worktree "$wt_path" status --porcelain --untracked-files=all
   fi
@@ -724,6 +761,56 @@ add_held_module_gitdirs() {
   done <<<"$listing"
 }
 
+# Prints one ignored-file status line per ignored entry in checkout $1 that
+# survives removing `simulated_removed_paths` (including build output with
+# CACHEDIR.TAG, since submodule content is never saved). Fails closed when the
+# listing cannot be read.
+list_simulated_surviving_ignored() {
+  local repo=$1
+  local listing ig_path
+  listing=$(
+    read_worktree "$repo" ls-files --others --ignored --exclude-standard -z -- . |
+      tr '\0' '\001'
+  ) || return 1
+  while IFS= read -r -d $'\001' ig_path; do
+    if [[ -L "$repo/${ig_path%/}" ]] || ! is_under_simulated_removed "$repo/${ig_path%/}"; then
+      printf '!! %s\n' "$ig_path"
+    fi
+  done <<<"$listing"
+}
+
+# Porcelain status of populated submodule $1 (including untracked and ignored
+# files). During dry run, simulates any contained removable worktrees as
+# already gone from disk, keeping staged diffs, tracked deletions under those
+# paths, surviving ignored entries, and nested submodule commit changes (nested
+# submodule working trees are checked by the recursive `add_held_submodules`
+# call).
+submodule_status() {
+  local dir=$1
+  local base=""
+  local -a sim_removed_excludes=()
+  local -a sim_removed_includes=()
+  collect_simulated_removed_excludes "$dir"
+  if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
+    read_worktree "$dir" status --porcelain --untracked-files=all \
+      --ignore-submodules=dirty -- . "${sim_removed_excludes[@]}" || return 1
+    if read_worktree "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+      base="HEAD"
+    elif read_worktree "$dir" symbolic-ref -q HEAD >/dev/null 2>&1; then
+      base=$(read_worktree "$dir" hash-object -t tree /dev/null) || return 1
+    else
+      return 1
+    fi
+    read_worktree "$dir" diff-index --cached --name-status --ita-invisible-in-index \
+      "$base" -- "${sim_removed_includes[@]}" || return 1
+    list_simulated_removed_index_deletions "$dir" "${sim_removed_includes[@]}" || return 1
+    list_simulated_surviving_ignored "$dir" || return 1
+  else
+    read_worktree "$dir" status --porcelain --untracked-files=all \
+      --ignored --ignore-submodules=none
+  fi
+}
+
 # Appends to held_submodules the submodules of checkout $1, nested ones
 # included, that hold something removal would destroy and no patch or archive
 # here saves: modified, untracked or ignored files, commits no remote-tracking
@@ -736,6 +823,7 @@ add_held_submodules() {
   local prefix=$2
   local wt_root=${3:-$1}
   local listing entry path last="" dir inner mod_git_dir files commits repo_git_dir
+  local unpop_listing unpop_entry
   if [[ -z "$prefix" ]]; then
     checked_module_gitdirs=()
   fi
@@ -750,11 +838,24 @@ add_held_submodules() {
     [[ -d "$dir" && ! -L "$dir" ]] || continue
     is_under_simulated_removed "$dir" && continue
     if [[ ! -e "$dir/.git" ]]; then
-      if ! files=$(ls -A "$dir"); then
-        warn "failed to read submodule: $wt_root/$prefix$path"
-        return 1
+      if [[ "${#simulated_removed_paths[@]}" -gt 0 ]]; then
+        if ! unpop_listing=$(find "$dir" -mindepth 1 -maxdepth 1 -print0 | tr '\0' '\001'); then
+          warn "failed to read submodule: $wt_root/$prefix$path"
+          return 1
+        fi
+        while IFS= read -r -d $'\001' unpop_entry; do
+          if [[ -L "$unpop_entry" ]] || ! is_under_simulated_removed "$unpop_entry"; then
+            record_held_submodule "$prefix$path"
+            break
+          fi
+        done <<<"$unpop_listing"
+      else
+        if ! files=$(ls -A "$dir"); then
+          warn "failed to read submodule: $wt_root/$prefix$path"
+          return 1
+        fi
+        [[ -z "$files" ]] || record_held_submodule "$prefix$path"
       fi
-      [[ -z "$files" ]] || record_held_submodule "$prefix$path"
       continue
     fi
     # A broken .git can make Git answer for the enclosing repository instead.
@@ -769,8 +870,7 @@ add_held_submodules() {
     mod_git_dir=${mod_git_dir%$'\001'}
     mod_git_dir=${mod_git_dir%$'\n'}
     hidden_edits=()
-    if ! files=$(read_worktree "$dir" status --porcelain --untracked-files=all \
-      --ignored --ignore-submodules=none) ||
+    if ! files=$(submodule_status "$dir") ||
       ! commits=$(check_module_gitdir_commits "$mod_git_dir") ||
       ! list_hidden_edits "$dir"; then
       warn "failed to read submodule: $wt_root/$prefix$path"
@@ -1447,6 +1547,24 @@ is_under_simulated_removed() {
   local removed
   for removed in ${simulated_removed_paths[@]+"${simulated_removed_paths[@]}"}; do
     if worktree_contains_path "$removed" "$path"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# True when any path in `simulated_removed_paths` lies strictly inside $1.
+# Always false during --confirm, where `simulated_removed_paths` stays empty.
+has_simulated_removed_inside() {
+  local dir=$1
+  local dir_real removed removed_real
+  [[ "${#simulated_removed_paths[@]}" -gt 0 ]] || return 1
+  dir_real=$(real_or_parent_path "$dir")
+  dir_real=${dir_real%$'\001'}
+  for removed in "${simulated_removed_paths[@]}"; do
+    removed_real=$(real_or_parent_path "$removed")
+    removed_real=${removed_real%$'\001'}
+    if [[ "$removed_real" == "${dir_real%/}/"* ]]; then
       return 0
     fi
   done

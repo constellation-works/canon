@@ -5267,3 +5267,373 @@ fn dry_run_marks_branches_held_by_a_rebase_or_bisect_in_a_checkout_that_stays() 
         );
     }
 }
+
+#[test]
+fn dry_run_ignores_removable_inner_worktrees_inside_submodules() {
+    const FILE_OK: &str = "protocol.file.allow=always";
+    let fixture = setup_repo_fixture();
+    let leaf_source = submodule_source(&fixture, "sub-leaf-source");
+    let outer_source = submodule_source(&fixture, "sub-outer-source");
+    write_below(&outer_source, "tracked/item.txt", "tracked in submodule\n");
+    git_in(&fixture.temp, &outer_source, &["add", "tracked/item.txt"]);
+    git_in(
+        &fixture.temp,
+        &outer_source,
+        &["commit", "-q", "-m", "track directory in submodule"],
+    );
+    add_submodule(&fixture, &outer_source, &leaf_source);
+
+    // Put submodule `m` (with nested submodule `m/m`) on `agent-main` so outer
+    // worktrees branched from `agent-main` start merged.
+    add_submodule(&fixture, &fixture.wt_agent, &outer_source);
+
+    let add_wt = |path: &Path, branch: &str, base: &str| {
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                base,
+            ],
+        );
+    };
+    let populate_submodules = |wt: &Path| {
+        git_in(
+            &fixture.temp,
+            wt,
+            &[
+                "-c",
+                FILE_OK,
+                "submodule",
+                "update",
+                "-q",
+                "--init",
+                "--recursive",
+            ],
+        );
+        for sub in [wt.join("m"), wt.join("m/m")] {
+            let exclude = git_in(
+                &fixture.temp,
+                &sub,
+                &["rev-parse", "--git-path", "info/exclude"],
+            );
+            let exclude = String::from_utf8(exclude.stdout).unwrap();
+            write_below(&sub, exclude.trim(), "ign/\n*.local\n");
+        }
+    };
+
+    // 1. Populated submodule whose only content is a removable inner worktree.
+    let outer_direct = fixture.temp.elsewhere("a-outer-direct");
+    add_wt(&outer_direct, "outer-direct", "refs/heads/agent-main");
+    populate_submodules(&outer_direct);
+    let inner_direct = outer_direct.join("m/in");
+    add_wt(&inner_direct, "inner-direct", "refs/heads/main");
+
+    // 2. Removable inner worktree inside an ignored directory of a populated submodule.
+    let outer_ign_dir = fixture.temp.elsewhere("b-outer-ign-dir");
+    add_wt(&outer_ign_dir, "outer-ign-dir", "refs/heads/agent-main");
+    populate_submodules(&outer_ign_dir);
+    let inner_ign_dir = outer_ign_dir.join("m/ign/in");
+    add_wt(&inner_ign_dir, "inner-ign-dir", "refs/heads/main");
+
+    // 3. Removable inner worktree inside a nested submodule (`m/m/in`).
+    let outer_nested = fixture.temp.elsewhere("c-outer-nested");
+    add_wt(&outer_nested, "outer-nested", "refs/heads/agent-main");
+    populate_submodules(&outer_nested);
+    let inner_nested = outer_nested.join("m/m/in");
+    add_wt(&inner_nested, "inner-nested", "refs/heads/main");
+
+    // 4. Removable inner worktree inside an unpopulated submodule (`m/in`).
+    let outer_unpop = fixture.temp.elsewhere("d-outer-unpop");
+    add_wt(&outer_unpop, "outer-unpop", "refs/heads/agent-main");
+    let inner_unpop = outer_unpop.join("m/in");
+    add_wt(&inner_unpop, "inner-unpop", "refs/heads/main");
+
+    // 5. Control: populated submodule with removable inner worktree + untracked file.
+    let outer_untracked = fixture.temp.elsewhere("e-outer-untracked");
+    add_wt(&outer_untracked, "outer-untracked", "refs/heads/agent-main");
+    populate_submodules(&outer_untracked);
+    let inner_untracked = outer_untracked.join("m/in");
+    add_wt(&inner_untracked, "inner-untracked", "refs/heads/main");
+    write_below(&outer_untracked, "m/extra.txt", "keep me\n");
+
+    // 6. Control: populated submodule with removable inner worktree + ignored file.
+    let outer_ignored = fixture.temp.elsewhere("f-outer-ignored");
+    add_wt(&outer_ignored, "outer-ignored", "refs/heads/agent-main");
+    populate_submodules(&outer_ignored);
+    let inner_ignored = outer_ignored.join("m/ign/in");
+    add_wt(&inner_ignored, "inner-ignored", "refs/heads/main");
+    write_below(&outer_ignored, "m/ign/secret.local", "keep ignored\n");
+
+    // 7. Control: removable inner worktree replacing a tracked directory in the submodule.
+    let outer_replaced = fixture.temp.elsewhere("g-outer-replaced");
+    add_wt(&outer_replaced, "outer-replaced", "refs/heads/agent-main");
+    populate_submodules(&outer_replaced);
+    fs::remove_dir_all(outer_replaced.join("m/tracked")).unwrap();
+    let inner_replaced = outer_replaced.join("m/tracked");
+    add_wt(&inner_replaced, "inner-replaced", "refs/heads/main");
+
+    // 8. Control: populated submodule with removable inner worktree + unpushed commit.
+    let outer_unpushed = fixture.temp.elsewhere("h-outer-unpushed");
+    add_wt(&outer_unpushed, "outer-unpushed", "refs/heads/agent-main");
+    populate_submodules(&outer_unpushed);
+    commit_file(
+        &fixture.temp,
+        &outer_unpushed.join("m"),
+        "f",
+        "local submodule commit\n",
+        "local unpushed",
+    );
+    let inner_unpushed = outer_unpushed.join("m/in");
+    add_wt(&inner_unpushed, "inner-unpushed", "refs/heads/main");
+
+    // 9. Control: populated submodule holding a contained worktree kept by --confirm (locked).
+    let outer_locked = fixture.temp.elsewhere("i-outer-locked");
+    add_wt(&outer_locked, "outer-locked", "refs/heads/agent-main");
+    populate_submodules(&outer_locked);
+    let inner_locked = outer_locked.join("m/in");
+    add_wt(&inner_locked, "inner-locked", "refs/heads/main");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", inner_locked.to_str().unwrap()],
+    );
+
+    // 10. Control: unpopulated submodule with removable inner worktree + stray file.
+    let outer_unpop_stray = fixture.temp.elsewhere("j-outer-unpop-stray");
+    add_wt(
+        &outer_unpop_stray,
+        "outer-unpop-stray",
+        "refs/heads/agent-main",
+    );
+    let inner_unpop_stray = outer_unpop_stray.join("m/in");
+    add_wt(&inner_unpop_stray, "inner-unpop-stray", "refs/heads/main");
+    write_below(&outer_unpop_stray, "m/stray.txt", "stray\n");
+
+    let branches_before = list_branches(&fixture.temp, &fixture.primary);
+    let worktrees_before = list_worktree_paths(&fixture.temp, &fixture.primary);
+    let watched_indexes: Vec<(PathBuf, Vec<u8>)> = [
+        outer_direct.clone(),
+        outer_direct.join("m"),
+        outer_direct.join("m/m"),
+        inner_direct.clone(),
+        outer_ign_dir.clone(),
+        outer_ign_dir.join("m"),
+        outer_nested.clone(),
+        outer_nested.join("m"),
+        outer_nested.join("m/m"),
+        outer_unpop.clone(),
+        outer_untracked.clone(),
+        outer_ignored.clone(),
+        outer_replaced.clone(),
+        outer_unpushed.clone(),
+        outer_locked.clone(),
+        outer_unpop_stray.clone(),
+    ]
+    .iter()
+    .map(|dir| {
+        let idx = index_file(&fixture.temp, dir);
+        let bytes = fs::read(&idx).unwrap();
+        (idx, bytes)
+    })
+    .collect();
+
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert_eq!(dry.status.code(), Some(0), "{dry_stderr}");
+    assert!(
+        dry_stderr.is_empty(),
+        "unexpected dry-run stderr:\n{dry_stderr}"
+    );
+
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    let line_for = |path: &Path| {
+        let canon = path.canonicalize().unwrap();
+        let prefix = format!("  {}  ", canon.display());
+        plan.lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing dry-run line {prefix:?} in:\n{plan}"))
+    };
+
+    for clean_wt in [
+        &outer_direct,
+        &inner_direct,
+        &outer_ign_dir,
+        &inner_ign_dir,
+        &outer_nested,
+        &inner_nested,
+        &outer_unpop,
+        &inner_unpop,
+        &inner_untracked,
+        &inner_ignored,
+        &inner_replaced,
+        &inner_unpushed,
+        &inner_unpop_stray,
+    ] {
+        let line = line_for(clean_wt);
+        assert!(
+            line.contains("[clean]"),
+            "expected [clean] on dry-run line for {}: {line}",
+            clean_wt.display()
+        );
+    }
+
+    for (kept_wt, required_marks) in [
+        (&outer_untracked, &["DIRTY", "SUBMODULE"][..]),
+        (&outer_ignored, &["SUBMODULE"][..]),
+        (&outer_replaced, &["DIRTY", "SUBMODULE"][..]),
+        (&outer_unpushed, &["SUBMODULE"][..]),
+        (&outer_locked, &["SUBMODULE", "CONTAINS_KEPT"][..]),
+        (&inner_locked, &["LOCKED"][..]),
+        (&outer_unpop_stray, &["SUBMODULE"][..]),
+    ] {
+        let line = line_for(kept_wt);
+        for mark in required_marks {
+            assert!(
+                line.contains(mark),
+                "expected {mark} on dry-run line for {}: {line}",
+                kept_wt.display()
+            );
+        }
+        assert!(!line.contains("[clean]"), "{line}");
+    }
+    assert!(
+        !line_for(&outer_ignored).contains("DIRTY"),
+        "ignored-only submodule unexpectedly marked DIRTY: {}",
+        line_for(&outer_ignored)
+    );
+
+    for (branch, marks) in [
+        ("outer-direct", "merged"),
+        ("inner-direct", "merged"),
+        ("outer-ign-dir", "merged"),
+        ("inner-ign-dir", "merged"),
+        ("outer-nested", "merged"),
+        ("inner-nested", "merged"),
+        ("outer-unpop", "merged"),
+        ("inner-unpop", "merged"),
+        ("outer-untracked", "merged, IN_KEPT_WORKTREE"),
+        ("inner-untracked", "merged"),
+        ("outer-ignored", "merged, IN_KEPT_WORKTREE"),
+        ("inner-ignored", "merged"),
+        ("outer-replaced", "merged, IN_KEPT_WORKTREE"),
+        ("inner-replaced", "merged"),
+        ("outer-unpushed", "merged, IN_KEPT_WORKTREE"),
+        ("inner-unpushed", "merged"),
+        ("outer-locked", "merged, IN_KEPT_WORKTREE"),
+        ("inner-locked", "merged, IN_KEPT_WORKTREE"),
+        ("outer-unpop-stray", "merged, IN_KEPT_WORKTREE"),
+        ("inner-unpop-stray", "merged"),
+    ] {
+        let expected = format!("  {branch}  [{marks}]");
+        assert!(
+            plan.lines().any(|line| line == expected),
+            "missing dry-run branch line {expected:?} in:\n{plan}"
+        );
+    }
+
+    // Dry run changed nothing on disk, in Git refs, in indexes, or in TMPDIR.
+    assert_eq!(
+        branches_before,
+        list_branches(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(
+        worktrees_before,
+        list_worktree_paths(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(fs::read_dir(&fixture.tmpdir).unwrap().count(), 0);
+    for (idx, before) in watched_indexes {
+        assert_eq!(
+            fs::read(&idx).unwrap(),
+            before,
+            "dry run modified index {}",
+            idx.display()
+        );
+    }
+
+    // --confirm matches the dry run: removes every removable pair and every
+    // removable inner worktree, while keeping every held outer worktree and
+    // the locked inner worktree.
+    let confirm = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let confirm_stderr = String::from_utf8_lossy(&confirm.stderr);
+    assert_eq!(confirm.status.code(), Some(1), "{confirm_stderr}");
+
+    for removed in [
+        &outer_direct,
+        &inner_direct,
+        &outer_ign_dir,
+        &inner_ign_dir,
+        &outer_nested,
+        &inner_nested,
+        &outer_unpop,
+        &inner_unpop,
+        &inner_untracked,
+        &inner_ignored,
+        &inner_replaced,
+        &inner_unpushed,
+        &inner_unpop_stray,
+    ] {
+        assert!(
+            !removed.exists(),
+            "{} was not removed:\n{confirm_stderr}",
+            removed.display()
+        );
+    }
+
+    for kept in [
+        &outer_untracked,
+        &outer_ignored,
+        &outer_replaced,
+        &outer_unpushed,
+        &outer_locked,
+        &inner_locked,
+        &outer_unpop_stray,
+    ] {
+        assert!(
+            kept.is_dir(),
+            "{} was wrongly removed:\n{confirm_stderr}",
+            kept.display()
+        );
+    }
+
+    let branches_after = list_branches(&fixture.temp, &fixture.primary);
+    for gone_branch in [
+        "outer-direct",
+        "inner-direct",
+        "outer-ign-dir",
+        "inner-ign-dir",
+        "outer-nested",
+        "inner-nested",
+        "outer-unpop",
+        "inner-unpop",
+        "inner-untracked",
+        "inner-ignored",
+        "inner-replaced",
+        "inner-unpushed",
+        "inner-unpop-stray",
+    ] {
+        assert!(
+            !branches_after.iter().any(|name| name == gone_branch),
+            "{gone_branch} was not deleted: {branches_after:?}"
+        );
+    }
+    for kept_branch in [
+        "outer-untracked",
+        "outer-ignored",
+        "outer-replaced",
+        "outer-unpushed",
+        "outer-locked",
+        "inner-locked",
+        "outer-unpop-stray",
+    ] {
+        assert!(
+            branches_after.iter().any(|name| name == kept_branch),
+            "{kept_branch} was wrongly deleted: {branches_after:?}"
+        );
+    }
+}
