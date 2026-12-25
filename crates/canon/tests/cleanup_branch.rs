@@ -2952,3 +2952,151 @@ fn nested_worktree_with_missing_git_file_keeps_outer_and_inner_on_confirm() {
     );
     assert!(!fixture.wt_merged.exists(), "{stderr}");
 }
+
+#[test]
+fn confirm_keeps_a_worktree_containing_the_invoking_checkout() {
+    let fixture = setup_repo_fixture();
+    // The invoking checkout lies in an ignored directory of a selected worktree.
+    ignore(&fixture, "ig/\n");
+    let outer = fixture.temp.elsewhere("wt-outer");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            outer.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let invoking = outer.join("ig/invoking");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "nested-invoking",
+            invoking.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    fs::write(invoking.join("keep.txt"), "keep invoking\n").unwrap();
+    let outer_canon = outer.canonicalize().unwrap();
+    let invoking_canon = invoking.canonicalize().unwrap();
+    let invoking_gitdir = worktree_git_dir(&fixture.temp, &invoking);
+
+    let dry = run_cleanup(&fixture, &invoking, &[]);
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    let outer_line = plan
+        .lines()
+        .find(|line| line.starts_with(&format!("  {}  ", outer_canon.display())))
+        .unwrap_or_else(|| panic!("outer worktree is not listed:\n{plan}"));
+    assert!(outer_line.contains("CONTAINS_INVOKING"), "{outer_line}");
+    assert!(!outer_line.contains("[clean]"), "{outer_line}");
+
+    let out = run_cleanup(&fixture, &invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(outer.is_dir(), "outer worktree was deleted: {stderr}");
+    assert!(
+        stderr.contains(&format!("keeping: {}", outer_canon.display())),
+        "outer worktree was not reported as kept:\n{stderr}"
+    );
+    assert!(
+        invoking_gitdir.is_dir(),
+        "invoking admin gitdir was pruned: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(invoking.join("keep.txt")).unwrap(),
+        "keep invoking\n"
+    );
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(registered.contains(&outer_canon), "{registered:?}");
+    assert!(registered.contains(&invoking_canon), "{registered:?}");
+    // Control: an unrelated selected worktree is still removed.
+    assert!(!fixture.wt_merged.exists(), "{stderr}");
+}
+
+#[test]
+fn confirm_keeps_a_worktree_containing_an_agent_main_checkout() {
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "ig/\n");
+    // A branch can be checked out in one worktree only, so the fixture's
+    // agent-main checkout is removed and recreated under the ignored directory.
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "remove", fixture.wt_agent.to_str().unwrap()],
+    );
+    let outer = fixture.temp.elsewhere("wt-outer");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            outer.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let protected = outer.join("ig/protected");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            protected.to_str().unwrap(),
+            "agent-main",
+        ],
+    );
+    // Full ref: `--short` would print `heads/agent-main`, since the fixture tags agent-main too.
+    let head = git_in(&fixture.temp, &protected, &["symbolic-ref", "HEAD"]);
+    assert_eq!(
+        String::from_utf8(head.stdout).unwrap().trim(),
+        "refs/heads/agent-main"
+    );
+    fs::write(protected.join("keep.txt"), "keep protected\n").unwrap();
+    let outer_canon = outer.canonicalize().unwrap();
+    let protected_canon = protected.canonicalize().unwrap();
+    let protected_gitdir = worktree_git_dir(&fixture.temp, &protected);
+
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    let outer_line = plan
+        .lines()
+        .find(|line| line.starts_with(&format!("  {}  ", outer_canon.display())))
+        .unwrap_or_else(|| panic!("outer worktree is not listed:\n{plan}"));
+    assert!(outer_line.contains("CONTAINS_PROTECTED"), "{outer_line}");
+    assert!(!outer_line.contains("[clean]"), "{outer_line}");
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(outer.is_dir(), "outer worktree was deleted: {stderr}");
+    assert!(
+        stderr.contains(&format!("keeping: {}", outer_canon.display())),
+        "outer worktree was not reported as kept:\n{stderr}"
+    );
+    assert!(
+        protected_gitdir.is_dir(),
+        "agent-main admin gitdir was pruned: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(protected.join("keep.txt")).unwrap(),
+        "keep protected\n"
+    );
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    assert!(registered.contains(&outer_canon), "{registered:?}");
+    assert!(registered.contains(&protected_canon), "{registered:?}");
+    // Control: an unrelated selected worktree is still removed.
+    assert!(!fixture.wt_merged.exists(), "{stderr}");
+}
