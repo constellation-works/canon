@@ -288,16 +288,64 @@ read_worktree() {
   return "$rc"
 }
 
+# Prints one status line per index entry of worktree $1 under literal
+# pathspecs $2.. that will appear as a working-tree deletion (or unmerged
+# entry) once those simulated-removed directories are gone from disk. Skips
+# entries whose skip-worktree or assume-unchanged bit hides absence from
+# `git status` and `git diff-files` (checked separately by `list_hidden_edits`).
+# Fails closed when the index cannot be read.
+list_simulated_removed_index_deletions() {
+  local wt_path=$1
+  shift
+  local listing entry meta tag stage path
+  listing=$(
+    read_worktree "$wt_path" -c advice.sparseIndexExpanded=false \
+      ls-files -v --stage -z -- "$@" |
+      tr '\0' '\001'
+  ) || return 1
+  while IFS= read -r -d $'\001' entry; do
+    meta=${entry%%$'\t'*}
+    path=${entry#*$'\t'}
+    tag=${meta%% *}
+    stage=${meta##* }
+    if [[ "$stage" != "0" ]]; then
+      printf 'U  %s\n' "$path"
+      continue
+    fi
+    case "$tag" in
+      S | s | [abcdefghijklmnopqrstuvwxyz])
+        continue
+        ;;
+      *)
+        printf ' D %s\n' "$path"
+        ;;
+    esac
+  done <<<"$listing"
+}
+
 # Porcelain status of a worktree, used as its dirty marker. Untracked files are
 # always listed: `--untracked-files=all` overrides a user's
 # status.showUntrackedFiles=no, which would otherwise hide them from the gates.
-# During dry run, excludes contained worktrees already simulated as removed.
+# During dry run, simulates each contained removable worktree as already gone
+# from disk: paths outside those directories come from `git status`, while
+# paths at or below them keep their staged diffs and missing tracked entries.
 worktree_status() {
   local wt_path=$1
+  local base=""
   local -a sim_removed_excludes=()
+  local -a sim_removed_includes=()
   collect_simulated_removed_excludes "$wt_path"
   if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
-    read_worktree "$wt_path" status --porcelain --untracked-files=all -- . "${sim_removed_excludes[@]}"
+    read_worktree "$wt_path" status --porcelain --untracked-files=all -- . "${sim_removed_excludes[@]}" || return 1
+    if read_worktree "$wt_path" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+      base="HEAD"
+    elif read_worktree "$wt_path" symbolic-ref -q HEAD >/dev/null 2>&1; then
+      base=$(read_worktree "$wt_path" hash-object -t tree /dev/null) || return 1
+    else
+      return 1
+    fi
+    read_worktree "$wt_path" diff-index --cached --name-status --ita-invisible-in-index "$base" -- "${sim_removed_includes[@]}" || return 1
+    list_simulated_removed_index_deletions "$wt_path" "${sim_removed_includes[@]}" || return 1
   else
     read_worktree "$wt_path" status --porcelain --untracked-files=all
   fi
@@ -377,6 +425,16 @@ list_hidden_edits() {
     fi
 
     file="$repo/$path"
+    if is_under_simulated_removed "$file"; then
+      if [[ "$is_skip_worktree" -eq 1 ]]; then
+        continue
+      fi
+      if [[ "$path" != "$last_hidden" ]]; then
+        hidden_edits+=("$path")
+        last_hidden=$path
+      fi
+      continue
+    fi
     if [[ ! -e "$file" && ! -L "$file" ]]; then
       # Distinguish truly absent paths from EACCES on an ancestor directory.
       if [[ "$path" == */* ]]; then
@@ -686,6 +744,7 @@ add_held_submodules() {
     last=$path
     dir="$repo/$path"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
+    is_under_simulated_removed "$dir" && continue
     if [[ ! -e "$dir/.git" ]]; then
       if ! files=$(ls -A "$dir"); then
         warn "failed to read submodule: $wt_root/$prefix$path"
@@ -840,17 +899,33 @@ save_worktree_patch() {
     --no-ext-diff --no-textconv --no-color --binary
   )
 
+  local -a sim_removed_excludes=()
+  local -a sim_removed_includes=()
+  local sim_deleted_tracked=0
+  local sim_deletions=""
+  collect_simulated_removed_excludes "$wt_path"
+
   if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-index -p --ita-invisible-in-index "${diff_flags[@]}" --cached "$base" >"$staged_patch_file"; then
     return 1
   fi
 
-  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" >"$patch_file"; then
-    return 1
+  if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
+    if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" -- . "${sim_removed_excludes[@]}" >"$patch_file"; then
+      return 1
+    fi
+    if ! sim_deletions=$(list_simulated_removed_index_deletions "$wt_path" "${sim_removed_includes[@]}"); then
+      return 1
+    fi
+    if [[ -n "$sim_deletions" ]]; then
+      sim_deleted_tracked=1
+    fi
+  else
+    if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" >"$patch_file"; then
+      return 1
+    fi
   fi
 
   local untracked_list="$tmp_dir/untracked"
-  local -a sim_removed_excludes=()
-  collect_simulated_removed_excludes "$wt_path"
   if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
     if ! read_worktree "$wt_path" ls-files --others --exclude-standard -z -- . "${sim_removed_excludes[@]}" >"$untracked_list"; then
       return 1
@@ -886,7 +961,7 @@ save_worktree_patch() {
     cat "$one_patch" >>"$patch_file"
   done <"$untracked_list"
 
-  [[ -s "$staged_patch_file" || -s "$patch_file" ]]
+  [[ -s "$staged_patch_file" || -s "$patch_file" || "$sim_deleted_tracked" -eq 1 ]]
 }
 
 # Pin $2 (a commit) under the recovery namespace as $1 so the tip outlives the
@@ -1374,13 +1449,15 @@ is_under_simulated_removed() {
   return 1
 }
 
-# Populates `sim_removed_excludes` with Git exclude pathspecs for every path in
-# `simulated_removed_paths` that lies strictly inside worktree $1. Always empty
-# during --confirm, where `simulated_removed_paths` stays empty.
+# Populates `sim_removed_excludes` with Git exclude pathspecs and
+# `sim_removed_includes` with matching literal include pathspecs for every path
+# in `simulated_removed_paths` that lies strictly inside worktree $1. Both stay
+# empty during --confirm, where `simulated_removed_paths` stays empty.
 collect_simulated_removed_excludes() {
   local wt_path=$1
   local wt_real removed removed_real rel
   sim_removed_excludes=()
+  sim_removed_includes=()
   [[ "${#simulated_removed_paths[@]}" -gt 0 ]] || return 0
   wt_real=$(real_or_parent_path "$wt_path")
   wt_real=${wt_real%$'\001'}
@@ -1390,6 +1467,7 @@ collect_simulated_removed_excludes() {
     if [[ "$removed_real" == "${wt_real%/}/"* ]]; then
       rel=${removed_real#"${wt_real%/}/"}
       sim_removed_excludes+=(":(exclude,literal)$rel")
+      sim_removed_includes+=(":(literal)$rel")
     fi
   done
 }
