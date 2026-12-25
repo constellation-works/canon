@@ -930,6 +930,220 @@ fn confirm_preserves_staged_only_worktree_in_index() {
 }
 
 #[test]
+fn confirm_preserves_intent_to_add_files_without_duplicating_them_in_staged_patch() {
+    let fixture = setup_repo_fixture();
+    let wt_alone = &fixture.wt_dirty;
+
+    // Worktree 1: intent-to-add file with content alone.
+    git_in(&fixture.temp, wt_alone, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt_alone.join("untracked.txt")).unwrap();
+    let alone_base = head_rev(&fixture.temp, wt_alone);
+    fs::write(wt_alone.join("n.txt"), "new content\n").unwrap();
+    git_in(&fixture.temp, wt_alone, &["add", "-N", "n.txt"]);
+    make_stat_stale(&fixture.temp, wt_alone);
+
+    // Worktree 2: intent-to-add file beside a staged edit, an unstaged edit, and an untracked file.
+    let wt_mixed = fixture.temp.elsewhere("wt-ita-mixed");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "ita-mixed",
+            wt_mixed.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &wt_mixed,
+        "unstaged.txt",
+        "u1\n",
+        "add unstaged",
+    );
+    let mixed_base = head_rev(&fixture.temp, &wt_mixed);
+    fs::write(wt_mixed.join("README.md"), "staged edit\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["add", "README.md"]);
+    fs::write(wt_mixed.join("n.txt"), "new content\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["add", "-N", "n.txt"]);
+    fs::write(wt_mixed.join("unstaged.txt"), "u2\n").unwrap();
+    fs::write(wt_mixed.join("untracked.txt"), "brand new file\n").unwrap();
+    make_stat_stale(&fixture.temp, &wt_mixed);
+
+    let indexes_before = [wt_alone, &wt_mixed].map(|dir| {
+        let idx = index_file(&fixture.temp, dir);
+        let bytes = fs::read(&idx).unwrap();
+        (idx, bytes)
+    });
+
+    // Dry run marks both DIRTY (not UNSAVABLE) and leaves their indexes untouched.
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert_eq!(dry.status.code(), Some(0), "{dry_stderr}");
+    let dry_stdout = String::from_utf8_lossy(&dry.stdout);
+    for hint in ["wt-dirty", "wt-ita-mixed"] {
+        let line = dry_stdout
+            .lines()
+            .find(|line| line.contains(hint))
+            .unwrap_or_else(|| panic!("missing {hint} line in:\n{dry_stdout}"));
+        assert!(line.contains("DIRTY"), "{line}");
+        assert!(!line.contains("UNSAVABLE"), "{line}");
+    }
+    for (idx, before) in &indexes_before {
+        assert_eq!(
+            &fs::read(idx).unwrap(),
+            before,
+            "dry run rewrote index {}",
+            idx.display()
+        );
+    }
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!wt_alone.exists());
+    assert!(!wt_mixed.exists());
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    // Alone: only a .patch is saved (no empty .staged.patch), and it restores n.txt.
+    assert!(
+        !stdout.lines().any(|line| {
+            line.starts_with("Saved dirty worktree staged patch: ") && line.contains("wt-dirty")
+        }),
+        "intent-to-add alone should not save a .staged.patch:\n{stdout}"
+    );
+    let alone_patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-dirty");
+    assert_eq!(
+        reported_base(&stdout, "Saved dirty worktree patch: ", "wt-dirty"),
+        alone_base
+    );
+    let verify_alone = restore_detached(&fixture, "verify-ita-alone", &alone_base);
+    git_in(
+        &fixture.temp,
+        &verify_alone,
+        &["apply", alone_patch.to_str().unwrap()],
+    );
+    assert_eq!(
+        fs::read_to_string(verify_alone.join("n.txt")).unwrap(),
+        "new content\n"
+    );
+    assert!(
+        git_in(&fixture.temp, &verify_alone, &["ls-files", "n.txt"])
+            .stdout
+            .is_empty(),
+        "n.txt should not be tracked after applying .patch"
+    );
+
+    // Mixed: applying .staged.patch with --index and then .patch succeeds and restores all files.
+    let mixed_staged = reported_patch_for(
+        &stdout,
+        "Saved dirty worktree staged patch: ",
+        "wt-ita-mixed",
+    );
+    let mixed_patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-ita-mixed");
+    assert_eq!(
+        reported_base(
+            &stdout,
+            "Saved dirty worktree staged patch: ",
+            "wt-ita-mixed"
+        ),
+        mixed_base
+    );
+    let verify_mixed = restore_detached(&fixture, "verify-ita-mixed", &mixed_base);
+    git_in(
+        &fixture.temp,
+        &verify_mixed,
+        &["apply", "--index", mixed_staged.to_str().unwrap()],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_mixed,
+        &["apply", mixed_patch.to_str().unwrap()],
+    );
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_mixed, "README.md"),
+        "staged edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("README.md")).unwrap(),
+        "staged edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("n.txt")).unwrap(),
+        "new content\n"
+    );
+    assert!(
+        git_in(&fixture.temp, &verify_mixed, &["ls-files", "n.txt"])
+            .stdout
+            .is_empty(),
+        "n.txt should not be tracked after applying .staged.patch then .patch"
+    );
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_mixed, "unstaged.txt"),
+        "u1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("unstaged.txt")).unwrap(),
+        "u2\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("untracked.txt")).unwrap(),
+        "brand new file\n"
+    );
+    assert!(
+        git_in(&fixture.temp, &verify_mixed, &["ls-files", "untracked.txt"])
+            .stdout
+            .is_empty(),
+        "untracked.txt should not be tracked"
+    );
+
+    // Also confirm --confirm does not rewrite a worktree's index while computing
+    // patches: force save_worktree_ignored to fail after save_worktree_patch runs
+    // so the worktree stays on disk for inspection.
+    let kept_fixture = setup_repo_fixture();
+    ignore(&kept_fixture, "*.local\n");
+    let wt_kept = &kept_fixture.wt_dirty;
+    git_in(
+        &kept_fixture.temp,
+        wt_kept,
+        &["reset", "--hard", "-q", "HEAD"],
+    );
+    fs::remove_file(wt_kept.join("untracked.txt")).unwrap();
+    fs::write(wt_kept.join("n.txt"), "new content\n").unwrap();
+    git_in(&kept_fixture.temp, wt_kept, &["add", "-N", "n.txt"]);
+    fs::write(wt_kept.join("big.local"), vec![b'x'; 200]).unwrap();
+    make_stat_stale(&kept_fixture.temp, wt_kept);
+    let kept_idx = index_file(&kept_fixture.temp, wt_kept);
+    let kept_idx_before = fs::read(&kept_idx).unwrap();
+
+    let kept_out = kept_fixture
+        .temp
+        .command(&kept_fixture.script)
+        .arg("--confirm")
+        .current_dir(&kept_fixture.wt_invoking)
+        .env("TMPDIR", &kept_fixture.tmpdir)
+        .env("CLEANUP_BRANCHES_IGNORED_MAX_BYTES", "100")
+        .output_with_deadline()
+        .unwrap();
+    assert_eq!(
+        kept_out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&kept_out.stderr)
+    );
+    assert!(wt_kept.exists());
+    assert_eq!(
+        fs::read(&kept_idx).unwrap(),
+        kept_idx_before,
+        "--confirm rewrote the worktree index while computing patches"
+    );
+}
+
+#[test]
 fn unmerged_worktree_cannot_be_saved_and_is_kept_on_confirm() {
     let fixture = setup_repo_fixture();
     let wt = &fixture.wt_dirty;

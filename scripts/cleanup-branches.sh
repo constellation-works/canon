@@ -830,7 +830,9 @@ save_worktree_patch() {
   # Saved patches must apply with `git apply`: pin prefixes, and disable
   # colour codes, textconv and external diff drivers from the user's config.
   # Use plumbing `diff-index`/`diff-files` for index and working-tree diffs so
-  # neither dry run nor --confirm refreshes or rewrites the worktree's index.
+  # neither dry run nor --confirm refreshes or rewrites the worktree's index,
+  # and pass `--ita-invisible-in-index` so `git add -N` entries appear only as
+  # new files in the working-tree patch (not empty new files in both).
   local -a diff_cfg=(
     -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false
   )
@@ -838,11 +840,11 @@ save_worktree_patch() {
     --no-ext-diff --no-textconv --no-color --binary
   )
 
-  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-index -p "${diff_flags[@]}" --cached "$base" >"$staged_patch_file"; then
+  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-index -p --ita-invisible-in-index "${diff_flags[@]}" --cached "$base" >"$staged_patch_file"; then
     return 1
   fi
 
-  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p "${diff_flags[@]}" >"$patch_file"; then
+  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" >"$patch_file"; then
     return 1
   fi
 
