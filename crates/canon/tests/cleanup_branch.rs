@@ -4846,3 +4846,277 @@ fn dry_run_marks_unsavable_inner_worktrees_and_contains_kept_outer_worktrees() {
         );
     }
 }
+
+#[test]
+fn dry_run_marks_outer_worktree_dirty_when_removable_inner_replaces_tracked_files() {
+    let fixture = setup_repo_fixture();
+    // Commit tracked directories on agent-main so every outer worktree starts
+    // merged and clean; any DIRTY/clean mismatch shows directly on the dry-run line.
+    write_below(&fixture.wt_agent, "v/v.txt", "outer tracked\n");
+    write_below(&fixture.wt_agent, "same/README.md", "base\n");
+    write_below(&fixture.wt_agent, "sparse/README.md", "sparse outer\n");
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["add", "v/v.txt", "same/README.md", "sparse/README.md"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.wt_agent,
+        &["commit", "-q", "-m", "track nested fixture paths"],
+    );
+
+    let add_wt = |path: &Path, branch: &str, base: &str| {
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                base,
+            ],
+        );
+    };
+
+    // 1. Tracked file under v/ deleted from disk and replaced by a removable
+    // inner worktree at v/ (the reproduction case).
+    let outer_deleted = fixture.temp.elsewhere("a-outer-deleted");
+    add_wt(
+        &outer_deleted,
+        "outer-deleted-branch",
+        "refs/heads/agent-main",
+    );
+    fs::remove_dir_all(outer_deleted.join("v")).unwrap();
+    let inner_deleted = outer_deleted.join("v");
+    add_wt(&inner_deleted, "inner-deleted-branch", "refs/heads/main");
+
+    // 2. Tracked file under same/ whose name and content match a file inside
+    // the removable inner worktree: before removal disk matches index, after
+    // removal the file is deleted and --confirm saves a dirty patch.
+    let outer_same_file = fixture.temp.elsewhere("b-outer-same-file");
+    add_wt(
+        &outer_same_file,
+        "outer-same-file-branch",
+        "refs/heads/agent-main",
+    );
+    fs::remove_dir_all(outer_same_file.join("same")).unwrap();
+    let inner_same_file = outer_same_file.join("same");
+    add_wt(
+        &inner_same_file,
+        "inner-same-file-branch",
+        "refs/heads/main",
+    );
+
+    // 3. Staged deletion (`git rm -r v`) under a removable inner worktree.
+    let outer_staged_rm = fixture.temp.elsewhere("c-outer-staged-rm");
+    add_wt(
+        &outer_staged_rm,
+        "outer-staged-rm-branch",
+        "refs/heads/agent-main",
+    );
+    git_in(&fixture.temp, &outer_staged_rm, &["rm", "-qr", "v"]);
+    let inner_staged_rm = outer_staged_rm.join("v");
+    add_wt(
+        &inner_staged_rm,
+        "inner-staged-rm-branch",
+        "refs/heads/main",
+    );
+
+    // 4. Control: outer worktree whose only difference is the contained
+    // removable worktree directory at an untracked path stays [clean].
+    let outer_clean = fixture.temp.elsewhere("d-outer-clean");
+    add_wt(&outer_clean, "outer-clean-branch", "refs/heads/agent-main");
+    let inner_clean = outer_clean.join("nested");
+    add_wt(&inner_clean, "inner-clean-branch", "refs/heads/main");
+
+    // 5. Control: sparse (`skip-worktree`) tracked file under a removable
+    // inner worktree whose checkout holds a file with different content stays
+    // [clean] (neither DIRTY nor HIDDEN_EDITS) once the inner tree is removed.
+    let outer_sparse = fixture.temp.elsewhere("e-outer-sparse");
+    add_wt(
+        &outer_sparse,
+        "outer-sparse-branch",
+        "refs/heads/agent-main",
+    );
+    git_in(
+        &fixture.temp,
+        &outer_sparse,
+        &["update-index", "--skip-worktree", "sparse/README.md"],
+    );
+    fs::remove_dir_all(outer_sparse.join("sparse")).unwrap();
+    let inner_sparse = outer_sparse.join("sparse");
+    add_wt(&inner_sparse, "inner-sparse-branch", "refs/heads/main");
+
+    let outer_deleted_canon = outer_deleted.canonicalize().unwrap();
+    let inner_deleted_canon = inner_deleted.canonicalize().unwrap();
+    let outer_same_file_canon = outer_same_file.canonicalize().unwrap();
+    let inner_same_file_canon = inner_same_file.canonicalize().unwrap();
+    let outer_staged_rm_canon = outer_staged_rm.canonicalize().unwrap();
+    let inner_staged_rm_canon = inner_staged_rm.canonicalize().unwrap();
+    let outer_clean_canon = outer_clean.canonicalize().unwrap();
+    let inner_clean_canon = inner_clean.canonicalize().unwrap();
+    let outer_sparse_canon = outer_sparse.canonicalize().unwrap();
+    let inner_sparse_canon = inner_sparse.canonicalize().unwrap();
+
+    let branches_before = list_branches(&fixture.temp, &fixture.primary);
+    let worktrees_before = list_worktree_paths(&fixture.temp, &fixture.primary);
+    let watched_indexes: Vec<(PathBuf, Vec<u8>)> = [
+        &outer_deleted,
+        &inner_deleted,
+        &outer_same_file,
+        &inner_same_file,
+        &outer_staged_rm,
+        &inner_staged_rm,
+        &outer_clean,
+        &inner_clean,
+        &outer_sparse,
+        &inner_sparse,
+    ]
+    .iter()
+    .map(|dir| {
+        let idx = index_file(&fixture.temp, dir);
+        let bytes = fs::read(&idx).unwrap();
+        (idx, bytes)
+    })
+    .collect();
+
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert_eq!(dry.status.code(), Some(0), "{dry_stderr}");
+    assert!(
+        dry_stderr.is_empty(),
+        "unexpected dry-run stderr:\n{dry_stderr}"
+    );
+
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    let line_for = |path: &Path| {
+        let prefix = format!("  {}  ", path.display());
+        plan.lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing dry-run line {prefix:?} in:\n{plan}"))
+    };
+
+    for dirty_outer in [
+        &outer_deleted_canon,
+        &outer_same_file_canon,
+        &outer_staged_rm_canon,
+    ] {
+        let line = line_for(dirty_outer);
+        assert!(
+            line.contains("[DIRTY]"),
+            "expected [DIRTY] on dry-run line for {}: {line}",
+            dirty_outer.display()
+        );
+    }
+
+    for clean_wt in [
+        &inner_deleted_canon,
+        &inner_same_file_canon,
+        &inner_staged_rm_canon,
+        &outer_clean_canon,
+        &inner_clean_canon,
+        &outer_sparse_canon,
+        &inner_sparse_canon,
+    ] {
+        let line = line_for(clean_wt);
+        assert!(
+            line.contains("[clean]"),
+            "expected [clean] on dry-run line for {}: {line}",
+            clean_wt.display()
+        );
+    }
+
+    // Dry run changed nothing on disk, in Git refs, in indexes, or in TMPDIR.
+    assert_eq!(
+        branches_before,
+        list_branches(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(
+        worktrees_before,
+        list_worktree_paths(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(fs::read_dir(&fixture.tmpdir).unwrap().count(), 0);
+    for (idx, before) in watched_indexes {
+        assert_eq!(
+            fs::read(&idx).unwrap(),
+            before,
+            "dry run modified index {}",
+            idx.display()
+        );
+    }
+
+    // --confirm removes all inner and outer worktrees, saving patches for the
+    // three dirty outer worktrees and none for the clean/sparse controls.
+    let confirm = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let confirm_stderr = String::from_utf8_lossy(&confirm.stderr);
+    assert_eq!(confirm.status.code(), Some(0), "{confirm_stderr}");
+    let confirm_stdout = String::from_utf8_lossy(&confirm.stdout);
+
+    for removed in [
+        &outer_deleted,
+        &inner_deleted,
+        &outer_same_file,
+        &inner_same_file,
+        &outer_staged_rm,
+        &inner_staged_rm,
+        &outer_clean,
+        &inner_clean,
+        &outer_sparse,
+        &inner_sparse,
+    ] {
+        assert!(
+            !removed.exists(),
+            "{} was not removed:\n{confirm_stderr}",
+            removed.display()
+        );
+    }
+
+    // Applying each saved patch against its reported base reproduces the tracked deletion.
+    for (prefix, hint, deleted_rel, verify_name) in [
+        (
+            "Saved dirty worktree patch: ",
+            "a-outer-deleted",
+            "v/v.txt",
+            "verify-outer-deleted",
+        ),
+        (
+            "Saved dirty worktree patch: ",
+            "b-outer-same-file",
+            "same/README.md",
+            "verify-outer-same-file",
+        ),
+        (
+            "Saved dirty worktree staged patch: ",
+            "c-outer-staged-rm",
+            "v/v.txt",
+            "verify-outer-staged-rm",
+        ),
+    ] {
+        let patch = reported_patch_for(&confirm_stdout, prefix, hint);
+        let base = reported_base(&confirm_stdout, prefix, hint);
+        let verify_wt = restore_detached(&fixture, verify_name, &base);
+        assert!(verify_wt.join(deleted_rel).is_file());
+        git_in(
+            &fixture.temp,
+            &verify_wt,
+            &["apply", patch.to_str().unwrap()],
+        );
+        assert!(
+            !verify_wt.join(deleted_rel).exists(),
+            "patch for {hint} did not delete {deleted_rel}"
+        );
+    }
+
+    for clean_hint in ["d-outer-clean", "e-outer-sparse"] {
+        assert!(
+            !confirm_stdout.lines().any(|line| {
+                line.starts_with("Saved dirty worktree") && line.contains(clean_hint)
+            }),
+            "unexpected patch saved for {clean_hint} in:\n{confirm_stdout}"
+        );
+    }
+}
