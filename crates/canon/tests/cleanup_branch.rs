@@ -5120,3 +5120,150 @@ fn dry_run_marks_outer_worktree_dirty_when_removable_inner_replaces_tracked_file
         );
     }
 }
+
+/// Runs a Git command that is meant to stop part way, as a rebase does on a
+/// conflict or a failing `--exec`.
+fn git_stops(temp: &cw_testkit::TempRoot, dir: &Path, args: &[&str]) {
+    let output = temp
+        .command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .expect("run fixture git");
+    assert!(!output.status.success(), "git {args:?} did not stop");
+}
+
+#[test]
+fn dry_run_marks_branches_held_by_a_rebase_or_bisect_in_a_checkout_that_stays() {
+    let fixture = setup_repo_fixture();
+    let add_wt = |branch: &str, base: &str| {
+        let path = fixture.temp.elsewhere(format!("wt-{branch}"));
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                base,
+            ],
+        );
+        path
+    };
+    let bisect = |dir: &Path| {
+        git_in(&fixture.temp, dir, &["bisect", "start"]);
+        git_in(&fixture.temp, dir, &["checkout", "-q", "--detach"]);
+    };
+
+    // Kept for unmerged index entries: a rebase of each backend stopped on a
+    // conflict. The merge backend also holds the branch `--update-refs` moves.
+    let merge_wt = add_wt("merge-rebase", "refs/heads/main");
+    commit_file(&fixture.temp, &merge_wt, "agent.txt", "ours\n", "conflict");
+    git_in(&fixture.temp, &merge_wt, &["branch", "stacked-below"]);
+    commit_file(&fixture.temp, &merge_wt, "more.txt", "more\n", "more");
+    git_stops(
+        &fixture.temp,
+        &merge_wt,
+        &[
+            "rebase",
+            "--merge",
+            "--update-refs",
+            "refs/heads/agent-main",
+        ],
+    );
+    let apply_wt = add_wt("apply-rebase", "refs/heads/main");
+    commit_file(&fixture.temp, &apply_wt, "agent.txt", "ours\n", "conflict");
+    git_stops(
+        &fixture.temp,
+        &apply_wt,
+        &["rebase", "--apply", "refs/heads/agent-main"],
+    );
+
+    // Kept for a lock.
+    let kept_bisect = add_wt("kept-bisect", "refs/heads/agent-main");
+    bisect(&kept_bisect);
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", kept_bisect.to_str().unwrap()],
+    );
+
+    // The primary and invoking checkouts always stay.
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "checkout",
+            "-q",
+            "-b",
+            "primary-bisect",
+            "refs/heads/agent-main",
+        ],
+    );
+    bisect(&fixture.primary);
+    git_stops(
+        &fixture.temp,
+        &fixture.wt_invoking,
+        &["rebase", "--exec", "false", "refs/heads/main"],
+    );
+
+    // Removed by --confirm: a clean stopped rebase and a bisect.
+    let gone_rebase = add_wt("gone-rebase", "refs/heads/agent-main");
+    git_stops(
+        &fixture.temp,
+        &gone_rebase,
+        &["rebase", "--exec", "false", "refs/heads/main"],
+    );
+    let gone_bisect = add_wt("gone-bisect", "refs/heads/agent-main");
+    bisect(&gone_bisect);
+
+    let held = [
+        ("merge-rebase", "UNMERGED, IN_KEPT_WORKTREE"),
+        ("stacked-below", "UNMERGED, IN_KEPT_WORKTREE"),
+        ("apply-rebase", "UNMERGED, IN_KEPT_WORKTREE"),
+        ("kept-bisect", "merged, IN_KEPT_WORKTREE"),
+        ("primary-bisect", "merged, IN_KEPT_WORKTREE"),
+        ("invoking-branch", "merged, IN_KEPT_WORKTREE"),
+    ];
+    let freed = ["gone-rebase", "gone-bisect"];
+
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert_eq!(dry.status.code(), Some(0), "{dry_stderr}");
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    for (branch, marks) in held
+        .into_iter()
+        .chain(freed.map(|branch| (branch, "merged")))
+    {
+        let expected = format!("  {branch}  [{marks}]");
+        assert!(
+            plan.lines().any(|line| line == expected),
+            "missing dry-run branch line {expected:?} in:\n{plan}"
+        );
+    }
+
+    // --confirm does what the dry run said: Git refuses exactly the held ones.
+    let confirm = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let confirm_stderr = String::from_utf8_lossy(&confirm.stderr);
+    assert_eq!(confirm.status.code(), Some(1), "{confirm_stderr}");
+    let branches = list_branches(&fixture.temp, &fixture.primary);
+    for (branch, _) in held {
+        assert!(
+            branches.iter().any(|name| name == branch),
+            "{branch} was deleted:\n{confirm_stderr}"
+        );
+    }
+    for branch in freed {
+        assert!(
+            !branches.iter().any(|name| name == branch),
+            "{branch} was kept:\n{confirm_stderr}"
+        );
+    }
+}
