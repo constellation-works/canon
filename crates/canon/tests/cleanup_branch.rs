@@ -3882,6 +3882,32 @@ fn confirm_takes_contained_worktree_before_holding_worktree_and_saves_both() {
         "expected outer before mid before inner in git worktree list: {listed_before:?}"
     );
 
+    // Dry run lists all three for removal without any CONTAINS_* keep mark,
+    // because --confirm removes inner before mid before outer.
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    for (path, branch) in [
+        (&outer_canon, "outer-topic"),
+        (&mid_canon, "mid-topic"),
+        (&inner_canon, "inner-topic"),
+    ] {
+        let prefix = format!("  {}  branch={branch}  [", path.display());
+        let line = plan
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing dry-run line {prefix:?} in:\n{plan}"));
+        assert!(
+            !line.contains("CONTAINS_"),
+            "removable nested worktree unexpectedly marked kept: {line}"
+        );
+    }
+
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -4074,11 +4100,132 @@ fn confirm_keeps_and_reports_outer_worktree_when_contained_worktree_is_kept() {
     let mod_dir = add_submodule(&fixture, &inner_sub, &sub_source);
     fs::write(mod_dir.join("unsaved.txt"), "keep submodule edit\n").unwrap();
 
+    // 3. Outer worktree containing a locked inner worktree: dry run marks the
+    // inner worktree LOCKED and the outer worktree CONTAINS_KEPT, and --confirm
+    // keeps both without deleting either.
+    let outer_locked = fixture.temp.elsewhere("c-outer-locked");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "outer-locked-branch",
+            outer_locked.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    write_below(&outer_locked, "target/CACHEDIR.TAG", TAG);
+
+    let inner_locked = outer_locked.join("target/z-inner-locked");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "inner-locked-branch",
+            inner_locked.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", inner_locked.to_str().unwrap()],
+    );
+
+    // 4. Control: outer worktree containing a clean removable inner worktree.
+    // Dry run must not add a CONTAINS_* keep mark, and --confirm removes both.
+    let outer_removable = fixture.temp.elsewhere("d-outer-removable");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "outer-removable-branch",
+            outer_removable.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    write_below(&outer_removable, "target/CACHEDIR.TAG", TAG);
+
+    let inner_removable = outer_removable.join("target/z-inner-removable");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "inner-removable-branch",
+            inner_removable.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+
     let outer_hidden_canon = outer_hidden.canonicalize().unwrap();
     let inner_hidden_canon = inner_hidden.canonicalize().unwrap();
     let outer_sub_canon = outer_sub.canonicalize().unwrap();
     let mid_sub_canon = mid_sub.canonicalize().unwrap();
     let inner_sub_canon = inner_sub.canonicalize().unwrap();
+    let outer_locked_canon = outer_locked.canonicalize().unwrap();
+    let inner_locked_canon = inner_locked.canonicalize().unwrap();
+    let outer_removable_canon = outer_removable.canonicalize().unwrap();
+    let inner_removable_canon = inner_removable.canonicalize().unwrap();
+
+    // Dry run marks every outer (and intermediate) worktree that --confirm will
+    // keep for a kept worktree inside it, marks the locked inner worktree
+    // LOCKED, and leaves the removable pair without a CONTAINS_* mark.
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    let line_for = |path: &Path| {
+        let prefix = format!("  {}  ", path.display());
+        plan.lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing dry-run line {prefix:?} in:\n{plan}"))
+    };
+    for (path, expected_mark) in [
+        (&outer_hidden_canon, "CONTAINS_KEPT"),
+        (&inner_hidden_canon, "HIDDEN_EDITS"),
+        (&outer_sub_canon, "CONTAINS_KEPT"),
+        (&mid_sub_canon, "CONTAINS_KEPT"),
+        (&inner_sub_canon, "SUBMODULE"),
+        (&outer_locked_canon, "CONTAINS_KEPT"),
+        (&inner_locked_canon, "LOCKED"),
+    ] {
+        let line = line_for(path);
+        assert!(
+            line.contains(expected_mark),
+            "expected {expected_mark} on dry-run line for {}: {line}",
+            path.display()
+        );
+        assert!(!line.contains("[clean]"), "{line}");
+    }
+    let outer_removable_line = line_for(&outer_removable_canon);
+    assert!(
+        !outer_removable_line.contains("CONTAINS_"),
+        "removable outer worktree unexpectedly marked kept: {outer_removable_line}"
+    );
+    let inner_removable_line = line_for(&inner_removable_canon);
+    assert!(
+        inner_removable_line.contains("[clean]"),
+        "expected clean inner removable worktree: {inner_removable_line}"
+    );
 
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -4091,6 +4238,8 @@ fn confirm_keeps_and_reports_outer_worktree_when_contained_worktree_is_kept() {
         &outer_sub_canon,
         &mid_sub_canon,
         &inner_sub_canon,
+        &outer_locked_canon,
+        &inner_locked_canon,
     ] {
         assert!(kept.is_dir(), "{} was removed:\n{stderr}", kept.display());
     }
@@ -4107,13 +4256,18 @@ fn confirm_keeps_and_reports_outer_worktree_when_contained_worktree_is_kept() {
         "keep submodule edit\n"
     );
 
-    // Each outer worktree is reported as kept because a registered worktree
-    // inside it still exists.
-    for kept_outer in [&outer_hidden_canon, &mid_sub_canon, &outer_sub_canon] {
+    // Each outer worktree (and the locked inner one) is reported as kept.
+    for kept_path in [
+        &outer_hidden_canon,
+        &mid_sub_canon,
+        &outer_sub_canon,
+        &outer_locked_canon,
+        &inner_locked_canon,
+    ] {
         assert!(
-            stderr.contains(&format!("keeping: {}", kept_outer.display())),
-            "outer worktree {} not reported as kept:\n{stderr}",
-            kept_outer.display()
+            stderr.contains(&format!("keeping: {}", kept_path.display())),
+            "worktree {} not reported as kept:\n{stderr}",
+            kept_path.display()
         );
     }
 
@@ -4124,18 +4278,35 @@ fn confirm_keeps_and_reports_outer_worktree_when_contained_worktree_is_kept() {
         &outer_sub_canon,
         &mid_sub_canon,
         &inner_sub_canon,
+        &outer_locked_canon,
+        &inner_locked_canon,
     ] {
         assert!(registered.contains(kept), "{registered:?}");
     }
     let branches_after = list_branches(&fixture.temp, &fixture.primary);
-    for kept_branch in ["outer-hidden-branch", "inner-hidden-branch"] {
+    for kept_branch in [
+        "outer-hidden-branch",
+        "inner-hidden-branch",
+        "outer-locked-branch",
+        "inner-locked-branch",
+    ] {
         assert!(
             branches_after.contains(&kept_branch.to_string()),
             "{kept_branch} was deleted: {branches_after:?}"
         );
     }
 
-    // Control: an unrelated selected worktree is still removed.
+    // Control: the removable nested pair and unrelated selected worktree are removed.
+    assert!(
+        !inner_removable.exists() && !outer_removable.exists(),
+        "removable nested worktree pair was wrongly kept:\n{stderr}"
+    );
+    for gone_branch in ["outer-removable-branch", "inner-removable-branch"] {
+        assert!(
+            !branches_after.contains(&gone_branch.to_string()),
+            "{gone_branch} was not deleted: {branches_after:?}"
+        );
+    }
     assert!(
         !fixture.wt_merged.exists(),
         "unrelated worktree was wrongly kept:\n{stderr}"
