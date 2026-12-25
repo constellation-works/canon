@@ -6,8 +6,10 @@
 # SUBMODULE work, UNREADABLE worktrees, MISSING worktrees (PRUNABLE or LOCKED),
 # UNMERGED worktrees/branches, and orbit/* branches, and changes nothing. A
 # selected worktree that exists with a valid .git link is also marked
-# CONTAINS_DAMAGED when it contains a damaged registered worktree, or
-# CONTAINS_PRIMARY when it contains the primary worktree; --confirm keeps it.
+# CONTAINS_DAMAGED when it contains a damaged registered worktree,
+# CONTAINS_PRIMARY when it contains the primary worktree, CONTAINS_INVOKING when
+# it contains the invoking checkout, or CONTAINS_PROTECTED when it contains a
+# checkout on main or agent-main; --confirm keeps it.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -42,7 +44,8 @@
 # whose directory still exists without a valid .git link to its own git
 # directory is inspected from that git directory (never an enclosing
 # repository) and kept along with its .git/worktrees/<name> directory, as is
-# any selected worktree that contains it.
+# any selected worktree that contains it. A selected worktree that contains the
+# invoking checkout or a checkout on main or agent-main is kept the same way.
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -68,8 +71,10 @@ checkouts, main, agent-main and their checked-out branches.
               UNMERGED, and ORBIT items; change nothing. A selected
               worktree that exists with a valid .git link is also marked
               CONTAINS_DAMAGED when it contains a damaged registered
-              worktree, or CONTAINS_PRIMARY when it contains the primary
-              worktree; --confirm keeps it.
+              worktree, CONTAINS_PRIMARY when it contains the primary
+              worktree, CONTAINS_INVOKING when it contains the invoking
+              checkout, or CONTAINS_PROTECTED when it contains a checkout
+              on main or agent-main; --confirm keeps it.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -93,7 +98,9 @@ checkouts, main, agent-main and their checked-out branches.
               exists without a valid .git link to its own git directory is
               marked UNREADABLE from its own git directory and kept along
               with that git directory, as is any selected worktree that
-              contains it.
+              contains it. A selected worktree that contains the invoking
+              checkout or a checkout on main or agent-main is kept the same
+              way.
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -879,14 +886,17 @@ worktree_contains_path() {
   path_within "$target_real" "$outer_real"
 }
 
-# Checks whether removing worktree $1 would delete any kept damaged worktree
-# or any other currently registered damaged worktree whose directory still
-# exists on disk. Returns 0 when safe, 1 (printing the reason on stdout) when
-# $1 must be kept or when worktree registrations cannot be verified.
+# Checks whether removing worktree $1 would delete any kept damaged worktree,
+# any other currently registered damaged worktree whose directory still exists
+# on disk, the primary worktree, the invoking checkout, or a checkout on main or
+# agent-main. Returns 0 when safe, 1 (printing the reason on stdout) when $1
+# must be kept or when worktree registrations cannot be verified.
 check_contained_damaged_worktree() {
   local wt_path=$1
-  local kept listing field cand_path="" cand_prunable=0 idx
+  local kept listing field cand_path="" cand_branch="" cand_prunable=0
+  local cand_real idx
   local -a cand_paths=()
+  local -a cand_branches=()
   local -a cand_prunables=()
 
   for kept in ${kept_damaged_paths[@]+"${kept_damaged_paths[@]}"}; do
@@ -906,24 +916,29 @@ check_contained_damaged_worktree() {
   while IFS= read -r -d $'\001' field; do
     case "$field" in
       "worktree "*) cand_path=${field#worktree } ;;
+      "branch "*) cand_branch=${field#branch refs/heads/} ;;
       "prunable" | "prunable "*) cand_prunable=1 ;;
       "")
         if [[ -n "$cand_path" ]]; then
           cand_paths+=("$cand_path")
+          cand_branches+=("$cand_branch")
           cand_prunables+=("$cand_prunable")
         fi
         cand_path=""
+        cand_branch=""
         cand_prunable=0
         ;;
     esac
   done <<<"$listing"
   if [[ -n "$cand_path" ]]; then
     cand_paths+=("$cand_path")
+    cand_branches+=("$cand_branch")
     cand_prunables+=("$cand_prunable")
   fi
 
   for idx in ${cand_paths[@]+"${!cand_paths[@]}"}; do
     cand_path=${cand_paths[idx]}
+    cand_branch=${cand_branches[idx]}
     cand_prunable=${cand_prunables[idx]}
     [[ "$cand_path" != "$wt_path" ]] || continue
     [[ -e "$cand_path" || -L "$cand_path" ]] || continue
@@ -934,6 +949,22 @@ check_contained_damaged_worktree() {
     fi
     if [[ "$cand_prunable" -eq 1 ]] || ! worktree_links_own_git_dir "$cand_path"; then
       echo "contains damaged worktree $cand_path"
+      return 1
+    fi
+    # An intact checkout that is the invoking tree, or that is on main or
+    # agent-main, is removed with the selected worktree too.
+    if cand_real=$(cd "$cand_path" 2>/dev/null && pwd -P && printf '\001'); then
+      cand_real=${cand_real%$'\001'}
+      cand_real=${cand_real%$'\n'}
+    else
+      cand_real=$cand_path
+    fi
+    if [[ "$cand_real" == "$invoking_path" ]]; then
+      echo "contains invoking worktree $cand_path"
+      return 1
+    fi
+    if [[ "$cand_branch" == "main" || "$cand_branch" == "agent-main" ]]; then
+      echo "contains protected worktree $cand_path"
       return 1
     fi
   done
@@ -1265,6 +1296,8 @@ if [[ "$confirm" -eq 0 ]]; then
           case "$contained_reason" in
             "contains damaged worktree "*) marks+=("CONTAINS_DAMAGED") ;;
             "contains primary worktree "*) marks+=("CONTAINS_PRIMARY") ;;
+            "contains invoking worktree "*) marks+=("CONTAINS_INVOKING") ;;
+            "contains protected worktree "*) marks+=("CONTAINS_PROTECTED") ;;
             *) marks+=("UNREADABLE") ;;
           esac
         fi
