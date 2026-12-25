@@ -4520,6 +4520,26 @@ fn dry_run_marks_unsavable_inner_worktrees_and_contains_kept_outer_worktrees() {
         "removable unignored outer worktree unexpectedly marked kept: {outer_unignored_line}"
     );
 
+    // A branch stays with its kept worktree: Git refuses to delete it.
+    for (branch, marks) in [
+        ("outer-big-branch", "merged, IN_KEPT_WORKTREE"),
+        ("inner-big-branch", "merged, IN_KEPT_WORKTREE"),
+        ("outer-symlink-branch", "merged, IN_KEPT_WORKTREE"),
+        ("inner-symlink-branch", "merged, IN_KEPT_WORKTREE"),
+        ("outer-unmerged-branch", "merged, IN_KEPT_WORKTREE"),
+        ("inner-unmerged-branch", "merged, IN_KEPT_WORKTREE"),
+        ("outer-saveable-branch", "merged"),
+        ("inner-saveable-branch", "merged"),
+        ("outer-unignored-branch", "merged"),
+        ("inner-unignored-branch", "merged"),
+    ] {
+        let expected = format!("  {branch}  [{marks}]");
+        assert!(
+            plan.lines().any(|line| line == expected),
+            "missing dry-run branch line {expected:?} in:\n{plan}"
+        );
+    }
+
     // Dry run changed nothing on disk, in Git refs, in indexes, or in TMPDIR.
     assert_eq!(
         branches_before,
