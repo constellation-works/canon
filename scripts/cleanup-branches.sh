@@ -54,8 +54,12 @@
 # whose directory still exists without a valid .git link to its own git
 # directory is inspected from that git directory (never an enclosing
 # repository) and kept along with its .git/worktrees/<name> directory, as is
-# any selected worktree that contains it. A selected worktree that contains the
-# invoking checkout or a checkout on main or agent-main is kept the same way.
+# any selected worktree that contains it. Selected worktrees are processed with
+# contained worktrees before any worktree that holds them, so a contained
+# worktree is backed up and removed first when both may go; a selected worktree
+# is kept and reported while any registered worktree inside it still exists
+# (including a kept selected worktree, a damaged worktree, the primary worktree,
+# the invoking checkout, or a checkout on main or agent-main).
 # Never prompts or reads stdin; --confirm is the only confirmation flag.
 #
 # WARNING: Do not run with --confirm on a host where an Orbit drain is in
@@ -119,9 +123,13 @@ checkouts, main, agent-main and their checked-out branches.
               registered worktree whose directory exists without a valid .git
               link to its own git directory is marked UNREADABLE from its own
               git directory and kept along with that git directory, as is any
-              selected worktree that contains it. A selected worktree that
-              contains the invoking checkout or a checkout on main or
-              agent-main is kept the same way.
+              selected worktree that contains it. Selected worktrees are
+              processed with contained worktrees before any worktree that holds
+              them, so a contained worktree is backed up and removed first when
+              both may go; a selected worktree is kept and reported while any
+              registered worktree inside it still exists (including a kept
+              selected worktree, a damaged worktree, the primary worktree, the
+              invoking checkout, or a checkout on main or agent-main).
   -h, --help  Show this help and exit.
 
 Do not run with --confirm on a host where an Orbit drain is in progress.
@@ -1186,11 +1194,14 @@ worktree_contains_path() {
 
 # Checks whether removing worktree $1 would delete any kept damaged worktree,
 # any other currently registered damaged worktree whose directory still exists
-# on disk, the primary worktree, the invoking checkout, or a checkout on main or
-# agent-main. Returns 0 when safe, 1 (printing the reason on stdout) when $1
-# must be kept or when worktree registrations cannot be verified.
-check_contained_damaged_worktree() {
+# on disk, the primary worktree, the invoking checkout, a checkout on main or
+# agent-main, or (when $2 is 1) any other currently registered worktree whose
+# directory still exists on disk. Returns 0 when safe, 1 (printing the reason
+# on stdout) when $1 must be kept or when worktree registrations cannot be
+# verified.
+check_contained_worktree() {
   local wt_path=$1
+  local reject_any_registered=${2:-0}
   local kept listing field cand_path="" cand_branch="" cand_prunable=0
   local cand_real idx
   local -a cand_paths=()
@@ -1205,8 +1216,9 @@ check_contained_damaged_worktree() {
   done
 
   # Also check live registrations in case a nested worktree is unselected (for
-  # example, on main or agent-main) or became damaged after the first pass.
-  # Held in memory, not in a file: TMPDIR may lie inside a removed worktree.
+  # example, on main or agent-main), was kept earlier in this run, was added
+  # after discovery, or became damaged after the first pass. Held in memory,
+  # not in a file: TMPDIR may lie inside a removed worktree.
   if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
     echo "cannot re-read worktree registrations"
     return 1
@@ -1265,9 +1277,71 @@ check_contained_damaged_worktree() {
       echo "contains protected worktree $cand_path"
       return 1
     fi
+    if [[ "$reject_any_registered" -eq 1 ]]; then
+      echo "contains registered worktree $cand_path"
+      return 1
+    fi
   done
 
   return 0
+}
+
+# True when remaining_wt_indices entry $1 contains entry $2, using the
+# precomputed raw, lexically normalized and canonical paths in `rem_raw`,
+# `rem_norm` and `rem_real`.
+rem_entry_contains() {
+  local outer_i=$1
+  local inner_i=$2
+  path_within "${rem_raw[inner_i]}" "${rem_raw[outer_i]}" ||
+    path_within "${rem_norm[inner_i]}" "${rem_norm[outer_i]}" ||
+    path_within "${rem_real[inner_i]}" "${rem_real[outer_i]}"
+}
+
+# Depth-first post-order helper for `order_contained_worktrees`.
+visit_contained_worktree() {
+  local i=$1
+  local j
+  rem_state[i]=1
+  for ((j = 0; j < rem_count; j++)); do
+    [[ "$j" -ne "$i" ]] || continue
+    [[ "${rem_state[j]}" -eq 0 ]] || continue
+    if rem_entry_contains "$i" "$j" && ! rem_entry_contains "$j" "$i"; then
+      visit_contained_worktree "$j"
+    fi
+  done
+  rem_state[i]=2
+  ordered_wt_indices+=("${remaining_wt_indices[i]}")
+}
+
+# Reorders `remaining_wt_indices` so every contained worktree is processed
+# before any worktree that holds it, preserving Git's order for unrelated
+# worktrees.
+order_contained_worktrees() {
+  local rem_count=${#remaining_wt_indices[@]}
+  if [[ "$rem_count" -le 1 ]]; then
+    return 0
+  fi
+  local i wt_path norm real
+  local -a rem_raw=()
+  local -a rem_norm=()
+  local -a rem_real=()
+  local -a rem_state=()
+  local -a ordered_wt_indices=()
+  for ((i = 0; i < rem_count; i++)); do
+    wt_path=${wt_paths[remaining_wt_indices[i]]}
+    rem_raw[i]=$wt_path
+    norm=$(normalize_abs_path "$wt_path")
+    rem_norm[i]=${norm%$'\001'}
+    real=$(real_or_parent_path "$wt_path")
+    rem_real[i]=${real%$'\001'}
+    rem_state[i]=0
+  done
+  for ((i = 0; i < rem_count; i++)); do
+    if [[ "${rem_state[i]}" -eq 0 ]]; then
+      visit_contained_worktree "$i"
+    fi
+  done
+  remaining_wt_indices=("${ordered_wt_indices[@]}")
 }
 
 # Keeps a selected worktree whose directory still exists on disk but whose
@@ -1594,8 +1668,10 @@ if [[ "$confirm" -eq 0 ]]; then
           fi
         fi
 
-        # The same check --confirm makes before it removes a worktree.
-        if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+        # Check for contained worktrees that --confirm always keeps (damaged,
+        # primary, invoking, or protected); --confirm also keeps an outer
+        # worktree if any other registered worktree inside it still exists.
+        if ! contained_reason=$(check_contained_worktree "$wt_path" 0); then
           case "$contained_reason" in
             "contains damaged worktree "*) marks+=("CONTAINS_DAMAGED") ;;
             "contains primary worktree "*) marks+=("CONTAINS_PRIMARY") ;;
@@ -1697,6 +1773,8 @@ if [[ "$keep_missing_worktrees" -eq 0 ]]; then
   git worktree prune </dev/null
 fi
 
+order_contained_worktrees
+
 echo "Removing worktrees..."
 
 for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
@@ -1723,7 +1801,7 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
-  if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+  if ! contained_reason=$(check_contained_worktree "$wt_path" 1); then
     warn "worktree $contained_reason; keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
@@ -1883,7 +1961,7 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     continue
   fi
 
-  if ! contained_reason=$(check_contained_damaged_worktree "$wt_path"); then
+  if ! contained_reason=$(check_contained_worktree "$wt_path" 1); then
     warn "worktree $contained_reason; keeping: $wt_path"
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))

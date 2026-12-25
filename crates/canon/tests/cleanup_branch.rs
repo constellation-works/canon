@@ -3771,3 +3771,373 @@ exec '{tar}' \"$@\"\n",
         "wt-dirty was wrongly kept:\n{stderr}"
     );
 }
+
+#[test]
+fn confirm_takes_contained_worktree_before_holding_worktree_and_saves_both() {
+    const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "target/\n");
+
+    // Outer worktree (named to sort before inner in `git worktree list`) with
+    // its own unmerged commit, uncommitted edits, and a CACHEDIR.TAG build dir.
+    let outer = fixture.temp.elsewhere("a-outer");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "outer-topic",
+            outer.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &outer,
+        "outer-committed.txt",
+        "outer commit\n",
+        "outer work",
+    );
+    fs::write(outer.join("outer-committed.txt"), "outer tracked edit\n").unwrap();
+    fs::write(outer.join("outer-untracked.txt"), "outer untracked\n").unwrap();
+    write_below(&outer, "target/CACHEDIR.TAG", TAG);
+    write_below(&outer, "target/debug/out", "rebuildable\n");
+
+    // Middle selected worktree inside outer's build-output directory, also with
+    // edits and its own build-output directory.
+    let mid = outer.join("target/m-mid");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mid-topic",
+            mid.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &mid,
+        "mid-committed.txt",
+        "mid commit\n",
+        "mid work",
+    );
+    fs::write(mid.join("mid-committed.txt"), "mid tracked edit\n").unwrap();
+    fs::write(mid.join("mid-untracked.txt"), "mid untracked\n").unwrap();
+    write_below(&mid, "target/CACHEDIR.TAG", TAG);
+
+    // Deepest selected worktree inside mid's build-output directory.
+    let inner = mid.join("target/z-inner");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "inner-topic",
+            inner.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &inner,
+        "inner-committed.txt",
+        "inner commit\n",
+        "inner work",
+    );
+    fs::write(inner.join("inner-committed.txt"), "inner tracked edit\n").unwrap();
+    fs::write(inner.join("inner-untracked.txt"), "inner untracked\n").unwrap();
+
+    let outer_canon = outer.canonicalize().unwrap();
+    let mid_canon = mid.canonicalize().unwrap();
+    let inner_canon = inner.canonicalize().unwrap();
+
+    // Confirm Git itself lists outer before mid before inner so the test actually
+    // exercises reordering rather than passing by coincidence.
+    let listed_before = list_worktree_paths(&fixture.temp, &fixture.primary);
+    let outer_pos = listed_before
+        .iter()
+        .position(|path| path == &outer_canon)
+        .expect("outer listed");
+    let mid_pos = listed_before
+        .iter()
+        .position(|path| path == &mid_canon)
+        .expect("mid listed");
+    let inner_pos = listed_before
+        .iter()
+        .position(|path| path == &inner_canon)
+        .expect("inner listed");
+    assert!(
+        outer_pos < mid_pos && mid_pos < inner_pos,
+        "expected outer before mid before inner in git worktree list: {listed_before:?}"
+    );
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    // One run removes all three worktrees and their branches.
+    assert!(!inner.exists(), "inner still exists:\n{stdout}\n{stderr}");
+    assert!(!mid.exists(), "mid still exists:\n{stdout}\n{stderr}");
+    assert!(!outer.exists(), "outer still exists:\n{stdout}\n{stderr}");
+    assert!(
+        !stdout.contains("Pruning missing worktree:"),
+        "contained worktree was pruned as missing:\n{stdout}"
+    );
+    let branches_after = list_branches(&fixture.temp, &fixture.primary);
+    for gone in ["outer-topic", "mid-topic", "inner-topic"] {
+        assert!(
+            !branches_after.contains(&gone.to_string()),
+            "{gone} was not deleted: {branches_after:?}"
+        );
+    }
+
+    // Build output dirs were named and not saved, yet every worktree's edits
+    // were saved in its own patch and restore cleanly against its reported base.
+    let outer_not_saved = format!("Not saving build output: {}/target", outer_canon.display());
+    assert!(
+        stdout.lines().any(|line| line == outer_not_saved),
+        "missing build output line for outer in:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Saved ignored files:"),
+        "build output or already-removed contained worktree should not be archived:\n{stdout}"
+    );
+
+    // Verify deepest-first removal order: inner before mid before outer.
+    let inner_remove_pos = stdout
+        .find(&format!("Removing worktree: {} ", inner_canon.display()))
+        .unwrap_or_else(|| panic!("missing inner removal line in:\n{stdout}"));
+    let mid_remove_pos = stdout
+        .find(&format!("Removing worktree: {} ", mid_canon.display()))
+        .unwrap_or_else(|| panic!("missing mid removal line in:\n{stdout}"));
+    let outer_remove_pos = stdout
+        .find(&format!("Removing worktree: {} ", outer_canon.display()))
+        .unwrap_or_else(|| panic!("missing outer removal line in:\n{stdout}"));
+    assert!(
+        inner_remove_pos < mid_remove_pos && mid_remove_pos < outer_remove_pos,
+        "expected inner removed before mid before outer:\n{stdout}"
+    );
+
+    for (hint, name, tracked_file, tracked_body, untracked_file, untracked_body) in [
+        (
+            "branch: inner-topic,",
+            "verify-inner",
+            "inner-committed.txt",
+            "inner tracked edit\n",
+            "inner-untracked.txt",
+            "inner untracked\n",
+        ),
+        (
+            "branch: mid-topic,",
+            "verify-mid",
+            "mid-committed.txt",
+            "mid tracked edit\n",
+            "mid-untracked.txt",
+            "mid untracked\n",
+        ),
+        (
+            "branch: outer-topic,",
+            "verify-outer",
+            "outer-committed.txt",
+            "outer tracked edit\n",
+            "outer-untracked.txt",
+            "outer untracked\n",
+        ),
+    ] {
+        let patch = reported_patch_for(&stdout, "Saved dirty worktree patch: ", hint);
+        let base = reported_base(&stdout, "Saved dirty worktree patch: ", hint);
+        let verify_wt = restore_detached(&fixture, name, &base);
+        git_in(
+            &fixture.temp,
+            &verify_wt,
+            &["apply", patch.to_str().unwrap()],
+        );
+        assert_eq!(
+            fs::read_to_string(verify_wt.join(tracked_file)).unwrap(),
+            tracked_body
+        );
+        assert_eq!(
+            fs::read_to_string(verify_wt.join(untracked_file)).unwrap(),
+            untracked_body
+        );
+    }
+}
+
+#[test]
+fn confirm_keeps_and_reports_outer_worktree_when_contained_worktree_is_kept() {
+    const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "target/\n");
+
+    // 1. Outer worktree with a build-output dir containing a selected worktree
+    // that is kept for hidden edits (skip-worktree).
+    let outer_hidden = fixture.temp.elsewhere("a-outer-hidden");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "outer-hidden-branch",
+            outer_hidden.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    fs::write(outer_hidden.join("README.md"), "outer hidden edit\n").unwrap();
+    write_below(&outer_hidden, "target/CACHEDIR.TAG", TAG);
+
+    let inner_hidden = outer_hidden.join("target/z-inner-hidden");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "inner-hidden-branch",
+            inner_hidden.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &inner_hidden,
+        &["update-index", "--skip-worktree", "README.md"],
+    );
+    fs::write(inner_hidden.join("README.md"), "keep inner hidden edit\n").unwrap();
+
+    // 2. Three-level nesting where the deepest worktree is kept for unsaved
+    // submodule work: both the middle and outer worktrees must be kept and reported.
+    let sub_source = submodule_source(&fixture, "nested-sub-source");
+    let outer_sub = fixture.temp.elsewhere("b-outer-sub");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            outer_sub.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    write_below(&outer_sub, "target/CACHEDIR.TAG", TAG);
+
+    let mid_sub = outer_sub.join("target/m-mid-sub");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            mid_sub.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    write_below(&mid_sub, "target/CACHEDIR.TAG", TAG);
+
+    let inner_sub = mid_sub.join("target/z-inner-sub");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            inner_sub.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let mod_dir = add_submodule(&fixture, &inner_sub, &sub_source);
+    fs::write(mod_dir.join("unsaved.txt"), "keep submodule edit\n").unwrap();
+
+    let outer_hidden_canon = outer_hidden.canonicalize().unwrap();
+    let inner_hidden_canon = inner_hidden.canonicalize().unwrap();
+    let outer_sub_canon = outer_sub.canonicalize().unwrap();
+    let mid_sub_canon = mid_sub.canonicalize().unwrap();
+    let inner_sub_canon = inner_sub.canonicalize().unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    // Every kept inner and outer worktree survives with its edits intact.
+    for kept in [
+        &outer_hidden_canon,
+        &inner_hidden_canon,
+        &outer_sub_canon,
+        &mid_sub_canon,
+        &inner_sub_canon,
+    ] {
+        assert!(kept.is_dir(), "{} was removed:\n{stderr}", kept.display());
+    }
+    assert_eq!(
+        fs::read_to_string(outer_hidden.join("README.md")).unwrap(),
+        "outer hidden edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(inner_hidden.join("README.md")).unwrap(),
+        "keep inner hidden edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(mod_dir.join("unsaved.txt")).unwrap(),
+        "keep submodule edit\n"
+    );
+
+    // Each outer worktree is reported as kept because a registered worktree
+    // inside it still exists.
+    for kept_outer in [&outer_hidden_canon, &mid_sub_canon, &outer_sub_canon] {
+        assert!(
+            stderr.contains(&format!("keeping: {}", kept_outer.display())),
+            "outer worktree {} not reported as kept:\n{stderr}",
+            kept_outer.display()
+        );
+    }
+
+    let registered = list_worktree_paths(&fixture.temp, &fixture.primary);
+    for kept in [
+        &outer_hidden_canon,
+        &inner_hidden_canon,
+        &outer_sub_canon,
+        &mid_sub_canon,
+        &inner_sub_canon,
+    ] {
+        assert!(registered.contains(kept), "{registered:?}");
+    }
+    let branches_after = list_branches(&fixture.temp, &fixture.primary);
+    for kept_branch in ["outer-hidden-branch", "inner-hidden-branch"] {
+        assert!(
+            branches_after.contains(&kept_branch.to_string()),
+            "{kept_branch} was deleted: {branches_after:?}"
+        );
+    }
+
+    // Control: an unrelated selected worktree is still removed.
+    assert!(
+        !fixture.wt_merged.exists(),
+        "unrelated worktree was wrongly kept:\n{stderr}"
+    );
+}
