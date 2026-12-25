@@ -19,7 +19,9 @@
 # --confirm keeps (such as one with hidden edits, unsaved submodule work, a
 # lock, unreadable state, unsavable backups, or another kept worktree inside
 # it); --confirm keeps it. A selected worktree whose contained selected
-# worktrees --confirm removes first gets no CONTAINS_* mark.
+# worktrees --confirm removes first gets no CONTAINS_* mark. A branch checked
+# out in a selected worktree that --confirm keeps is marked IN_KEPT_WORKTREE:
+# Git refuses to delete it, so --confirm keeps it and counts a failed removal.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -113,7 +115,10 @@ checkouts, main, agent-main and their checked-out branches.
               unsaved submodule work, a lock, unreadable state, unsavable
               backups, or another kept worktree inside it); --confirm keeps
               it. A selected worktree whose contained selected worktrees
-              --confirm removes first gets no CONTAINS_* mark.
+              --confirm removes first gets no CONTAINS_* mark. A branch
+              checked out in a selected worktree that --confirm keeps is marked
+              IN_KEPT_WORKTREE: Git refuses to delete it, so --confirm keeps it
+              and counts a failed removal.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -1995,6 +2000,15 @@ if [[ "$confirm" -eq 0 ]]; then
       if [[ "${#marks[@]}" -eq 0 ]]; then
         marks+=("merged")
       fi
+      # Every worktree --confirm removes is in simulated_removed_paths. Git
+      # refuses to delete a branch still checked out in one that stays.
+      for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
+        if [[ "${wt_branches[wt_idx]}" == "$branch" ]] &&
+          ! is_simulated_removed "${wt_paths[wt_idx]}"; then
+          marks+=("IN_KEPT_WORKTREE")
+          break
+        fi
+      done
       marks_str=$(format_marks "${marks[@]}")
       echo "  $branch  [$marks_str]"
     done
