@@ -4312,3 +4312,303 @@ fn confirm_keeps_and_reports_outer_worktree_when_contained_worktree_is_kept() {
         "unrelated worktree was wrongly kept:\n{stderr}"
     );
 }
+
+#[test]
+fn dry_run_marks_unsavable_inner_worktrees_and_contains_kept_outer_worktrees() {
+    const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
+    let fixture = setup_repo_fixture();
+    ignore(&fixture, "target/\n*.local\n");
+
+    let add_wt = |path: &Path, branch: &str| {
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                "refs/heads/agent-main",
+            ],
+        );
+    };
+
+    // 1. Contained worktree whose .ignored.tar exceeds CLEANUP_BRANCHES_IGNORED_MAX_BYTES.
+    let outer_big = fixture.temp.elsewhere("a-outer-big");
+    add_wt(&outer_big, "outer-big-branch");
+    write_below(&outer_big, "target/CACHEDIR.TAG", TAG);
+    let inner_big = outer_big.join("target/z-inner-big");
+    add_wt(&inner_big, "inner-big-branch");
+    fs::write(inner_big.join("big.local"), vec![b'x'; 20_000]).unwrap();
+
+    // 2. Contained worktree with an untracked symlink to a directory.
+    let outer_symlink = fixture.temp.elsewhere("b-outer-symlink");
+    add_wt(&outer_symlink, "outer-symlink-branch");
+    write_below(&outer_symlink, "target/CACHEDIR.TAG", TAG);
+    let inner_symlink = outer_symlink.join("target/z-inner-symlink");
+    add_wt(&inner_symlink, "inner-symlink-branch");
+    write_below(&inner_symlink, "sub/f.txt", "in sub\n");
+    std::os::unix::fs::symlink("sub", inner_symlink.join("dir_link")).unwrap();
+
+    // 3. Contained worktree with unmerged index entries (stages 1, 2, 3).
+    let outer_unmerged = fixture.temp.elsewhere("c-outer-unmerged");
+    add_wt(&outer_unmerged, "outer-unmerged-branch");
+    write_below(&outer_unmerged, "target/CACHEDIR.TAG", TAG);
+    let inner_unmerged = outer_unmerged.join("target/z-inner-unmerged");
+    add_wt(&inner_unmerged, "inner-unmerged-branch");
+    let blob_base = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &inner_unmerged,
+            &["rev-parse", "HEAD:README.md"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let blob_base = blob_base.trim();
+    let index_info_path = fixture.temp.elsewhere("unmerged-index-info");
+    fs::write(
+        &index_info_path,
+        format!(
+            "0 0000000000000000000000000000000000000000\tREADME.md\n\
+             100644 {blob_base} 1\tREADME.md\n\
+             100644 {blob_base} 2\tREADME.md\n\
+             100644 {blob_base} 3\tREADME.md\n"
+        ),
+    )
+    .unwrap();
+    let idx_out = fixture
+        .temp
+        .command("sh")
+        .args([
+            "-c",
+            "git -C \"$1\" update-index --index-info < \"$2\"",
+            "sh",
+            inner_unmerged.to_str().unwrap(),
+            index_info_path.to_str().unwrap(),
+        ])
+        .output_with_deadline()
+        .expect("run git update-index");
+    assert!(
+        idx_out.status.success(),
+        "git update-index failed: {}",
+        String::from_utf8_lossy(&idx_out.stderr)
+    );
+    let unmerged_check = git_in(&fixture.temp, &inner_unmerged, &["ls-files", "--unmerged"]);
+    assert!(
+        !unmerged_check.stdout.is_empty(),
+        "expected unmerged index entries in inner_unmerged"
+    );
+
+    // 4. Control: contained worktree with saveable dirty changes and a within-limit ignored file.
+    let outer_saveable = fixture.temp.elsewhere("d-outer-saveable");
+    add_wt(&outer_saveable, "outer-saveable-branch");
+    write_below(&outer_saveable, "target/CACHEDIR.TAG", TAG);
+    let inner_saveable = outer_saveable.join("target/z-inner-saveable");
+    add_wt(&inner_saveable, "inner-saveable-branch");
+    fs::write(inner_saveable.join("README.md"), "saveable edit\n").unwrap();
+    fs::write(inner_saveable.join("note.txt"), "saveable untracked\n").unwrap();
+    std::os::unix::fs::symlink("README.md", inner_saveable.join("file_link")).unwrap();
+    fs::write(inner_saveable.join("small.local"), "small ignored\n").unwrap();
+
+    // 5. Control: contained clean worktree in an unignored path inside outer.
+    let outer_unignored = fixture.temp.elsewhere("e-outer-unignored");
+    add_wt(&outer_unignored, "outer-unignored-branch");
+    let inner_unignored = outer_unignored.join("z-inner-unignored");
+    add_wt(&inner_unignored, "inner-unignored-branch");
+
+    let outer_big_canon = outer_big.canonicalize().unwrap();
+    let inner_big_canon = inner_big.canonicalize().unwrap();
+    let outer_symlink_canon = outer_symlink.canonicalize().unwrap();
+    let inner_symlink_canon = inner_symlink.canonicalize().unwrap();
+    let outer_unmerged_canon = outer_unmerged.canonicalize().unwrap();
+    let inner_unmerged_canon = inner_unmerged.canonicalize().unwrap();
+    let outer_saveable_canon = outer_saveable.canonicalize().unwrap();
+    let inner_saveable_canon = inner_saveable.canonicalize().unwrap();
+    let outer_unignored_canon = outer_unignored.canonicalize().unwrap();
+    let inner_unignored_canon = inner_unignored.canonicalize().unwrap();
+
+    let branches_before = list_branches(&fixture.temp, &fixture.primary);
+    let worktrees_before = list_worktree_paths(&fixture.temp, &fixture.primary);
+    let watched_indexes: Vec<(PathBuf, Vec<u8>)> = [
+        &outer_big,
+        &inner_big,
+        &outer_symlink,
+        &inner_symlink,
+        &outer_unmerged,
+        &inner_unmerged,
+        &outer_saveable,
+        &inner_saveable,
+        &outer_unignored,
+        &inner_unignored,
+    ]
+    .iter()
+    .map(|dir| {
+        let idx = index_file(&fixture.temp, dir);
+        let bytes = fs::read(&idx).unwrap();
+        (idx, bytes)
+    })
+    .collect();
+
+    let dry = fixture
+        .temp
+        .command(&fixture.script)
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("CLEANUP_BRANCHES_IGNORED_MAX_BYTES", "15000")
+        .output_with_deadline()
+        .unwrap();
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert_eq!(dry.status.code(), Some(0), "{dry_stderr}");
+    assert!(
+        dry_stderr.is_empty(),
+        "unexpected dry-run stderr:\n{dry_stderr}"
+    );
+
+    let plan = String::from_utf8_lossy(&dry.stdout);
+    let line_for = |path: &Path| {
+        let prefix = format!("  {}  ", path.display());
+        plan.lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("missing dry-run line {prefix:?} in:\n{plan}"))
+    };
+
+    for (path, expected_marks) in [
+        (&inner_big_canon, &["IGNORED", "UNSAVABLE"][..]),
+        (&outer_big_canon, &["CONTAINS_KEPT"][..]),
+        (&inner_symlink_canon, &["DIRTY", "UNSAVABLE"][..]),
+        (&outer_symlink_canon, &["CONTAINS_KEPT"][..]),
+        (&inner_unmerged_canon, &["DIRTY", "UNSAVABLE"][..]),
+        (&outer_unmerged_canon, &["CONTAINS_KEPT"][..]),
+    ] {
+        let line = line_for(path);
+        for mark in expected_marks {
+            assert!(
+                line.contains(mark),
+                "expected {mark} on dry-run line for {}: {line}",
+                path.display()
+            );
+        }
+        assert!(!line.contains("[clean]"), "{line}");
+    }
+
+    let inner_saveable_line = line_for(&inner_saveable_canon);
+    assert!(
+        inner_saveable_line.contains("DIRTY")
+            && inner_saveable_line.contains("IGNORED")
+            && !inner_saveable_line.contains("UNSAVABLE"),
+        "saveable inner worktree unexpectedly marked unsavable: {inner_saveable_line}"
+    );
+    let outer_saveable_line = line_for(&outer_saveable_canon);
+    assert!(
+        !outer_saveable_line.contains("CONTAINS_") && !outer_saveable_line.contains("UNSAVABLE"),
+        "removable outer worktree unexpectedly marked kept: {outer_saveable_line}"
+    );
+
+    let inner_unignored_line = line_for(&inner_unignored_canon);
+    assert!(
+        inner_unignored_line.contains("[clean]"),
+        "expected clean inner unignored worktree: {inner_unignored_line}"
+    );
+    let outer_unignored_line = line_for(&outer_unignored_canon);
+    assert!(
+        outer_unignored_line.contains("[clean]")
+            && !outer_unignored_line.contains("CONTAINS_")
+            && !outer_unignored_line.contains("UNSAVABLE"),
+        "removable unignored outer worktree unexpectedly marked kept: {outer_unignored_line}"
+    );
+
+    // Dry run changed nothing on disk, in Git refs, in indexes, or in TMPDIR.
+    assert_eq!(
+        branches_before,
+        list_branches(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(
+        worktrees_before,
+        list_worktree_paths(&fixture.temp, &fixture.primary)
+    );
+    assert_eq!(fs::read_dir(&fixture.tmpdir).unwrap().count(), 0);
+    for (idx, before) in watched_indexes {
+        assert_eq!(
+            fs::read(&idx).unwrap(),
+            before,
+            "dry run modified index {}",
+            idx.display()
+        );
+    }
+
+    // Confirm keeps every unsavable inner worktree and its outer worktree,
+    // while backing up and removing both removable pairs.
+    let confirm = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("CLEANUP_BRANCHES_IGNORED_MAX_BYTES", "15000")
+        .output_with_deadline()
+        .unwrap();
+    let confirm_stderr = String::from_utf8_lossy(&confirm.stderr);
+    assert_eq!(confirm.status.code(), Some(1), "{confirm_stderr}");
+
+    for kept in [
+        &outer_big_canon,
+        &inner_big_canon,
+        &outer_symlink_canon,
+        &inner_symlink_canon,
+        &outer_unmerged_canon,
+        &inner_unmerged_canon,
+    ] {
+        assert!(
+            kept.is_dir(),
+            "{} was removed:\n{confirm_stderr}",
+            kept.display()
+        );
+    }
+    for outer in [
+        &outer_big_canon,
+        &outer_symlink_canon,
+        &outer_unmerged_canon,
+    ] {
+        assert!(
+            confirm_stderr.contains(&format!("keeping: {}", outer.display())),
+            "outer {} not reported as kept:\n{confirm_stderr}",
+            outer.display()
+        );
+    }
+    assert!(
+        !inner_saveable.exists() && !outer_saveable.exists(),
+        "saveable nested pair was wrongly kept:\n{confirm_stderr}"
+    );
+    assert!(
+        !inner_unignored.exists() && !outer_unignored.exists(),
+        "unignored removable nested pair was wrongly kept:\n{confirm_stderr}"
+    );
+    let branches_after = list_branches(&fixture.temp, &fixture.primary);
+    for kept_branch in [
+        "outer-big-branch",
+        "inner-big-branch",
+        "outer-symlink-branch",
+        "inner-symlink-branch",
+        "outer-unmerged-branch",
+        "inner-unmerged-branch",
+    ] {
+        assert!(
+            branches_after.contains(&kept_branch.to_string()),
+            "{kept_branch} was deleted: {branches_after:?}"
+        );
+    }
+    for gone_branch in [
+        "outer-saveable-branch",
+        "inner-saveable-branch",
+        "outer-unignored-branch",
+        "inner-unignored-branch",
+    ] {
+        assert!(
+            !branches_after.contains(&gone_branch.to_string()),
+            "{gone_branch} was not deleted: {branches_after:?}"
+        );
+    }
+}
