@@ -20,8 +20,10 @@
 # lock, unreadable state, unsavable backups, or another kept worktree inside
 # it); --confirm keeps it. A selected worktree whose contained selected
 # worktrees --confirm removes first gets no CONTAINS_* mark. A branch checked
-# out in a selected worktree that --confirm keeps is marked IN_KEPT_WORKTREE:
-# Git refuses to delete it, so --confirm keeps it and counts a failed removal.
+# out in a selected worktree that --confirm keeps, or held by an in-progress
+# rebase or bisect in any worktree that stays (the primary and invoking
+# checkouts included), is marked IN_KEPT_WORKTREE: Git refuses to delete it, so
+# --confirm keeps it and counts a failed removal.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -116,7 +118,9 @@ checkouts, main, agent-main and their checked-out branches.
               backups, or another kept worktree inside it); --confirm keeps
               it. A selected worktree whose contained selected worktrees
               --confirm removes first gets no CONTAINS_* mark. A branch
-              checked out in a selected worktree that --confirm keeps is marked
+              checked out in a selected worktree that --confirm keeps, or held
+              by an in-progress rebase or bisect in any worktree that stays
+              (the primary and invoking checkouts included), is marked
               IN_KEPT_WORKTREE: Git refuses to delete it, so --confirm keeps it
               and counts a failed removal.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
@@ -1789,6 +1793,28 @@ prune_missing_worktree() {
   fi
 }
 
+# Appends to held_branches the branches that git directory $1 records for an
+# in-progress rebase (those `--update-refs` will move included) or bisect. Git
+# refuses to delete them, though `git worktree list` shows such a worktree as
+# detached. Lines that name no branch (object IDs, `detached HEAD`) match none.
+add_held_branches() {
+  local git_dir=$1
+  local state line
+  local -a states=(rebase-merge/update-refs)
+  if [[ ! -e "$git_dir/rebase-apply" ]]; then
+    states+=(rebase-merge/head-name)
+  elif [[ ! -e "$git_dir/rebase-apply/applying" ]]; then
+    states+=(rebase-apply/head-name) # `applying` marks `git am`, not a rebase
+  fi
+  [[ ! -e "$git_dir/BISECT_LOG" ]] || states+=(BISECT_START)
+  for state in "${states[@]}"; do
+    [[ -f "$git_dir/$state" && -r "$git_dir/$state" ]] || continue
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      held_branches+=("${line#refs/heads/}")
+    done <"$git_dir/$state"
+  done
+}
+
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
 # Read from a file so a producer failure cannot be hidden by a pipeline.
 wt_paths=()
@@ -2065,6 +2091,17 @@ if [[ "$confirm" -eq 0 ]]; then
     done
   fi
 
+  # A rebase or bisect holds its branch only while its worktree stays.
+  held_branches=()
+  for wt_path in "${wt_paths[@]}"; do
+    is_simulated_removed "$wt_path" && continue
+    if [[ "$wt_path" == "$primary_path" ]]; then
+      add_held_branches "$common_dir"
+    elif find_worktree_git_dir "$wt_path"; then
+      add_held_branches "$found_wt_git_dir"
+    fi
+  done
+
   echo "Branches to remove:"
   if [[ "${#selected_branches[@]}" -eq 0 ]]; then
     echo "  (none)"
@@ -2081,14 +2118,18 @@ if [[ "$confirm" -eq 0 ]]; then
         marks+=("merged")
       fi
       # Every worktree --confirm removes is in simulated_removed_paths. Git
-      # refuses to delete a branch still checked out in one that stays.
+      # refuses to delete a branch still checked out, or held, in one that stays.
+      in_kept=0
+      for held in ${held_branches[@]+"${held_branches[@]}"}; do
+        [[ "$held" != "$branch" ]] || in_kept=1
+      done
       for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
         if [[ "${wt_branches[wt_idx]}" == "$branch" ]] &&
           ! is_simulated_removed "${wt_paths[wt_idx]}"; then
-          marks+=("IN_KEPT_WORKTREE")
-          break
+          in_kept=1
         fi
       done
+      [[ "$in_kept" -eq 0 ]] || marks+=("IN_KEPT_WORKTREE")
       marks_str=$(format_marks "${marks[@]}")
       echo "  $branch  [$marks_str]"
     done
