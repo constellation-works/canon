@@ -91,13 +91,13 @@ decision = "docs/design/kit/4_decisions.md#standards-check-warns-locally-and-fai
 [[adopt.deviation]]
 kind = "waiver"
 scope = "The vendored files under docs/standards/."
-rule = "STD-09@9 §R15"
+rule = "STD-09@8 §R15"
 decision = "docs/design/kit/4_decisions.md#the-vendored-standards-carry-no-project-frontmatter"
 
 [[adopt.deviation]]
 kind = "waiver"
 scope = "The vendored files under docs/standards/."
-rule = "STD-09@9 §R29"
+rule = "STD-09@8 §R29"
 decision = "docs/design/kit/4_decisions.md#the-vendored-standards-carry-no-project-frontmatter"
 
 [[adopt.deviation]]
