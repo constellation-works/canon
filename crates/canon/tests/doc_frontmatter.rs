@@ -844,7 +844,6 @@ fn check_doc_frontmatter_fails_closed_when_git_stdout_passes_the_limit() {
 fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
     let (temp, script) = base_repo();
     let helper = temp.path().join("helper.py");
-    let beats = temp.path().join("helper-beats");
     fs::write(
         &helper,
         "import signal, sys, time\n\
@@ -853,12 +852,6 @@ fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
              for _ in range(1200):\n        beats.write(b'.')\n        time.sleep(0.05)\n",
     )
     .unwrap();
-    // Flood stderr, then leave a helper running in the group.
-    let action = format!(
-        "head -c 200000 /dev/zero | tr '\\0' e >&2; \\
-         python3 {helper:?} {beats:?} </dev/null >/dev/null 2>&1"
-    );
-    let (_wrapper, path) = git_that(&temp, "show", &action);
     fs::write(
         temp.path().join("docs/guide.md"),
         DOC_OLD.replace("Old body.", "New body."),
@@ -882,34 +875,58 @@ def record(pid, sig):
 os.killpg = record
 runpy.run_path(sys.argv[1], run_name='__main__')
 "#;
-    let out = temp
-        .command("python3")
-        .args(["-c", recorder])
-        .arg(&script)
-        .env("PATH", &path)
-        .output_with_deadline()
-        .unwrap();
-    let code = out.status.code().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(code, 1, "{stdout}{stderr}");
-    assert!(
-        stderr.contains("docs/guide.md: git cannot read the base version")
-            && stderr.contains("more than 8192 bytes to stderr")
-            && stderr.contains("(truncated)"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.len() < 20_000,
-        "diagnostic must stay bounded: {} bytes",
-        stderr.len()
-    );
-    // The helper ignores SIGTERM and beats for a minute, so a group that was only
-    // TERMed, or not stopped at all, still beats after the command returned.
-    let beats = || fs::read(&beats).map_or(0, |bytes| bytes.len());
-    let at_return = beats();
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert_eq!(beats(), at_return, "helper outlived its group");
+    // The helper runs in the group and is started either after Git's stderr
+    // passes the limit, or before it and already beating.
+    for helper_first in [false, true] {
+        let beats = temp.path().join(format!("helper-beats-{helper_first}"));
+        let start = format!("python3 {helper:?} {beats:?} </dev/null >/dev/null 2>&1");
+        let flood = "head -c 200000 /dev/zero | tr '\\0' e >&2";
+        let action = if helper_first {
+            format!("{start} & while [ ! -s {beats:?} ]; do sleep 0.01; done; {flood}; wait")
+        } else {
+            format!("{flood}; {start}")
+        };
+        let (_wrapper, path) = git_that(&temp, "show", &action);
+        let out = temp
+            .command("python3")
+            .args(["-c", recorder])
+            .arg(&script)
+            .env("PATH", &path)
+            .output_with_deadline()
+            .unwrap();
+        let code = out.status.code().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(code, 1, "{stdout}{stderr}");
+        assert!(
+            stderr.contains("docs/guide.md: git cannot read the base version")
+                && stderr.contains("more than 8192 bytes to stderr")
+                && stderr.contains("(truncated)"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.len() < 20_000,
+            "diagnostic must stay bounded: {} bytes",
+            stderr.len()
+        );
+        let beats = || fs::read(&beats).map_or(0, |bytes| bytes.len());
+        let at_return = beats();
+        if helper_first {
+            // The helper was beating, so it had already set SIGTERM to be ignored.
+            assert!(at_return > 0, "the helper must beat before the flood");
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        // Helper first: fails if the group was only TERMed or not stopped.
+        // Flood first: fails only if a helper is beating after the return. The
+        // group can be signalled before the helper starts or ignores SIGTERM, so
+        // this case does not tell SIGTERM from SIGKILL. It is the order that can
+        // catch a child forked during the kill on Darwin.
+        assert_eq!(
+            beats(),
+            at_return,
+            "helper outlived its group (helper first: {helper_first})"
+        );
+    }
 }
 
 #[test]
