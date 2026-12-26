@@ -28,7 +28,8 @@ while IFS= read -r test_dir; do
 
   declared=0
   for parent in "${candidates[@]}"; do
-    if grep -qE '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+tests[[:space:]]*;' "$parent"; then
+    if grep -qE '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+tests[[:space:]]*;' \
+      "$parent"; then
       declared=1
       break
     fi
@@ -45,7 +46,8 @@ while IFS= read -r file; do
   dir=$(dirname "$file")
   name=$(basename "$file" .rs)
   [[ "$name" == "mod" ]] && continue
-  if [[ ! -f "$dir/mod.rs" ]] || ! grep -qE "^[[:space:]]*mod[[:space:]]+${name}[[:space:]]*;" "$dir/mod.rs"; then
+  if [[ ! -f "$dir/mod.rs" ]] || \
+    ! grep -qE "^[[:space:]]*mod[[:space:]]+${name}[[:space:]]*;" "$dir/mod.rs"; then
     echo "test-modules: $file is not declared in $dir/mod.rs (add \`mod $name;\`)" >&2
     fail=1
   fi

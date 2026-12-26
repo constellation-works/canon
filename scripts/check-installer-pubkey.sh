@@ -23,7 +23,8 @@ embedded=$(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p'
 # The npm installer embeds its key as a template literal; its block starts at column 0.
 npm_installer=npm/scripts/install-binary.js
 [ -f "$npm_installer" ] || fail "$npm_installer is missing"
-npm_embedded=$(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' "$npm_installer")
+npm_embedded=$(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' \
+    "$npm_installer")
 [ -n "$npm_embedded" ] || fail "$npm_installer embeds no public key"
 [ "$(printf '%s\n' "$npm_embedded" | grep -c 'BEGIN PUBLIC KEY')" -eq 1 ] ||
     fail "$npm_installer embeds more than one public key; list the trust set in RELEASING.md first"
@@ -33,6 +34,7 @@ if command -v openssl >/dev/null 2>&1; then
     openssl pkey -pubin -in release-signing.pub -noout 2>/dev/null ||
         fail "release-signing.pub is not a public key"
 else
-    printf 'check-installer-pubkey: openssl not installed; skipped parsing release-signing.pub\n' >&2
+    printf 'check-installer-pubkey: openssl not installed; skipped parsing release-signing.pub\n' \
+        >&2
 fi
 printf 'check-installer-pubkey: ok\n'

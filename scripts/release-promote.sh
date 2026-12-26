@@ -30,7 +30,8 @@ remote=${REMOTE:-origin}
 release=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "no tag $tag"
 tree=$(git rev-parse "$release^{tree}")
 main=$(git rev-parse --verify --quiet "refs/remotes/$remote/main^{commit}") ||
-    fail "$remote has no main branch; an operator creates it before the first promotion (RELEASING.md)"
+    fail "$remote has no main branch; an operator creates it before the first promotion \
+(RELEASING.md)"
 
 if [[ $mode == gate ]]; then
     git merge-base --is-ancestor "$release" "refs/remotes/$remote/agent-main" ||
@@ -38,8 +39,10 @@ if [[ $mode == gate ]]; then
     merged=$(git merge-tree --write-tree "$main" "$release") ||
         fail "merging $remote/main into $tag conflicts; reconcile main first"
     [[ "$(head -n 1 <<<"$merged")" == "$tree" ]] ||
-        fail "merging $remote/main into $tag changes the tagged tree; main holds content the release lacks"
-    echo "release-promote: $tag can be promoted; open a pull request from $release to main and merge it with a merge commit"
+        fail "merging $remote/main into $tag changes the tagged tree; \
+main holds content the release lacks"
+    echo "release-promote: $tag can be promoted; open a pull request from $release to main" \
+        "and merge it with a merge commit"
 else
     [[ "$(git rev-parse "$main^2" 2>/dev/null)" == "$release" ]] ||
         fail "$remote/main is not a merge commit whose second parent is $tag ($release)"
