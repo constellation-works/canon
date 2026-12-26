@@ -1449,8 +1449,9 @@ while True:
 "#,
     )
     .unwrap();
-    // Runs in the checker's own process: the group must get SIGTERM, then
+    // Runs in the checker's own process: the group must get one SIGTERM, then
     // SIGKILL, both before the leader is reaped, and the leader must be reaped.
+    // Linux gets one SIGKILL; Darwin gets more while a process is still exiting.
     // The driver's cancellation signals must reach the checker, so they start
     // at SIG_DFL whatever the test process inherited (a `nohup` parent ignores
     // SIGHUP, and the checker keeps ignored signals ignored).
@@ -1469,14 +1470,16 @@ def spawn(*args, **kwargs):
 subprocess.Popen = spawn
 def record(pid, sig):
     assert children[pid].returncode is None, 'signal after reaping'
-    signals.append(sig)
+    signals.append((pid, sig))
     return real_killpg(pid, sig)
 os.killpg = record
 try:
     runpy.run_path(sys.argv[1], run_name='__main__')
 finally:
-    assert signals[-2:] == [signal.SIGTERM, signal.SIGKILL], signals
     leader = next(child for child in children.values() if 'show' in child.args)
+    term, *kills = [sig for pid, sig in signals if pid == leader.pid]
+    assert term == signal.SIGTERM and set(kills) == {signal.SIGKILL}, signals
+    assert sys.platform == 'darwin' or len(kills) == 1, signals
     assert leader.returncode is not None, 'leader was not reaped'
     try:
         os.waitpid(leader.pid, os.WNOHANG)
