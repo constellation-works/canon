@@ -6160,3 +6160,189 @@ fn confirm_pins_and_keeps_a_branch_whose_holder_state_cannot_be_read() {
         "{stderr}"
     );
 }
+
+#[test]
+fn confirm_keeps_readable_update_refs_and_later_holders_despite_unreadable_head_name() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = setup_repo_fixture();
+    // Create the unreadable worktree first so its git-dir entry is scanned before wt-late.
+    let early = fixture.temp.elsewhere("wt-01-unreadable");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "early-head",
+            early.to_str().unwrap(),
+            "refs/heads/main",
+        ],
+    );
+    commit_file(&fixture.temp, &early, "agent.txt", "ours\n", "conflict");
+    git_in(&fixture.temp, &early, &["branch", "early-stacked"]);
+    let stacked_tip = head_rev(&fixture.temp, &early);
+    commit_file(&fixture.temp, &early, "more.txt", "more\n", "more");
+    let early_head_tip = head_rev(&fixture.temp, &early);
+    git_stops(
+        &fixture.temp,
+        &early,
+        &[
+            "rebase",
+            "--merge",
+            "--update-refs",
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", early.to_str().unwrap()],
+    );
+
+    let late = fixture.temp.elsewhere("wt-02-known-late");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "late-known",
+            late.to_str().unwrap(),
+            "refs/heads/main",
+        ],
+    );
+    commit_file(&fixture.temp, &late, "late.txt", "l\n", "late work");
+    let late_tip = head_rev(&fixture.temp, &late);
+    git_stops(
+        &fixture.temp,
+        &late,
+        &["rebase", "--exec", "false", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", late.to_str().unwrap()],
+    );
+
+    let head_name = worktree_git_dir(&fixture.temp, &early).join("rebase-merge/head-name");
+    let _guard = ModeGuard(vec![head_name.clone()]);
+    fs::set_permissions(&head_name, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    // Readable update-refs in the unreadable worktree and the later worktree's rebase
+    // are both identified as holders without writing backup refs.
+    assert_branch_kept_by_holder(&fixture, &early, "early-stacked", &stacked_tip, &stderr);
+    assert_branch_kept_by_holder(&fixture, &late, "late-known", &late_tip, &stderr);
+
+    // The branch whose name is in the unreadable head-name remains unknown: pinned and kept.
+    let (pinned_ref, pinned_sha) = reported_tip(&stdout, "branch: early-head");
+    assert!(
+        pinned_ref.starts_with("refs/cleanup-backups/"),
+        "{pinned_ref}"
+    );
+    assert_eq!(pinned_sha, early_head_tip);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("keeping branch early-head: cannot establish")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line == "  branch: early-head"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn confirm_keeps_later_holder_when_earlier_worktree_admin_dir_is_unlocatable() {
+    let fixture = setup_repo_fixture();
+    let unlocatable = fixture.temp.elsewhere("wt-01-unlocatable");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            unlocatable.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", unlocatable.to_str().unwrap()],
+    );
+    // Duplicate its admin gitdir pointer so find_worktree_git_dir sees two matches and fails.
+    let orig_git_dir = worktree_git_dir(&fixture.temp, &unlocatable);
+    let dup_git_dir = orig_git_dir.parent().unwrap().join("wt-01-unlocatable-dup");
+    fs::create_dir_all(&dup_git_dir).unwrap();
+    fs::copy(orig_git_dir.join("gitdir"), dup_git_dir.join("gitdir")).unwrap();
+
+    let late = fixture.temp.elsewhere("wt-02-late-bisect");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "late-bisect",
+            late.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(&fixture.temp, &late, "bisect.txt", "b\n", "bisect work");
+    let late_tip = head_rev(&fixture.temp, &late);
+    git_in(&fixture.temp, &late, &["bisect", "start"]);
+    git_in(&fixture.temp, &late, &["checkout", "-q", "--detach"]);
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", late.to_str().unwrap()],
+    );
+
+    let unmerged_tip = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", "refs/heads/unmerged-local"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let unmerged_tip = unmerged_tip.trim();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    // The later worktree's bisect holder is still found without pinning a backup ref.
+    assert_branch_kept_by_holder(&fixture, &late, "late-bisect", &late_tip, &stderr);
+
+    // A branch with no known holder is still pinned and kept fail-closed.
+    let (pinned_ref, pinned_sha) = reported_tip(&stdout, "branch: unmerged-local");
+    assert!(
+        pinned_ref.starts_with("refs/cleanup-backups/"),
+        "{pinned_ref}"
+    );
+    assert_eq!(pinned_sha, unmerged_tip);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("keeping branch unmerged-local: cannot establish")),
+        "{stderr}"
+    );
+}
