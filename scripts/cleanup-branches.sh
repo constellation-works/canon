@@ -2183,7 +2183,7 @@ add_held_branches() {
 # registrations, so a worktree removed earlier in this run no longer counts.
 branch_holder() {
   local branch=$1
-  local listing field cur_path="" cur_branch="" idx git_dir held
+  local listing field cur_path="" cur_branch="" idx git_dir held unreadable=0
   local -a listed_paths=()
   local -a listed_branches=()
   holder_note=""
@@ -2216,28 +2216,29 @@ branch_holder() {
       return 0
     fi
   done
-  held_unreadable=0
   for ((idx = 0; idx < ${#listed_paths[@]}; idx++)); do
     if [[ "${listed_paths[idx]}" == "$primary_path" ]]; then
       git_dir=$common_dir
     elif find_worktree_git_dir "${listed_paths[idx]}"; then
       git_dir=$found_wt_git_dir
     else
-      return 1
+      unreadable=1
+      continue
     fi
+    held_unreadable=0
     held_branches=()
     add_held_branches "$git_dir"
-    if [[ "$held_unreadable" -eq 1 ]]; then
-      return 1
-    fi
     for held in ${held_branches[@]+"${held_branches[@]}"}; do
       if [[ "$held" == "$branch" ]]; then
         holder_note="held by an in-progress rebase or bisect in worktree ${listed_paths[idx]}"
         return 0
       fi
     done
+    if [[ "$held_unreadable" -eq 1 ]]; then
+      unreadable=1
+    fi
   done
-  return 0
+  return "$unreadable"
 }
 
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
