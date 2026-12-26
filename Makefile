@@ -183,7 +183,7 @@ orbit-plugin-test:
 # a recorded STD-04 R23 reason in each touched unit-test file, process creation
 # in gate scripts only through scripts/bounded_run/, singular names
 # (STD-12 R1) and the source style rustfmt cannot check
-# (STD-12 R12, R13, R16, R19, R21, R22, R26).
+# (STD-12 R12, R13, R16, R19, R21, R22, R26 and shell R2, R4, R5).
 structure:
 	python3 -I .github/test_ci_docs.py
 	python3 scripts/check-test-children.py

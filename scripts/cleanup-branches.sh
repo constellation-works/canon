@@ -529,7 +529,8 @@ worktree_status() {
     done <<<"$listing"
 
     if [[ "$include_ita" -eq 1 ]]; then
-      read_worktree "$wt_path" status --porcelain --untracked-files=all -- . "${status_excludes[@]}" || return 1
+      read_worktree "$wt_path" status --porcelain --untracked-files=all \
+        -- . "${status_excludes[@]}" || return 1
     else
       read_worktree_status_excluding_absent_ita "$wt_path" . "${status_excludes[@]}" || return 1
     fi
@@ -540,17 +541,22 @@ worktree_status() {
     else
       return 1
     fi
-    read_worktree "$wt_path" diff-index --cached --name-status --ita-invisible-in-index "$base" -- "${sim_removed_includes[@]}" || return 1
+    read_worktree "$wt_path" diff-index --cached --name-status \
+      --ita-invisible-in-index "$base" -- "${sim_removed_includes[@]}" || return 1
     if [[ "$include_ita" -eq 1 ]]; then
-      list_simulated_removed_index_deletions --include-ita "$wt_path" "${sim_removed_includes[@]}" || return 1
+      list_simulated_removed_index_deletions --include-ita "$wt_path" \
+        "${sim_removed_includes[@]}" || return 1
     else
       list_simulated_removed_index_deletions "$wt_path" "${sim_removed_includes[@]}" || return 1
     fi
 
     for path in ${sim_submodules[@]+"${sim_submodules[@]}"}; do
-      sm_raw=$(read_worktree "$wt_path" status --porcelain --untracked-files=all -- ":(literal)$path") || return 1
+      sm_raw=$(read_worktree "$wt_path" status --porcelain \
+        --untracked-files=all -- ":(literal)$path") || return 1
       [[ -n "$sm_raw" ]] || continue
-      sm_commit=$(read_worktree "$wt_path" status --porcelain --untracked-files=all --ignore-submodules=dirty -- ":(literal)$path") || return 1
+      sm_commit=$(read_worktree "$wt_path" status --porcelain \
+        --untracked-files=all --ignore-submodules=dirty \
+        -- ":(literal)$path") || return 1
       if [[ -n "$sm_commit" ]]; then
         printf '%s\n' "$sm_commit"
         continue
@@ -797,9 +803,11 @@ list_hidden_edits() {
           return 1
         fi
         if ! sub_head=$(
-          git --no-optional-locks -C "$file" rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null
+          git --no-optional-locks -C "$file" rev-parse --verify -q \
+            "HEAD^{commit}" </dev/null 2>/dev/null
         ); then
-          if git --no-optional-locks -C "$file" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
+          if git --no-optional-locks -C "$file" symbolic-ref -q HEAD \
+            </dev/null >/dev/null 2>&1; then
             if [[ "$path" != "$last_hidden" ]]; then
               hidden_edits+=("$path")
               last_hidden=$path
@@ -981,7 +989,8 @@ submodule_status() {
     fi
     read_worktree "$dir" diff-index --cached --name-status --ita-invisible-in-index \
       "$base" -- "${sim_removed_includes[@]}" || return 1
-    list_simulated_removed_index_deletions --include-ita "$dir" "${sim_removed_includes[@]}" || return 1
+    list_simulated_removed_index_deletions --include-ita "$dir" \
+      "${sim_removed_includes[@]}" || return 1
     list_simulated_surviving_ignored "$dir" || return 1
   else
     read_worktree "$dir" status --porcelain --untracked-files=all \
@@ -1195,7 +1204,9 @@ save_worktree_patch() {
   local sim_deletions=""
   collect_simulated_removed_excludes "$wt_path"
 
-  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-index -p --ita-invisible-in-index "${diff_flags[@]}" --cached "$base" >"$staged_patch_file"; then
+  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-index -p \
+    --ita-invisible-in-index "${diff_flags[@]}" --cached "$base" \
+    >"$staged_patch_file"; then
     return 1
   fi
 
@@ -1207,10 +1218,13 @@ save_worktree_patch() {
     for absent_ita in ${absent_ita_paths[@]+"${absent_ita_paths[@]}"}; do
       diff_files_excludes+=(":(exclude,literal)$absent_ita")
     done
-    if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" -- . "${diff_files_excludes[@]}" >"$patch_file"; then
+    if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p \
+      --ita-invisible-in-index "${diff_flags[@]}" -- . \
+      "${diff_files_excludes[@]}" >"$patch_file"; then
       return 1
     fi
-    if ! sim_deletions=$(list_simulated_removed_index_deletions "$wt_path" "${sim_removed_includes[@]}"); then
+    if ! sim_deletions=$(list_simulated_removed_index_deletions \
+      "$wt_path" "${sim_removed_includes[@]}"); then
       return 1
     fi
     if [[ -n "$sim_deletions" ]]; then
@@ -1224,11 +1238,14 @@ save_worktree_patch() {
       diff_files_excludes+=(":(exclude,literal)$absent_ita")
     done
     if [[ "${#diff_files_excludes[@]}" -gt 0 ]]; then
-      if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" -- . "${diff_files_excludes[@]}" >"$patch_file"; then
+      if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p \
+        --ita-invisible-in-index "${diff_flags[@]}" -- . \
+        "${diff_files_excludes[@]}" >"$patch_file"; then
         return 1
       fi
     else
-      if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p --ita-invisible-in-index "${diff_flags[@]}" >"$patch_file"; then
+      if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p \
+        --ita-invisible-in-index "${diff_flags[@]}" >"$patch_file"; then
         return 1
       fi
     fi
@@ -1236,7 +1253,9 @@ save_worktree_patch() {
 
   local untracked_list="$tmp_dir/untracked"
   if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
-    if ! read_worktree "$wt_path" ls-files --others --exclude-standard -z -- . "${sim_removed_excludes[@]}" >"$untracked_list"; then
+    if ! read_worktree "$wt_path" ls-files --others \
+      --exclude-standard -z -- . "${sim_removed_excludes[@]}" \
+      >"$untracked_list"; then
       return 1
     fi
   else
@@ -1258,7 +1277,8 @@ save_worktree_patch() {
     local diff_rc=0
     (
       cd "$wt_path" &&
-        git --no-optional-locks "${diff_cfg[@]}" diff "${diff_flags[@]}" --no-index -- /dev/null "$rel_path" </dev/null
+        git --no-optional-locks "${diff_cfg[@]}" diff \
+          "${diff_flags[@]}" --no-index -- /dev/null "$rel_path" </dev/null
     ) >"$one_patch" || diff_rc=$?
     # Exit 1 means the file differs from /dev/null, which is the normal
     # result for a new file. A path whose diff writes nothing is not saved,
@@ -1909,18 +1929,19 @@ rem_entry_contains() {
 
 # Depth-first post-order helper for `order_contained_worktrees`.
 visit_contained_worktree() {
-  local i=$1
-  local j
-  rem_state[i]=1
-  for ((j = 0; j < rem_count; j++)); do
-    [[ "$j" -ne "$i" ]] || continue
-    [[ "${rem_state[j]}" -eq 0 ]] || continue
-    if rem_entry_contains "$i" "$j" && ! rem_entry_contains "$j" "$i"; then
-      visit_contained_worktree "$j"
+  local current_index=$1
+  local candidate_index
+  rem_state[current_index]=1
+  for ((candidate_index = 0; candidate_index < rem_count; candidate_index++)); do
+    [[ "$candidate_index" -ne "$current_index" ]] || continue
+    [[ "${rem_state[candidate_index]}" -eq 0 ]] || continue
+    if rem_entry_contains "$current_index" "$candidate_index" \
+      && ! rem_entry_contains "$candidate_index" "$current_index"; then
+      visit_contained_worktree "$candidate_index"
     fi
   done
-  rem_state[i]=2
-  ordered_wt_indices+=("${remaining_wt_indices[i]}")
+  rem_state[current_index]=2
+  ordered_wt_indices+=("${remaining_wt_indices[current_index]}")
 }
 
 # Reorders `remaining_wt_indices` so every contained worktree is processed
@@ -1931,24 +1952,24 @@ order_contained_worktrees() {
   if [[ "$rem_count" -le 1 ]]; then
     return 0
   fi
-  local i wt_path norm real
+  local loop_index wt_path norm real
   local -a rem_raw=()
   local -a rem_norm=()
   local -a rem_real=()
   local -a rem_state=()
   local -a ordered_wt_indices=()
-  for ((i = 0; i < rem_count; i++)); do
-    wt_path=${wt_paths[remaining_wt_indices[i]]}
-    rem_raw[i]=$wt_path
+  for ((loop_index = 0; loop_index < rem_count; loop_index++)); do
+    wt_path=${wt_paths[remaining_wt_indices[loop_index]]}
+    rem_raw[loop_index]=$wt_path
     norm=$(normalize_abs_path "$wt_path")
-    rem_norm[i]=${norm%$'\001'}
+    rem_norm[loop_index]=${norm%$'\001'}
     real=$(real_or_parent_path "$wt_path")
-    rem_real[i]=${real%$'\001'}
-    rem_state[i]=0
+    rem_real[loop_index]=${real%$'\001'}
+    rem_state[loop_index]=0
   done
-  for ((i = 0; i < rem_count; i++)); do
-    if [[ "${rem_state[i]}" -eq 0 ]]; then
-      visit_contained_worktree "$i"
+  for ((loop_index = 0; loop_index < rem_count; loop_index++)); do
+    if [[ "${rem_state[loop_index]}" -eq 0 ]]; then
+      visit_contained_worktree "$loop_index"
     fi
   done
   remaining_wt_indices=("${ordered_wt_indices[@]}")
@@ -2282,7 +2303,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
       kept_branches+=("$branch")
     fi
     if [[ "$wt_path" != "$primary_path" && "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" \
+        || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -2291,7 +2313,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
   # Skip if branch is main or agent-main (detached worktrees have no branch)
   if [[ "$branch" == "main" || "$branch" == "agent-main" ]]; then
     if [[ "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" \
+        || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -2657,7 +2680,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
   fi
   if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
     for hidden_path in "${hidden_edits[@]}"; do
-      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged): $wt_path/$hidden_path"
+      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged):" \
+        "$wt_path/$hidden_path"
     done
     failed_items+=("worktree: $wt_path")
     failures=$((failures + 1))
