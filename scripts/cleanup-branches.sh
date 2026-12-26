@@ -67,8 +67,13 @@
 # directory is inspected from that git directory (never an enclosing
 # repository) and kept along with its .git/worktrees/<name> directory, as is
 # any selected worktree that contains it. A locked worktree is kept and
-# reported without removing it or writing backups. Selected worktrees are
-# processed with contained worktrees before any worktree that holds them, so a
+# reported without removing it or writing backups. A branch that a worktree
+# which stays holds (checked out there, or held by an in-progress rebase or
+# bisect there) is kept, named and counted as a failed removal, with no backup
+# ref written for it; that is decided from Git's registrations when the branch
+# is reached. When it cannot be established whether a worktree holds a branch,
+# its tip is pinned and the branch kept. Selected worktrees are processed with
+# contained worktrees before any worktree that holds them, so a
 # contained worktree is backed up and removed first when both may go; a
 # selected worktree is kept and reported while any registered worktree inside
 # it still exists (including a kept selected worktree, a damaged worktree, the
@@ -127,10 +132,11 @@ checkouts, main, agent-main and their checked-out branches.
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
               tip of every unmerged worktree (including missing worktrees
-              before pruning) and branch under refs/cleanup-backups/<run>/
-              (restore with `git branch <name> <ref>`), then force-remove
-              selected worktrees and force-delete selected local branches
-              (DESTRUCTIVE). A directory with a valid CACHEDIR.TAG, such as
+              before pruning) and of every unmerged branch it deletes under
+              refs/cleanup-backups/<run>/ (restore with `git branch <name>
+              <ref>`), then force-remove selected worktrees and force-delete
+              selected local branches (DESTRUCTIVE). A directory with a valid
+              CACHEDIR.TAG, such as
               Cargo's target/, is build output: it is named, not saved. A
               worktree is kept when its other ignored files cannot be saved
               or their .ignored.tar would hold more than
@@ -155,11 +161,16 @@ checkouts, main, agent-main and their checked-out branches.
               link to its own git directory is marked UNREADABLE from its own
               git directory and kept along with that git directory, as is any
               selected worktree that contains it. A locked worktree is kept and
-              reported without removing it or writing backups. Selected
-              worktrees are processed with contained worktrees before any
-              worktree that holds them, so a contained worktree is backed up
-              and removed first when both may go; a selected worktree is kept
-              and reported while any registered worktree inside it still exists
+              reported without removing it or writing backups. A branch that a
+              worktree which stays holds (checked out there, or held by an
+              in-progress rebase or bisect there) is kept, named and counted as
+              a failed removal, with no backup ref written for it; when it
+              cannot be established whether a worktree holds a branch, its tip
+              is pinned and the branch kept. Selected worktrees are processed
+              with contained worktrees before any worktree that holds them, so
+              a contained worktree is backed up and removed first when both may
+              go; a selected worktree is kept and reported while any registered
+              worktree inside it still exists
               (including a kept selected worktree, a damaged worktree, the
               primary worktree, the invoking checkout, or a checkout on main or
               agent-main).
@@ -2109,10 +2120,22 @@ prune_missing_worktree() {
 # in-progress rebase (those `--update-refs` will move included) or bisect. Git
 # refuses to delete them, though `git worktree list` shows such a worktree as
 # detached. Lines that name no branch (object IDs, `detached HEAD`) match none.
+# Sets held_unreadable to 1 when that cannot be established: the directory or a
+# rebase directory cannot be entered, or a state file that may name a branch
+# exists but cannot be read.
 add_held_branches() {
   local git_dir=$1
-  local state line
+  local state line sub
   local -a states=(rebase-merge/update-refs)
+  if [[ ! -r "$git_dir" || ! -x "$git_dir" ]]; then
+    held_unreadable=1
+    return 0
+  fi
+  for sub in rebase-merge rebase-apply; do
+    if [[ -d "$git_dir/$sub" && (! -r "$git_dir/$sub" || ! -x "$git_dir/$sub") ]]; then
+      held_unreadable=1
+    fi
+  done
   if [[ ! -e "$git_dir/rebase-apply" ]]; then
     states+=(rebase-merge/head-name)
   elif [[ ! -e "$git_dir/rebase-apply/applying" ]]; then
@@ -2120,11 +2143,80 @@ add_held_branches() {
   fi
   [[ ! -e "$git_dir/BISECT_LOG" ]] || states+=(BISECT_START)
   for state in "${states[@]}"; do
-    [[ -f "$git_dir/$state" && -r "$git_dir/$state" ]] || continue
+    if [[ ! -f "$git_dir/$state" || ! -r "$git_dir/$state" ]]; then
+      if [[ -e "$git_dir/$state" || -L "$git_dir/$state" ]]; then
+        held_unreadable=1
+      fi
+      continue
+    fi
     while IFS= read -r line || [[ -n "$line" ]]; do
       held_branches+=("${line#refs/heads/}")
     done <"$git_dir/$state"
   done
+  return 0
+}
+
+# Sets `holder_note` to how a worktree that stays holds branch $1 (checked out
+# there, or held by an in-progress rebase or bisect there), or to empty when none
+# does, and returns 1 when that cannot be established. Decided from Git's current
+# registrations, so a worktree removed earlier in this run no longer counts.
+branch_holder() {
+  local branch=$1
+  local listing field cur_path="" cur_branch="" idx git_dir held
+  local -a listed_paths=()
+  local -a listed_branches=()
+  holder_note=""
+  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+    return 1
+  fi
+  while IFS= read -r -d $'\001' field; do
+    case "$field" in
+      "worktree "*)
+        cur_path=${field#worktree }
+        cur_branch=""
+        ;;
+      "branch "*)
+        cur_branch=${field#branch }
+        cur_branch=${cur_branch#refs/heads/}
+        ;;
+      "")
+        if [[ -n "$cur_path" ]]; then
+          listed_paths+=("$cur_path")
+          listed_branches+=("$cur_branch")
+        fi
+        cur_path=""
+        cur_branch=""
+        ;;
+    esac
+  done <<<"$listing"
+  for ((idx = 0; idx < ${#listed_paths[@]}; idx++)); do
+    if [[ "${listed_branches[idx]}" == "$branch" ]]; then
+      holder_note="checked out in worktree ${listed_paths[idx]}"
+      return 0
+    fi
+  done
+  held_unreadable=0
+  for ((idx = 0; idx < ${#listed_paths[@]}; idx++)); do
+    if [[ "${listed_paths[idx]}" == "$primary_path" ]]; then
+      git_dir=$common_dir
+    elif find_worktree_git_dir "${listed_paths[idx]}"; then
+      git_dir=$found_wt_git_dir
+    else
+      return 1
+    fi
+    held_branches=()
+    add_held_branches "$git_dir"
+    if [[ "$held_unreadable" -eq 1 ]]; then
+      return 1
+    fi
+    for held in ${held_branches[@]+"${held_branches[@]}"}; do
+      if [[ "$held" == "$branch" ]]; then
+        holder_note="held by an in-progress rebase or bisect in worktree ${listed_paths[idx]}"
+        return 0
+      fi
+    done
+  done
+  return 0
 }
 
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
@@ -2709,6 +2801,23 @@ for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
     git rev-parse --verify -q "refs/heads/$branch^{commit}" </dev/null 2>/dev/null
   ); then
     warn "failed to read branch tip; keeping: $branch"
+    failed_items+=("branch: $branch")
+    failures=$((failures + 1))
+    continue
+  fi
+  # Decided from the state now, not from the list made at the start: a worktree
+  # meant to go may have been kept. A branch a kept holder has is left in place
+  # with no pin: it is not removed, so its commits stay reachable from it.
+  if ! branch_holder "$branch"; then
+    warn "keeping branch $branch: cannot establish whether a worktree holds it"
+    # Pin an unmerged tip in case it is the only copy; a failed pin is reported.
+    preserve_unmerged_tip "heads/$branch" "$branch_tip" "branch: $branch" || true
+    failed_items+=("branch: $branch")
+    failures=$((failures + 1))
+    continue
+  fi
+  if [[ -n "$holder_note" ]]; then
+    warn "keeping branch $branch: $holder_note"
     failed_items+=("branch: $branch")
     failures=$((failures + 1))
     continue
