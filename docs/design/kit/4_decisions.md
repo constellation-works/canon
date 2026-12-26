@@ -88,7 +88,7 @@ then it fails.
 
 ### Context
 
-STD-09@9 §R15 asks every Markdown document under `docs/` to open with
+STD-09@8 §R15 asks every Markdown document under `docs/` to open with
 `type` and `summary`, and §R29 asks each such document for `created_date`
 and `updated_date`. The vendored standards under `docs/standards/` are
 Markdown under `docs/`, and most of them carry no such frontmatter (the
@@ -98,7 +98,7 @@ byte changed there.
 
 ### Decision
 
-Deviation from STD-09@9 §R15 and §R29 for `docs/standards/` only:
+Deviation from STD-09@8 §R15 and §R29 for `docs/standards/` only:
 `scripts/check-doc-frontmatter.py` skips the directory, and the template
 adds no frontmatter to it. The alternative, adding frontmatter to the
 vendored files, breaks the vendoring check and the rule never to edit them.
