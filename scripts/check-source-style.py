@@ -50,6 +50,13 @@ printed as file:line: rule: message, and any breach exits 1.
   members of an impl written over several lines are read.
 - R26: no path contains `super::super` (also `super::{super::…}`), read from
   the code with comments and string contents blanked.
+- Shell (R2, R4, R5): the shell sources in `SHELL_SOURCES` are read for
+  one-letter bindings (R2), a blank line before each function (R4) and
+  the 100-character width (R5). The shell scanner is ported from
+  Scribe's `scripts/check-script-style.py` at commit
+  1bb484a7eee6fe7de2039a8aef29ee7bf4c7591b; see
+  `scripts/source_style/shell.py`. `SHELL_SOURCES` is the one list to
+  extend when another shell script is ready for the check.
 
 Known limits, left to review:
 - R1 reads names, so it cannot tell an irregular plural (`children`) from a
@@ -87,7 +94,13 @@ from source_style.lexer import lex, leading_comments_say_generated  # noqa: E402
 from source_style.naming import check_names  # noqa: E402
 from source_style.skip import check_skips  # noqa: E402
 from source_style.use_group import check_use_groups  # noqa: E402
+from source_style.shell import check_shell_source  # noqa: E402
 from source_style.width import WIDTH, check_width  # noqa: E402
+
+
+# The shell scripts the style check reads. Start with cleanup-branches.sh;
+# extend this one list when another shell script meets STD-12.
+SHELL_SOURCES = ["scripts/cleanup-branches.sh"]
 
 
 def tracked_sources():
@@ -133,6 +146,7 @@ def main():
 
     if mode == "names":
         check_names([path for path, _, _ in sources], report)
+        shell_count = 0
         label = "singular-names"
         rules = "R1"
     else:
@@ -146,14 +160,22 @@ def main():
             check_skips(path, lines, report)
             check_item_order(path, lines, 0, len(lines), 0, report)
             check_deep_super(path, lines, report)
+        shell_count = 0
+        for shell_path in SHELL_SOURCES:
+            if not os.path.exists(shell_path):
+                continue
+            shell_count += 1
+            with open(shell_path, encoding="utf-8") as handle:
+                check_shell_source(shell_path, handle.read(), report)
         label = "source-style"
-        rules = "R12, R13, R16, R19, R21, R22, R26"
+        rules = "R12, R13, R16, R19, R21, R22, R26, shell R2, R4, R5"
 
     if breaches:
         print("\n".join(breaches), file=sys.stderr)
         print(f"{label}: {len(breaches)} breach(es) of STD-12 ({rules})", file=sys.stderr)
         return 1
-    print(f"{label}: ok ({len(sources)} files)")
+    file_count = len(sources) + (shell_count if mode != "names" else 0)
+    print(f"{label}: ok ({file_count} files)")
     return 0
 
 
