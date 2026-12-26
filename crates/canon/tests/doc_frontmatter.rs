@@ -866,6 +866,8 @@ fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
     .unwrap();
     // Linux needs one sweep. Darwin sweeps again for a child that was being forked,
     // and a refusal of that second sweep must not mask the limit error below.
+    // Only a sweep killpg accepts is counted as a real sweep, so a Darwin
+    // refusal that bounded_run retries is not mistaken for one.
     let recorder = r#"
 import os, runpy, signal, sys
 killpg = os.killpg
@@ -873,7 +875,9 @@ swept = set()
 def record(pid, sig):
     if sig == signal.SIGKILL:
         assert sys.platform == 'darwin' or pid not in swept, 'duplicate Git group sweep'
+        result = killpg(pid, sig)
         swept.add(pid)
+        return result
     return killpg(pid, sig)
 os.killpg = record
 runpy.run_path(sys.argv[1], run_name='__main__')

@@ -5898,3 +5898,265 @@ fn submodule_work_or_a_locked_inner_worktree_keeps_the_outer_one() {
         ],
     );
 }
+
+/// Asserts that `--confirm` kept `branch`, still at `tip`, because the worktree
+/// `holder` (which stays) holds it: the branch was not deleted, no backup ref was
+/// written for it, it counts as one failed removal, and stderr names the holder.
+fn assert_branch_kept_by_holder(
+    fixture: &RepoFixture,
+    holder: &Path,
+    branch: &str,
+    tip: &str,
+    stderr: &str,
+) {
+    let holder = holder.canonicalize().unwrap();
+    assert!(
+        holder.is_dir(),
+        "{} was removed:\n{stderr}",
+        holder.display()
+    );
+    let branch_tip = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", &format!("refs/heads/{branch}")],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(
+        branch_tip.trim(),
+        tip,
+        "{branch} moved or was deleted:\n{stderr}"
+    );
+    let backups = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/cleanup-backups/",
+            ],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert!(
+        !backups
+            .lines()
+            .any(|name| name.ends_with(&format!("/heads/{branch}"))),
+        "a backup ref was written for {branch}:\n{backups}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == format!("  branch: {branch}")),
+        "{branch} is not counted as a failed removal:\n{stderr}"
+    );
+    let kept = stderr
+        .lines()
+        .find(|line| line.contains(&format!("keeping branch {branch}:")))
+        .unwrap_or_else(|| panic!("no keeping line for {branch} in:\n{stderr}"));
+    assert!(kept.contains(holder.to_str().unwrap()), "{kept}");
+}
+
+#[test]
+fn confirm_keeps_the_unmerged_branch_of_a_locked_worktree_without_pinning_it() {
+    let fixture = setup_repo_fixture();
+    let locked = fixture.temp.elsewhere("wt-locked");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "locked-topic",
+            locked.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &locked,
+        "locked.txt",
+        "locked\n",
+        "locked work",
+    );
+    let tip = head_rev(&fixture.temp, &locked);
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", locked.to_str().unwrap()],
+    );
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    assert_branch_kept_by_holder(&fixture, &locked, "locked-topic", &tip, &stderr);
+    assert_eq!(
+        fs::read_to_string(locked.join("locked.txt")).unwrap(),
+        "locked\n"
+    );
+    // The unrelated unmerged branch of a removed worktree is still pinned and deleted.
+    assert!(!list_branches(&fixture.temp, &fixture.primary).contains(&"orbit/task-1".to_string()));
+}
+
+#[test]
+fn confirm_keeps_branches_held_by_a_rebase_or_bisect_in_a_worktree_that_stays_without_pinning_them()
+{
+    let fixture = setup_repo_fixture();
+
+    // A rebase stopped by `--exec false` leaves its branch held and the checkout clean.
+    let rebasing = fixture.temp.elsewhere("wt-rebasing");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "rebasing-topic",
+            rebasing.to_str().unwrap(),
+            "refs/heads/main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &rebasing,
+        "rebasing.txt",
+        "r\n",
+        "rebasing work",
+    );
+    let rebasing_tip = head_rev(&fixture.temp, &rebasing);
+    git_stops(
+        &fixture.temp,
+        &rebasing,
+        &["rebase", "--exec", "false", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", rebasing.to_str().unwrap()],
+    );
+
+    // A bisect started on its branch holds that branch while the checkout is detached.
+    let bisecting = fixture.temp.elsewhere("wt-bisecting");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "bisect-topic",
+            bisecting.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(
+        &fixture.temp,
+        &bisecting,
+        "bisect.txt",
+        "b\n",
+        "bisect work",
+    );
+    let bisect_tip = head_rev(&fixture.temp, &bisecting);
+    git_in(&fixture.temp, &bisecting, &["bisect", "start"]);
+    git_in(&fixture.temp, &bisecting, &["checkout", "-q", "--detach"]);
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", bisecting.to_str().unwrap()],
+    );
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    assert_branch_kept_by_holder(
+        &fixture,
+        &rebasing,
+        "rebasing-topic",
+        &rebasing_tip,
+        &stderr,
+    );
+    assert_branch_kept_by_holder(&fixture, &bisecting, "bisect-topic", &bisect_tip, &stderr);
+}
+
+#[test]
+fn confirm_pins_and_keeps_a_branch_whose_holder_state_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = setup_repo_fixture();
+    let stuck = fixture.temp.elsewhere("wt-unreadable-state");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "unreadable-topic",
+            stuck.to_str().unwrap(),
+            "refs/heads/main",
+        ],
+    );
+    commit_file(&fixture.temp, &stuck, "stuck.txt", "s\n", "unreadable work");
+    let tip = head_rev(&fixture.temp, &stuck);
+    git_stops(
+        &fixture.temp,
+        &stuck,
+        &["rebase", "--exec", "false", "refs/heads/agent-main"],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", stuck.to_str().unwrap()],
+    );
+    // The rebase names its branch in this file; the script cannot tell which branch it holds.
+    let head_name = worktree_git_dir(&fixture.temp, &stuck).join("rebase-merge/head-name");
+    let _guard = ModeGuard(vec![head_name.clone()]);
+    fs::set_permissions(&head_name, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+
+    assert!(stuck.is_dir(), "the locked worktree was removed:\n{stderr}");
+    let branch_tip = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", "refs/heads/unreadable-topic"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(branch_tip.trim(), tip, "{stderr}");
+    let (pinned_ref, pinned_sha) = reported_tip(&stdout, "branch: unreadable-topic");
+    assert!(
+        pinned_ref.starts_with("refs/cleanup-backups/"),
+        "{pinned_ref}"
+    );
+    assert_eq!(pinned_sha, tip);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("keeping branch unreadable-topic: cannot establish")),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == "  branch: unreadable-topic"),
+        "{stderr}"
+    );
+}
