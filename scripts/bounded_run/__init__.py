@@ -5,7 +5,8 @@ no stdin and both streams captured in temporary files. It holds the child to a
 wall-clock deadline and a byte limit per stream. Every exit path sweeps the
 process group with SIGKILL while the leader is still unreaped, then reaps it, so
 no helper Git started in its group outlives the call and no signal reaches a
-reused group ID. A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep;
+reused group ID. Darwin gets further sweeps while a process that was being forked
+is left. A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep;
 output past a limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or
 SIGINT while Git runs stops the group the same way and raises `Cancelled`; the
 calling script exits 128 plus the signal number.
@@ -37,15 +38,16 @@ def _signal_git_group(process, sig):
 
     Darwin can refuse a group whose leader is still exiting. While the leader
     has not been seen to exit, signal again for up to `GIT_GRACE` before the
-    refusal is raised.
+    refusal is raised. Returns whether the signal was delivered, which is
+    False for a group that is gone or holds only zombies.
     """
     deadline = time.monotonic() + GIT_GRACE
     while True:
         try:
             os.killpg(process.pid, sig)
-            return
+            return True
         except ProcessLookupError:
-            return
+            return False
         except PermissionError:
             if sys.platform != "darwin":
                 raise
@@ -53,7 +55,7 @@ def _signal_git_group(process, sig):
             # leader alone says nothing about surviving helpers.
             if _git_exited(process.pid):
                 if _darwin_group_only_zombies(process.pid):
-                    return
+                    return False
                 raise
             if time.monotonic() >= deadline:
                 raise
@@ -81,6 +83,22 @@ def _darwin_group_only_zombies(pgid):
         return leader_seen
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return False
+
+
+def _kill_git_group(process):
+    """Kill the group while its unreaped leader still reserves the group ID.
+
+    On Darwin a child being forked during the kill can miss it. After a signal
+    that reached a live process, signal again until a snapshot shows only
+    zombies, for up to `GIT_GRACE`. A refusal here is a group that is exiting.
+    """
+    if not _signal_git_group(process, signal.SIGKILL) or sys.platform != "darwin":
+        return
+    deadline = time.monotonic() + GIT_GRACE
+    while not _darwin_group_only_zombies(process.pid) and time.monotonic() < deadline:
+        with contextlib.suppress(PermissionError, ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        time.sleep(0.01)
 
 
 def _git_exited(pid):
@@ -200,7 +218,7 @@ def git_run(*args, root, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_li
                     _check_output_limits(command, stdout, stderr, stdout_limit, stderr_limit)
             finally:
                 try:
-                    _signal_git_group(process, signal.SIGKILL)
+                    _kill_git_group(process)
                 except OSError:
                     # Never block indefinitely on a leader that survived a
                     # refused signal; an exited leader is safe to reap.
