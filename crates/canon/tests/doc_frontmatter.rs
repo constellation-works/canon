@@ -844,22 +844,19 @@ fn check_doc_frontmatter_fails_closed_when_git_stdout_passes_the_limit() {
 fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
     let (temp, script) = base_repo();
     let helper = temp.path().join("helper.py");
-    let marker = temp.path().join("helper-exit");
+    let beats = temp.path().join("helper-beats");
     fs::write(
         &helper,
-        "import pathlib, signal, sys\n\
-         marker = pathlib.Path(sys.argv[1])\n\
-         def finish(signum, frame):\n    marker.write_text(str(signum))\n    sys.exit(0)\n\
-         signal.signal(signal.SIGTERM, finish)\n\
-         signal.signal(signal.SIGALRM, finish)\n\
-         signal.alarm(2)\n\
-         signal.pause()\n",
+        "import signal, sys, time\n\
+         signal.signal(signal.SIGTERM, signal.SIG_IGN)\n\
+         with open(sys.argv[1], 'ab', buffering=0) as beats:\n    \
+             for _ in range(1200):\n        beats.write(b'.')\n        time.sleep(0.05)\n",
     )
     .unwrap();
     // Flood stderr, then leave a helper running in the group.
     let action = format!(
         "head -c 200000 /dev/zero | tr '\\0' e >&2; \\
-         python3 {helper:?} {marker:?} </dev/null >/dev/null 2>&1"
+         python3 {helper:?} {beats:?} </dev/null >/dev/null 2>&1"
     );
     let (_wrapper, path) = git_that(&temp, "show", &action);
     fs::write(
@@ -867,15 +864,15 @@ fn check_doc_frontmatter_bounds_git_stderr_and_stops_the_group() {
         DOC_OLD.replace("Old body.", "New body."),
     )
     .unwrap();
-    // A second SIGKILL can hit a dying group on Darwin and mask the limit
-    // error with EPERM. Count real sweeps before the kernel can race us.
+    // Linux needs one sweep. Darwin sweeps again for a child that was being forked,
+    // and a refusal of that second sweep must not mask the limit error below.
     let recorder = r#"
 import os, runpy, signal, sys
 killpg = os.killpg
 swept = set()
 def record(pid, sig):
     if sig == signal.SIGKILL:
-        assert pid not in swept, 'duplicate Git group sweep'
+        assert sys.platform == 'darwin' or pid not in swept, 'duplicate Git group sweep'
         swept.add(pid)
     return killpg(pid, sig)
 os.killpg = record
@@ -891,10 +888,6 @@ runpy.run_path(sys.argv[1], run_name='__main__')
     let code = out.status.code().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-    while !marker.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(
         stderr.contains("docs/guide.md: git cannot read the base version")
@@ -907,13 +900,12 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         "diagnostic must stay bounded: {} bytes",
         stderr.len()
     );
-    // SIGKILL leaves no handler to run: the marker proves the helper did not
-    // outlive the group, never that it was TERMed, so it must be absent and
-    // the helper process gone.
-    assert!(
-        !marker.exists(),
-        "helper must be killed, not left to finish its alarm"
-    );
+    // The helper ignores SIGTERM and beats for a minute, so a group that was only
+    // TERMed, or not stopped at all, still beats after the command returned.
+    let beats = || fs::read(&beats).map_or(0, |bytes| bytes.len());
+    let at_return = beats();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(beats(), at_return, "helper outlived its group");
 }
 
 #[test]
@@ -1204,13 +1196,13 @@ finally:
     let runner = temp.path().join("scripts/bounded_run/__init__.py");
     let original = fs::read_to_string(&runner).unwrap();
     let sweep = concat!(
-        "                    _signal_git_group(process, signal.SIGKILL)\n",
+        "                    _kill_git_group(process)\n",
         "                except OSError:"
     );
     assert_eq!(original.matches(sweep).count(), 1);
     let mutant = original.replace(
         sweep,
-        "                    if args[0] != 'merge-base':\n                        _signal_git_group(process, signal.SIGKILL)\n                except OSError:",
+        "                    if args[0] != 'merge-base':\n                        _kill_git_group(process)\n                except OSError:",
     );
     for (action, expected, scenario) in [
         (":", 0, "normal"),
