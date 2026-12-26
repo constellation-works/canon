@@ -47,7 +47,11 @@ check() {
 }
 
 sha256() {
-    if command -v sha256sum >/dev/null; then sha256sum <"$1" | cut -d ' ' -f 1; else shasum -a 256 <"$1" | cut -d ' ' -f 1; fi
+    if command -v sha256sum >/dev/null; then
+        sha256sum <"$1" | cut -d ' ' -f 1
+    else
+        shasum -a 256 <"$1" | cut -d ' ' -f 1
+    fi
 }
 
 # The fake `gh`: `release view` prints the stored release as the publish
@@ -81,11 +85,14 @@ chmod +x "$work/bin/gh"
 candidate() {
     local dir=$1
     rm -rf "$dir" && mkdir -p "$dir/dist" "$dir/gh"
-    printf '# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-12-13\n\n- The notes.\n\n## 1.2.2 - 2026-12-01\n\n- Older.\n' >"$dir/CHANGELOG.md"
+    printf '# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-12-13\n\n- The notes.\n\n' \
+        >"$dir/CHANGELOG.md"
+    printf '## 1.2.2 - 2026-12-01\n\n- Older.\n' >>"$dir/CHANGELOG.md"
     echo 'echo install' >"$dir/install.sh"
     openssl genrsa -out "$dir/key.pem" 2048 >/dev/null 2>&1
     openssl rsa -in "$dir/key.pem" -pubout -out "$dir/release-signing.pub" >/dev/null 2>&1
-    for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+    for target in aarch64-apple-darwin x86_64-apple-darwin \
+        aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
         echo "binary $target" >"$dir/dist/canon-$target"
         sha256 "$dir/dist/canon-$target" >"$dir/dist/canon-$target.sha256"
     done
@@ -218,7 +225,8 @@ retry_with_different_assets_refuses() {
     candidate "$dir"
     public_release "$dir"
     echo rebuilt >>"$dir/dist/canon-x86_64-unknown-linux-gnu"
-    sha256 "$dir/dist/canon-x86_64-unknown-linux-gnu" >"$dir/dist/canon-x86_64-unknown-linux-gnu.sha256"
+    sha256 "$dir/dist/canon-x86_64-unknown-linux-gnu" \
+        >"$dir/dist/canon-x86_64-unknown-linux-gnu.sha256"
     ! publish "$dir" v1.2.3 && [[ ! -f "$dir/gh/create" ]]
 }
 
@@ -273,10 +281,16 @@ for label, candidate, expected in (
     ("contributor missing evidence", "A contributor change without evidence.", 1),
     ("blank template", (root / ".github/pull_request_template.md").read_text(encoding="utf-8"), 1),
 ):
-    event.write_text(json.dumps({"pull_request": {"draft": False, "body": candidate}}), encoding="utf-8")
+    event.write_text(
+        json.dumps({"pull_request": {"draft": False, "body": candidate}}),
+        encoding="utf-8",
+    )
     result = subprocess.run([sys.executable, "-c", step], env=env, capture_output=True, text=True)
     if result.returncode != expected:
-        raise AssertionError(f"{label}: exit {result.returncode}, expected {expected}: {result.stderr}")
+        raise AssertionError(
+            f"{label}: exit {result.returncode}, expected {expected}: "
+            f"{result.stderr}"
+        )
 PY
 }
 
@@ -301,7 +315,8 @@ gate_refuses_main_content_the_tag_lacks() {
     g checkout -q -b hotfix refs/remotes/origin/main &&
         echo fix >"$work/p3/hotfix" && g add hotfix && g commit -qm hotfix &&
         g update-ref refs/remotes/origin/main HEAD &&
-        ! said=$(promote "$work/p3" gate v1.1.0 2>&1) && grep -q 'changes the tagged tree' <<<"$said"
+        ! said=$(promote "$work/p3" gate v1.1.0 2>&1) &&
+        grep -q 'changes the tagged tree' <<<"$said"
 }
 
 gate_refuses_a_conflict() {
@@ -326,7 +341,8 @@ land() {
     local dir=$1 tree=$2
     shift 2
     git -C "$dir" update-ref refs/remotes/origin/main \
-        "$(git -C "$dir" -c user.name=t -c user.email=t@example.com commit-tree "$tree" "$@" -m promote)"
+        "$(git -C "$dir" -c user.name=t -c user.email=t@example.com \
+            commit-tree "$tree" "$@" -m promote)"
 }
 
 verify_passes_for_a_merge_commit_of_the_tag() {
@@ -339,7 +355,8 @@ verify_refuses_a_squash() {
     local said
     history "$work/v2" || return 1
     land "$work/v2" v1.1.0^{tree} -p refs/remotes/origin/main &&
-        ! said=$(promote "$work/v2" verify v1.1.0 2>&1) && grep -q 'is not a merge commit' <<<"$said"
+        ! said=$(promote "$work/v2" verify v1.1.0 2>&1) &&
+        grep -q 'is not a merge commit' <<<"$said"
 }
 
 verify_refuses_a_tree_other_than_the_tag() {
@@ -352,7 +369,8 @@ verify_refuses_a_tree_other_than_the_tag() {
 inherited_git_environment_leaves_caller_untouched() {
     local dir=$work/outer index=$work/outer-index before_index before_refs before_file mode
     git init -q -b main "$dir" &&
-        echo original >"$dir/version" && git -C "$dir" add version && git -C "$dir" commit -qm original &&
+        echo original >"$dir/version" && git -C "$dir" add version &&
+        git -C "$dir" commit -qm original &&
         echo staged >"$dir/version" &&
         GIT_INDEX_FILE="$index" git -C "$dir" add version &&
         echo unstaged >"$dir/version" || return 1
@@ -361,10 +379,12 @@ inherited_git_environment_leaves_caller_untouched() {
     before_file=$(sha256 "$dir/version")
     for mode in index all; do
         if [[ $mode == index ]]; then
-            env GIT_INDEX_FILE="$index" bash "$root/scripts/test-release.sh" --skip-isolation-regression || return 1
+            env GIT_INDEX_FILE="$index" \
+                bash "$root/scripts/test-release.sh" --skip-isolation-regression || return 1
         else
             env GIT_INDEX_FILE="$index" GIT_DIR="$dir/.git" GIT_WORK_TREE="$dir" \
-                GIT_COMMON_DIR="$dir/.git" bash "$root/scripts/test-release.sh" --skip-isolation-regression || return 1
+                GIT_COMMON_DIR="$dir/.git" \
+                bash "$root/scripts/test-release.sh" --skip-isolation-regression || return 1
         fi
         [[ $(sha256 "$index") == "$before_index" && $(git -C "$dir" show-ref) == "$before_refs" &&
             $(sha256 "$dir/version") == "$before_file" &&
@@ -378,14 +398,16 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     missing_public_key_refuses missing_asset_refuses \
     checksum_mismatch_refuses no_changelog_section_refuses non_version_tag_refuses \
     retry_of_identical_public_release_writes_nothing retry_with_different_assets_refuses \
-    existing_draft_refuses promotion_body_satisfies_evidence_workflow gate_passes_for_a_tag_on_agent_main gate_refuses_a_tag_off_agent_main \
+    existing_draft_refuses promotion_body_satisfies_evidence_workflow \
+    gate_passes_for_a_tag_on_agent_main gate_refuses_a_tag_off_agent_main \
     gate_refuses_main_content_the_tag_lacks gate_refuses_a_conflict gate_refuses_without_main \
     verify_passes_for_a_merge_commit_of_the_tag verify_refuses_a_squash \
     verify_refuses_a_tree_other_than_the_tag; do
     check "$case" "$case"
 done
 if [[ ${1:-} != --skip-isolation-regression ]]; then
-    check inherited_git_environment_leaves_caller_untouched inherited_git_environment_leaves_caller_untouched
+    check inherited_git_environment_leaves_caller_untouched \
+        inherited_git_environment_leaves_caller_untouched
 fi
 [[ $failures -eq 0 ]] || { echo "test-release: $failures failed" >&2; exit 1; }
 echo "test-release: all passed"

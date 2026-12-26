@@ -42,6 +42,7 @@ cd "$(dirname "$0")/.."
 PREFIX="canon"
 KIT_PREFIX="cw"
 fail=0
+
 err() { echo "dependency-direction: $*" >&2; fail=1; }
 
 # Decide emptiness from Cargo (not a path glob): a workspace with no packages
@@ -85,7 +86,9 @@ policy() {
       # through cw-fs and the database only through cw-sqlite, which
       # re-exports rusqlite, so it names no file or SQLite crate itself. It
       # receives a resolved root, so it takes no path-finding crate either.
-      BANNED="clap tracing-subscriber anstream anstyle termcolor terminal_size crossterm owo-colors colored tempfile rustix rusqlite libsqlite3-sys dirs dirs-next directories home"
+      BANNED="clap tracing-subscriber anstream anstyle termcolor terminal_size"
+      BANNED="$BANNED crossterm owo-colors colored tempfile rustix rusqlite"
+      BANNED="$BANNED libsqlite3-sys dirs dirs-next directories home"
       ;;
     canon-core)
       ALLOWED="canon-store"
@@ -101,7 +104,9 @@ policy() {
       # The apps reach files only through the store, so they need no file or
       # process crate either, and the data directory is the kit's, so no
       # path-finding crate.
-      BANNED="clap tracing-subscriber anstream anstyle termcolor terminal_size crossterm owo-colors colored tempfile rustix rusqlite libsqlite3-sys dirs dirs-next directories home"
+      BANNED="clap tracing-subscriber anstream anstyle termcolor terminal_size"
+      BANNED="$BANNED crossterm owo-colors colored tempfile rustix rusqlite"
+      BANNED="$BANNED libsqlite3-sys dirs dirs-next directories home"
       ;;
     canon)
       # The binary names only the core; the core re-exports the record shapes
@@ -117,7 +122,8 @@ policy() {
       KIT_DEV="cw-testkit"
       # SQLite belongs to the store alone. Terminal state, colour and the log
       # subscriber are cw-cli's, so the CLI names none of their crates.
-      BANNED="rusqlite libsqlite3-sys tracing-subscriber anstream anstyle termcolor terminal_size crossterm owo-colors colored rustix"
+      BANNED="rusqlite libsqlite3-sys tracing-subscriber anstream anstyle termcolor"
+      BANNED="$BANNED terminal_size crossterm owo-colors colored rustix"
       ;;
     *) return 1 ;;
   esac
@@ -149,12 +155,14 @@ check_crate_edges() {
     if [[ "$kind" == "dev" ]]; then
       if [[ "$dep" == "$KIT_PREFIX"-* ]]; then
         contains "$dep" "$KIT $KIT_DEV" ||
-          err "$crate must not depend on kit crate $dep, even for tests (allowed: ${KIT:-none} ${KIT_DEV})"
+          err "$crate must not depend on kit crate $dep, even for tests" \
+            "(allowed: ${KIT:-none} ${KIT_DEV})"
       fi
     elif [[ "$dep" == "$PREFIX" || "$dep" == "$PREFIX"-* ]]; then
       contains "$dep" "$ALLOWED" || err "$crate must not depend on internal crate $dep"
     elif [[ "$dep" == "$KIT_PREFIX"-* ]]; then
-      contains "$dep" "$KIT" || err "$crate must not depend on kit crate $dep (allowed: ${KIT:-none})"
+      contains "$dep" "$KIT" ||
+        err "$crate must not depend on kit crate $dep (allowed: ${KIT:-none})"
     elif contains "$dep" "$BANNED"; then
       err "$crate must not depend on $dep (surface crate in the domain)"
     fi
@@ -181,8 +189,8 @@ ban() {
 ban_import() {
   local target="$1" prefix="$2" members="$3" msg="$4"
   local files=() hits
-  while IFS= read -r f; do
-    [[ -n "$f" ]] && files+=("$f")
+  while IFS= read -r source_file; do
+    [[ -n "$source_file" ]] && files+=("$source_file")
   done < <(find "$target" -name '*.rs' -not -path '*/tests/*' 2>/dev/null | sort)
   [[ ${#files[@]} -eq 0 ]] && return 0
   hits=$(awk -v prefix="$prefix" -v members="$members" '
@@ -190,13 +198,14 @@ ban_import() {
     {
       line = $0
       sub(/\/\/.*/, "", line)
+      use_prefix = "^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?" "use[[:space:]]+(::)?" prefix
       if (!in_use) {
-        if (line ~ "^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?use[[:space:]]+(::)?" prefix "::\\{") {
+        if (line ~ use_prefix "::\\{") {
           in_use = 1
           depth = 0
           skip_next = 0
           skip_rest = 0
-          sub("^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?use[[:space:]]+(::)?" prefix "::", "", line)
+          sub(use_prefix "::", "", line)
         } else {
           next
         }
@@ -243,7 +252,8 @@ ban_import() {
           }
         }
       }
-      if (in_use && depth == 1 && token != "" && !skip_next && !skip_rest && token ~ "^(" members ")$") {
+      token_matches = (token ~ "^(" members ")$")
+      if (in_use && depth == 1 && token != "" && !skip_next && !skip_rest && token_matches) {
         printf "%s:%d:%s\n", FILENAME, FNR, $0
       }
     }
@@ -264,29 +274,52 @@ CLI=crates/canon/src
 # repository/ holds each record's use of it (its SQL and row mapping);
 # contract/ holds shapes that know nothing of how they are stored and hold no
 # rule (R4). The audit log is cw-app's: the store holds no audit code.
-ban "$STORE"         'std::net|tempfile::|rustix::'                        "the store reaches files through cw_fs and opens no socket"
-ban_import "$STORE"  'std' 'net'                                           "the store opens no socket"
-ban "$STORE"         'audit\.jsonl|\.audit\.lock|Audit(Event|Status|Line|Guard)|cw_app\b' "the store holds no audit code or file: the audit log is cw-app's"
-ban "$STORE/contract" 'crate::(driver|repository|store|Store)|super::super::|cw_fs::|cw_sqlite\b|rusqlite\b' "contract/ holds record shapes; they must not import the driver, repository, the store, file access or SQLite"
-ban_import "$STORE/contract" 'crate' 'driver|repository|store|Store'       "contract/ holds record shapes; they must not import the driver, repository or the store"
-ban "$STORE/contract" 'fn check_|now_utc|SystemTime'                      "contract/ holds shapes only: no checks across records and no clock"
-[[ -e "$STORE/db" || -e "$STORE/db.rs" ]] && err "store/db: each record's mapping lives in its repository"
-[[ -e "$STORE/driver/fs" || -e "$STORE/driver/fs.rs" ]] && err "store/driver/fs: there is no file driver; a file record's repository uses cw_fs directly"
+ban "$STORE" \
+    'std::net|tempfile::|rustix::' \
+    "the store reaches files through cw_fs and opens no socket"
+ban_import "$STORE" 'std' 'net' \
+    "the store opens no socket"
+ban "$STORE" \
+    'audit\.jsonl|\.audit\.lock|Audit(Event|Status|Line|Guard)|cw_app\b' \
+    "the store holds no audit code or file: the audit log is cw-app's"
+ban "$STORE/contract" \
+    'crate::(driver|repository|store|Store)|super::super::|cw_fs::|'\
+'cw_sqlite\b|rusqlite\b' \
+    "contract/ holds record shapes; they must not import the driver, repository, \
+the store, file access or SQLite"
+ban_import "$STORE/contract" 'crate' 'driver|repository|store|Store' \
+    "contract/ holds record shapes; they must not import the driver, repository or the store"
+ban "$STORE/contract" \
+    'fn check_|now_utc|SystemTime' \
+    "contract/ holds shapes only: no checks across records and no clock"
+[[ -e "$STORE/db" || -e "$STORE/db.rs" ]] &&
+    err "store/db: each record's mapping lives in its repository"
+[[ -e "$STORE/driver/fs" || -e "$STORE/driver/fs.rs" ]] &&
+    err "store/driver/fs: there is no file driver;" \
+        "a file record's repository uses cw_fs directly"
 # Module names are singular: one record's module is named for the record.
 [[ -e "$STORE/contracts" ]] && err "store/contracts: the record shapes live in contract/"
 [[ -e "$CORE/apps" ]] && err "core/apps: the apps live in app/"
 [[ -e "$CLI/commands" ]] && err "cli/commands: the command handlers live in command/"
-compgen -G "$CORE/app/*/rules.rs" >/dev/null && err "core/app/<app>/rules.rs: an app's rules live in rule.rs"
-compgen -G "$CORE/app/*/rules" >/dev/null && err "core/app/<app>/rules/: an app's rules live in rule.rs or rule/"
-[[ -e "$STORE/repository/notes.rs" || -e "$STORE/repository/notes" ]] && err "store/repository/notes: the note repository is repository/note.rs"
+compgen -G "$CORE/app/*/rules.rs" >/dev/null &&
+    err "core/app/<app>/rules.rs: an app's rules live in rule.rs"
+compgen -G "$CORE/app/*/rules" >/dev/null &&
+    err "core/app/<app>/rules/: an app's rules live in rule.rs or rule/"
+[[ -e "$STORE/repository/notes.rs" || -e "$STORE/repository/notes" ]] &&
+    err "store/repository/notes: the note repository is repository/note.rs"
 # rusqlite is named only through the kit's re-export (cw_sqlite::rusqlite),
 # never as a crate of its own.
-ban "$STORE"         '(^|[^:[:alnum:]_])rusqlite::|extern crate rusqlite'  "the store names rusqlite only through cw_sqlite's re-export"
+ban "$STORE" \
+    '(^|[^:[:alnum:]_])rusqlite::|extern crate rusqlite' \
+    "the store names rusqlite only through cw_sqlite's re-export"
 # cw-supervise is named only in the core's script/ module, the one module
 # that runs a child other than git.
 hits=$(grep -rnHE --include='*.rs' --exclude-dir=tests '\bcw_supervise::' "$CORE" 2>/dev/null \
   | grep -v "^$CORE/script/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
-[[ -n "$hits" ]] && { echo "$hits" >&2; err "cw_supervise is named only in the core's script/ module"; }
+[[ -n "$hits" ]] && {
+    echo "$hits" >&2
+    err "cw_supervise is named only in the core's script/ module"
+}
 # Example, not enforced: "this dependency only in this module". When a crate
 # may name a dependency in one module alone (say an HTTP client only in the
 # store's driver/http/), Cargo cannot state it, because the edge is the
@@ -295,7 +328,8 @@ hits=$(grep -rnHE --include='*.rs' --exclude-dir=tests '\bcw_supervise::' "$CORE
 #
 #   hits=$(grep -rnHE --include='*.rs' --exclude-dir=tests '\breqwest::' "$STORE" 2>/dev/null \
 #     | grep -v "^$STORE/driver/http/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
-#   [[ -n "$hits" ]] && { echo "$hits" >&2; err "reqwest is named only in the store's driver/http/"; }
+#   [[ -n "$hits" ]] && { echo "$hits" >&2; err "reqwest is named only in the store's driver/http/";
+#   }
 #
 # Example, not a grep: "only this module may spawn a process" is clippy's to
 # hold, not this script's. clippy.toml already refuses std::process::Command's
@@ -308,8 +342,11 @@ hits=$(grep -rnHE --include='*.rs' --exclude-dir=tests '\bcw_supervise::' "$CORE
 # A statement that changes the schema appears only in driver/sqlite/schema/:
 # one module per table and the one ordered list of steps.
 schema_hits=$(grep -rnHiE --include='*.rs' --exclude-dir=tests \
-    '\b(create|alter|drop)[[:space:]]+(table|index|view|trigger)\b|pragma[[:space:]]+user_version|Step::(sql|function)' \
-    "$STORE" 2>/dev/null | grep -v "^$STORE/driver/sqlite/schema/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
+    '\b(create|alter|drop)[[:space:]]+(table|index|view|trigger)\b|'\
+'pragma[[:space:]]+user_version|Step::(sql|function)' \
+    "$STORE" 2>/dev/null \
+    | grep -v "^$STORE/driver/sqlite/schema/" \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
 if [[ -n "$schema_hits" ]]; then
   echo "$schema_hits" >&2
   err "a statement that changes the schema belongs in driver/sqlite/schema/"
@@ -317,24 +354,32 @@ fi
 # A table's module exports named steps; only schema/mod.rs lists them, one by
 # one, so a later step for an earlier table goes at the end (STD-03 R23).
 list_hits=$(grep -rnHE --include='*.rs' '&\[(cw_sqlite::)?Step\]|\[(cw_sqlite::)?Step;' \
-    "$STORE/driver/sqlite/schema" 2>/dev/null | grep -v "^$STORE/driver/sqlite/schema/mod.rs:" || true)
+    "$STORE/driver/sqlite/schema" 2>/dev/null \
+    | grep -v "^$STORE/driver/sqlite/schema/mod.rs:" || true)
 if [[ -n "$list_hits" ]]; then
   echo "$list_hits" >&2
   err "a table's schema module exports named steps; only driver/sqlite/schema/mod.rs lists them"
 fi
-[[ -e "$STORE/driver/sqlite/schema/mod.rs" ]] || err "store/driver/sqlite/schema/mod.rs: the one ordered list of schema steps is missing"
+[[ -e "$STORE/driver/sqlite/schema/mod.rs" ]] ||
+    err "store/driver/sqlite/schema/mod.rs: the one ordered list of schema steps is missing"
 # No mechanism in the store's public surface: a public item names no
 # rusqlite or cw_sqlite type. (A pub(crate) item may.)
-ban "$STORE"         '^[[:space:]]*pub[[:space:]]+(fn|struct|enum|type|use|const|static|trait)[^;{]*(rusqlite|cw_sqlite|Connection|Transaction|Reader|\bDb\b)' "the store's public surface names no rusqlite or cw_sqlite type"
+ban "$STORE" \
+    '^[[:space:]]*pub[[:space:]]+(fn|struct|enum|type|use|const|static|trait)'\
+'[^;{]*(rusqlite|cw_sqlite|Connection|Transaction|Reader|\bDb\b)' \
+    "the store's public surface names no rusqlite or cw_sqlite type"
 
 # Core: apps and composition. Nothing in the core touches a file or
 # a process; it reaches the data directory through the store (R5).
-ban "$CORE"          'std::net|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b'  "the core reaches files only through canon-store"
+ban "$CORE" \
+    'std::net|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b' \
+    "the core reaches files only through canon-store"
 # The record-access seam: the core reaches a record only through
 # snapshot.<record>() and tx.<record>(). The store's `repository` module is
 # private, so a repository path from the core does not compile: visibility
 # holds the seam (STD-02 R6), and no grep repeats it here.
-ban_import "$CORE"   'std' 'net'                                           "the core opens no socket"
+ban_import "$CORE" 'std' 'net' \
+    "the core opens no socket"
 # One chokepoint (R24): the kit's cw_app::exec. An app's exec forwards to it
 # and supplies its parts by implementing cw_app::App; nothing calls an app's
 # run itself, and there is no runtime of the template's own.
@@ -342,17 +387,23 @@ for app in "$CORE"/app/*/mod.rs; do
   [[ -e "$app" ]] || continue
   grep -q 'cw_app::exec::<' "$app" || err "${app#"$CORE"/}: exec must forward to cw_app::exec"
 done
-ban crates           '(App|App>)::run\b|cw_app::(Pending|audit::)|AuditLog::new|\.append\('  "a command runs only through cw_app::exec, and only the kit writes the audit log"
+ban crates \
+    '(App|App>)::run\b|cw_app::(Pending|audit::)|AuditLog::new|\.append\(' \
+    "a command runs only through cw_app::exec, and only the kit writes the audit log"
 # An app reaches another only through what its mod.rs exports: its
 # submodules are private (`mod x;`), and mod.rs re-exports what another app
 # needs, so rustc's visibility check holds the seam (STD-02 R6).
 for app in "$CORE"/app/*/mod.rs; do
   [[ -e "$app" ]] || continue
-  ban "$app" '^[[:space:]]*pub(\([^)]*\))?[[:space:]]+mod\b' "${app#"$CORE"/}: an app's submodules are private; re-export what another app needs from mod.rs"
+  ban "$app" \
+      '^[[:space:]]*pub(\([^)]*\))?[[:space:]]+mod\b' \
+      "${app#"$CORE"/}: an app's submodules are private; \
+re-export what another app needs from mod.rs"
 done
 # There is no shared app: code two apps need goes to the lower app.
 for shared in common shared util; do
-  [[ -e "$CORE/app/$shared" || -e "$CORE/app/$shared.rs" ]] && err "core/app/$shared: put shared code in the lower app"
+  [[ -e "$CORE/app/$shared" || -e "$CORE/app/$shared.rs" ]] &&
+      err "core/app/$shared: put shared code in the lower app"
 done
 
 # Subdomain direct sibling import allowlists (STD-02 R61).
@@ -567,12 +618,16 @@ def extract_refs(path):
                     alias = strip_raw(tokens[pos][0])
                     pos += 1
                 if segs:
-                    use_entries.append((cur_mod, leaf_line, tuple(segs), alias, False, leading_global))
+                    use_entries.append(
+                        (cur_mod, leaf_line, tuple(segs), alias, False, leading_global)
+                    )
                 return pos
             if tok in (",", "}", ";"):
                 if segs:
                     alias = segs[-1]
-                    use_entries.append((cur_mod, leaf_line, tuple(segs), alias, False, leading_global))
+                    use_entries.append(
+                        (cur_mod, leaf_line, tuple(segs), alias, False, leading_global)
+                    )
                 return pos
             if tok == "self" and segs:
                 leaf_line = lineno
@@ -587,7 +642,9 @@ def extract_refs(path):
                 return pos
             if not is_ident(tok):
                 if segs:
-                    use_entries.append((cur_mod, leaf_line, tuple(segs), segs[-1], False, leading_global))
+                    use_entries.append(
+                        (cur_mod, leaf_line, tuple(segs), segs[-1], False, leading_global)
+                    )
                 return pos
             segs.append(strip_raw(tok))
             leaf_line = lineno
@@ -717,7 +774,10 @@ for entry in sorted(os.listdir(parent_dir)):
 for name in sorted(on_disk - set(declared)):
     fails.append(f"{parent}/{name}: subdomain has no declared sibling-import row (STD-02 R61)")
 for name in sorted(set(declared) - on_disk):
-    fails.append(f"{parent}/{name}: declared in sibling-import allowlist, but directory does not exist")
+    fails.append(
+        f"{parent}/{name}: declared in sibling-import allowlist, "
+        f"but directory does not exist"
+    )
 
 # 3. Validate targets and acyclicity of the declared graph.
 known = set(declared) | on_disk
@@ -818,7 +878,9 @@ for name in sorted(on_disk):
     allowed = declared.get(name, set())
     sub_dir = os.path.join(parent_dir, name)
     for dirpath, dirnames, filenames in os.walk(sub_dir):
-        dirnames[:] = [d for d in sorted(dirnames) if d != "tests"]
+        dirnames[:] = [
+            dirname for dirname in sorted(dirnames) if dirname != "tests"
+        ]
         for fn in sorted(filenames):
             if fn.endswith(".rs"):
                 check_file(os.path.join(dirpath, fn), name, f"{parent}/{name}", allowed)
@@ -841,17 +903,28 @@ check_subdomain_imports "$CORE" "format" "$FORMAT_SIBLING_IMPORTS"
 # An app's rules are pure: no store, no context, no composition (R5).
 for rules in "$CORE"/app/*/rule.rs "$CORE"/app/*/rule; do
   [[ -e "$rules" ]] || continue
-  ban "$rules" 'crate::composition|cw_app\b|Ctx\b|Store\b|Snapshot|Tx\b'  "${rules#"$CORE"/}: rules are pure functions over record shapes"
-  ban_import "$rules" 'crate' 'composition'                               "${rules#"$CORE"/}: rules are pure functions over record shapes"
+  ban "$rules" \
+      'crate::composition|cw_app\b|Ctx\b|Store\b|Snapshot|Tx\b' \
+      "${rules#"$CORE"/}: rules are pure functions over record shapes"
+  ban_import "$rules" 'crate' 'composition' \
+      "${rules#"$CORE"/}: rules are pure functions over record shapes"
 done
 
 # Binary: argument declarations, the mapping to an app, rendering (R2). It
 # names only the core, and its handlers open no store and read no environment.
-ban "crates/canon" 'canon_store|cw_(base|fs|sqlite|app)\b|rusqlite\b' "the binary names only canon-core"
-ban "$CLI/command"  'Store\b|Runtime::|start\(|Ctx\b|\bEnv\b'            "a command handler maps arguments to an app command; it receives no environment, opens no store and starts no runtime"
+ban "crates/canon" \
+    'canon_store|cw_(base|fs|sqlite|app)\b|rusqlite\b' \
+    "the binary names only canon-core"
+ban "$CLI/command" \
+    'Store\b|Runtime::|start\(|Ctx\b|\bEnv\b' \
+    "a command handler maps arguments to an app command; it receives no environment, \
+opens no store and starts no runtime"
 # Rendering is derived from payloads only; it never reaches back up (R1).
-ban "$CLI/output"    'crate::(cli|command)'                                "output must not import cli or command"
-ban_import "$CLI/output" 'crate' 'cli|command'                             "output must not import cli or command"
+ban "$CLI/output" \
+    'crate::(cli|command)' \
+    "output must not import cli or command"
+ban_import "$CLI/output" 'crate' 'cli|command' \
+    "output must not import cli or command"
 
 # rusqlite is named only inside canon-store, tests included: another
 # crate's test that needs hand-made store state uses the store's
@@ -864,10 +937,14 @@ if [[ -n "$sqlite_hits" ]]; then
 fi
 
 # The kit's test isolation is for tests only: no non-test source names it.
-ban crates 'cw_testkit'                                                  "cw-testkit is a dev-dependency: only test code names it"
+ban crates \
+    'cw_testkit' \
+    "cw-testkit is a dev-dependency: only test code names it"
 
 # Persisted shapes never fabricate a timestamp on read (R16).
-ban crates 'serde\(default *= *"[A-Za-z_:]*(now|now_utc)"'    "a persisted timestamp must not default to the current time"
+ban crates \
+    'serde\(default *= *"[A-Za-z_:]*(now|now_utc)"' \
+    "a persisted timestamp must not default to the current time"
 
 # Retired paths stay retired (R17). List a path here when you delete a module.
 retired_paths=(
@@ -917,7 +994,8 @@ while IFS= read -r manifest; do
   [[ -n "$manifest" ]] && pkg_dirs+=("$(dirname "$manifest")")
 done < <(jq -r '.packages[].manifest_path' <<<"$metadata")
 if [[ ${#pkg_dirs[@]} -gt 0 ]]; then
-  deny_hits=$(grep -rnHE --include='*.rs' 'deny\([[:space:]]*warnings[[:space:]]*\)' "${pkg_dirs[@]}" 2>/dev/null || true)
+  deny_hits=$(grep -rnHE --include='*.rs' \
+      'deny\([[:space:]]*warnings[[:space:]]*\)' "${pkg_dirs[@]}" 2>/dev/null || true)
   if [[ -n "$deny_hits" ]]; then
     echo "$deny_hits" >&2
     err "deny(warnings) in source: CI denies warnings with -D warnings (STD-02 R35)"

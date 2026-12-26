@@ -181,7 +181,8 @@ PRELOAD
 # Run a command with the offline release in place of the network.
 offline() {
   NODE_OPTIONS="--require \"$SCRATCH/offline-release.cjs\"" \
-    SMOKE_ASSETS="$ASSETS" SMOKE_PUBLIC_KEY="$SCRATCH/smoke-key.pub" SMOKE_RELEASE_URL="$RELEASE_URL" SMOKE_REQUEST_LOG="$REQUEST_LOG" \
+    SMOKE_ASSETS="$ASSETS" SMOKE_PUBLIC_KEY="$SCRATCH/smoke-key.pub" \
+    SMOKE_RELEASE_URL="$RELEASE_URL" SMOKE_REQUEST_LOG="$REQUEST_LOG" \
     "$@"
 }
 
@@ -256,7 +257,8 @@ FIXTURE
   status=0
   install_candidate "$SCRATCH/prefix-forged" >"$SCRATCH/forged.log" 2>&1 || status=$?
   [[ "$status" -ne 0 ]] || fail "the install accepted a list signed by another key"
-  grep -F "does not verify against the canon release signing key" "$SCRATCH/forged.log" >/dev/null ||
+  grep -F "does not verify against the canon release signing key" \
+    "$SCRATCH/forged.log" >/dev/null ||
     fail "the forged install did not report the signature: $(cat "$SCRATCH/forged.log")"
   assert_equal "binaries left by a forged release" "" \
     "$(find "$SCRATCH/prefix-forged" -path '*/binaries/*' 2>/dev/null)"

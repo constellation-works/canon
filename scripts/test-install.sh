@@ -66,11 +66,13 @@ command -v openssl >/dev/null 2>&1 || { printf 'test-install: openssl is require
 openssl genrsa -out "$fixture/key.pem" 2048 >/dev/null 2>&1
 openssl rsa -in "$fixture/key.pem" -pubout -out "$fixture/key.pub" >/dev/null 2>&1
 openssl genrsa -out "$fixture/other-key.pem" 2048 >/dev/null 2>&1
+
 sign_checksums() {
     # sign_checksums KEY: sign assets/canon-checksums.txt with KEY.
     openssl dgst -sha256 -sign "$1" -out "$fixture/assets/canon-checksums.txt.sig" \
         "$fixture/assets/canon-checksums.txt"
 }
+
 write_checksums() {
     : > "$fixture/assets/canon-checksums.txt"
     for name in "$asset" "$gnu_asset"; do
@@ -90,10 +92,11 @@ while [ "$1" != "--output" ]; do shift; done
 output=$2
 url=$3
 printf '%s\n' "$url" >> "$FIXTURE_LOG"
+release_base=https://github.com/constellation-works/canon/releases/download/$EXPECTED_TAG
 case "$url" in
-    https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/"$EXPECTED_ASSET" | \
-    https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/canon-checksums.txt | \
-    https://github.com/constellation-works/canon/releases/download/"$EXPECTED_TAG"/canon-checksums.txt.sig)
+    "$release_base/$EXPECTED_ASSET" | \
+    "$release_base/canon-checksums.txt" | \
+    "$release_base/canon-checksums.txt.sig")
         cp "$FIXTURE_ASSETS/${url##*/}" "$output"
         ;;
     *)
@@ -287,13 +290,15 @@ done
 if FAKE_UNAME_S=FreeBSD sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an unsupported system"
 fi
-grep -F 'supported systems are macOS and Linux' "$fixture/error" > /dev/null || fail "no system error"
+grep -F 'supported systems are macOS and Linux' "$fixture/error" > /dev/null ||
+    fail "no system error"
 if FAKE_UNAME_M=riscv64 sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an unsupported CPU"
 fi
 grep -F 'unsupported CPU architecture' "$fixture/error" > /dev/null || fail "no CPU error"
 : > "$FIXTURE_LOG"
-if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=musl sh install.sh "$version" > "$fixture/error" 2>&1; then
+if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=musl \
+    sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted a musl Linux system"
 fi
 grep -F 'need glibc and this system uses musl' "$fixture/error" > /dev/null || fail "no musl error"
@@ -303,7 +308,8 @@ cmp "$binary" "$installed"
 # A bad download must fail before replacing the previously installed binary.
 cp "$fixture/assets/$EXPECTED_ASSET" "$fixture/good-binary"
 printf 'damaged\n' >> "$fixture/assets/$EXPECTED_ASSET"
-if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc sh install.sh "$version" > "$fixture/error" 2>&1; then
+if FAKE_UNAME_S=Linux FAKE_UNAME_M="$test_arch" FAKE_LDD=glibc \
+    sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer accepted an invalid checksum"
 fi
 grep -F 'SHA-256 mismatch' "$fixture/error" > /dev/null || fail "no checksum error"
@@ -327,13 +333,15 @@ install_refused() {
     fi
     cmp "$binary" "$installed"
 }
+
 restore_signed() {
     write_checksums
     sign_checksums "$fixture/key.pem"
 }
 
 # A tampered list: a digest swapped after signing.
-sed "s/^[0-9a-f]\{64\}/$(printf '%064d' 0)/" "$fixture/assets/canon-checksums.txt" > "$fixture/tampered"
+sed "s/^[0-9a-f]\{64\}/$(printf '%064d' 0)/" \
+    "$fixture/assets/canon-checksums.txt" > "$fixture/tampered"
 cp "$fixture/tampered" "$fixture/assets/canon-checksums.txt"
 install_refused "a checksum list altered after signing" "does not verify"
 restore_signed
@@ -377,7 +385,8 @@ if env -u CANON_RELEASE_PUBLIC_KEY_FILE -u CANON_RELEASE_PUBLIC_KEY_FILE_ACKNOWL
     sh install.sh "$version" > "$fixture/error" 2>&1; then
     fail "installer trusted a key other than the embedded release key"
 fi
-grep -F 'canon release signing key' "$fixture/error" > /dev/null || fail "no error for an untrusted signer"
+grep -F 'canon release signing key' "$fixture/error" > /dev/null ||
+    fail "no error for an untrusted signer"
 cmp "$binary" "$installed"
 
 # A replacement key needs its acknowledgement.

@@ -98,9 +98,25 @@ from source_style.shell import check_shell_source  # noqa: E402
 from source_style.width import WIDTH, check_width  # noqa: E402
 
 
-# The shell scripts the style check reads. Start with cleanup-branches.sh;
-# extend this one list when another shell script meets STD-12.
-SHELL_SOURCES = ["scripts/cleanup-branches.sh"]
+# The shell scripts the style check reads: every `*.sh` under `scripts/`
+# except `scripts/release-publish.sh`, which is a release script whose
+# changes land by hand. Extend this one list only for such an exception.
+SHELL_SOURCES = [
+    "scripts/check-architecture-map.sh",
+    "scripts/check-dependency-direction.sh",
+    "scripts/check-installer-pubkey.sh",
+    "scripts/check-module-cycles.sh",
+    "scripts/check-private-task-ids.sh",
+    "scripts/check-singular-names.sh",
+    "scripts/check-source-style.sh",
+    "scripts/check-terminal-guard.sh",
+    "scripts/check-test-modules.sh",
+    "scripts/cleanup-branches.sh",
+    "scripts/release-promote.sh",
+    "scripts/smoke-npm-install.sh",
+    "scripts/test-install.sh",
+    "scripts/test-release.sh",
+]
 
 
 def tracked_sources():

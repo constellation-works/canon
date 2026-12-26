@@ -31,7 +31,8 @@ hits=$(scan) || status=$?
 case "$status" in
 0)
     printf '%s\n' "$hits"
-    echo "error: replace private task IDs in shipped files with public references or placeholders" >&2
+    echo "error: replace private task IDs in shipped files with public references" \
+        "or placeholders" >&2
     exit 1
     ;;
 1) exit 0 ;;
