@@ -98,9 +98,10 @@ from source_style.shell import check_shell_source  # noqa: E402
 from source_style.width import WIDTH, check_width  # noqa: E402
 
 
-# The shell scripts the style check reads: every `*.sh` under `scripts/`
-# except `scripts/release-publish.sh`, which is a release script whose
-# changes land by hand. Extend this one list only for such an exception.
+# The shell scripts the style check reads (R2, R4, R5): each script listed here
+# is checked. A new `scripts/*.sh` file is added to this list when it is ready
+# for the check. Leave a script out only for a documented exception, such as
+# `scripts/release-publish.sh`, a release script whose changes land by hand.
 SHELL_SOURCES = [
     "scripts/check-architecture-map.sh",
     "scripts/check-dependency-direction.sh",
