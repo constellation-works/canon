@@ -33,10 +33,10 @@ use serde_json::Value;
 
 use crate::cli::Cli;
 use crate::command::{
-    self, AdoptArgs, AmendArgs, BaselineArgs, CertifyArgs, CheckArgs, CloseArgs, Command, DueArgs,
-    FetchArgs, ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand, InboxDraftArgs,
-    InboxImportArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs, KeepArgs, LintArgs,
-    PassArgs, ResolveArgs, StatusArgs, SyncArgs, UpkeepAction, UpkeepArgs,
+    self, AdoptArgs, AmendArgs, BaselineArgs, CheckArgs, CloseArgs, Command, FetchArgs,
+    ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs,
+    InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs, KeepArgs, LintArgs, PassArgs,
+    ResolveArgs, StatusArgs, SyncArgs, UpkeepAction, UpkeepArgs,
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -81,9 +81,7 @@ fn tools() -> Vec<Tool<State>> {
         tool::<ForesightArgs>(&["foresight"], Access::ReadOnly, Command::Foresight),
         tool::<CheckArgs>(&["check"], Access::Mutating, Command::Check),
         tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
-        tool::<CertifyArgs>(&["certify"], Access::Mutating, Command::Certify),
         tool::<BaselineArgs>(&["baseline"], Access::Mutating, Command::Baseline),
-        tool::<DueArgs>(&["due"], Access::ReadOnly, Command::Due),
         tool::<GapArgs>(&["gap"], Access::Mutating, Command::Gap),
         tool::<InboxListArgs>(&["inbox", "list"], Access::ReadOnly, |args| {
             inbox(InboxCommand::List(args))

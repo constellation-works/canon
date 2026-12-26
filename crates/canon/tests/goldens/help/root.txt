@@ -25,8 +25,6 @@ Vendor:
 Review:
   baseline     Lower canon.baseline to current findings, or record one rule's counts
   resolve      Say which adopted standards bind a change, with their rule indexes
-  certify      Record in the ledger that a reader read files against a standard
-  due          List the files a reader still owes, with each standard's totals
 
 Inbox:
   gap          File an inbox item: a gap, a miss or a correction

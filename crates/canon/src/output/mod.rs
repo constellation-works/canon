@@ -14,11 +14,9 @@
 mod adopt;
 mod amend;
 mod baseline;
-mod certify;
 mod check;
 mod common;
 mod completion;
-mod due;
 mod fetch;
 mod foresight;
 mod health;
@@ -34,7 +32,6 @@ mod upkeep;
 pub(crate) use adopt::{AdoptListPayload, AdoptPayload, OfferedPayload};
 pub(crate) use amend::AmendPayload;
 pub(crate) use baseline::{BaselineEntry, BaselinePayload, BaselineRemoved};
-pub(crate) use certify::{CertifyPayload, CertifyRow};
 pub(crate) use check::{
     CheckBase, CheckByRulePayload, CheckCanon, CheckDeclaration, CheckFinding, CheckPayload,
     CheckRaised, CheckRule, CheckStandard,
@@ -44,7 +41,6 @@ pub(crate) use common::payload::{Failure, Output, Payload};
 pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
 pub(crate) use completion::completions;
-pub(crate) use due::{DueFile, DueOwed, DuePayload, DueRule, DueStandard};
 pub(crate) use fetch::FetchPayload;
 pub(crate) use foresight::ForesightPayload;
 pub(crate) use health::{

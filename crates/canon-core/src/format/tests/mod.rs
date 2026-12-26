@@ -6,7 +6,6 @@ mod cite;
 mod config;
 mod format;
 mod index;
-mod ledger;
 mod listing;
 mod principle;
 mod retire;

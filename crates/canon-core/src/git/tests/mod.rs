@@ -130,7 +130,6 @@ fn every_history_read_states_its_output_options() {
         repository.last_change(&head, "file").unwrap(),
         Some(head.clone())
     );
-    assert_eq!(repository.last_changed().unwrap().get("file"), Some(&time));
     assert!(repository.fetched("origin/main", &head).unwrap().is_some());
 
     let calls = std::fs::read_to_string(calls).unwrap();
@@ -138,7 +137,7 @@ fn every_history_read_states_its_output_options() {
         .lines()
         .filter(|call| call.split(' ').any(|word| matches!(word, "log" | "reflog")))
         .collect();
-    assert_eq!(reads.len(), 8, "one for each read above: {calls}");
+    assert_eq!(reads.len(), 7, "one for each read above: {calls}");
     for read in reads {
         for option in ["--no-show-signature", "--no-ext-diff", "--no-textconv"] {
             assert!(

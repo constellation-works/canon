@@ -2,7 +2,7 @@
 type: guide
 summary: Subject index of canon's command reference pages, with shared command-line output and error behaviour.
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 ---
 
 # Command reference
@@ -25,7 +25,6 @@ For day-to-day use start with the [guide](../usage.md), or browse all documentat
 
 - [Check](check.md): `canon check` (including `--by-rule`) and `canon baseline`, integrity checks, writing and ratcheting the baseline, findings per rule and pin distance.
 - [Resolve](resolve.md): `canon resolve`, rule bindings, citations and renumbering history.
-- [Certification ledger](ledger.md): `canon certify` and `canon due`.
 
 ## Writing rules
 
@@ -49,7 +48,7 @@ The command line's behaviour is the cw-kit's (`cw-cli`), shared by every
 constellation CLI. A command that prints a table displays it on a terminal
 and tab-separated lines in a pipe. Commands whose human view is text write
 that text on a terminal and in a pipe alike, with no table or tab-separated
-rows: `check` without `--by-rule`, `sync --dry-run`, `resolve`, `due`,
+rows: `check` without `--by-rule`, `sync --dry-run`, `resolve`,
 `health`, `upkeep`, `gap`, and the `inbox` commands that print one item.
 `completions` prints a shell script, and `mcp` speaks the MCP protocol. The
 [output formats](../usage.md#looking-for-yourself) list in the guide says

@@ -2,8 +2,8 @@
 title: "Vision: certification ledger"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-10
-status: Accepted
+updated_date: 2026-12-26
+status: Deprecated
 feature: certification-ledger
 type: design
 doc_role: vision
@@ -50,7 +50,7 @@ judgement and nothing else.
 
 - [Overview](1_overview.md)
 - [Design](2_design.md)
-- [The project design](../0-canon/2_design.md): check kinds (§3.4), resolving the rules for a
+- [The project design](../../0-canon/2_design.md): check kinds (§3.4), resolving the rules for a
   change (§6.1), deviations (§6.2), local gates (§6.3), status and health (§10)
 
 ## Task References

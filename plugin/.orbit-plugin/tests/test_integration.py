@@ -154,23 +154,6 @@ class Adapter(support.Sandbox):
         self.assertTrue(any("canon.lock pins %s" % v2 in line for line in out["warnings"]),
                         out["warnings"])
 
-    def test_due_returns_the_command_payload_with_filters(self):
-        filters = {"standard": ["STD-01"], "limit": 2, "lines": 100, "skip": ["other/**"]}
-        expected = self.canon("due", "--dir=" + self.app, "--standard=STD-01",
-                              "--limit=2", "--lines=100", "--skip=other/**")
-        self.assertEqual(self.ok(self.app, "due", filters), expected)
-
-    def test_certify_records_a_row_and_keeps_canon_refusals(self):
-        os.mkdir(os.path.join(self.app, "canon.certified"))
-        request = {"standard": "STD-01", "by": "reader", "paths": ["src/main.rs"]}
-        result = self.ok(self.app, "certify", request)
-        self.assertEqual([row["path"] for row in result["rows"]], ["src/main.rs"])
-        self.assertIn("src/main.rs\t", self.read(self.app, "canon.certified/STD-01.tsv"))
-        before = self.read(self.app, "canon.certified/STD-01.tsv")
-        error = self.refused(self.app, "certify", dict(request, paths=["missing.rs"]))
-        self.assertEqual(error["code"], "path_not_tracked")
-        self.assertEqual(self.read(self.app, "canon.certified/STD-01.tsv"), before)
-
     # sync, drift
 
     def test_sync_rewrites_only_docs_standards_and_agents_and_is_idempotent(self):
@@ -493,7 +476,6 @@ exec '%s' "$@"
         os.chmod(wrapper, 0o755)
         self.bump_canon()
         self.ok(self.app, "sync")
-        self.ok(self.app, "due")
         self.ok(self.app, "gap", {"rule": "new", "text": "No rule covers this."})
         self.ok(self.canon_dir, "intake")
         self.ok(self.canon_dir, "status")
@@ -501,7 +483,7 @@ exec '%s' "$@"
         self.refused(self.canon_dir, "amend", {"item": "FR-9999"})
         with open(log, encoding="utf-8") as handle:
             calls = set(handle.read().split("\n")) - {""}
-        self.assertEqual(calls, {"sync:", "check:", "due:", "amend:", "amend --item:34",
+        self.assertEqual(calls, {"sync:", "check:", "amend:", "amend --item:34",
                                  "gap:34", "inbox:34", "status:34"})
 
     def file_gap(self, text):

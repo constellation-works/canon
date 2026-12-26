@@ -44,7 +44,7 @@ const NOT_TOOLS: [&str; 2] = ["setup", "completions"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 24] = [
+const ANSWERS: [(&str, Setup, Args); 22] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -168,47 +168,6 @@ const ANSWERS: [(&str, Setup, Args); 24] = [
             ]),
         )
     }),
-    ("certify", certifiable, |ready| {
-        (
-            json!({
-                "paths": ["src/a.rs"], "standard": "STD-01", "by": "a-reader",
-                "open": ["R2"], "dir": ready.dir()
-            }),
-            words(&[
-                "certify",
-                "--standard",
-                "STD-01",
-                "--by",
-                "a-reader",
-                "--open",
-                "R2",
-                "--dir",
-                ready.dir(),
-                "src/a.rs",
-            ]),
-        )
-    }),
-    ("due", certifiable, |ready| {
-        (
-            json!({
-                "standard": ["STD-01"], "limit": 2, "lines": 100,
-                "skip": ["docs/**"], "dir": ready.dir()
-            }),
-            words(&[
-                "due",
-                "--standard",
-                "STD-01",
-                "--limit",
-                "2",
-                "--lines",
-                "100",
-                "--skip",
-                "docs/**",
-                "--dir",
-                ready.dir(),
-            ]),
-        )
-    }),
     (
         "gap",
         |fx| Ready::at(canon(fx)),
@@ -257,7 +216,7 @@ const ANSWERS: [(&str, Setup, Args); 24] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 23] = [
+const REFUSALS: [(&str, Setup, Args, &str); 21] = [
     (
         "init",
         nothing,
@@ -411,42 +370,6 @@ const REFUSALS: [(&str, Setup, Args, &str); 23] = [
             )
         },
         "as_of_invalid",
-    ),
-    // AGENTS.md is tracked, and STD-01 binds only src/**.
-    (
-        "certify",
-        certifiable,
-        |ready| {
-            (
-                json!({
-                    "paths": ["AGENTS.md"], "standard": "STD-01", "by": "a-reader",
-                    "dir": ready.dir()
-                }),
-                words(&[
-                    "certify",
-                    "--standard",
-                    "STD-01",
-                    "--by",
-                    "a-reader",
-                    "--dir",
-                    ready.dir(),
-                    "AGENTS.md",
-                ]),
-            )
-        },
-        "path_not_bound",
-    ),
-    // The fixture adopts STD-01 alone.
-    (
-        "due",
-        certifiable,
-        |ready| {
-            (
-                json!({"standard": ["STD-07"], "dir": ready.dir()}),
-                words(&["due", "--standard", "STD-07", "--dir", ready.dir()]),
-            )
-        },
-        "standard_not_adopted",
     ),
     (
         "gap",
@@ -921,17 +844,6 @@ fn baselined(fx: &Fixture) -> Ready {
     ready
 }
 
-/// [`synced`], with `src/a.rs` beside it, all committed to a repository.
-fn certifiable(fx: &Fixture) -> Ready {
-    let ready = synced(fx);
-    std::fs::create_dir_all(ready.dir.join("src")).unwrap();
-    std::fs::write(ready.dir.join("src/a.rs"), "fn main() {}\n").unwrap();
-    git(fx, &ready.dir, &["init", "-q", "-b", "main"]);
-    git(fx, &ready.dir, &["add", "-A"]);
-    git(fx, &ready.dir, &["commit", "-q", "-m", "adopt"]);
-    ready
-}
-
 /// An editorial change to STD-01 §R2, as amend and inbox draft take it.
 fn change() -> Value {
     json!({
@@ -1067,7 +979,7 @@ fn each_tool_answers_group_3_of_4() {
 
 #[test]
 fn each_tool_answers_group_4_of_4() {
-    let payloads = answer_cases(&ANSWERS[18..24]);
+    let payloads = answer_cases(&ANSWERS[18..22]);
     assert_eq!(
         payloads["inbox_import"]["filed"].as_array().unwrap().len(),
         1
@@ -1089,12 +1001,12 @@ fn every_tool_has_an_answer_and_refusal_case() {
     assert_eq!(listed, covered, "a refusal case per listed tool");
     assert_eq!(
         ANSWERS.len(),
-        24,
+        22,
         "assign every success case to a test group"
     );
     assert_eq!(
         REFUSALS.len(),
-        23,
+        21,
         "assign every refusal case to a test group"
     );
 }
@@ -1118,7 +1030,7 @@ fn each_tool_refuses_group_3_of_4() {
 
 #[test]
 fn each_tool_refuses_group_4_of_4() {
-    refusal_cases(&REFUSALS[18..23]);
+    refusal_cases(&REFUSALS[18..21]);
 }
 
 #[test]

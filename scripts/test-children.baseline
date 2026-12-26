@@ -6,7 +6,6 @@ crates/canon-core/src/app/amend/tests/write.rs:status:788a9b8b424dbfee01dd07166a
 crates/canon-core/src/app/amend/tests/write.rs:status:ea8218bd67e820f08d38dd370ee0f18fbe032b84da976cd5b1c3bdbee01a8f57
 crates/canon-core/src/app/amend/tests/write.rs:status:ea8218bd67e820f08d38dd370ee0f18fbe032b84da976cd5b1c3bdbee01a8f57
 crates/canon-core/src/app/baseline/tests/write.rs:output:8e7d3dcbbcac55e9749b036c12a9f5c5b34f96a646618be4e5a608f805aaa3b7
-crates/canon-core/src/app/certify/tests/write.rs:output:8e7d3dcbbcac55e9749b036c12a9f5c5b34f96a646618be4e5a608f805aaa3b7
 crates/canon-core/src/app/inbox/tests/redact.rs:status:ea8218bd67e820f08d38dd370ee0f18fbe032b84da976cd5b1c3bdbee01a8f57
 crates/canon-core/src/app/inbox/tests/write.rs:output:fd2a6341085dab46d1c4418992ad1ec7f03e18a24d9a7488327a79f90c6d0416
 crates/canon-core/src/app/inbox/tests/write.rs:status:ea8218bd67e820f08d38dd370ee0f18fbe032b84da976cd5b1c3bdbee01a8f57
@@ -36,7 +35,6 @@ crates/canon/tests/amend_format_two.rs:output:5259489398ca9f94db2a1cd5a527cdef84
 crates/canon/tests/amend_format_two.rs:output:7fc00c235b88cdf84054a3b3e02fc708f14076a1f50f4133080ae499e12ee0ca
 crates/canon/tests/amend_format_two.rs:output:7fc00c235b88cdf84054a3b3e02fc708f14076a1f50f4133080ae499e12ee0ca
 crates/canon/tests/amend_format_two.rs:output:f859976accd1949cebd0332e80a31e70f5e407dcad3e7504632a19e44b4ff824
-crates/canon/tests/certify.rs:spawn:f3104435f18b4f1506edf02acaccb9971811f834d1a4f6700da7ed50baa9d905
 crates/canon/tests/check.rs:output:055638b0700f22c314b1a2f1196a8feff5b1f741b909c48ab2493661a088d732
 crates/canon/tests/check.rs:output:055638b0700f22c314b1a2f1196a8feff5b1f741b909c48ab2493661a088d732
 crates/canon/tests/check.rs:output:082c6c7339f1bfac0fe64b0fae45500f8421dec69d309e401a57eac62a41cde8

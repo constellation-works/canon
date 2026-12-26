@@ -3,7 +3,7 @@ title: "Overview: canon, a public tool for the rules agents follow"
 id: DS-00
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-17
+updated_date: 2026-12-26
 status: Accepted
 feature: 0-canon
 type: design
@@ -104,15 +104,16 @@ Six principles shape every part of the design:
 | The repository and the port | [13. The tool's repository](2_design.md#13-the-tools-repository) | New |
 | Moving the constellation canon and plugin | [14. Migration](2_design.md#14-migration-of-the-constellation-setup) | New |
 
-This folder is the design for canon as a whole (`DS-00`) and holds its mechanisms. Three
+This folder is the design for canon as a whole (`DS-00`) and holds its mechanisms. Two
 other designs stand beside it. [kit](../kit/1_overview.md) records the decisions the copy
 of the Rust CLI template keeps and each standard deviation it carries.
 [check script](../check-script/1_overview.md) is approved and not built: the canon ships the
 script that checks each mechanical rule, with an audit and a baseline.
-[certification ledger](../certification-ledger/1_overview.md) is approved and not built: a
-record of which files a reader has checked against which standard version. The template's
-[scaffold](../_archived/scaffold/1_overview.md) design is archived. Where canon is heading
-is in [3_vision.md](3_vision.md).
+Two designs are archived: the template's
+[scaffold](../_archived/scaffold/1_overview.md), and the
+[certification ledger](../_archived/certification-ledger/1_overview.md), a record of which
+files a reader has checked against which standard version, removed because nobody used it.
+Where canon is heading is in [3_vision.md](3_vision.md).
 
 ## 5. Decided at approval
 
