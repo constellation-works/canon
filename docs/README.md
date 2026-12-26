@@ -2,7 +2,7 @@
 type: guide
 summary: Start page for canon's documentation, organized by subject from setup and adoption through checking, authoring and maintainer guides.
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-26
 ---
 
 # canon documentation
@@ -28,7 +28,6 @@ Start with [Using canon](usage.md) for the day-to-day workflow, or pick a subjec
 
 - [Check](reference/check.md): running the vendored check script, integrity checks, baselines and pin distance.
 - [Resolve](reference/resolve.md): finding which adopted standards, subgroups and rules bind a set of paths, tags or citations.
-- [Certification ledger](reference/ledger.md): recording file reviews with `certify` and choosing due batches with `due`.
 
 ## Writing rules
 

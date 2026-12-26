@@ -4,7 +4,7 @@ summary: Command reference for canon check (including --by-rule) and canon basel
 reader: "Someone running vendored canon checks locally or in CI, or interpreting check failures and pin distances"
 question: "How does canon check verify your vendored standards, count findings per rule, compare findings against a baseline, refuse a raised baseline, and report pin distances, and how does canon baseline write it?"
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 ---
 
 # Check
@@ -273,13 +273,13 @@ With an explicit `--to` or `--canon`, the chosen revision or clone must be reada
 
 ## Declaration checks
 
-After `check.sh` finishes, and before it takes the [second stamp](#locking-and-concurrent-edits), `canon check` also reads the adopter's record the same way [`canon lint`](lint.md#the-adopt-declaration) does: the `[adopt]` declaration and, for a format 2 record, the files beside it (profile keys against `vocabulary.toml`, undeclared detected profiles, each deviation and decline decision path and anchor, `check.sh`, `canon.baseline` and `canon.certified/` ledgers). A format 1 record checks only the `[adopt]` table.
+After `check.sh` finishes, and before it takes the [second stamp](#locking-and-concurrent-edits), `canon check` also reads the adopter's record the same way [`canon lint`](lint.md#the-adopt-declaration) does: the `[adopt]` declaration and, for a format 2 record, the files beside it (profile keys against `vocabulary.toml`, undeclared detected profiles, each deviation and decline decision path and anchor, `check.sh` and `canon.baseline`). A format 1 record checks only the `[adopt]` table.
 
 Every problem found — errors and warnings alike — is printed as a warning on stderr with lint's own code and message (`warning: <code>: <message>`), and returned in `--json`'s `declaration` array (and the MCP `check` tool's response). When the record is sound, `check` prints no extra warning and `declaration` is `[]`.
 
 These problems never change `canon check`'s exit status. Structural errors in `[adopt]` itself (such as an invalid standard id or unsupported format) are still refused before `check.sh` runs.
 
-A failed read of the record after `check.sh` runs is not a refusal either. When a file read only by that post-script check — a decision, a ledger, `canon.baseline` without `--base`, or (when the freshness check did not run because `canon.lock` is not a readable format 2 lock) `vocabulary.toml` or `check.sh` — cannot be read because the operating system refuses it or is over the 4 MiB read cap, or when the `canon.certified/` directory cannot be listed or its files together are over the 64 MiB tree cap, the declaration is that one `error` entry: the read error's code (`io_failed` or `file_too_large`) and its message. It is printed as the run's one `warning:` line on stderr.
+A failed read of the record after `check.sh` runs is not a refusal either. When a file read only by that post-script check — a decision, `canon.baseline` without `--base`, or (when the freshness check did not run because `canon.lock` is not a readable format 2 lock) `vocabulary.toml` or `check.sh` — cannot be read because the operating system refuses it or is over the 4 MiB read cap, the declaration is that one `error` entry: the read error's code (`io_failed` or `file_too_large`) and its message. It is printed as the run's one `warning:` line on stderr.
 
 The repository listing for profile detection is also read after `check.sh` whenever the `[adopt]` declaration is format 2 with a `profile` and `<path>/vocabulary.toml` is readable, regardless of `canon.lock` (in addition to the pre-script listing when `canon.lock` is a readable format 2 lock). A listing that fails is that one `error` entry too: its code is `io_failed`, or `path_name_invalid` when a name outside `.git` is not UTF-8. The `error` entry of a failed read (above) or of a failed listing replaces every other declaration problem of that run, so the record's other checks are not reported then. `canon lint` fails on the same read or listing with the same code.
 
@@ -299,7 +299,7 @@ Three reads happen before `check.sh` runs and still refuse the run (exit 1, no p
 
 Before launching `check.sh`, it takes a shared repository lock to recheck `canon.lock`, verify (with a format 2 lock) staleness (`checks_stale`) and `canon.toml` bytes, and stamp what a sync writes (`canon.toml`, the vendored directory and the instruction file, with any links it is reached through).
 
-It releases the lock while `check.sh` runs and while it then reads the record for the [declaration checks](#declaration-checks), then takes the shared lock again to stamp those paths once more, so `declaration` and the script's output describe the same stamped files. The stamps do not cover the decision files, `canon.baseline`, `canon.certified/` or the repository file listing used for profile detection when they lie outside the stamped paths: a change to one of them during the run is not refused, and `declaration` may describe it beside output from before the write.
+It releases the lock while `check.sh` runs and while it then reads the record for the [declaration checks](#declaration-checks), then takes the shared lock again to stamp those paths once more, so `declaration` and the script's output describe the same stamped files. The stamps do not cover the decision files, `canon.baseline` or the repository file listing used for profile detection when they lie outside the stamped paths: a change to one of them during the run is not refused, and `declaration` may describe it beside output from before the write.
 
 `check` refuses with `concurrent_edit` — withholding the script's result and printing no payload — if pins changed during measurement, a writer holds the lock at either point, or the two stamps differ because a `sync`, `adopt` or outside edit changed a stamped file while `check.sh` ran or the record was read. A `sync` that writes nothing leaves the result standing; wait for the writer to finish and run `canon check` again.
 

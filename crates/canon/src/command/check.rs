@@ -45,7 +45,7 @@ no --canon whose canon URL names no mirror. With a mirror or
 editorial, ahead, missing or unreadable. A mirror that cannot be read is
 a notice, not a failure. It never fetches. It also reads the [adopt]
 declaration and, for format 2, the files beside it (profile, decision
-anchors, canon.baseline, ledgers), reporting each lint problem as a warning
+anchors, canon.baseline), reporting each lint problem as a warning
 on stderr and in --json's 'declaration' array without changing the exit
 status.
 

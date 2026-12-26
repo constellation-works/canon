@@ -4,7 +4,7 @@ reader: Developers installing canon's agent skill and MCP server for Claude Code
 question: How do you install or remove the canon agent plugin and connect the Orbit plugin?
 summary: Command reference for canon setup, the agent plugin for Claude Code, Codex and Antigravity, and the Orbit plugin.
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-26
 ---
 
 # Plugins
@@ -117,7 +117,7 @@ The skill's single source is `skills/canon/`. Run `make plugin-sync` to mirror i
 
 ## Orbit plugin
 
-`plugin/.orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools run `canon` with `--json` inside an Orbit workspace: `canon.status`, `canon.due`, `canon.certify`, `canon.amend`, `canon.sync`, `canon.drift`, `canon.misses`, `canon.gap`, and `canon.intake`.
+`plugin/.orbit-plugin/` holds canon's Orbit adapter, the plugin `canon`. Its tools run `canon` with `--json` inside an Orbit workspace: `canon.status`, `canon.amend`, `canon.sync`, `canon.drift`, `canon.misses`, `canon.gap`, and `canon.intake`.
 
 Around those calls, the adapter files and notes Orbit tasks, and keeps canon's inbox as Orbit frictions through a [command backend](inbox.md#a-command-backend).
 

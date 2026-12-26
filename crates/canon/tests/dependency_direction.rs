@@ -25,9 +25,7 @@ const APPS: &[&str] = &[
     "adopt",
     "amend",
     "baseline",
-    "certify",
     "check",
-    "due",
     "fetch",
     "foresight",
     "health",
@@ -134,11 +132,6 @@ fn check_dependency_direction_passes_on_declared_app_and_format_edges() {
     fs::write(
         root.join("crates/canon-core/src/app/check/run.rs"),
         "use crate::app::{fetch, resolve, sync};\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("crates/canon-core/src/app/certify/write.rs"),
-        "fn run(_: crate::app::resolve::RuleSets) { let _ = super::super::fetch::read(); }\n",
     )
     .unwrap();
     fs::write(
@@ -348,9 +341,7 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         ("adopt", "status"),
         ("amend", "fetch"),
         ("baseline", "sync"),
-        ("certify", "sync"),
         ("check", "status"),
-        ("due", "fetch"),
         ("fetch", "sync"),
         ("foresight", "lint"),
         ("health", "amend"),

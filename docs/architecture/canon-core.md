@@ -4,7 +4,7 @@ summary: "The canon-core library as it is: the apps, their flows and rules, comp
 reader: "Someone adding or changing an app, format rule, git adapter, worktree operation or composition wiring in canon-core"
 question: "What does canon-core own, where does each app and support module live, and how do apps compose with the kit and store?"
 created_date: 2026-11-25
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 ---
 
 # canon-core
@@ -52,9 +52,7 @@ Each app declares the sibling apps it may import directly. The declared graph is
 | `adopt` | mutating | `fetch`, `sync` | Edits declared standards in `canon.toml` under an exclusive advisory lock on the repository directory, after looking added ids up in the canon without it; lists what the canon offers. Reads the mirror through `sync`'s `locate` and `head`, and to add ids fills a missing one through `fetch`'s `fill`; a listing only reads, and a removal reads no canon |
 | `amend` | yes | none | Writes one linted change to a canon's working tree under a data-dir lock; pure `text/` writers edit prose |
 | `baseline` | yes | `check`, `fetch` | Runs the scripts through `check`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
-| `certify` | yes | `fetch`, `resolve` | Writes certification ledger rows using `resolve`'s `RuleSets`, checking every file before writing whole; reads and `git` run unlocked after the paths they read are stamped, and the worktree lock (the one `sync` takes) is held only to compare the stamps and write |
 | `check` | no | `fetch`, `lint`, `resolve`, `sync` | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ), reports adopter declaration problems via `lint::adopter_problems`, and measures pin distance; with `--base`, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged; with `--by-rule`, counts findings, files and baseline totals per rule, stamping `canon.baseline` before the scripts and refusing `concurrent_edit` when it differs from that stamp after a scan that ran to a count (a baseline the checker cannot read or parse is `check_cannot_run` first; a file absent at both points is not seen) |
-| `due` | no | `resolve` | Reads ledgers against git's index, working-tree blob ids, and history without a lock; picks due batches coldest first by directory |
 | `fetch` | yes | none | Clones or updates the mirror of the declared canon, or of one at a given URL when none is declared, and owns the declaration reader shared with `sync` and `adopt`, and the fill `adopt` runs when there is no mirror |
 | `foresight` | no | none | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
 | `health` | no | `inbox`, `status` | Computes design §10 readings at one commit from `rules.toml` history, adopter `[adopt.gates]`, and inbox items; missing sources report unavailable |
@@ -82,7 +80,6 @@ Additional per-app details:
 - **`amend` operations:** Supports `create`, `add`, `change`, `retire`, `merge`, and `editorial`, plus format 2 operations `convert`, `place`, `transfer`, `split`, `subgroup`, `status`, `principle`, `retire-standard`, and the single `renumber`.
 - **`check` and `sync` concurrency:** `check` never holds its shared advisory lock while `check.sh` runs. It holds it once before, to read the pins, check that a format 2 `check.sh` is current, compare `--base` and take the generation stamp, and once after, to take the second stamp. Checks therefore overlap, and a `sync` that writes between the stamps is detected and refused. `sync` owns the canon-commit reader and generation stamp shared with `check`.
 - **`inbox` backends and isolation:** Uses either `canon-store` or the command named by `<root>/config.toml`, never both; bad rows are isolated and refused by id. `inbox` exports `unresolved()` for `status`, `list()` for `upkeep` and `health`, and `unused()` for `health`.
-- **`certify` and `due`:** Both resolve each file's rule set through `resolve`'s `RuleSets`. `due` writes nothing, counts rows that still hold, and groups the coldest-first due batch by directory.
 - **Format leaf (`date`):** `format/date.rs` holds the `YYYY-MM-DD` date parser shared as a leaf by the other `format/` modules.
 
 ## Dependencies
@@ -100,7 +97,7 @@ It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sh
 | `app::<app>::exec(runtime, origin, command)` | Single entry point per app, forwarding to `cw_app::exec` |
 | `format::lint::canon(config, tree)` | Lints a format 1 or 2 canon in memory, returning stable problem codes |
 | `format::lint::view(canon, tree)` | Builds the format 2 canon view checked against an adopter's record |
-| `format::lint::adopter` | Runs format 2 checks over an adopter's declaration, profile, baseline, ledgers, and citations |
+| `format::lint::adopter` | Runs format 2 checks over an adopter's declaration, profile, baseline, and citations |
 | `format::foresight::lint(text, canon, tree)` | Lints foresight.toml answers against a canon's rules |
 | `format::foresight::citing(text, canon, tree, standard)` | Reports citation errors in foresight.toml answers for one standard's rules; `amend` runs the same scan through the crate-private `citation_problems` and keeps only what its change adds |
 | `format::foresight::question::questions()` | Returns the shipped foresight questions in order |
@@ -177,17 +174,9 @@ app/                 Defines one app per subject; imports composition, format, g
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited, except a preview); Effect, write or preview
     vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written, or for a preview nothing; locate, head and generation, shared with check
   resolve/
-    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), a file's rule set, with each rule's index line and last added or changed version, for certify and due, and the rules a portable script enforces, for check --by-rule
-    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of; the loaded reading a rule set is asked of
-    rule.rs          pure: path selectors, bind globs, rule ranges, a citation as written before the renumbering, a path inside the vendored directory
-  certify/
-    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; CertifyApp (audited)
-    write.rs         one flow: the declaration, the vendored copy, each file and the ledger stamped and read, git's index listed, blob ids computed and the rows merged, all without a lock, then under the worktree lock the stamps compared and the ledger written whole only while unchanged
-    rule.rs          pure: the reader label, the --open rules, a row's path, and the merge of earlier and written rows
-  due/
-    mod.rs           Command, Outcome, Refusal, Error, exec, as for init; DueApp (nothing audited); the default bounds
-    read.rs          one flow: the declaration, the vendored copy, git's index and each ledger, the blob ids of the files with rows in one git run, then the history walk and the batch's line counts
-    rule.rs          pure: whether a row holds (the four conditions), the skips, the coldest-first order grouped by directory, the batch within its bounds, a line count
+    mod.rs           Command, Outcome, Error, exec, as for init; ResolveApp (nothing audited); RuleSets (crate-private), the adopted standards and the rules a portable script enforces for each, for check --by-rule
+    read.rs          one flow: declaration, each vendored standard, then binds, citations and indexes, each citation read as written on --as-of
+    rule.rs          pure: path selectors, bind globs, rule ranges, a citation as written before the renumbering
   setup/
     mod.rs           Command, Outcome, Error, exec, as for init; Provider; SetupApp (audited)
     file.rs          conditional file writes, removal, pruning and directory guards
@@ -214,7 +203,6 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
   date.rs            the YYYY-MM-DD date parser and validator shared across format modules
   adopt.rs           [adopt]: its lint findings, citations, and the spliced edit of its standards list
   baseline.rs        canon.baseline: its entries, malformed lines and repeated keys
-  ledger.rs          canon.certified/STD-nn.tsv: its rows, the faults of a header, a row, an order and a repeat, and the file rendered from rows
   cite.rs            citations of rules in free text, STD-nn §Rn in its spellings, a standard id alone, and CP-n
   frontmatter.rs     a rules file's frontmatter fields, lists and binds
   rule.rs            the rule and principle bullets and clusters; the rule numbers why.md and checks.md name; CHANGELOG.md's versions; a rule's summary

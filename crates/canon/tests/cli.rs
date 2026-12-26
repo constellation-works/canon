@@ -674,12 +674,6 @@ fn documented_examples_run_through_the_binary() {
     fx.git(&mine, &["init", "-q"]);
     fx.git(&mine, &["add", "-A"]);
     fx.git(&mine, &["commit", "-q", "-m", "canon"]);
-    // The certify examples read source files STD-01 binds (`src/**`),
-    // tracked in the working directory once the adopt and sync examples
-    // have made it an adopter.
-    std::fs::create_dir_all(work.join("src")).unwrap();
-    std::fs::write(work.join("src/main.rs"), "fn main() {}\n").unwrap();
-    std::fs::write(work.join("src/cli.rs"), "pub fn run() {}\n").unwrap();
     fx.git(&work, &["init", "-q"]);
     fx.git(&work, &["add", "-A"]);
     fx.git(&work, &["commit", "-q", "-m", "canon"]);
@@ -749,7 +743,7 @@ fn documented_examples_run_through_the_binary() {
         .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
         .collect();
     // Run pages whose examples prepare the fixture (adopt, fetch, sync) before
-    // pages that read that state (check, resolve, ledger, inbox), with any
+    // pages that read that state (check, resolve, inbox), with any
     // newly added page after them in sorted order.
     const REFERENCE_ORDER: &[&str] = &[
         "README.md",
@@ -762,7 +756,6 @@ fn documented_examples_run_through_the_binary() {
         "adopt.md",
         "check.md",
         "resolve.md",
-        "ledger.md",
         "inbox.md",
         "plugins.md",
         "mcp.md",

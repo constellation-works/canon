@@ -2,7 +2,7 @@
 title: "Design: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 status: Accepted
 feature: 0-canon
 type: design
@@ -956,9 +956,9 @@ req-g-11-8c0aa075 (option a), with formation-0-capt's change to the empty inbox 
 - **An MCP server** over the kit's surface: one tool per registered command that runs,
   `canon mcp`, `canon setup` and `canon completions` aside, each calling the same app and
   returning the payload `--json` prints, and failing with the command's code. `lint`,
-  `status`, `health`, `upkeep`, `foresight`, `due`, `resolve`, `inbox list` and `inbox show`
+  `status`, `health`, `upkeep`, `foresight`, `resolve`, `inbox list` and `inbox show`
   read; `init`, `upkeep keep`, `upkeep close`, `adopt`, `amend`, `fetch`, `sync`, `check`,
-  `certify`, `baseline`, `gap`, `inbox draft`, `inbox import` and `inbox resolve` may write,
+  `baseline`, `gap`, `inbox draft`, `inbox import` and `inbox resolve` may write,
   `check` because it runs the vendored script. The tools are registered explicitly and checked
   against the command tree; docs/reference.md lists them, checked against `tools/list`, with
   the parameters a tool does not take

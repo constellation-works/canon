@@ -130,7 +130,6 @@ fn every_history_read_states_its_output_options() {
         repository.last_change(&head, "file").unwrap(),
         Some(head.clone())
     );
-    assert_eq!(repository.last_changed().unwrap().get("file"), Some(&time));
     assert!(repository.fetched("origin/main", &head).unwrap().is_some());
 
     let calls = std::fs::read_to_string(calls).unwrap();

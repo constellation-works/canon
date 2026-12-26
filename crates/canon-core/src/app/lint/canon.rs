@@ -7,7 +7,6 @@ use crate::composition::Ctx;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt};
 use crate::format::foresight::{self, FILE as FORESIGHT};
-use crate::format::ledger;
 use crate::format::lint::{self, Problem, Report, Severity, adopter};
 use crate::format::vocabulary;
 use crate::format::{File, FileKind, Tree};
@@ -27,11 +26,6 @@ trait Files {
 
     /// The repository's relative file paths, for `detect` globs.
     fn file_names(&self) -> Result<Vec<String>, Self::Error>;
-
-    /// The regular files directly in `canon.certified/` named `STD-nn.tsv`,
-    /// by path, with their bytes; none when the directory is absent, is a
-    /// link or is not a directory.
-    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, Self::Error>;
 }
 
 impl Files for Worktree {
@@ -54,31 +48,6 @@ impl Files for Worktree {
 
     fn file_names(&self) -> Result<Vec<String>, WorktreeError> {
         self.file_names()
-    }
-
-    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, WorktreeError> {
-        // Any entry at the name that is not a directory (such as a regular
-        // file, a FIFO or a socket) makes the walk's `read_dir` fail with
-        // ENOTDIR, which `classify` reports as `NotRegular` at the name. Only
-        // that error at the name itself is absent; the same error at a child
-        // (`canon.certified/<child>`) is still a failure. A pre-check with
-        // `is_file` would leave a window before the read, and would not catch
-        // a FIFO or a socket, which are not regular files.
-        let tree = match self.tree(ledger::DIRECTORY) {
-            Ok(tree) => tree,
-            Err(
-                WorktreeError::NotFound { .. }
-                | WorktreeError::NotDirectory { .. }
-                | WorktreeError::Link { .. }
-                | WorktreeError::OutsideRoot { .. }
-                | WorktreeError::NameInvalid { .. },
-            ) => return Ok(Vec::new()),
-            Err(WorktreeError::NotRegular { ref path }) if path == ledger::DIRECTORY => {
-                return Ok(Vec::new());
-            }
-            Err(other) => return Err(other),
-        };
-        Ok(ledger_entries(tree))
     }
 }
 
@@ -104,12 +73,6 @@ impl Files for Commit<'_> {
 
     fn file_names(&self) -> Result<Vec<String>, GitError> {
         self.0.file_names(self.1)
-    }
-
-    fn ledgers(&self) -> Result<Vec<(String, Vec<u8>)>, GitError> {
-        Ok(ledger_entries(
-            self.0.tree_or_empty(self.1, ledger::DIRECTORY)?,
-        ))
     }
 }
 
@@ -298,7 +261,7 @@ fn linted(config: &str, read: Read) -> Linted {
 /// Every problem in an adopter's `[adopt]` declaration and, for format 2,
 /// the files beside it: the vendored `vocabulary.toml` for its profile keys,
 /// each decision for its path and anchor, the vendored `check.sh` for the
-/// profile it was generated for, `canon.baseline`, and `canon.certified/`.
+/// profile it was generated for, and `canon.baseline`.
 /// A file the vendored copy lacks is not checked; a format 1 record checks
 /// only the `[adopt]` table.
 fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>, Src::Error> {
@@ -348,36 +311,7 @@ fn adopter_record<Src: Files>(adopt: &Adopt, files: &Src) -> Result<Vec<Problem>
             }),
         }
     }
-    for (path, bytes) in files.ledgers()? {
-        let standard = path.rsplit('/').next().and_then(ledger::standard_of);
-        if let Some(standard) = standard {
-            match std::str::from_utf8(&bytes) {
-                Ok(text) => {
-                    problems.extend(adopter::ledger(&path, standard, text));
-                }
-                Err(err) => problems.push(Problem {
-                    standard: "adopt".to_owned(),
-                    code: "ledger_malformed",
-                    severity: Severity::Error,
-                    message: format!(
-                        "{path}: is not valid UTF-8 (invalid byte at offset {})",
-                        err.valid_up_to()
-                    ),
-                }),
-            }
-        }
-    }
     Ok(problems)
-}
-
-/// The regular `STD-nn.tsv` ledger files in `tree`, prefixed with their
-/// directory.
-fn ledger_entries(tree: Tree) -> Vec<(String, Vec<u8>)> {
-    tree.files
-        .into_iter()
-        .filter(|(name, file)| file.kind != FileKind::Other && ledger::standard_of(name).is_some())
-        .map(|(name, file)| (format!("{}/{name}", ledger::DIRECTORY), file.bytes))
-        .collect()
 }
 
 /// The path of every decision the record names that is a path beneath the
