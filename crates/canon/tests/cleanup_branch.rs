@@ -2053,8 +2053,10 @@ fn confirm_keeps_dirty_worktree_with_untracked_symlink_to_directory() {
     fs::create_dir(wt.join("sub")).unwrap();
     fs::write(wt.join("sub").join("f.txt"), "in sub\n").unwrap();
     std::os::unix::fs::symlink("sub", wt.join("dir_link")).unwrap();
+    let tip = head_rev(&fixture.temp, wt);
 
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("dir_link"), "{stderr}");
@@ -2066,6 +2068,75 @@ fn confirm_keeps_dirty_worktree_with_untracked_symlink_to_directory() {
     assert_eq!(
         fs::read_to_string(wt.join("tracked.txt")).unwrap(),
         "v2 uncommitted\n"
+    );
+
+    // The branch checked out in this late-kept UNSAVABLE worktree is kept and
+    // counted as a failed removal without a second branch-step pin, while the
+    // single heads/orbit/task-1 ref written during the worktree step remains.
+    let kept_branch_tip = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", "refs/heads/orbit/task-1"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(kept_branch_tip.trim(), tip, "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("keeping branch orbit/task-1: checked out in worktree")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line == "  branch: orbit/task-1"),
+        "{stderr}"
+    );
+    let (pinned_ref, pinned_sha) = reported_tip(&stdout, "branch: orbit/task-1, worktree: ");
+    assert!(
+        pinned_ref.ends_with("/heads/orbit/task-1"),
+        "unexpected backup ref: {pinned_ref}"
+    );
+    assert_eq!(pinned_sha, tip);
+    let tip_lines: Vec<_> = stdout
+        .lines()
+        .filter(|line| {
+            line.starts_with("Preserved unmerged tip: ") && line.contains("/heads/orbit/task-1 ")
+        })
+        .collect();
+    assert_eq!(tip_lines.len(), 1, "expected one pin report:\n{stdout}");
+    let matching_refs: Vec<_> = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/cleanup-backups/",
+            ],
+        )
+        .stdout,
+    )
+    .unwrap()
+    .lines()
+    .filter(|line| line.contains("/heads/orbit/task-1 "))
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        matching_refs,
+        vec![format!("{pinned_ref} {tip}")],
+        "expected only the worktree-phase pin for orbit/task-1\nstdout:\n{stdout}"
+    );
+
+    let help_out = run_cleanup(&fixture, &fixture.wt_invoking, &["--help"]);
+    assert_eq!(help_out.status.code(), Some(0));
+    let help_stdout = String::from_utf8_lossy(&help_out.stdout);
+    assert!(
+        help_stdout.contains("no backup ref written during the branch")
+            && help_stdout.contains("heads/<branch> ref written")
+            && help_stdout.contains("during the worktree step stays"),
+        "help text omits worktree-phase pin exception:\n{help_stdout}"
     );
 
     // Other selected worktrees are still removed.

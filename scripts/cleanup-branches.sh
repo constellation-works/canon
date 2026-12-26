@@ -70,9 +70,14 @@
 # reported without removing it or writing backups. A branch that a worktree
 # which stays holds (checked out there, or held by an in-progress rebase or
 # bisect there) is kept, named and counted as a failed removal, with no backup
-# ref written for it; that is decided from Git's registrations when the branch
-# is reached. When it cannot be established whether a worktree holds a branch,
-# its tip is pinned and the branch kept. Selected worktrees are processed with
+# ref written during the branch step; that is decided from Git's registrations
+# when the branch is reached. Exception: if a selected worktree checked out on
+# an unmerged branch is kept only after the worktree step pinned its tip (such
+# as an unsavable backup, a late registration, containment, or lock change, a
+# missing worktree that reappeared or changed, or a failed removal), the
+# heads/<branch> ref written during the worktree step stays. When it cannot be
+# established whether a worktree holds a branch, its tip is pinned and the
+# branch kept. Selected worktrees are processed with
 # contained worktrees before any worktree that holds them, so a
 # contained worktree is backed up and removed first when both may go; a
 # selected worktree is kept and reported while any registered worktree inside
@@ -164,9 +169,15 @@ checkouts, main, agent-main and their checked-out branches.
               reported without removing it or writing backups. A branch that a
               worktree which stays holds (checked out there, or held by an
               in-progress rebase or bisect there) is kept, named and counted as
-              a failed removal, with no backup ref written for it; when it
-              cannot be established whether a worktree holds a branch, its tip
-              is pinned and the branch kept. Selected worktrees are processed
+              a failed removal, with no backup ref written during the branch
+              step. Exception: if a selected worktree checked out on an
+              unmerged branch is kept only after the worktree step pinned its
+              tip (such as an unsavable backup, a late registration,
+              containment, or lock change, a missing worktree that reappeared
+              or changed, or a failed removal), the heads/<branch> ref written
+              during the worktree step stays. When it cannot be established
+              whether a worktree holds a branch, its tip is pinned and the
+              branch kept. Selected worktrees are processed
               with contained worktrees before any worktree that holds them, so
               a contained worktree is backed up and removed first when both may
               go; a selected worktree is kept and reported while any registered
@@ -2832,7 +2843,8 @@ for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
   fi
   # Decided from the state now, not from the list made at the start: a worktree
   # meant to go may have been kept. A branch a kept holder has is left in place
-  # with no pin: it is not removed, so its commits stay reachable from it.
+  # with no branch-step pin (a worktree-step pin from a late-kept worktree
+  # stays): it is not removed, so its commits stay reachable from it.
   if ! branch_holder "$branch"; then
     warn "keeping branch $branch: cannot establish whether a worktree holds it"
     # Pin an unmerged tip in case it is the only copy; a failed pin is reported.
