@@ -1935,8 +1935,8 @@ visit_contained_worktree() {
   for ((candidate_index = 0; candidate_index < rem_count; candidate_index++)); do
     [[ "$candidate_index" -ne "$current_index" ]] || continue
     [[ "${rem_state[candidate_index]}" -eq 0 ]] || continue
-    if rem_entry_contains "$current_index" "$candidate_index" \
-      && ! rem_entry_contains "$candidate_index" "$current_index"; then
+    if rem_entry_contains "$current_index" "$candidate_index" &&
+      ! rem_entry_contains "$candidate_index" "$current_index"; then
       visit_contained_worktree "$candidate_index"
     fi
   done
@@ -2304,8 +2304,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
       kept_branches+=("$branch")
     fi
     if [[ "$wt_path" != "$primary_path" && "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" \
-        || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" ||
+        (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -2314,8 +2314,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
   # Skip if branch is main or agent-main (detached worktrees have no branch)
   if [[ "$branch" == "main" || "$branch" == "agent-main" ]]; then
     if [[ "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" \
-        || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" ||
+        (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
