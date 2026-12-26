@@ -137,7 +137,7 @@ fn every_history_read_states_its_output_options() {
         .lines()
         .filter(|call| call.split(' ').any(|word| matches!(word, "log" | "reflog")))
         .collect();
-    assert_eq!(reads.len(), 8, "one for each read above: {calls}");
+    assert_eq!(reads.len(), 7, "one for each read above: {calls}");
     for read in reads {
         for option in ["--no-show-signature", "--no-ext-diff", "--no-textconv"] {
             assert!(

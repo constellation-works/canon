@@ -201,8 +201,8 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
 
     // 3. Qualified paths (type in signature, and multiline expression)
     fs::write(
-        root.join("crates/canon-core/src/app/due/read.rs"),
-        "fn sneak(_: crate::app::fetch::Command) {}\n",
+        root.join("crates/canon-core/src/app/resolve/read.rs"),
+        "fn sneak(_: crate::app::sync::Command) {}\n",
     )
     .unwrap();
     fs::write(
@@ -255,7 +255,7 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
         "crates/canon-core/src/app/baseline/write.rs:1: `app/baseline` imports undeclared sibling `app::sync`",
         "crates/canon-core/src/app/init/create.rs:2: `app/init` imports undeclared sibling `app::fetch`",
         "crates/canon-core/src/app/init/create.rs:2: `app/init` imports undeclared sibling `app::lint`",
-        "crates/canon-core/src/app/due/read.rs:1: `app/due` references undeclared sibling `app::fetch`",
+        "crates/canon-core/src/app/resolve/read.rs:1: `app/resolve` references undeclared sibling `app::sync`",
         "crates/canon-core/src/app/lint/canon.rs:2: `app/lint` references undeclared sibling `app::status`",
         "crates/canon-core/src/app/foresight/list.rs:1: `app/foresight` imports undeclared sibling `app::fetch`",
         "crates/canon-core/src/app/setup/flow.rs:2: `app/setup` references undeclared sibling `app::sync`",

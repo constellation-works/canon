@@ -2586,7 +2586,7 @@ kind = \"waiver\"
             })
         })
         .collect();
-    assert!(expected.len() >= 5, "{expected:?}");
+    assert!(expected.len() >= 4, "{expected:?}");
 
     let check_out = run_in_deadline(&fx, &dir, &["check", "--canon", &at, "--json"]);
     assert_eq!(

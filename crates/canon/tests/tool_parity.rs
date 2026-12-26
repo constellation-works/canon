@@ -1001,12 +1001,12 @@ fn every_tool_has_an_answer_and_refusal_case() {
     assert_eq!(listed, covered, "a refusal case per listed tool");
     assert_eq!(
         ANSWERS.len(),
-        24,
+        22,
         "assign every success case to a test group"
     );
     assert_eq!(
         REFUSALS.len(),
-        23,
+        21,
         "assign every refusal case to a test group"
     );
 }
