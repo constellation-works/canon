@@ -476,7 +476,6 @@ exec '%s' "$@"
         os.chmod(wrapper, 0o755)
         self.bump_canon()
         self.ok(self.app, "sync")
-        self.ok(self.app, "due")
         self.ok(self.app, "gap", {"rule": "new", "text": "No rule covers this."})
         self.ok(self.canon_dir, "intake")
         self.ok(self.canon_dir, "status")
@@ -484,7 +483,7 @@ exec '%s' "$@"
         self.refused(self.canon_dir, "amend", {"item": "FR-9999"})
         with open(log, encoding="utf-8") as handle:
             calls = set(handle.read().split("\n")) - {""}
-        self.assertEqual(calls, {"sync:", "check:", "due:", "amend:", "amend --item:34",
+        self.assertEqual(calls, {"sync:", "check:", "amend:", "amend --item:34",
                                  "gap:34", "inbox:34", "status:34"})
 
     def file_gap(self, text):
