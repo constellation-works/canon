@@ -1144,6 +1144,359 @@ fn confirm_preserves_intent_to_add_files_without_duplicating_them_in_staged_patc
 }
 
 #[test]
+fn confirm_omits_absent_intent_to_add_deletions_and_agrees_with_dry_run() {
+    let fixture = setup_repo_fixture();
+    let wt_only = &fixture.wt_dirty;
+
+    // Worktree 1: only change is an intent-to-add entry whose file was removed from disk.
+    git_in(&fixture.temp, wt_only, &["reset", "--hard", "-q", "HEAD"]);
+    fs::remove_file(wt_only.join("untracked.txt")).unwrap();
+    fs::write(wt_only.join("absent.txt"), "discarded\n").unwrap();
+    git_in(&fixture.temp, wt_only, &["add", "-N", "absent.txt"]);
+    make_stat_stale(&fixture.temp, wt_only);
+    fs::remove_file(wt_only.join("absent.txt")).unwrap();
+
+    // Worktree 2: absent intent-to-add file beside a staged edit, an unstaged edit,
+    // an untracked file, an existing intent-to-add file, a real tracked deletion,
+    // and a tracked file staged-removed then intent-to-added and removed from disk.
+    let wt_mixed = fixture.temp.elsewhere("wt-ita-absent-mixed");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "ita-absent-mixed",
+            wt_mixed.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(&fixture.temp, &wt_mixed, "keep.txt", "k1\n", "add keep");
+    commit_file(
+        &fixture.temp,
+        &wt_mixed,
+        "deleted.txt",
+        "tracked deletion\n",
+        "add deleted",
+    );
+    commit_file(
+        &fixture.temp,
+        &wt_mixed,
+        "rm_then_ita.txt",
+        "gone from base\n",
+        "add rm_then_ita",
+    );
+    let mixed_base = head_rev(&fixture.temp, &wt_mixed);
+    fs::write(wt_mixed.join("README.md"), "staged edit\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["add", "README.md"]);
+    fs::write(wt_mixed.join("absent.txt"), "temp\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["add", "-N", "absent.txt"]);
+    fs::write(wt_mixed.join("present_ita.txt"), "still here\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["add", "-N", "present_ita.txt"]);
+    fs::write(wt_mixed.join("keep.txt"), "k2\n").unwrap();
+    fs::write(wt_mixed.join("untracked.txt"), "brand new\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["rm", "-q", "rm_then_ita.txt"]);
+    fs::write(wt_mixed.join("rm_then_ita.txt"), "readded\n").unwrap();
+    git_in(&fixture.temp, &wt_mixed, &["add", "-N", "rm_then_ita.txt"]);
+    make_stat_stale(&fixture.temp, &wt_mixed);
+    fs::remove_file(wt_mixed.join("absent.txt")).unwrap();
+    fs::remove_file(wt_mixed.join("deleted.txt")).unwrap();
+    fs::remove_file(wt_mixed.join("rm_then_ita.txt")).unwrap();
+
+    // Worktree 3: absent intent-to-add file replaced by a directory holding an untracked file,
+    // beside a staged edit, an unstaged edit, and another untracked file.
+    let wt_dir = fixture.temp.elsewhere("wt-ita-absent-dir");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "ita-absent-dir",
+            wt_dir.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    commit_file(&fixture.temp, &wt_dir, "keep.txt", "d1\n", "add keep");
+    let dir_base = head_rev(&fixture.temp, &wt_dir);
+    fs::write(wt_dir.join("README.md"), "staged dir edit\n").unwrap();
+    git_in(&fixture.temp, &wt_dir, &["add", "README.md"]);
+    fs::write(wt_dir.join("replaced"), "temp\n").unwrap();
+    git_in(&fixture.temp, &wt_dir, &["add", "-N", "replaced"]);
+    fs::write(wt_dir.join("keep.txt"), "d2\n").unwrap();
+    fs::write(wt_dir.join("untracked.txt"), "beside dir\n").unwrap();
+    make_stat_stale(&fixture.temp, &wt_dir);
+    fs::remove_file(wt_dir.join("replaced")).unwrap();
+    fs::create_dir(wt_dir.join("replaced")).unwrap();
+    fs::write(wt_dir.join("replaced").join("child.txt"), "nested child\n").unwrap();
+
+    // Worktree 4: outer worktree containing a removable inner worktree, where the outer
+    // worktree's only change is an intent-to-add entry whose path lives inside the inner
+    // worktree (exercises dry-run simulation via list_simulated_removed_index_deletions).
+    let wt_outer = fixture.temp.elsewhere("wt-ita-outer");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "ita-outer",
+            wt_outer.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    let wt_inner = wt_outer.join("inner");
+    fs::create_dir(&wt_inner).unwrap();
+    fs::write(wt_inner.join("ephemeral.txt"), "inside inner\n").unwrap();
+    git_in(
+        &fixture.temp,
+        &wt_outer,
+        &["add", "-N", "inner/ephemeral.txt"],
+    );
+    fs::remove_dir_all(&wt_inner).unwrap();
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "ita-inner",
+            wt_inner.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    assert_eq!(
+        String::from_utf8(
+            git_in(
+                &fixture.temp,
+                &wt_outer,
+                &["ls-files", "inner/ephemeral.txt"]
+            )
+            .stdout
+        )
+        .unwrap()
+        .trim(),
+        "inner/ephemeral.txt"
+    );
+    make_stat_stale(&fixture.temp, &wt_outer);
+    // `make_stat_stale` ran `touch` on `inner/ephemeral.txt`; remove it so `wt_inner` stays clean.
+    fs::remove_file(wt_inner.join("ephemeral.txt")).unwrap();
+
+    let indexes_before = [wt_only, &wt_mixed, &wt_dir, &wt_outer].map(|dir| {
+        let idx = index_file(&fixture.temp, dir);
+        let bytes = fs::read(&idx).unwrap();
+        (idx, bytes)
+    });
+
+    // Dry run: wt-dirty (absent ITA only) and wt-ita-outer (ITA only under removable inner)
+    // have nothing to save and are neither DIRTY nor UNSAVABLE; mixed and dir are DIRTY
+    // and savable; none of the indexes are rewritten.
+    let dry = run_cleanup(&fixture, &fixture.wt_invoking, &[]);
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert_eq!(dry.status.code(), Some(0), "{dry_stderr}");
+    let dry_stdout = String::from_utf8_lossy(&dry.stdout);
+
+    let only_line = dry_stdout
+        .lines()
+        .find(|line| line.contains("wt-dirty"))
+        .unwrap_or_else(|| panic!("missing wt-dirty line in:\n{dry_stdout}"));
+    assert!(!only_line.contains("DIRTY"), "{only_line}");
+    assert!(!only_line.contains("UNSAVABLE"), "{only_line}");
+
+    let outer_line = dry_stdout
+        .lines()
+        .find(|line| line.contains("wt-ita-outer") && !line.contains("wt-ita-outer/inner"))
+        .unwrap_or_else(|| panic!("missing wt-ita-outer line in:\n{dry_stdout}"));
+    assert!(!outer_line.contains("DIRTY"), "{outer_line}");
+    assert!(!outer_line.contains("UNSAVABLE"), "{outer_line}");
+    assert!(!outer_line.contains("CONTAINS_KEPT"), "{outer_line}");
+    assert!(outer_line.contains("[clean]"), "{outer_line}");
+
+    for hint in ["wt-ita-absent-mixed", "wt-ita-absent-dir"] {
+        let line = dry_stdout
+            .lines()
+            .find(|line| line.contains(hint))
+            .unwrap_or_else(|| panic!("missing {hint} line in:\n{dry_stdout}"));
+        assert!(line.contains("DIRTY"), "{line}");
+        assert!(!line.contains("UNSAVABLE"), "{line}");
+    }
+
+    for branch in ["orbit/task-1", "ita-outer", "ita-inner"] {
+        let branch_line = dry_stdout
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{branch} ")))
+            .unwrap_or_else(|| panic!("missing branch {branch} in:\n{dry_stdout}"));
+        assert!(!branch_line.contains("IN_KEPT_WORKTREE"), "{branch_line}");
+    }
+
+    for (idx, before) in &indexes_before {
+        assert_eq!(
+            &fs::read(idx).unwrap(),
+            before,
+            "dry run rewrote index {}",
+            idx.display()
+        );
+    }
+
+    // --confirm agrees with dry run: removes every selected worktree and reports no patch
+    // for the absent-ITA-only worktrees.
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    for removed in [wt_only, &wt_mixed, &wt_dir, &wt_outer, &wt_inner] {
+        assert!(
+            !removed.exists(),
+            "{} was not removed:\n{stderr}",
+            removed.display()
+        );
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for no_patch_hint in ["wt-dirty", "wt-ita-outer"] {
+        assert!(
+            !stdout.lines().any(|line| {
+                line.starts_with("Saved dirty worktree") && line.contains(no_patch_hint)
+            }),
+            "absent-ITA-only worktree {no_patch_hint} should not report a saved patch:\n{stdout}"
+        );
+    }
+
+    // Verify wt-ita-absent-mixed restores every staged, unstaged, untracked, present-ITA,
+    // real deletion, and staged-rm-then-absent-ITA change cleanly.
+    let mixed_staged = reported_patch_for(
+        &stdout,
+        "Saved dirty worktree staged patch: ",
+        "wt-ita-absent-mixed",
+    );
+    let mixed_patch = reported_patch_for(
+        &stdout,
+        "Saved dirty worktree patch: ",
+        "wt-ita-absent-mixed",
+    );
+    assert_eq!(
+        reported_base(
+            &stdout,
+            "Saved dirty worktree staged patch: ",
+            "wt-ita-absent-mixed"
+        ),
+        mixed_base
+    );
+    let verify_mixed = restore_detached(&fixture, "verify-ita-absent-mixed", &mixed_base);
+    git_in(
+        &fixture.temp,
+        &verify_mixed,
+        &["apply", "--index", mixed_staged.to_str().unwrap()],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_mixed,
+        &["apply", mixed_patch.to_str().unwrap()],
+    );
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_mixed, "README.md"),
+        "staged edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("README.md")).unwrap(),
+        "staged edit\n"
+    );
+    assert_eq!(index_blob(&fixture.temp, &verify_mixed, "keep.txt"), "k1\n");
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("keep.txt")).unwrap(),
+        "k2\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("untracked.txt")).unwrap(),
+        "brand new\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_mixed.join("present_ita.txt")).unwrap(),
+        "still here\n"
+    );
+    assert!(!verify_mixed.join("deleted.txt").exists());
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_mixed, "deleted.txt"),
+        "tracked deletion\n"
+    );
+    assert!(!verify_mixed.join("rm_then_ita.txt").exists());
+    assert!(
+        git_in(
+            &fixture.temp,
+            &verify_mixed,
+            &["ls-files", "rm_then_ita.txt"]
+        )
+        .stdout
+        .is_empty(),
+        "rm_then_ita.txt should be deleted from the index by .staged.patch"
+    );
+    assert!(!verify_mixed.join("absent.txt").exists());
+    assert!(
+        git_in(&fixture.temp, &verify_mixed, &["ls-files", "absent.txt"])
+            .stdout
+            .is_empty(),
+        "absent.txt should not be tracked"
+    );
+
+    // Verify wt-ita-absent-dir restores every change including the untracked file inside the
+    // directory that replaced the absent intent-to-add path.
+    let dir_staged = reported_patch_for(
+        &stdout,
+        "Saved dirty worktree staged patch: ",
+        "wt-ita-absent-dir",
+    );
+    let dir_patch =
+        reported_patch_for(&stdout, "Saved dirty worktree patch: ", "wt-ita-absent-dir");
+    assert_eq!(
+        reported_base(
+            &stdout,
+            "Saved dirty worktree staged patch: ",
+            "wt-ita-absent-dir"
+        ),
+        dir_base
+    );
+    let verify_dir = restore_detached(&fixture, "verify-ita-absent-dir", &dir_base);
+    git_in(
+        &fixture.temp,
+        &verify_dir,
+        &["apply", "--index", dir_staged.to_str().unwrap()],
+    );
+    git_in(
+        &fixture.temp,
+        &verify_dir,
+        &["apply", dir_patch.to_str().unwrap()],
+    );
+    assert_eq!(
+        index_blob(&fixture.temp, &verify_dir, "README.md"),
+        "staged dir edit\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_dir.join("README.md")).unwrap(),
+        "staged dir edit\n"
+    );
+    assert_eq!(index_blob(&fixture.temp, &verify_dir, "keep.txt"), "d1\n");
+    assert_eq!(
+        fs::read_to_string(verify_dir.join("keep.txt")).unwrap(),
+        "d2\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_dir.join("untracked.txt")).unwrap(),
+        "beside dir\n"
+    );
+    assert_eq!(
+        fs::read_to_string(verify_dir.join("replaced").join("child.txt")).unwrap(),
+        "nested child\n"
+    );
+}
+
+#[test]
 fn unmerged_worktree_cannot_be_saved_and_is_kept_on_confirm() {
     let fixture = setup_repo_fixture();
     let wt = &fixture.wt_dirty;
