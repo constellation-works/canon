@@ -2,7 +2,7 @@
 title: Kit — Decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-22
+updated_date: 2026-12-26
 last_validated: 2026-11-27
 status: Accepted
 feature: kit
@@ -32,20 +32,20 @@ the admission rule and the required `Cost:` line.
 
 ### Context
 
-STD-04@3 §R10 says a gate whose tool is missing fails, and §R12 puts every
+STD-04@7 §R10 says a gate whose tool is missing fails, and §R12 puts every
 parity check CI runs into the fast local gate, except those that need a
 build. `cargo-nextest` (per-test timeouts, `--no-tests=fail`) and
 `cargo-deny` are not installed everywhere a copy of this template is built.
 
 ### Decision
 
-Deviation from STD-04@3 §R10 for local runs only: without `cargo-deny` the
+Deviation from STD-04@7 §R10 for local runs only: without `cargo-deny` the
 supply-chain check is skipped, and without `cargo-nextest` the tests run
 under `cargo test`, each with a warning naming the install command. Under
 `CI=true` (set by GitHub Actions) either missing tool fails the gate, and CI
 installs both at pinned versions. `ci-fast` runs formatting, the structure
 checks, `standards-check`, the documentation checks and the plugin checks.
-Checks that need a build stay out of it under STD-04@3 §R12, among them the
+Checks that need a build stay out of it under STD-04@7 §R12, among them the
 help and output goldens (`make goldens`) and Cargo.lock freshness (`--locked`
 on every cargo build). `make ci-lint` and `make test` also run outside it.
 
@@ -65,12 +65,12 @@ on every cargo build). `make ci-lint` and `make test` also run outside it.
 The adopted standards are vendored into `docs/standards/` by the
 constellation's `sync-standards.sh`, which may run after the repository is
 created. A fresh copy must still pass `make ci`, but a real project whose
-standards were never vendored should not pass CI. STD-04@3 §R10 asks a gate
+standards were never vendored should not pass CI. STD-04@7 §R10 asks a gate
 whose tool is missing to fail.
 
 ### Decision
 
-Deviation from STD-04@3 §R10 for local runs only: without
+Deviation from STD-04@7 §R10 for local runs only: without
 `docs/standards/check.sh`, `make standards-check` prints a warning and the
 command to run, and exits 0 — unless `STANDARDS_STRICT=1`, which CI sets, and
 then it fails.
@@ -88,7 +88,7 @@ then it fails.
 
 ### Context
 
-STD-09@6 §R15 asks every Markdown document under `docs/` to open with
+STD-09@9 §R15 asks every Markdown document under `docs/` to open with
 `type` and `summary`, and §R29 asks each such document for `created_date`
 and `updated_date`. The vendored standards under `docs/standards/` are
 Markdown under `docs/`, and most of them carry no such frontmatter (the
@@ -98,7 +98,7 @@ byte changed there.
 
 ### Decision
 
-Deviation from STD-09@6 §R15 and §R29 for `docs/standards/` only:
+Deviation from STD-09@9 §R15 and §R29 for `docs/standards/` only:
 `scripts/check-doc-frontmatter.py` skips the directory, and the template
 adds no frontmatter to it. The alternative, adding frontmatter to the
 vendored files, breaks the vendoring check and the rule never to edit them.
@@ -154,14 +154,14 @@ catches every unchanged one.
 
 ### Context
 
-STD-02@14 §R28 refuses a bad configuration value at load, naming the key.
-STD-01@6 §R8 requires an unrecognized output-format variable to fall back
+STD-02@21 §R28 refuses a bad configuration value at load, naming the key.
+STD-01@8 §R8 requires an unrecognized output-format variable to fall back
 to `auto`, so one exported typo does not break every command in a shell.
-The log filter is a side channel (STD-02@14 §R31).
+The log filter is a side channel (STD-02@21 §R31).
 
 ### Decision
 
-Deviation from STD-02@14 §R28 for the environment: an unrecognized
+Deviation from STD-02@21 §R28 for the environment: an unrecognized
 `CANON_FORMAT` means `auto`, and a `CANON_LOG` that does not parse is
 reported once on stderr and replaced by `warn`. Command-line values are
 validated when parsed (a numeric bound, a non-blank text) and refused as
@@ -180,19 +180,19 @@ usage errors naming the flag.
 
 ### Context
 
-STD-08@4 §R10 asks an error shown to a reader to say in one plain line what
+STD-01@8 §R40 asks an error shown to a reader to say in one plain line what
 failed, why and the next step. clap's usage errors are an `error:` line
 followed by a tip or did-you-mean suggestion, the usage line and a pointer to
-`--help`. STD-01@6 §R19 allows exactly this multi-line rendering for the
-form of the error; STD-08 still reads it as more than one line.
+`--help`. STD-01@8 §R19 allows exactly this multi-line rendering for the
+form of the error; §R40 still reads it as more than one line.
 
 ### Decision
 
-Deviation from STD-08@4 §R10: human usage errors retain clap's tips and
+Deviation from STD-01@8 §R40: human usage errors retain clap's tips and
 usage line, written after the first `error: …` line as a notice (exit 2). In
 JSON mode a usage error is one `{"error","code":"usage_error"}` object like
 every other error. Command errors include the resolved record ID or path when
-those details explain the failure, as STD-02@14 §R26 requires.
+those details explain the failure, as STD-02@21 §R26 requires.
 
 ### Consequences
 
@@ -240,7 +240,7 @@ about it, and the binary maps `Kind` to an exit code in one exhaustive match.
 
 ### Context
 
-STD-05@1 §R8 wants state created owner-only regardless of the umask, and §R9
+STD-05@4 §R8 wants state created owner-only regardless of the umask, and §R9
 wants it refused when it is foreign-owned, writable by others, or reached
 through a link. std has no safe way to get the effective uid, and Windows has
 no mode bits; STD-05 says a platform without file modes meets both rules with
@@ -248,7 +248,7 @@ owner-only ACLs.
 
 ### Decision
 
-Deviation from STD-05@1 §R8 and §R9 for platforms without Unix modes: the
+Deviation from STD-05@4 §R8 and §R9 for platforms without Unix modes: the
 data directory is created `0700` and the files `0600`, and every load refuses
 foreign ownership, a group or other permission bit and a link, on Unix. On
 other platforms the kit's `cw-fs` creates and checks nothing: its owner and
