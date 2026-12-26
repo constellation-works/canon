@@ -75,3 +75,51 @@ kind = "waiver"
 scope = "Public free functions in units laid out before STD-02 version 19, until each is restructured."
 rule = "STD-02@21 §R59"
 decision = "docs/design/0-canon/4_decisions.md#the-shape-of-canons-units-predates-the-unit-rules"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Local gate runs without cargo-nextest or cargo-deny; CI still fails."
+rule = "STD-04@7 §R10"
+decision = "docs/design/kit/4_decisions.md#missing-gate-tools-warn-locally-and-fail-in-ci"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Local make standards-check when the vendored standards are missing; CI still fails."
+rule = "STD-04@7 §R10"
+decision = "docs/design/kit/4_decisions.md#standards-check-warns-locally-and-fails-in-ci"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "The vendored files under docs/standards/."
+rule = "STD-09@9 §R15"
+decision = "docs/design/kit/4_decisions.md#the-vendored-standards-carry-no-project-frontmatter"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "The vendored files under docs/standards/."
+rule = "STD-09@9 §R29"
+decision = "docs/design/kit/4_decisions.md#the-vendored-standards-carry-no-project-frontmatter"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "An unrecognized CANON_FORMAT falls back to auto, and an unparseable CANON_LOG warns and falls back to warn."
+rule = "STD-02@21 §R28"
+decision = "docs/design/kit/4_decisions.md#environment-settings-fall-back-rather-than-refuse"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Human usage errors, which keep clap's tips and usage line."
+rule = "STD-01@8 §R40"
+decision = "docs/design/kit/4_decisions.md#usage-errors-keep-claps-tips-and-usage-line"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Platforms without Unix file modes."
+rule = "STD-05@4 §R8"
+decision = "docs/design/kit/4_decisions.md#owner-only-checks-are-no-ops-without-unix-modes"
+
+[[adopt.deviation]]
+kind = "waiver"
+scope = "Platforms without Unix file modes."
+rule = "STD-05@4 §R9"
+decision = "docs/design/kit/4_decisions.md#owner-only-checks-are-no-ops-without-unix-modes"
