@@ -1436,18 +1436,26 @@ can_backup_worktree() {
 }
 
 # Parses `git worktree list --porcelain -z` records from stdin split on
-# delimiter $1 (empty string for NUL, or `\001` for in-memory listings) into
-# `wt_rec_paths`, `wt_rec_heads`, `wt_rec_branches`, `wt_rec_locked` and
-# `wt_rec_prunable`.
+# delimiter $1 (empty string for NUL) into `wt_rec_paths`, `wt_rec_heads`,
+# `wt_rec_branches`, `wt_rec_locked` and `wt_rec_prunable`. When $2 is given,
+# parsing fails (clearing the arrays) unless the final record is `<$2> 0`.
 read_worktree_records() {
   local delim=$1
+  local status_prefix=${2-}
   local field rec_path="" rec_head="" rec_branch="" rec_locked=0 rec_prunable=0
+  local saw_status=0 producer_rc=""
   wt_rec_paths=()
   wt_rec_heads=()
   wt_rec_branches=()
   wt_rec_locked=()
   wt_rec_prunable=()
   while IFS= read -r -d "$delim" field; do
+    if [[ -n "$status_prefix" && "$field" == "$status_prefix "* ]]; then
+      saw_status=1
+      producer_rc=${field#"$status_prefix "}
+      continue
+    fi
+    saw_status=0
     case "$field" in
       "worktree "*)
         rec_path=${field#worktree }
@@ -1486,6 +1494,28 @@ read_worktree_records() {
     wt_rec_locked+=("$rec_locked")
     wt_rec_prunable+=("$rec_prunable")
   fi
+  if [[ -n "$status_prefix" && ("$saw_status" -ne 1 || "$producer_rc" != "0") ]]; then
+    wt_rec_paths=()
+    wt_rec_heads=()
+    wt_rec_branches=()
+    wt_rec_locked=()
+    wt_rec_prunable=()
+    return 1
+  fi
+}
+
+# Reads live `git worktree list --porcelain -z` records directly on NUL
+# delimiters into `wt_rec_*` without writing to TMPDIR (which may lie inside a
+# worktree removed earlier in this run) or replacing NUL with a byte that can
+# appear in valid paths. Returns 1 if Git fails or the stream is truncated.
+read_live_worktree_records() {
+  local status_prefix="cleanup-branches-status"
+  local git_rc
+  read_worktree_records "" "$status_prefix" < <(
+    git_rc=0
+    git worktree list --porcelain -z </dev/null || git_rc=$?
+    printf '%s %d\0' "$status_prefix" "$git_rc"
+  )
 }
 
 # Re-read Git's registration of the selected checkout $1 and compare it with
@@ -1503,17 +1533,13 @@ selection_unchanged() {
     check_head=1
     want_head=$3
   fi
-  local listing idx found=0
+  local idx found=0
   local cur_found_branch="" cur_found_head="" cur_display=""
   local -a wt_rec_paths=() wt_rec_heads=() wt_rec_branches=() wt_rec_locked=() wt_rec_prunable=()
-  # Held in memory, not in a file: the scratch directory may lie inside a
-  # worktree removed earlier in this run. NUL becomes \001 so bash keeps it,
-  # and pipefail fails the capture when the listing fails.
-  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+  if ! read_live_worktree_records; then
     echo "cannot re-read worktree registrations"
     return 1
   fi
-  read_worktree_records $'\001' <<<"$listing"
   for idx in ${wt_rec_paths[@]+"${!wt_rec_paths[@]}"}; do
     if [[ "${wt_rec_paths[idx]}" == "$wt_path" ]]; then
       found=1
@@ -1840,7 +1866,7 @@ collect_simulated_removed_excludes() {
 # verified.
 check_contained_worktree() {
   local wt_path=$1
-  local kept listing cand_path="" cand_branch="" cand_prunable=0
+  local kept cand_path="" cand_branch="" cand_prunable=0
   local cand_real idx first_registered=""
   local -a wt_rec_paths=() wt_rec_heads=() wt_rec_branches=() wt_rec_locked=() wt_rec_prunable=()
 
@@ -1853,13 +1879,11 @@ check_contained_worktree() {
 
   # Also check live registrations in case a nested worktree is unselected (for
   # example, on main or agent-main), was kept earlier in this run, was added
-  # after discovery, or became damaged after the first pass. Held in memory,
-  # not in a file: TMPDIR may lie inside a removed worktree.
-  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+  # after discovery, or became damaged after the first pass.
+  if ! read_live_worktree_records; then
     echo "cannot re-read worktree registrations"
     return 1
   fi
-  read_worktree_records $'\001' <<<"$listing"
 
   for idx in ${wt_rec_paths[@]+"${!wt_rec_paths[@]}"}; do
     cand_path=${wt_rec_paths[idx]}
@@ -2167,13 +2191,12 @@ add_held_branches() {
 # registrations, so a worktree removed earlier in this run no longer counts.
 branch_holder() {
   local branch=$1
-  local listing idx git_dir held unreadable=0
+  local idx git_dir held unreadable=0
   local -a wt_rec_paths=() wt_rec_heads=() wt_rec_branches=() wt_rec_locked=() wt_rec_prunable=()
   holder_note=""
-  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+  if ! read_live_worktree_records; then
     return 1
   fi
-  read_worktree_records $'\001' <<<"$listing"
   for ((idx = 0; idx < ${#wt_rec_paths[@]}; idx++)); do
     if [[ "${wt_rec_branches[idx]}" == "$branch" ]]; then
       holder_note="checked out in worktree ${wt_rec_paths[idx]}"
