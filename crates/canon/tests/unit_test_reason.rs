@@ -409,6 +409,39 @@ fn fails_when_git_timeout_is_not_positive() {
 }
 
 #[test]
+fn fails_when_git_timeout_is_too_large_for_the_deadline() {
+    let fixture = Fixture::new();
+    let root = repository(&fixture, "agent-main");
+    let oversized = format!("1{}", "0".repeat(400));
+    let result = guard_with(
+        &fixture,
+        &root,
+        "python3",
+        None,
+        &[("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", oversized.as_str())],
+    );
+    let errors = rejected(&result);
+    assert!(
+        errors.contains("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT")
+            && errors.contains("too large")
+            && errors.contains(&oversized),
+        "{errors}"
+    );
+    assert!(!errors.contains("Traceback"), "{errors}");
+    assert!(!errors.contains("did not finish within"), "{errors}");
+    assert!(text(&result.stdout).is_empty(), "{}", text(&result.stdout));
+
+    let result = guard_with(
+        &fixture,
+        &root,
+        "python3",
+        None,
+        &[("CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT", "60")],
+    );
+    assert!(result.status.success(), "{}", text(&result.stderr));
+}
+
+#[test]
 fn compares_with_the_branch_when_a_tag_shares_its_short_name() {
     let fixture = Fixture::new();
     let root = repository(&fixture, "agent-main");
