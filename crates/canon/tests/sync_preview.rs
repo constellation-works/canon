@@ -691,4 +691,35 @@ fn a_format_one_rule_says_a_script_checks_it_only_when_the_canon_holds_that_scri
             "{rule} claims a script that the canon does not hold: {said}"
         );
     }
+
+    // A leading-dot path exists in the canon tree, but format 1 check.sh's
+    // glob does not run it. Preview must therefore ask for a decision.
+    write(&repos.canon.join(ONE).join("checks/.hidden.sh"), "exit 1\n");
+    edit(
+        &repos.canon.join(ONE).join("rules.toml"),
+        "checks/ran.sh",
+        "checks/.hidden.sh",
+    );
+    std::fs::remove_file(repos.canon.join(ONE).join("checks/ran.sh")).unwrap();
+    repos.commit("a format 1 canon names a leading-dot script");
+
+    let shown = repos.run(&["--dry-run"]);
+    let preview = repos.json(&["--dry-run"]);
+    assert!(
+        text(&shown.stdout).contains("checks/.hidden.sh")
+            && !text(&shown.stdout).contains("checks/.hidden.sh checks it"),
+        "{}",
+        text(&shown.stdout)
+    );
+    let hidden = preview["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["rule"] == "STD-01 §R4")
+        .expect("the leading-dot script rule is listed");
+    assert_eq!(hidden["needs_decision"], json!(true));
+    assert_eq!(
+        hidden["reason"],
+        json!("rules.toml names no script or gate for it; compare the repository with the rule")
+    );
 }
