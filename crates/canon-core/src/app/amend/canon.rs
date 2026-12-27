@@ -10,9 +10,7 @@ use std::path::PathBuf;
 use super::Error;
 use crate::composition::Ctx;
 use crate::format::config::{self, Refusal};
-use crate::format::foresight::{self, FILE as FORESIGHT};
-use crate::format::lint::Problem;
-use crate::format::{FileKind, Tree, standard_id};
+use crate::format::{Tree, standard_id};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
@@ -69,39 +67,6 @@ impl Canon {
         (directories(&self.tree), directories(&self.head))
     }
 
-    /// The foresight answers `after` (the standards directory and the
-    /// declaration the change would leave) newly leaves citing a rule of
-    /// `standard` that is gone, unknown or retired: each names the question
-    /// and the rule. A citation already broken in the working tree is not
-    /// this change's to refuse, and nothing else in `foresight.toml` is
-    /// looked at.
-    pub(crate) fn broken_answers(
-        &self,
-        after: &Tree,
-        declaration: &config::Canon,
-        standard: &str,
-    ) -> Vec<Problem> {
-        let Some(text) = after.text(FORESIGHT) else {
-            return Vec::new();
-        };
-        let before = self
-            .tree
-            .text(FORESIGHT)
-            .map(|text| {
-                foresight::citation_problems(&text, &self.declaration, &self.tree, standard)
-            })
-            .unwrap_or_default();
-        foresight::citation_problems(&text, declaration, after, standard)
-            .into_iter()
-            .filter(|problem| {
-                !before.iter().any(|prior| {
-                    prior.question == problem.question && prior.citation == problem.citation
-                })
-            })
-            .map(|problem| problem.problem)
-            .collect()
-    }
-
     /// Refuse a format 2 canon for `what`, which writes format 1 only.
     pub(crate) fn format_one(&self, what: &str) -> Result<(), Error> {
         if self.declaration.format == config::FORMAT {
@@ -151,36 +116,6 @@ impl Canon {
         )?;
         for step in steps.iter().filter(|step| step.after.is_none()) {
             self.prune(&step.path)?;
-        }
-        Ok(())
-    }
-
-    /// Recheck the answers file before publishing: a regular `foresight.toml`
-    /// that appeared, changed or went away since the tree was read refuses
-    /// the change. A directory, a link or any other entry that is not a
-    /// regular file is not an answers file on either side of the check, as
-    /// `Tree::text` ignores it; it is not read through.
-    pub(super) fn check_answers(&self) -> Result<(), Error> {
-        let answers = self.at(FORESIGHT);
-        let now = match self.worktree.read(&answers) {
-            Ok(bytes) => Some(bytes),
-            Err(
-                WorktreeError::NotFound { .. }
-                | WorktreeError::NotRegular { .. }
-                | WorktreeError::Link { .. },
-            ) => None,
-            Err(other) => return Err(other.into()),
-        };
-        let before = self
-            .tree
-            .files
-            .get(FORESIGHT)
-            .filter(|file| file.kind != FileKind::Other)
-            .map(|file| &file.bytes);
-        if now.as_ref() != before {
-            return Err(concurrent(&format!(
-                "{answers} changed while the change was prepared; nothing was written, retry"
-            )));
         }
         Ok(())
     }
@@ -369,14 +304,6 @@ struct Plain<'files> {
     path: String,
     before: Option<&'files [u8]>,
     after: &'files [u8],
-}
-
-/// Open the format 1 canon whose `canon.toml` is in `dir` for one change:
-/// take its lock, then read its declaration, its standards and its `HEAD`.
-pub(crate) fn open(ctx: &Ctx<'_>, dir: PathBuf) -> Result<Canon, Error> {
-    let canon = open_for(ctx, dir, None)?;
-    canon.format_one("upkeep")?;
-    Ok(canon)
 }
 
 /// Open a canon and check an optional inbox destination against its declaration.

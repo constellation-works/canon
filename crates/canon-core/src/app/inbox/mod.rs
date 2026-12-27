@@ -479,7 +479,7 @@ impl App for InboxApp {
     fn run(ctx: &Ctx<'_>, command: Command) -> Result<Outcome, Error> {
         match command {
             Command::File(new) => file::file(ctx, new),
-            Command::List(filter) => list(ctx, &filter).map(Outcome::Listed),
+            Command::List(filter) => read::list(ctx, &filter).map(Outcome::Listed),
             Command::Show(id) => read::show(ctx, &id),
             Command::Draft { id, input } => draft::draft(ctx, &id, &input),
             Command::Resolve { id, resolution } => resolve::resolve(ctx, &id, &resolution),
@@ -490,35 +490,6 @@ impl App for InboxApp {
 
     fn target(outcome: &Outcome) -> Option<String> {
         outcome.target()
-    }
-}
-
-/// The items `filter` selects, read inside another app's run (upkeep's):
-/// the same read `canon inbox list` makes, with no audit record of its own.
-///
-/// It fails closed: a store or a declaration it cannot read is an error,
-/// where `canon status` fails open and reports the inbox's code beside the
-/// rest of its reading. A caller that must not fail on the inbox decides
-/// that itself.
-///
-/// # Errors
-///
-/// As `canon inbox list`: the directory's `canon.toml` or lock, or the
-/// store, cannot be read.
-pub(crate) fn list(ctx: &Ctx<'_>, filter: &Filter) -> Result<Listed, Error> {
-    read::list(ctx, filter)
-}
-
-/// Whether the deployment has no inbox at all: no command backend
-/// configured and no store database yet. Reads only; creates nothing.
-///
-/// # Errors
-///
-/// The data directory's `config.toml` or the store cannot be read.
-pub(crate) fn unused(state: &State) -> Result<bool, cw_base::Error> {
-    match backend::Inbox::open(state, backend::Access::Read)? {
-        backend::Inbox::Command(_) => Ok(false),
-        backend::Inbox::Store(store) => Ok(store.read()?.format().is_none()),
     }
 }
 

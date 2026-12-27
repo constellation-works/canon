@@ -33,10 +33,9 @@ use serde_json::Value;
 
 use crate::cli::Cli;
 use crate::command::{
-    self, AdoptArgs, AmendArgs, BaselineArgs, CheckArgs, CloseArgs, Command, FetchArgs,
-    ForesightArgs, GapArgs, HealthArgs, InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs,
-    InboxListArgs, InboxResolveArgs, InboxShowArgs, InitArgs, KeepArgs, LintArgs, PassArgs,
-    ResolveArgs, StatusArgs, SyncArgs, UpkeepAction, UpkeepArgs,
+    self, AdoptArgs, AmendArgs, BaselineArgs, CheckArgs, Command, FetchArgs, GapArgs, InboxArgs,
+    InboxCommand, InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs, InboxShowArgs,
+    InitArgs, LintArgs, ResolveArgs, StatusArgs, SyncArgs,
 };
 use crate::error::{self, TOOL_PANICKED};
 use crate::output::Payload;
@@ -64,21 +63,10 @@ fn tools() -> Vec<Tool<State>> {
         tool::<InitArgs>(&["init"], Access::Mutating, Command::Init),
         tool::<LintArgs>(&["lint"], Access::ReadOnly, Command::Lint),
         tool::<StatusArgs>(&["status"], Access::ReadOnly, Command::Status),
-        tool::<PassArgs>(&["upkeep"], Access::ReadOnly, |pass| {
-            Command::Upkeep(UpkeepArgs { action: None, pass })
-        }),
-        tool::<KeepArgs>(&["upkeep", "keep"], Access::Mutating, |keep| {
-            Command::Upkeep(UpkeepArgs::of(UpkeepAction::Keep(keep)))
-        }),
-        tool::<CloseArgs>(&["upkeep", "close"], Access::Mutating, |close| {
-            Command::Upkeep(UpkeepArgs::of(UpkeepAction::Close(close)))
-        }),
-        tool::<HealthArgs>(&["health"], Access::ReadOnly, Command::Health),
         tool::<AdoptArgs>(&["adopt"], Access::Mutating, Command::Adopt),
         tool::<AmendArgs>(&["amend"], Access::Mutating, Command::Amend),
         tool::<FetchArgs>(&["fetch"], Access::Mutating, Command::Fetch),
         tool::<SyncArgs>(&["sync"], Access::Mutating, Command::Sync),
-        tool::<ForesightArgs>(&["foresight"], Access::ReadOnly, Command::Foresight),
         tool::<CheckArgs>(&["check"], Access::Mutating, Command::Check),
         tool::<ResolveArgs>(&["resolve"], Access::ReadOnly, Command::Resolve),
         tool::<BaselineArgs>(&["baseline"], Access::Mutating, Command::Baseline),

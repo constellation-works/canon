@@ -3,7 +3,7 @@ title: "Overview: check script"
 id: DS-04
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-21
+updated_date: 2026-12-27
 status: Accepted
 feature: check-script
 type: design
@@ -45,7 +45,7 @@ Read on 2026-12-08 in the five repositories that check the source-style standard
 | No way to gate a tree that has debt | Orbit runs a 404-line wrapper that builds two snapshots and fails only on findings a change adds. Its other gate keeps a count baseline that may only shrink, and that file is empty today |
 | No place for a script | A structure gate for STD-02 R53 lives as a command in a table cell of `checks.md`, to be copied. It had three versions in two days: 801 characters of shell, 2,757 of inline Python, 307 of `rg` |
 | A gate that is only lint configuration | Orbit's root workspace does not enable three lints STD-12 names, and scribe does not enable one |
-| Nobody declares a gate | None of the 13 adopter declarations holds `[adopt.gates]`, so `canon health` cannot count per-adopter coverage |
+| Nobody declares a gate | None of the 13 adopter declarations holds `[adopt.gates]`, so nothing can count per-adopter coverage |
 | The scripts run with CI's whole environment | The generated `check.sh` starts each script with `sh` and passed its own environment on, before `cd31031`; only `canon check` cleared it |
 
 ## 2. Core concepts

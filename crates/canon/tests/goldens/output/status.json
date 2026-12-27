@@ -122,12 +122,5 @@
       "tree": "82027ed8b978bfeaa7c237ad3523d27490ac33f8",
       "version": 1
     }
-  ],
-  "upkeep": {
-    "changes": 1,
-    "due": true,
-    "every": 1,
-    "since": null,
-    "unknown": null
-  }
+  ]
 }

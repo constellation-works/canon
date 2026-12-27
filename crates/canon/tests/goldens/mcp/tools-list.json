@@ -64,7 +64,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Read each adopter's pins, integrity and block, and the upkeep due",
+    "description": "Read each adopter's pins, integrity and block",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -102,126 +102,6 @@
       "type": "object"
     },
     "name": "status"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "Compute an upkeep pass's candidates, keep a rule, or close the pass",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "clones": {
-          "default": null,
-          "description": "Adopters' clones, each at <DIR>/<name> [default: none; adopter kinds skipped]",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dir": {
-          "default": ".",
-          "description": "The canon repository's root",
-          "type": "string"
-        },
-        "rev": {
-          "default": null,
-          "description": "Read the canon at this branch, tag or commit id [default: HEAD]",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "upkeep"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Record that the owner keeps a rule, so later passes skip it",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The canon's root, which holds canon.toml and is a git checkout",
-          "type": "string"
-        },
-        "reason": {
-          "description": "Why the owner keeps it, one line [default: none; required]",
-          "type": "string"
-        },
-        "rule": {
-          "description": "The rule, as one argument: STD-nn §Rn, the § optional",
-          "type": "string"
-        }
-      },
-      "required": [
-        "rule",
-        "reason"
-      ],
-      "type": "object"
-    },
-    "name": "upkeep_keep"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
-    "description": "Append the line that closes the pass to UPKEEP.md",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The canon's root, which holds canon.toml and is a git checkout",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "upkeep_close"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "Report the readings that say whether the canon is governing",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "clones": {
-          "default": null,
-          "description": "Adopters' clones, each at <DIR>/<name> [default: none; no adopter coverage]",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dir": {
-          "default": ".",
-          "description": "The canon repository's root",
-          "type": "string"
-        },
-        "rev": {
-          "default": null,
-          "description": "Read the canon at this branch, tag or commit id [default: HEAD]",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "health"
   },
   {
     "annotations": {
@@ -429,25 +309,6 @@
       "type": "object"
     },
     "name": "sync"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "List the foresight questions and the canon's answer to each",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The directory holding the canon's canon.toml",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "name": "foresight"
   },
   {
     "annotations": {

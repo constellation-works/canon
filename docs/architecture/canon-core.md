@@ -9,7 +9,7 @@ updated_date: 2026-12-27
 
 # canon-core
 
-The `canon-core` library holds all 15 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
+The `canon-core` library holds all 12 domain apps, the pure canon format parser and linter, repository working-tree and git adapters, supervised subprocess runners, and runtime composition.
 
 The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](../../ARCHITECTURE.md#crates) apply here, and the crate's module tree is [below](#canon-core-library). For design intent, see the [feature board](../design/FEATURES.md) or the scaffold [design](../design/_archived/scaffold/2_design.md).
 
@@ -25,7 +25,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 - **Apps:** One module per command subject (`app/<app>/`), each implementing `cw_app::App` with its `Command`, `Outcome`, typed `Error`, flows, and, where one has them, pure rules in `rule.rs`.
 - **Composition:** The `Runtime` every command runs against — `State` (store, `PATH`, mirror directory with fetch variables, `check.sh` variables, and captured `Env`), the clock, and the audit log.
-- **Canon format and lint:** Formats 1 and 2, plus foresight and adopter lint checks, as pure functions over an in-memory file `Tree`.
+- **Canon format and lint:** Formats 1 and 2, plus adopter lint checks, as pure functions over an in-memory file `Tree`.
 - **Repository access:** Working-tree reads and writes beneath a contained root (`worktree/`), and commit/history reads from git objects (`git/`).
 - **Subprocess execution:** Supervised runs of an adopter's `check.sh` and configured JSON programs (`script/`).
 - **Environment capture and re-exports:** The single read of process environment (`capture_env`), plus re-exports of store shapes, `cw-base` errors, and `cw-app` types so surfaces depend only on `canon-core`.
@@ -34,8 +34,8 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 
 | Module | Role |
 |---|---|
-| [app/](../../crates/canon-core/src/app/) | One directory per domain app (15 apps, listed below) |
-| [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, foresight questions and lint, `lint::canon` (stable codes), and `vendor` sync bytes |
+| [app/](../../crates/canon-core/src/app/) | One directory per domain app (12 apps, listed below) |
+| [format/](../../crates/canon-core/src/format/) | Pure format 1 and 2 parsers (`canon.toml`, frontmatter, rule bullets, `rules.toml`, `date` leaf), one-line-per-block check, `lint::canon` (stable codes), and `vendor` sync bytes |
 | [worktree/](../../crates/canon-core/src/worktree/) | `Worktree`, the core's sole file-access module (STD-02 R47): reads, mode-keeping atomic writes, `tree`, `stamp`, and root locks; refuses escapes, links (but for `follow`), and `.git` |
 | [git/](../../crates/canon-core/src/git/) | `Repository` over sealed `cw_git::Git` (commits, trees, blobs, file names, history walks) plus crate-private `mirror::Mirror` (operator-profile canon clones under the data dir) and `mirror::published` (operator-profile sync provenance check); outside the crate only `Repository::{new, commit, tree}` and `Error` are public |
 | [script/](../../crates/canon-core/src/script/) | Crate-private `Script` (adopter `check.sh` with deadline, process group, capped output, `VARS`) and `Call` (no-shell programs answering JSON on stdout: inbox backends, which take JSON on stdin, and scribe, which takes arguments; redacts stderr diagnostics and, for commands that write, saves those it shortens); public are `DEADLINE`, `Ended`, and `Error`, `CallError` and `Why`, which the public app errors carry |
@@ -54,24 +54,20 @@ Each app declares the sibling apps it may import directly. The declared graph is
 | `baseline` | yes | `check`, `fetch` | Runs the scripts through `check`'s scan, then lowers each `canon.baseline` entry to the current count, removes one at zero, and, for a rule `--admit` names that has a deviation, records its current counts; the file is stamped and read without a lock and written whole under the worktree lock only while unchanged |
 | `check` | no | `fetch`, `lint`, `resolve`, `sync` | Runs `check.sh` unlocked between two shared-lock generation stamps (refusing if stamps differ), reports adopter declaration problems via `lint::adopter_problems`, and measures pin distance; with `--base`, refuses a `canon.baseline` entry new or higher than there while its standard's pinned tree is unchanged; with `--by-rule`, counts findings, files and baseline totals per rule, stamping `canon.baseline` before the scripts and refusing `concurrent_edit` when it differs from that stamp after a scan that ran to a count (a baseline the checker cannot read or parse is `check_cannot_run` first; a file absent at both points is not seen) |
 | `fetch` | yes | none | Clones or updates the mirror of the declared canon, or of one at a given URL when none is declared, and owns the declaration reader shared with `sync` and `adopt`, and the fill `adopt` runs when there is no mirror |
-| `foresight` | no | none | Lists each shipped foresight question paired with the canon's answer from foresight.toml |
-| `health` | no | `inbox`, `status` | Computes design §10 readings at one commit from `rules.toml` history, adopter `[adopt.gates]`, and inbox items; missing sources report unavailable |
 | `inbox` | mutating | `amend` | Files, lists, shows, drafts, resolves, imports scribe `standard` entries as corrections, and runs `amend --item` via store or command backend |
 | `init` | yes | none | Initializes a new canon with `canon.toml` and the shipped standard template |
 | `lint` | no | none | Reads a canon from its working tree or a git commit and lints it; owns the missing-directory check shared with `status` and the adopter-record check shared with `check` |
 | `resolve` | no | `fetch` | Resolves which adopted standards bind a change from declaration and vendored copy; pure `rule.rs` reads path selectors and matches bind globs |
 | `setup` | yes | none | Installs embedded `plugin/` skill files into agent harness user-scope directories, records receipts in the store's `setup` table, or removes them |
-| `status` | no | `inbox`, `lint`, `sync` | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, upkeep, and unresolved inbox items |
+| `status` | no | `inbox`, `lint`, `sync` | Reads a canon at one commit and adopters at their refs for pin distance, integrity, block, and unresolved inbox items |
 | `sync` | yes, except a preview | `fetch` | Computes vendored files unlocked, then writes under an exclusive repo lock (shared across data dirs) while generation stamp holds; a preview compares the stamp under a shared lock and writes nothing |
-| `upkeep` | `keep`, `close` | `amend`, `inbox`, `status` | Computes upkeep candidates from canon commit, `inbox::list`, and, when clones are given, adopters; writes `kept` and closing UPKEEP.md lines via `amend`'s lock and guarded write |
 
 ### Subdomains in `format/`
 
-`format/` keeps three multi-file subdomains beside its single-file format parsers. None of the single-file parsers imports a subdomain, and between the subdomains the allowed direct sibling imports are acyclic and enforced by `scripts/check-dependency-direction.sh` (STD-02 R61):
+`format/` keeps two multi-file subdomains beside its single-file format parsers. None of the single-file parsers imports a subdomain, and between the subdomains the allowed direct sibling imports are acyclic and enforced by `scripts/check-dependency-direction.sh` (STD-02 R61):
 
 | Subdomain | Allowed sibling subdomains | Role |
 |---|---|---|
-| `foresight` | `lint` | Parses foresight.toml, ships the foresight questions, and lints rule citations |
 | `lint` | none | Lints format 1 and 2 canons and adopter records with stable problem codes |
 | `vendor` | `lint` | Renders vendored copies, README.md, canon.lock, check.sh, SHA256SUMS, managed blocks, and integrity and distance reports |
 
@@ -79,7 +75,7 @@ Additional per-app details:
 
 - **`amend` operations:** Supports `create`, `add`, `change`, `retire`, `merge`, and `editorial`, plus format 2 operations `convert`, `place`, `transfer`, `split`, `subgroup`, `status`, `principle`, `retire-standard`, and the single `renumber`.
 - **`check` and `sync` concurrency:** `check` never holds its shared advisory lock while `check.sh` runs. It holds it once before, to read the pins, check that a format 2 `check.sh` is current, compare `--base` and take the generation stamp, and once after, to take the second stamp. Checks therefore overlap, and a `sync` that writes between the stamps is detected and refused. `sync` owns the canon-commit reader and generation stamp shared with `check`.
-- **`inbox` backends and isolation:** Uses either `canon-store` or the command named by `<root>/config.toml`, never both; bad rows are isolated and refused by id. `inbox` exports `unresolved()` for `status`, `list()` for `upkeep` and `health`, and `unused()` for `health`.
+- **`inbox` backends and isolation:** Uses either `canon-store` or the command named by `<root>/config.toml`, never both; bad rows are isolated and refused by id. `inbox` exports `unresolved()` for `status`.
 - **Format leaf (`date`):** `format/date.rs` holds the `YYYY-MM-DD` date parser shared as a leaf by the other `format/` modules.
 
 ## Dependencies
@@ -98,9 +94,6 @@ It also uses `serde`, `serde_json`, and `toml` for formats and JSON changes, `sh
 | `format::lint::canon(config, tree)` | Lints a format 1 or 2 canon in memory, returning stable problem codes |
 | `format::lint::view(canon, tree)` | Builds the format 2 canon view checked against an adopter's record |
 | `format::lint::adopter` | Runs format 2 checks over an adopter's declaration, profile, baseline, and citations |
-| `format::foresight::lint(text, canon, tree)` | Lints foresight.toml answers against a canon's rules |
-| `format::foresight::citing(text, canon, tree, standard)` | Reports citation errors in foresight.toml answers for one standard's rules; `amend` runs the same scan through the crate-private `citation_problems` and keeps only what its change adds |
-| `format::foresight::question::questions()` | Returns the shipped foresight questions in order |
 | `worktree::Worktree::new(root)` | Opens a contained working-tree handle for a resolved root |
 | `git::Repository::new(root, path)` | Opens a sealed git-object reader for a resolved root and search path |
 
@@ -134,7 +127,7 @@ app/                 Defines one app per subject; imports composition, format, g
     template/        the five files a new standard starts from, shipped in the binary
   lint/
     mod.rs           Command, Outcome, Error, exec, as for init; LintApp: cw_app::App (nothing audited)
-    canon.rs         one flow: a canon's canon.toml, standards and foresight.toml, and a format 2 [adopt] record beside them, from its working tree or a commit, linted
+    canon.rs         one flow: a canon's canon.toml and standards, and a format 2 [adopt] record beside them, from its working tree or a commit, linted
   amend/
     mod.rs           Command, Outcome, Error, exec, as for init; AmendApp: cw_app::App (audited)
     change.rs        the change: its JSON, the fields each op needs, the facts a new rule enters with
@@ -153,7 +146,7 @@ app/                 Defines one app per subject; imports composition, format, g
     seed.rs          one flow: create with from, a standard copied from another canon's git objects, every rule seeded
     text/            pure writers of a standard's prose: standard, subgroup, why.md, checks.md, exemplars, changelog, template
   inbox/
-    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status, list() for upkeep/health, unused() for health; transition() shared by draft and resolve
+    mod.rs           Command, Outcome, Error, exec, as for init; InboxApp (gap, draft, resolve, import and amend --item audited); unresolved() for status; transition() shared by draft and resolve
     backend.rs       Inbox: the store or the configured command, never both; protocol 1's add, list, show, draft and resolve
     host.rs          pure: the data directory's config.toml, its [inbox] command, timeout and allowed variables
     file.rs          one flow: the item checked, its canon read from the directory, then the next id assigned and stored in one write (a command backend assigns the id itself)
@@ -168,8 +161,8 @@ app/                 Defines one app per subject; imports composition, format, g
     rule.rs          pure: an item's fields, the next id, the legal transitions, list selection, status's counts
   status/
     mod.rs           Command, Outcome, Error, exec, as for init; StatusApp (read-only, not audited)
-    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate, shared with upkeep and health
-    rule.rs          the pins' distance and the version bumps since the last upkeep pass
+    read.rs          one flow: the canon at one commit, linted, then each adopter's clone at its ref, found by locate
+    rule.rs          the pins' distance
   sync/
     mod.rs           Command, Outcome, Error, exec, as for init; SyncApp (audited, except a preview); Effect, write or preview
     vendor.rs        one flow: declaration, generation stamp, canon commit, every file in memory and the publication probe without a lock, then under the repository's lock the stamp compared and changed files, removals, block written, or for a preview nothing; locate, head and generation, shared with check
@@ -185,19 +178,6 @@ app/                 Defines one app per subject; imports composition, format, g
     provider.rs      pure but for one read: each provider's directories from the captured environment, and whether its own plugin holds canon
     payload.rs       the plugin/ files embedded with include_bytes!, SKILL.md last
     rule.rs          pure: a file's step from what is there, what ships and what the receipt recorded; the SHA-256 digest
-  upkeep/
-    mod.rs           Command, Outcome, Error, exec, as for init; UpkeepApp (keep and close audited)
-    read.rs          one flow: the canon at one commit, its live rules, each adopter's signals, the inbox's items, then each kind whose sources are present
-    keep.rs          one flow: kept on one live rule in the working tree's rules.toml
-    close.rs         one flow: what changed since the last pass, then one line appended to UPKEEP.md
-    rule.rs          pure: each kind's selection, signals since a pass, kept skips, overlap by wording and citation, a rule id, a closed pass's line
-  health/
-    mod.rs           Command, Outcome, Error, Reading, exec, as for init; HealthApp (nothing audited)
-    read.rs          one flow: the canon at one commit, then its rules.toml history, each adopter's gates, the inbox, UPKEEP.md and foresight.toml, each reading or its reason
-    rule.rs          pure: rule counts, coverage, origins, gates, corrections by week, gaps and misses by rule and their waits, changes by month, the last pass's line, the foresight questions answered
-  foresight/
-    mod.rs           Command, Outcome, Error, exec, as for lint; ForesightApp: cw_app::App (nothing audited)
-    list.rs          one flow: canon.toml, then the foresight.toml under its path, each shipped question paired with its answer
 format/              Defines the canon format, versions 1 and 2, and its lint; imports no sibling modules.
   config.rs          canon.toml: [canon] and [adopt]; parse reads format 1, read formats 1 and 2
   date.rs            the YYYY-MM-DD date parser and validator shared across format modules
@@ -219,11 +199,6 @@ format/              Defines the canon format, versions 1 and 2, and its lint; i
     structure.rs     format 2: the root, each standard's parts and facts, forwarding across the canon; view()
     adopter.rs       format 2: an adopter's record against its vocabulary, decisions, check.sh and the canon's view
   vendor/            what a sync writes: byte copies, README.md, canon.lock, check.sh, SHA256SUMS, the block, the report, the rules it brings (incoming.rs); a copy's integrity and a pin's distance
-  foresight/         foresight.toml: the answers, parsed, and the lint of the rules they name
-    mod.rs           answers and lint
-    question.rs      Question, TOPICS, questions(), parsed from the file below
-    questions.toml   the shipped question lists, one [[question]] per question
-    tests/           unit tests for foresight and its questions
 git/                 Reads a repository's files at a commit from git objects; imports format and worktree.
   mirror.rs          a canon's mirror under the data directory (clone and fetch) and `published` (is a commit on a canon's URL); the only networked git
   history.rs         citations in a tree and in commit messages, when a commit, a file or a line was made, and the commits that changed a path

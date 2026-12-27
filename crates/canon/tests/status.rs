@@ -2,8 +2,7 @@
 //! canon at one commit and of each adopter's clone at its ref, from git
 //! objects; an adopter it cannot read is listed with the reason; a pin is
 //! current, behind or editorially behind; a changed vendored file or a
-//! missing block reads as tampered; upkeep counts the version bumps since
-//! `UPKEEP.md` last changed; and it exits 0 whatever is out of step.
+//! missing block reads as tampered; and it exits 0 whatever is out of step.
 #![cfg_attr(
     test,
     allow(
@@ -36,9 +35,6 @@ const CANON_TWO: &str = concat!(
 /// The adopters the canon declares: three cloned in the clones directory,
 /// one not cloned.
 const ADOPTERS: &str = r#"
-[canon.upkeep]
-every = 1
-
 [[canon.adopter]]
 name = "kept"
 url = "https://example.invalid/kept"
@@ -272,31 +268,6 @@ fn a_changed_vendored_file_or_a_missing_block_reads_as_tampered() {
 }
 
 #[test]
-fn upkeep_counts_version_bumps_since_upkeep_md_last_changed() {
-    let fx = Fixture::new();
-    let (dir, clones) = canon(&fx);
-    let first = status(&fx, &dir, &clones);
-    std::fs::write(dir.join("standards/UPKEEP.md"), "- pass\n").unwrap();
-    let pass = commit(&fx, &dir, "upkeep pass");
-    let after = status(&fx, &dir, &clones);
-    let standard = dir.join("standards/STD-01-todo-comments/STD-01.md");
-    let rules = std::fs::read_to_string(&standard).unwrap();
-    std::fs::write(&standard, rules.replace("version: 1", "version: 2")).unwrap();
-    commit(&fx, &dir, "v2");
-    let bumped = status(&fx, &dir, &clones);
-
-    let upkeep = |read: &Value| {
-        let upkeep = &read["upkeep"];
-        (upkeep["changes"].as_u64(), upkeep["due"].as_bool())
-    };
-    assert_eq!(upkeep(&first), (Some(1), Some(true)));
-    assert!(first["upkeep"]["since"].is_null());
-    assert_eq!(upkeep(&after), (Some(0), Some(false)));
-    assert_eq!(after["upkeep"]["since"], pass.as_str());
-    assert_eq!(upkeep(&bumped), (Some(1), Some(true)));
-}
-
-#[test]
 fn the_table_has_a_row_per_pin_and_the_notice_counts_the_adopters() {
     let fx = Fixture::new();
     let (dir, clones) = canon(&fx);
@@ -323,7 +294,7 @@ fn the_table_has_a_row_per_pin_and_the_notice_counts_the_adopters() {
     );
     let stderr = text(&out.stderr);
     assert!(
-        stderr.contains("lint clean; 2 adopter(s) read, 2 unread; upkeep due (1/1)"),
+        stderr.contains("lint clean; 2 adopter(s) read, 2 unread; "),
         "{stderr}"
     );
     // Without --clones no adopter is read, and each says why.
@@ -516,7 +487,7 @@ fn a_name_that_is_not_one_plain_segment_names_no_clone() {
 }
 
 #[test]
-fn status_lint_counts_match_rev_lint_for_foresight_problems() {
+fn status_lint_counts_match_rev_lint() {
     let fx = Fixture::new();
     let dir = fx.canon("canon");
     fx.git(&dir, &["init", "-q"]);
@@ -524,8 +495,10 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
     let canon = dir.display().to_string();
 
     // A value outside a table is malformed: `lint --rev` fails it.
-    std::fs::write(dir.join("standards/foresight.toml"), "orphan = \"x\"\n").unwrap();
-    commit(&fx, &dir, "malformed foresight");
+    let index = dir.join("standards/STD-01-todo-comments/rules.toml");
+    let sound = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, format!("orphan = \"x\"\n{sound}")).unwrap();
+    commit(&fx, &dir, "malformed index");
 
     let lint = fx.run(&["lint", &canon, "--rev", "HEAD", "--json"]);
     assert_eq!(lint.status.code(), Some(1), "{}", text(&lint.stderr));
@@ -543,7 +516,7 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
         errors,
         "{linted}"
     );
-    assert_eq!(linted["problems"][0]["code"], "foresight_invalid");
+    assert_eq!(linted["problems"][0]["code"], "index_invalid");
 
     // `status` reads the same commit and reports the same lint.
     let out = fx.run(&["status", &canon, "--json"]);
@@ -552,13 +525,9 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
     assert_eq!(read["lint"]["ok"], false, "{read}");
     assert_eq!(read["lint"]["error_count"], errors, "{read}");
 
-    // A well-formed `foresight.toml` lints clean in both.
-    std::fs::write(
-        dir.join("standards/foresight.toml"),
-        "[Q-secrets-1]\nrule = \"STD-01 §R1\"\n\n[Q-spending-1]\nnot_applicable = \"The project spends nothing.\"\n\n[Q-publishing-4]\naccepted = \"The release check calls home until a mirror exists.\"\n",
-    )
-    .unwrap();
-    commit(&fx, &dir, "well-formed foresight");
+    // The index put back lints clean in both.
+    std::fs::write(&index, sound).unwrap();
+    commit(&fx, &dir, "sound index");
 
     let lint = fx.run(&["lint", &canon, "--rev", "HEAD", "--json"]);
     assert_eq!(lint.status.code(), Some(0), "{}", text(&lint.stderr));
@@ -570,27 +539,6 @@ fn status_lint_counts_match_rev_lint_for_foresight_problems() {
     let read: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(read["lint"]["ok"], true, "{read}");
     assert_eq!(read["lint"]["error_count"], 0, "{read}");
-}
-
-#[test]
-fn in_a_shallow_clone_of_the_canon_upkeep_is_unknown() {
-    let fx = Fixture::new();
-    let (dir, clones) = canon(&fx);
-    let shallow = fx.elsewhere("shallow");
-    let source = format!("file://{}", dir.display());
-    let parent = shallow.parent().unwrap().to_path_buf();
-    let target = shallow.display().to_string();
-    fx.git(&parent, &["clone", "-q", "--depth", "1", &source, &target]);
-
-    let read = status(&fx, &shallow, &clones);
-
-    let upkeep = &read["upkeep"];
-    assert!(
-        upkeep["changes"].is_null() && upkeep["due"].is_null(),
-        "{upkeep}"
-    );
-    assert_eq!(upkeep["unknown"], "shallow_clone");
-    assert_eq!(named(&read, "kept")["state"], "read");
 }
 
 #[test]

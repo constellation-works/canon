@@ -1,4 +1,4 @@
-Read each adopter's pins, integrity and block, and the upkeep due
+Read each adopter's pins, integrity and block
 
 Usage: canon status [OPTIONS] [DIR]
 

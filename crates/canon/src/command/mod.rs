@@ -14,9 +14,7 @@ mod baseline;
 mod change;
 mod check;
 mod fetch;
-mod foresight;
 mod gap;
-mod health;
 mod inbox;
 mod init;
 mod lint;
@@ -24,7 +22,6 @@ mod resolve;
 mod setup;
 mod status;
 mod sync;
-mod upkeep;
 
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Subcommand;
@@ -37,9 +34,7 @@ pub(crate) use amend::AmendArgs;
 pub(crate) use baseline::BaselineArgs;
 pub(crate) use check::CheckArgs;
 pub(crate) use fetch::FetchArgs;
-pub(crate) use foresight::ForesightArgs;
 pub(crate) use gap::GapArgs;
-pub(crate) use health::HealthArgs;
 pub(crate) use inbox::{
     InboxArgs, InboxCommand, InboxDraftArgs, InboxImportArgs, InboxListArgs, InboxResolveArgs,
     InboxShowArgs,
@@ -50,7 +45,6 @@ pub(crate) use resolve::ResolveArgs;
 pub(crate) use setup::SetupArgs;
 pub(crate) use status::StatusArgs;
 pub(crate) use sync::SyncArgs;
-pub(crate) use upkeep::{Action as UpkeepAction, CloseArgs, KeepArgs, PassArgs, UpkeepArgs};
 
 /// Top-level nouns.
 #[derive(Debug, Subcommand)]
@@ -61,15 +55,9 @@ pub(crate) enum Command {
     /// Check that a canon or adopter declaration follows the format
     #[command(after_help = lint::LINT_EXAMPLES)]
     Lint(LintArgs),
-    /// Read each adopter's pins, integrity and block, and the upkeep due
+    /// Read each adopter's pins, integrity and block
     #[command(after_help = status::STATUS_EXAMPLES)]
     Status(StatusArgs),
-    /// Compute an upkeep pass's candidates, keep a rule, or close the pass
-    #[command(after_help = upkeep::UPKEEP_EXAMPLES)]
-    Upkeep(UpkeepArgs),
-    /// Report the readings that say whether the canon is governing
-    #[command(after_help = health::HEALTH_EXAMPLES)]
-    Health(HealthArgs),
     /// Add or remove declared standards, or list the canon's
     #[command(after_help = adopt::ADOPT_EXAMPLES)]
     Adopt(AdoptArgs),
@@ -82,9 +70,6 @@ pub(crate) enum Command {
     /// Vendor the declared standards at one canon commit
     #[command(after_help = sync::SYNC_EXAMPLES)]
     Sync(SyncArgs),
-    /// List the foresight questions and the canon's answer to each
-    #[command(after_help = foresight::FORESIGHT_EXAMPLES)]
-    Foresight(ForesightArgs),
     /// Run check.sh, check the declaration, and report pin distances
     #[command(after_help = check::CHECK_EXAMPLES)]
     Check(CheckArgs),
@@ -112,13 +97,10 @@ impl Command {
             Self::Init(_) => "init",
             Self::Lint(_) => "lint",
             Self::Status(_) => "status",
-            Self::Upkeep(_) => "upkeep",
-            Self::Health(_) => "health",
             Self::Adopt(_) => "adopt",
             Self::Amend(_) => "amend",
             Self::Fetch(_) => "fetch",
             Self::Sync(_) => "sync",
-            Self::Foresight(_) => "foresight",
             Self::Check(_) => "check",
             Self::Resolve(_) => "resolve",
             Self::Baseline(_) => "baseline",
@@ -147,13 +129,10 @@ pub(crate) fn run<R>(
         Command::Init(args) => init::run(args, runtime, origin, finish),
         Command::Lint(args) => lint::run(args, runtime, origin, finish),
         Command::Status(args) => status::run(args, runtime, origin, finish),
-        Command::Upkeep(args) => upkeep::run(args, runtime, origin, finish),
-        Command::Health(args) => health::run(args, runtime, origin, finish),
         Command::Adopt(args) => adopt::run(args, runtime, origin, finish),
         Command::Amend(args) => amend::run(args, runtime, origin, finish),
         Command::Fetch(args) => fetch::run(args, runtime, origin, finish),
         Command::Sync(args) => sync::run(args, runtime, origin, finish),
-        Command::Foresight(args) => foresight::run(args, runtime, origin, finish),
         Command::Check(args) => check::run(args, runtime, origin, finish),
         Command::Resolve(args) => resolve::run(args, runtime, origin, finish),
         Command::Baseline(args) => baseline::run(args, runtime, origin, finish),

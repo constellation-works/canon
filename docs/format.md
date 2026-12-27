@@ -4,7 +4,7 @@ summary: "The canon format, versions 1 and 2: the files of a canon and of an ado
 reader: "Someone laying out a canon or adopting one, or writing a tool that reads either"
 question: "What does the canon format require of each file, and what does lint report when a file breaks it?"
 created_date: 2026-11-29
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # The canon format, versions 1 and 2
@@ -85,14 +85,11 @@ silently.
 | `path` | string | no, default `"docs/standards"` | The directory holding the standards: relative, with no empty, `.`, `..` or `.git` segment (`.git` in any case) and no control character |
 | `retired` | array of tables | no | Standard ids that are never reused: `{ id = "STD-10", into = "STD-11" }`; `into` is optional |
 
-Three more tables are optional. A live rule is one that is not retired (section 3.2). An upkeep
-pass is the periodic review of whether each rule still earns its place
-([Upkeep](reference/upkeep.md#upkeep)).
+Two more tables are optional. A live rule is one that is not retired (section 3.2).
 
 | Table | Holds |
 |---|---|
 | `[canon.budget]` | A map from a standard id to `{ rules = <n> }`: the number of live rules past which `amend` and `lint` warn (`over_budget`). It never refuses |
-| `[canon.upkeep]` | `every = <n>`: the number of normative changes between upkeep passes |
 | `[[canon.adopter]]` | The repositories that adopt the canon, each with `name` (required), `url` (required) and `branch` (optional). `status` reads them; nothing else depends on the list |
 
 ### 2.2 `[adopt]`
@@ -283,7 +280,6 @@ check = "review"
 | `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it (below) |
 | `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
 | `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py`, with no control character |
-| `kept` | `{ date, reason }` | no | The last upkeep pass kept it |
 
 | `check` | What enforces the rule |
 |---|---|
@@ -295,7 +291,7 @@ check = "review"
 |---|---|---|
 | `incident` | Something went wrong, or had to be done twice | The task, friction, PR or commit |
 | `direction` | The owner stated it | Where the owner said it |
-| `foresight` | It answers a foresight question (6.1) | The question id |
+| `foresight` | It guards against a failure that has not happened here yet | The question or record that raised it |
 | `seeded` | Copied from another canon | The source canon and commit |
 | `unrecorded` | It predates this field | Nothing |
 
@@ -404,56 +400,9 @@ The canon's root is the directory `path` names. Beside the standards it holds:
 | `_template/` | The files a new standard starts from: the five prose files, with `STD-nn.md` as the name of the rules file |
 | `instructions/` | `*.md` files vendored verbatim beside the standards, for a harness that injects files by task |
 | `README.md` | The canon's own front page; free prose |
-| `foresight.toml` | The answers to the foresight questions (6.1) |
-| `UPKEEP.md` | One line per upkeep pass |
 
-Any other file at the root (a program document, notes) is the owner's and is not read. The shape
-of `UPKEEP.md` is given with the command that writes it.
-
-### 6.1 `foresight.toml`
-
-A foresight question asks what the canon's owner has decided about one way a project can fail.
-The tool ships lists of them, one list per topic: `secrets`, `destructive`, `durability`,
-`publishing`, `spending`, `installing`, `concurrency` and `people`. `canon foresight` lists the
-questions asked.
-
-Each question has a stable id `Q-<topic>-<n>`, numbered from 1 within its topic. An id is never
-reused or renumbered. A question merged into another keeps its id and is no longer asked.
-
-A canon MAY answer each question once, in `foresight.toml` at its root, with one table per
-question id:
-
-```toml
-[Q-secrets-1]
-rule = "STD-05 §R13"
-
-[Q-durability-2]
-rule = ["STD-03 §R1", "STD-03 §R4"]
-
-[Q-spending-1]
-not_applicable = "The project spends nothing; no paid API is called."
-
-[Q-publishing-4]
-accepted = "The release check calls home until a mirror exists."
-```
-
-| Key | Type | Meaning |
-|---|---|---|
-| `rule` | string `"STD-nn §Rn"`, or a non-empty list of them | Live rules of this canon cover the question |
-| `not_applicable` | string, one non-empty trimmed line without embedded LF or CR | Why the project cannot fail this way |
-| `accepted` | string, one non-empty trimmed line without embedded LF or CR | The risk the owner knows of and takes, and why |
-
-A table holds exactly one of the three keys and nothing else, and the file holds nothing but
-tables. A rule is cited without a version, and a list names a rule once. In a format 2 canon a
-cited rule may be in the common part or in any subgroup, a `draft` one included (9.3).
-
-#### Unanswered and unknown questions
-
-A shipped question with no table is unanswered. A canon with no `foresight.toml` answers
-nothing.
-
-A table for an id the tool does not ship (a later release's question, or a typo) or for a merged
-question is reported and otherwise ignored.
+Any other file at the root (a program document, notes) is the owner's and is not read. An
+earlier version read `foresight.toml` and wrote `UPKEEP.md` here; a leftover one may be deleted.
 
 ## 7. An adopter's vendored copy
 
@@ -720,14 +669,6 @@ Section 9.9 lists the codes format 2 adds.
 | `gate_invalid` | error | An `[adopt.gates]` key is not `STD-nn §Rn`, or its command is empty |
 | `deviation_invalid` | error | An `[[adopt.deviation]]` rule is not `STD-nn@<version> §Rn`, or its decision is not a path beneath the root |
 | `not_adopted` | warning | A bind, gate or deviation names a standard that `[adopt] standards` does not list |
-| `foresight_invalid` | error | `foresight.toml` is not UTF-8, not a regular file or not TOML |
-| `foresight_invalid` | error | `foresight.toml` breaks section 6.1: a value outside a table, a table with no answer or two, or an unknown key |
-| `foresight_invalid` | error | `foresight.toml` breaks section 6.1: a reason that is not one non-empty line, or a `rule` that is not `STD-nn §Rn` or names a rule twice |
-| `foresight_rule_unknown` | error | A `rule` answer for a question the current release asks names a standard the canon lacks, or a rule its standard does not define |
-| `foresight_rule_retired` | error | A `rule` answer for a question the current release asks names a retired rule (its message names the live rule a `merged_into` chain ends at), or a rule of a standard `retired` lists |
-| `foresight_question_unknown` | warning | A table in `foresight.toml` names an id the tool does not ship, or a merged question (its message names the question that asks it now) |
-
-The `foresight_*` codes are reported under the standard `foresight.toml`.
 
 ## 9. Format 2
 
@@ -747,7 +688,7 @@ format 2 with `[canon] format = 2`, and an adopter with `[adopt] format = 2`.
 The `lint`, `resolve`, `sync`, `fetch`, `check`, `status` and `adopt` commands read formats 1 and 2.
 
 `amend` edits a canon of either format, with the operations [reference/amend.md](reference/amend.md#amend) lists
-under *Amend* for each. Its `create`, and `upkeep`, still write format 1 only.
+under *Amend* for each. Its `create` still writes format 1 only.
 `adopt` edits `[adopt] standards` in either format, and starts a new table in the format of the
 canon it names ([reference/adopt.md](reference/adopt.md#a-new-table)).
 

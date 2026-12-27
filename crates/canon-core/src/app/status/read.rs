@@ -1,17 +1,16 @@
 //! `status`: read the canon at one commit from git objects, lint it, take
-//! each standard's tree id and the changes since the last upkeep pass, then
-//! read each declared adopter's clone at its ref, from git objects too, so
-//! a run in that checkout neither changes the reading nor is changed by
-//! it; nothing is written or run.
+//! each standard's tree id, then read each declared adopter's clone at its
+//! ref, from git objects too, so a run in that checkout neither changes the
+//! reading nor is changed by it; nothing is written or run.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::rule::{self, Recorded};
-use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Upkeep, Vendored};
+use super::{Adopter, Error, Outcome, Reading, Standard, Unread, Vendored};
 use crate::app::inbox;
-use crate::app::lint::{answers, missing};
+use crate::app::lint::missing;
 use crate::app::sync::Head;
 use crate::composition::Ctx;
 use crate::format::baseline;
@@ -26,10 +25,6 @@ use crate::format::{Tree, principle, vocabulary};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::Worktree;
 
-/// The file whose last change marks the last upkeep pass, under the
-/// canon's `path`.
-pub(crate) const UPKEEP: &str = "UPKEEP.md";
-
 /// The code of an adopter whose name is not one plain path segment.
 const NAME_INVALID: &str = "adopter_name_invalid";
 
@@ -43,8 +38,8 @@ pub(crate) struct Located {
     /// The commit at the ref, once found.
     pub(crate) commit: Option<String>,
     /// When the clone last fetched the ref, in seconds since the Unix
-    /// epoch: its newest reflog entry; `None` when unknown. `status` and
-    /// `upkeep` fetch nothing, so the commit is as of this time.
+    /// epoch: its newest reflog entry; `None` when unknown. `status`
+    /// fetches nothing, so the commit is as of this time.
     pub(crate) fetched: Option<i64>,
     /// The clone and its `[adopt]` at the commit, or why it is unread.
     pub(crate) found: Result<(Repository, Adopt), Unread>,
@@ -115,7 +110,6 @@ pub(super) fn read(
         today: ctx.now().date().to_string(),
         closed_tasks,
     };
-    let upkeep = upkeep(&repository, &commit, &canon, &report)?;
     let mut adopters = Vec::with_capacity(canon.adopter.len());
     for declared in &canon.adopter {
         adopters.push(adopter(
@@ -136,7 +130,6 @@ pub(super) fn read(
         report,
         standards,
         adopters,
-        upkeep,
         inbox,
     })
 }
@@ -161,16 +154,7 @@ pub(crate) fn declaration(
 }
 
 /// The lint of the canon declared by `text` at `commit`, as `canon lint
-/// --rev` reports it.
-pub(crate) fn lint_at(
-    repository: &Repository,
-    commit: &str,
-    text: &str,
-    path: &str,
-) -> Result<Report, Error> {
-    lint_tree(repository, commit, text, path).map(|(report, _)| report)
-}
-
+/// --rev` reports it, and the standards it read.
 fn lint_tree(
     repository: &Repository,
     commit: &str,
@@ -179,8 +163,7 @@ fn lint_tree(
 ) -> Result<(Report, Tree), Error> {
     match repository.tree(commit, path) {
         Ok(tree) => {
-            let mut report = lint::canon(text, &tree);
-            report.problems.extend(answers(text, &tree));
+            let report = lint::canon(text, &tree);
             Ok((report, tree))
         }
         // A name inside the directory that is not plain is that file's
@@ -202,69 +185,9 @@ fn lint_tree(
     }
 }
 
-/// The changes since the last commit at or before `commit` that changed
-/// `UPKEEP.md`, counted against the versions at that commit (design §8.2).
-/// A commit that deletes `UPKEEP.md` changes it, so it counts as a pass. In
-/// a shallow clone the walk stops at the graft, so the count is unknown.
-pub(crate) fn upkeep(
-    repository: &Repository,
-    commit: &str,
-    canon: &Canon,
-    report: &Report,
-) -> Result<Upkeep, Error> {
-    let every = canon.upkeep.map(|upkeep| upkeep.every);
-    if repository.is_shallow()? {
-        return Ok(Upkeep {
-            every,
-            changes: None,
-            since: None,
-            unknown: Some("shallow_clone"),
-        });
-    }
-    let since = repository.last_change(commit, &format!("{}/{UPKEEP}", canon.path))?;
-    let now: BTreeMap<String, u32> = report
-        .standards
-        .iter()
-        .filter_map(|standard| Some((standard.id.clone(), standard.version?)))
-        .collect();
-    let then = match &since {
-        None => BTreeMap::new(),
-        Some(pass) => versions_at(repository, pass, &canon.path)?,
-    };
-    Ok(Upkeep {
-        every,
-        changes: Some(rule::changes(&now, &then)),
-        since,
-        unknown: None,
-    })
-}
-
-/// Each standard's version at `commit`, under the `path` its declaration
-/// then named, or `current` when it named none the format reads.
-fn versions_at(
-    repository: &Repository,
-    commit: &str,
-    current: &str,
-) -> Result<BTreeMap<String, u32>, Error> {
-    let path = match declaration(repository, commit, config::LATEST) {
-        Ok(Some((_, canon))) => canon.path,
-        Ok(None) | Err(Error::Refused(..)) => current.to_owned(),
-        Err(err) => return Err(err),
-    };
-    match repository.tree(commit, &path) {
-        Ok(tree) => Ok(report::versions(&tree)),
-        Err(
-            GitError::OutsideRoot { .. }
-            | GitError::NotFound { .. }
-            | GitError::NotDirectory { .. },
-        ) => Ok(BTreeMap::new()),
-        Err(err) => Err(err.into()),
-    }
-}
-
 /// Find the adopter `declared` in its clone `<clones>/<name>`, at
 /// `origin/<branch>` or, with no branch, `origin/HEAD`, and read its
-/// `[adopt]` there. Shared by `status` and `upkeep`.
+/// `[adopt]` there.
 pub(crate) fn locate(
     clones: Option<&Path>,
     search_path: Option<OsString>,

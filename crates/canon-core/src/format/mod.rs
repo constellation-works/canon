@@ -3,8 +3,7 @@
 //! The canon format, versions 1 and 2 (docs/format.md), as pure functions over
 //! bytes: `canon.toml` ([`config`]) and an adopter's `[adopt]` in it
 //! ([`adopt`]), an adopter's recorded debt ([`baseline`]), the `YYYY-MM-DD`
-//! form ([`date`]), the owner's answers to
-//! the foresight questions ([`foresight`]), a
+//! form ([`date`]), a
 //! standard's frontmatter ([`frontmatter`]), its rule bullets and the
 //! numbers its prose names ([`rule`]), its facts index ([`index`]), the
 //! one-line-per-block rule ([`wrap`]), the lint that holds them together
@@ -22,7 +21,6 @@ pub mod baseline;
 pub mod cite;
 pub mod config;
 pub mod date;
-pub mod foresight;
 pub mod frontmatter;
 pub mod glob;
 pub mod index;

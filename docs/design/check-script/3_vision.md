@@ -2,7 +2,7 @@
 title: "Vision: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-27
 status: Accepted
 feature: check-script
 type: design
@@ -30,7 +30,7 @@ only goes down. What is left for a reader is judgement.
 3. Does a whole-tree run stay fast enough on the largest adopter, or does a script need a
    list of paths?
 4. When a fixer is wanted in a second repository, does it ship with the script or apart?
-5. Should `canon health` count a `local` rule with no declared gate as a gap an adopter is
+5. Should `canon status` count a `local` rule with no declared gate as a gap an adopter is
    asked to close?
 
 ## 3. References

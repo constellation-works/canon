@@ -4,12 +4,11 @@ use std::path::PathBuf;
 
 use super::{Adopted, Error, Outcome};
 use crate::composition::Ctx;
+use crate::format::Tree;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt};
-use crate::format::foresight::{self, FILE as FORESIGHT};
 use crate::format::lint::{self, Problem, Report, Severity, adopter};
 use crate::format::vocabulary;
-use crate::format::{File, FileKind, Tree};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
 
@@ -101,7 +100,6 @@ struct Linted {
 /// `canon.toml` cannot be parsed, the standards are not read and the lint
 /// reports the declaration's problem alone. A well-formed `path` that names
 /// no directory beneath the root is a problem in the report, not a failure.
-/// The `foresight.toml` in that directory is linted with the standards.
 pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<Outcome, Error> {
     let (commit, report, adopter) = match rev {
         None => {
@@ -127,7 +125,7 @@ pub(super) fn canon(ctx: &Ctx<'_>, dir: PathBuf, rev: Option<String>) -> Result<
             let read = match standards(&config) {
                 None => Read::Nothing,
                 Some(path) => match worktree.tree(&path) {
-                    Ok(tree) => Read::Tree(probed(&worktree, &path, tree)?),
+                    Ok(tree) => Read::Tree(tree),
                     Err(
                         WorktreeError::OutsideRoot { .. }
                         | WorktreeError::Link { .. }
@@ -228,11 +226,7 @@ pub(crate) fn adopter_problems(adopt: &Adopt, worktree: &Worktree) -> Vec<Proble
 fn linted(config: &str, read: Read) -> Linted {
     let (report, parsed) = match read {
         Read::Nothing => lint::canon_without_adopt(config, &Tree::default()),
-        Read::Tree(tree) => {
-            let (mut report, parsed) = lint::canon_without_adopt(config, &tree);
-            report.problems.extend(answers(config, &tree));
-            (report, parsed)
-        }
+        Read::Tree(tree) => lint::canon_without_adopt(config, &tree),
         Read::Missing(path) => {
             let (mut report, parsed) = lint::canon_without_adopt(config, &Tree::default());
             report.problems.push(missing(&path));
@@ -341,59 +335,6 @@ pub(crate) fn missing(path: &str) -> Problem {
         code: "layout_missing",
         severity: Severity::Error,
         message: format!("canon.toml: path {path:?} names no directory beneath the canon root"),
-    }
-}
-
-/// `tree` with an entry that is not a regular file at `foresight.toml` when
-/// the working tree has one the tree cannot show: an empty directory holds
-/// no file, so the tree leaves it out. A commit holds no empty directory.
-fn probed(worktree: &Worktree, path: &str, mut tree: Tree) -> Result<Tree, Error> {
-    let nested = format!("{FORESIGHT}/");
-    let seen =
-        tree.files.contains_key(FORESIGHT) || tree.files.keys().any(|key| key.starts_with(&nested));
-    if !seen && worktree.exists(&format!("{path}/{FORESIGHT}"))? {
-        let other = File {
-            kind: FileKind::Other,
-            bytes: Vec::new(),
-        };
-        tree.files.insert(FORESIGHT.to_owned(), other);
-    }
-    Ok(tree)
-}
-
-/// The problems of the canon's `foresight.toml`, when it has one. A
-/// directory or a link at that name is not a regular file.
-pub(crate) fn answers(config: &str, tree: &Tree) -> Vec<Problem> {
-    let Some(canon) = config::read(config).ok().and_then(|parsed| parsed.canon) else {
-        return Vec::new();
-    };
-    let nested = format!("{FORESIGHT}/");
-    let directory = File {
-        kind: FileKind::Other,
-        bytes: Vec::new(),
-    };
-    let file = match tree.files.get(FORESIGHT) {
-        Some(file) => file,
-        None if tree.files.keys().any(|key| key.starts_with(&nested)) => &directory,
-        None => return Vec::new(),
-    };
-    let invalid = |message: String| {
-        vec![Problem {
-            standard: FORESIGHT.to_owned(),
-            code: "foresight_invalid",
-            severity: Severity::Error,
-            message,
-        }]
-    };
-    if file.kind == FileKind::Other {
-        return invalid(format!("{FORESIGHT}: is not a regular file"));
-    }
-    match std::str::from_utf8(&file.bytes) {
-        Ok(text) => foresight::lint(text, &canon, tree),
-        Err(err) => invalid(format!(
-            "{FORESIGHT}: is not valid UTF-8 (invalid byte at offset {})",
-            err.valid_up_to()
-        )),
     }
 }
 

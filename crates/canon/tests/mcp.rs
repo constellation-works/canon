@@ -55,7 +55,7 @@ fn every_command_is_a_tool_whose_parameters_are_its_arguments() {
         .into_iter()
         .filter(|(path, cmd)| {
             // A command with subcommands is a tool too when it runs on
-            // its own, as `upkeep` lists a pass's candidates.
+            // its own.
             // `setup` and `completions` are the commands that are no tool,
             // recorded in 4_decisions, "The MCP surface"; tool_parity names them.
             path != "canon"

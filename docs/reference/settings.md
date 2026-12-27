@@ -4,7 +4,7 @@ reader: Operators and developers configuring canon or reading its audit log.
 question: Which environment variables does canon read, what lives in its data directory, and how do the audit log and exit statuses work?
 summary: Reference for canon environment variables, the data directory, the audit log format and troubleshooting.
 created_date: 2026-12-10
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # Settings
@@ -62,7 +62,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `canons/` | Git mirrors of canons, created by `canon fetch` or the first `canon adopt`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
+Reading commands (`lint`, `status`, `check`, `check --by-rule`, `resolve`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
 
 ## Audit log
 

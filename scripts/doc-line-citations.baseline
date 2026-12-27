@@ -21,16 +21,12 @@ docs/design/0-canon/4_decisions.md	:415–422
 docs/design/0-canon/4_decisions.md	:425–441
 docs/design/0-canon/4_decisions.md	:442–446
 docs/design/0-canon/4_decisions.md	:92–94
-docs/design/0-canon/4_decisions.md	amend/canon.rs:357
-docs/design/0-canon/4_decisions.md	amend/canon.rs:364
 docs/design/0-canon/4_decisions.md	amend/canon.rs:461–463
 docs/design/0-canon/4_decisions.md	amend/draft.rs:46
 docs/design/0-canon/4_decisions.md	amend/mod.rs:233
 docs/design/0-canon/4_decisions.md	amend/mod.rs:301
 docs/design/0-canon/4_decisions.md	amend/mod.rs:356–358
 docs/design/0-canon/4_decisions.md	app/inbox/write.rs:47
-docs/design/0-canon/4_decisions.md	app/upkeep/close.rs:21
-docs/design/0-canon/4_decisions.md	app/upkeep/keep.rs:35
 docs/design/0-canon/4_decisions.md	canon.rs:372–374
 docs/design/0-canon/4_decisions.md	canon.rs:379
 docs/design/0-canon/4_decisions.md	canon.rs:61

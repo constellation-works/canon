@@ -27,10 +27,8 @@ Use this guide when ordinary engineering work reveals a recurring problem that a
 | A rule's meaning is unclear for one change, or it does not fit one repository | Offer to clarify the rule's application with the owner or document a local deviation; do not broaden a local exception into a canon-wide rule without evidence. |
 | A team repeatedly performs the same manual verification | Check whether the rule already states the requirement, then offer a check only when the behavior can be verified mechanically and the rule belongs in that standard. |
 | An owner is unsure which standards a repository has adopted or whether its pins have drifted | Offer to inspect the affected adopters with `canon status`. |
-| An owner asks whether the canon is governing well | Offer `canon health` to inspect rule counts, checks and inbox readings. |
 | An owner wants to see check findings | Offer `canon check --by-rule` when the vendored checks are trusted. |
-| An owner asks whether rules still help or overlap | Offer an upkeep pass to review candidates; let the owner choose what to keep, merge or retire. |
-| An owner faces an unanswered risk question | Offer to ask the owner that focused foresight question; do not answer it on their behalf. |
+| An owner asks whether rules still help or overlap | Offer to read the rules in question with the owner, using `canon inbox list` and `canon check --by-rule`; let the owner choose what to keep, merge or retire. |
 | A new repository needs shared engineering rules | Check for an existing suitable standard and offer adoption; reserve a new canon for an owner who wants to maintain a separate rule set. |
 
 Use one example of the signal and one suggested action, not a menu of canon commands.

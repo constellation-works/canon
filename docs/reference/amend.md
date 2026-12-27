@@ -4,7 +4,7 @@ summary: Command reference for canon amend (format 1 and format 2 operations), i
 reader: "Someone adding, changing or retiring the rules of a canon"
 question: "How do I write a change to a canon's rules, what does each change need, and why might amend refuse it?"
 created_date: 2026-12-10
-updated_date: 2026-12-22
+updated_date: 2026-12-27
 ---
 
 # Amend
@@ -284,22 +284,6 @@ other form are not remapped, and need the author's review.
 The wrapper wraps `.sh` scripts. A source script named `<name>.py` is refused as
 `invalid_input`.
 
-### Concurrent edits and foresight answers
-
-A canon's foresight answers live in `foresight.toml` ([format.md
-§6.1](../format.md#61-foresighttoml)). An answer can cite a rule. `renumber` is the only op that
-writes the answers: it rewrites their citations of the standards it moves.
-
-Every op but `create` reads `foresight.toml` again before it writes. When the file appeared,
-changed or went away while the op ran, it is refused as `concurrent_edit`.
-
-A directory or a link at `foresight.toml` is not an answers file: it neither refuses an edit
-nor is read.
-
-A `create`, ordinary or with `from`, also checks its citations against the answers. It does
-not check them again before writing, so a change to `foresight.toml` during it is not refused.
-A later `lint` reports any citation it leaves broken.
-
 ### How `amend` writes
 
 `amend` builds the result in memory and lints it before it writes. It takes the per-canon
@@ -309,7 +293,7 @@ lock file in the data directory ([Settings](settings.md#data-directory-and-permi
 Only writers sharing both the resolved canon directory and the data directory contend, so
 a second `amend` of the same canon under the same data directory meanwhile is refused as
 `concurrent_edit`; writers with different data directories take different lock files and
-do not exclude each other. `upkeep keep` and `upkeep close` take the same lock.
+do not exclude each other.
 
 A refusal before the first write — validation, a version or lock check, or the recheck that
 no file changed while the change was prepared — writes nothing.
@@ -404,12 +388,6 @@ the file.
 | `workspace_not_a_checkout` | DIR is not a git checkout with a commit at `HEAD` |
 | `format_unsupported` | The canon's format is one this build does not know, or lacks the op; see below |
 
-`canon_invalid` also refuses a change that would leave a `foresight.toml` answer citing a rule
-of the amended standard that is retired or gone, including a `transfer` or a `retire-standard`
-in a format 2 canon. The problem names the question and the rule. A citation already broken
-before the change is not held against it. A rule that `place` or `convert` moves to another part
-of its standard keeps its number and is neither retired nor gone, so it is not refused.
-
 Lint findings outside the amended standard are not held against a change in a format 1
 canon. In a format 2 canon, an edit is also refused for an error elsewhere that the canon did
 not have before the change.
@@ -426,7 +404,7 @@ canon](#in-a-format-2-canon)). It also refuses a change that gives `subgroup`, `
 
 | Code | Cause |
 |---|---|
-| `concurrent_edit` | Another writer sharing both the resolved canon directory and the data directory holds the lock, a file it replaces or `foresight.toml` changed while it ran, or a `create`'s target directory appeared |
+| `concurrent_edit` | Another writer sharing both the resolved canon directory and the data directory holds the lock, a file it replaces changed while it ran, or a `create`'s target directory appeared |
 | `path_exists` | A `create`'s staging directory is already there, or the hard-link attempt for a newly added file reported the destination as occupied; earlier writes roll back and the code is kept when that rollback succeeds, otherwise the outer error is `rollback_failed` |
 | `create_undo_failed` | Cleaning up a linked new file failed; the error names the new file and any staged `.canon-*.tmp` file that may remain |
 | `rollback_failed` | A write failed, and putting back the files failed too; the error carries the original write failure and names the root-relative paths that may differ |
@@ -441,7 +419,7 @@ profile key names a kind of repository, such as one that holds Rust source, and 
 Such a canon takes `add`, `change`, `retire`, `merge` and `editorial` as above, on the part that
 holds the rule. Each change also regenerates the standard's `INDEX.md`.
 
-`create`, and the `upkeep` writes, still write format 1, and are refused there as
+`create` still writes format 1, and is refused there as
 `format_unsupported`. The ops below are refused the same way in a format 1 canon.
 
 | `op` | Does | Needs | Version |
@@ -648,7 +626,7 @@ Without `clones`, no adopter is checked. With it, each declared adopter is read 
 
 - writes `[canon.renumbering]` with the date and the map;
 - renames each directory and rules file;
-- rewrites the citations of the moved standards in the Markdown files and `foresight.toml`
+- rewrites the citations of the moved standards in the Markdown files
   under the standards path (changelogs and `retired/` excepted), first pinning an unversioned
   citation of a reissued number to its last version;
 - retargets `moved_to`, `moved_from` and the retired entries, and renames `[canon.budget]`

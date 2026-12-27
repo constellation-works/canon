@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use crate::composition::{Ctx, Runtime, State};
 use crate::format::lint::Report;
 
-pub(crate) use canon::{adopter_problems, answers, missing};
+pub(crate) use canon::{adopter_problems, missing};
 
 /// What the `lint` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]

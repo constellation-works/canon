@@ -752,7 +752,6 @@ fn documented_examples_run_through_the_binary() {
         "lint.md",
         "status.md",
         "amend.md",
-        "upkeep.md",
         "adopt.md",
         "check.md",
         "resolve.md",
