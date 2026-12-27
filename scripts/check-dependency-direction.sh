@@ -414,9 +414,7 @@ APP_SIBLING_IMPORTS='
 adopt: fetch sync
 amend:
 baseline: check fetch
-certify: fetch resolve
 check: fetch lint resolve sync
-due: resolve
 fetch:
 foresight:
 health: inbox status

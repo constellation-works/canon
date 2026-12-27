@@ -2,8 +2,8 @@
 title: "Design: certification ledger"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-10
-status: Accepted
+updated_date: 2026-12-26
+status: Deprecated
 feature: certification-ledger
 type: design
 doc_role: design
@@ -14,8 +14,8 @@ summary: "Which rules a reader checks, the ledger file and its row, when a row h
 
 The owner approved this design on 2026-12-10. Command names, flags, file names and error
 codes are proposals, and the build settles them with goldens. What this document says canon does today was read from
-[`docs/format.md`](../../format.md), [`docs/usage.md`](../../usage.md) and the
-[project design](../0-canon/2_design.md), not from the code; section 10 lists what was
+[`docs/format.md`](../../../format.md), [`docs/usage.md`](../../../usage.md) and the
+[project design](../../0-canon/2_design.md), not from the code; section 10 lists what was
 measured and what was not.
 
 ## 1. Which rules a reader checks
@@ -40,7 +40,7 @@ reader costs model time per file. Orbit's checker lists about 8,700 breaches of 
 mechanical rules across 5,285 files in one run; a reader would meet them a few files at a
 time. So a mechanical rule gets a gate, and a `local` rule with no gate is a missing gate or a
 recorded debt, never work for a sweep. `canon health` already reports check coverage per
-adopter from `[adopt.gates]` ([project design §10](../0-canon/2_design.md#10-status-and-health)),
+adopter from `[adopt.gates]` ([project design §10](../../0-canon/2_design.md#10-status-and-health)),
 and this design adds nothing to it. That reading has no gates to count today: none of the 13
 adopter declarations read on 2026-12-08 holds an `[adopt.gates]` table, including the
 repositories whose CI runs the source-style script.

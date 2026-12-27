@@ -3,17 +3,21 @@ title: "Overview: certification ledger"
 id: DS-03
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-21
-status: Accepted
+updated_date: 2026-12-26
+status: Deprecated
 feature: certification-ledger
 type: design
 doc_role: overview
-stage: building
-next: "Build step 4: trial a few batches by hand on this repository, measuring clean share and reading cost. The commands and their MCP and Orbit plugin tools are built."
+stage: parked
+next: "Nothing: removed, because nobody used it outside a hand trial in this repository."
 summary: "A record in the adopter's repository of which files a reader has checked against which standard version, a command that lists the files still due, coldest first, and a command that writes a row, so a periodic sweep of the rules no machine checks converges."
 ---
 
 # Overview: certification ledger
+
+**Archived:** canon removed `canon certify`, `canon due` and `canon.certified/`, because
+nobody used them outside a hand trial in this repository. [`canon check --by-rule`](../../../reference/check.md)
+counts what the scripts find. These pages describe a feature that no longer exists.
 
 The owner approved this design on 2026-12-10 with its five recommendations as written
 ([section 4](#4-decided-at-approval)).

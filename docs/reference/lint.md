@@ -4,7 +4,7 @@ summary: Command reference for canon lint, checking a canon, adopter declaration
 reader: "Someone writing a canon, or keeping an adopter's canon.toml in order"
 question: "How do I check that a canon or an adopter's declaration follows the format, and what does each row of the report mean?"
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 ---
 
 # Lint
@@ -77,9 +77,7 @@ A format 2 record is also checked against the files beside it:
 - the vendored `check.sh`'s record of the profile and declines
   ([format.md §9.7](../format.md#97-adopt));
 - `canon.baseline`, for a malformed line, a repeated key and a rule with no deviation
-  ([format.md §7.1](../format.md#71-canonbaseline));
-- each ledger under `canon.certified/`
-  ([format.md §7.2](../format.md#72-canoncertified)).
+  ([format.md §7.1](../format.md#71-canonbaseline)).
 
 ### `foresight.toml`
 

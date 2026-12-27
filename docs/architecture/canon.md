@@ -4,7 +4,7 @@ summary: "The canon binary crate as it is: the command line, each command's view
 reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
 question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
-updated_date: 2026-12-21
+updated_date: 2026-12-26
 ---
 
 # canon
@@ -68,9 +68,7 @@ output/              Renders payloads and command views through the kit; imports
   adopt.rs amend.rs fetch.rs foresight.rs init.rs lint.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   check.rs           the check payload and its text view, and with --by-rule the counts per rule and bounded findings table
   resolve.rs         the resolve payload and its text view
-  certify.rs         the certify payload: each row written and the rows dropped; its table
   baseline.rs        the baseline payload: each entry the file holds and each one removed; its table
-  due.rs             the due payload: each standard's totals and rule set, the batch's files and what each owes; its text view
   inbox.rs           an inbox item and its detail text; a listing, its bad rows and its table (gap and inbox share them)
   upkeep.rs          the upkeep payloads: a pass's candidates, a kept rule, a closed pass; their text views
   health.rs          the health payload: each reading, available with its values or unavailable with its reason; its text view

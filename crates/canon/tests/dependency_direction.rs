@@ -25,9 +25,7 @@ const APPS: &[&str] = &[
     "adopt",
     "amend",
     "baseline",
-    "certify",
     "check",
-    "due",
     "fetch",
     "foresight",
     "health",
@@ -137,11 +135,6 @@ fn check_dependency_direction_passes_on_declared_app_and_format_edges() {
     )
     .unwrap();
     fs::write(
-        root.join("crates/canon-core/src/app/certify/write.rs"),
-        "fn run(_: crate::app::resolve::RuleSets) { let _ = super::super::fetch::read(); }\n",
-    )
-    .unwrap();
-    fs::write(
         root.join("crates/canon-core/src/app/upkeep/mod.rs"),
         "//! Upkeep.\npub(crate) use crate::app::amend::apply;\nuse super::{inbox, status};\npub fn exec() { cw_app::exec::<Stub>(); }\n",
     )
@@ -208,8 +201,8 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
 
     // 3. Qualified paths (type in signature, and multiline expression)
     fs::write(
-        root.join("crates/canon-core/src/app/due/read.rs"),
-        "fn sneak(_: crate::app::fetch::Command) {}\n",
+        root.join("crates/canon-core/src/app/resolve/read.rs"),
+        "fn sneak(_: crate::app::sync::Command) {}\n",
     )
     .unwrap();
     fs::write(
@@ -262,7 +255,7 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
         "crates/canon-core/src/app/baseline/write.rs:1: `app/baseline` imports undeclared sibling `app::sync`",
         "crates/canon-core/src/app/init/create.rs:2: `app/init` imports undeclared sibling `app::fetch`",
         "crates/canon-core/src/app/init/create.rs:2: `app/init` imports undeclared sibling `app::lint`",
-        "crates/canon-core/src/app/due/read.rs:1: `app/due` references undeclared sibling `app::fetch`",
+        "crates/canon-core/src/app/resolve/read.rs:1: `app/resolve` references undeclared sibling `app::sync`",
         "crates/canon-core/src/app/lint/canon.rs:2: `app/lint` references undeclared sibling `app::status`",
         "crates/canon-core/src/app/foresight/list.rs:1: `app/foresight` imports undeclared sibling `app::fetch`",
         "crates/canon-core/src/app/setup/flow.rs:2: `app/setup` references undeclared sibling `app::sync`",
@@ -348,9 +341,7 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         ("adopt", "status"),
         ("amend", "fetch"),
         ("baseline", "sync"),
-        ("certify", "sync"),
         ("check", "status"),
-        ("due", "fetch"),
         ("fetch", "sync"),
         ("foresight", "lint"),
         ("health", "amend"),

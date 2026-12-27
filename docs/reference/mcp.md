@@ -4,7 +4,7 @@ reader: Developers and operators connecting an MCP client to canon.
 question: How do you run canon as an MCP server, which tools does it expose, and how do they differ from the CLI?
 summary: Command reference for canon mcp, serving canon commands as Model Context Protocol tools with their access annotations.
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 ---
 
 # MCP server
@@ -44,9 +44,7 @@ The tools, in the order `tools/list` returns them:
 | `foresight` | `canon foresight` | reads |
 | `check` | `canon check` | writes |
 | `resolve` | `canon resolve` | reads |
-| `certify` | `canon certify` | writes |
 | `baseline` | `canon baseline` | writes |
-| `due` | `canon due` | reads |
 | `gap` | `canon gap` | writes |
 | `inbox_list` | `canon inbox list` | reads |
 | `inbox_show` | `canon inbox show` | reads |

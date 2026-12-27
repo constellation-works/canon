@@ -42,9 +42,6 @@ source = "docs/reference/status.md"
 source = "docs/reference/resolve.md"
 
 [[page]]
-source = "docs/reference/ledger.md"
-
-[[page]]
 source = "docs/reference/inbox.md"
 
 [[page]]

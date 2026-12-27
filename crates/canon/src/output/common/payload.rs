@@ -12,9 +12,7 @@ use serde::Serialize;
 use crate::output::adopt::{AdoptListPayload, AdoptPayload};
 use crate::output::amend::AmendPayload;
 use crate::output::baseline::BaselinePayload;
-use crate::output::certify::CertifyPayload;
 use crate::output::check::{CheckByRulePayload, CheckPayload};
-use crate::output::due::DuePayload;
 use crate::output::fetch::FetchPayload;
 use crate::output::foresight::ForesightPayload;
 use crate::output::health::HealthPayload;
@@ -110,12 +108,8 @@ pub(crate) enum Payload {
     CheckByRule(CheckByRulePayload),
     /// The standards binding a change.
     Resolve(ResolvePayload),
-    /// The ledger rows a certification wrote.
-    Certify(CertifyPayload),
     /// A rewritten baseline.
     Baseline(BaselinePayload),
-    /// The ledgers' totals and a batch of due files.
-    Due(DuePayload),
     /// A reading of a canon and its adopters.
     Status(StatusPayload),
     /// One inbox item: filed, drafted, resolved or shown.

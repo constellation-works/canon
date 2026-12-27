@@ -2,7 +2,7 @@
 type: guide
 summary: Where each section of the split command reference now lives under docs/reference/.
 created_date: 2026-11-22
-updated_date: 2026-12-18
+updated_date: 2026-12-26
 ---
 
 # canon command reference
@@ -60,14 +60,6 @@ Moved to [Check](reference/check.md).
 ## Resolve
 
 Moved to [Resolve](reference/resolve.md).
-
-## Certify
-
-Moved to [Certification ledger — Certify](reference/ledger.md#certify).
-
-## Due
-
-Moved to [Certification ledger — Due](reference/ledger.md#due).
 
 ## Inbox
 

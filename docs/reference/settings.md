@@ -4,7 +4,7 @@ reader: Operators and developers configuring canon or reading its audit log.
 question: Which environment variables does canon read, what lives in its data directory, and how do the audit log and exit statuses work?
 summary: Reference for canon environment variables, the data directory, the audit log format and troubleshooting.
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 ---
 
 # Settings
@@ -62,7 +62,7 @@ Passing `--json` together with a `--format` other than `json` is a usage error (
 | `canons/` | Git mirrors of canons, created by `canon fetch` or the first `canon adopt`. |
 | `setup.lock` | Advisory lock file serializing `canon setup` runs. |
 
-Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `due`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
+Reading commands (`lint`, `status`, `upkeep` without a subcommand, `health`, `foresight`, `check`, `check --by-rule`, `resolve`, `adopt --list`, `inbox list`, `inbox show`, and their MCP tools) touch nothing in the data directory (STD-01 R31). This holds when they fail: a reading command whose [inbox command backend](inbox.md#backend-and-scribe-diagnostics) fails saves no diagnostic, takes no lock there, and works when the directory is read-only. When it shortens the backend's stderr, its error says the rest was not saved.
 
 ## Audit log
 
@@ -79,7 +79,7 @@ Lines are written in `format` 6, the cw-kit audit format. Lines written by earli
 | `surface` | Both | `cli` or `mcp`. |
 | `self_reported_actor` | Both | Claimed user (`USER`, else `USERNAME`) or MCP client name; `<invalid>` if not a plain identifier, or `null` when unset. |
 | `euid` | Both | Host process effective user id on Unix, or `null` on Windows. |
-| `command` | Both | Command name (such as `certify`, `gap`, or `inbox resolve`). |
+| `command` | Both | Command name (such as `baseline`, `gap`, or `inbox resolve`). |
 | `status` | Both | `unknown` on `started`; `success` or `failure` on `outcome`. |
 | `target` | Both | Record id acted on when known, else `null`. |
 | `error_code` | Outcome | Stable error code when `status` is `failure`, else `null`. |

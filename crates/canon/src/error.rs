@@ -109,10 +109,6 @@ const HINTS: &[(&str, &str)] = &[
         "record an [[adopt.deviation]] on the rule in canon.toml, citing the decision that allows it, then run 'canon baseline --admit' again",
     ),
     (
-        "ledger_invalid",
-        "fix or delete the line the message names in canon.certified/STD-nn.tsv; a deleted row only makes its file due again",
-    ),
-    (
         "lint_failed",
         "fix each error the lint lists on stdout, then run 'canon lint' again",
     ),

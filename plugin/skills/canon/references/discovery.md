@@ -28,7 +28,7 @@ Use this guide when ordinary engineering work reveals a recurring problem that a
 | A team repeatedly performs the same manual verification | Check whether the rule already states the requirement, then offer a check only when the behavior can be verified mechanically and the rule belongs in that standard. |
 | An owner is unsure which standards a repository has adopted or whether its pins have drifted | Offer to inspect the affected adopters with `canon status`. |
 | An owner asks whether the canon is governing well | Offer `canon health` to inspect rule counts, checks and inbox readings. |
-| An owner wants to see check findings or unfinished reader coverage | Offer `canon check --by-rule` for findings when the vendored checks are trusted, or `canon due` for files still owed; record `canon certify` only after the reader confirms the review. |
+| An owner wants to see check findings | Offer `canon check --by-rule` when the vendored checks are trusted. |
 | An owner asks whether rules still help or overlap | Offer an upkeep pass to review candidates; let the owner choose what to keep, merge or retire. |
 | An owner faces an unanswered risk question | Offer to ask the owner that focused foresight question; do not answer it on their behalf. |
 | A new repository needs shared engineering rules | Check for an existing suitable standard and offer adoption; reserve a new canon for an owner who wants to maintain a separate rule set. |

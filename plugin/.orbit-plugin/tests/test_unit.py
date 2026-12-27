@@ -1489,13 +1489,13 @@ class Envelope(support.Sandbox):
         self.assertEqual(self.run_backend("", "extra").returncode, 2)
 
     def test_without_canon_on_path_a_canon_call_is_refused(self):
-        self.assertEqual(self.refused(self.tmp, "due")["code"],
+        self.assertEqual(self.refused(self.tmp, "misses")["code"],
                          "canon_unavailable")
 
     def test_without_plugin_state_the_call_is_refused(self):
         env = self.env()
         del env["ORBIT_PLUGIN_STATE"]
-        envelope = {"tool": "canon.due", "input": {}, "context": {"workspace_root": self.tmp}}
+        envelope = {"tool": "canon.misses", "input": {}, "context": {"workspace_root": self.tmp}}
         done = subprocess.run([support.BACKEND], input=json.dumps(envelope), capture_output=True,
                               text=True, env=env, timeout=60, check=False)
         self.assertEqual(json.loads(done.stdout)["error"]["code"], "state_unavailable")

@@ -17,8 +17,6 @@ the adapter and the binary it was tested with.
 | Tool | Kind | Does |
 |---|---|---|
 | `canon.status` | read-only | `canon status` of `canon_root` at `canon_ref` (adopters under `clones` when set), plus `bind_reports`, any adopter report a former `canon.bind` sweep left in plugin state (`[]` when none; nothing writes new ones), and `unpublished`: each adopter whose `canon.lock` pins a commit not reachable from the canon's locally stored origin-tracking refs, as `{name, commit}`; this offline audit does not check tags or the current remote |
-| `canon.due` | read-only | `canon due` in the workspace, with standard, batch and skip filters |
-| `canon.certify` | mutating | `canon certify` records rows in the workspace ledger; paths outside the workspace are refused |
 | `canon.amend` | mutating | `canon amend` in the calling canon checkout: a `change` object or an inbox `item`'s drafted change |
 | `canon.sync` | mutating, agent-callable | Re-vendors `docs/standards/` and the `AGENTS.md` block at a canon commit, then runs `canon check`; with `preflight: true`, proves this adapter reads the commit from the canon's declared source and writes nothing ([Private canons](#private-canons)) |
 | `canon.drift` | mutating | Keeps the workspace's one sync task (tag `standards-sync`, requires `canon.sync`) matched to the canon; files or refreshes it only after a ready preflight, holds an unstarted one on a hold, and answers `held` |
@@ -70,11 +68,11 @@ imports and files nothing, and does not count as a failure of the routine.
 
 `orbit plugin enable canon --grant fs,orbit_tools,agent_tools`. The manifest's comments say what
 each grant is for. In short, it reads the canon, the canon mirrors, the clones, the workspace and the scribe store
-or relay spool. It writes the workspace's `docs/standards/`, `canon.certified/`, its own state, the scribe store
+or relay spool. It writes the workspace's `docs/standards/`, its own state, the scribe store
 or relay spool, and the single file `AGENTS.md`. It calls `orbit.task.list`, `.show`,
 `.add`, `.update`, `.artifact` (get),
 `orbit.friction` and `orbit.search`; and `canon.sync` is agent-callable, because the sync task
-`canon.drift` files requires it. The workspace owner must create `canon.certified/` before enabling the plugin: Orbit requires each granted directory to exist. `canon.certify` is not agent-callable. Its ledger files and temporary siblings are inside that directory; canon takes its normal workspace lock and writes there directly.
+`canon.drift` files requires it.
 
 ## Sync
 

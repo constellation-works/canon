@@ -2,8 +2,8 @@
 title: "Decisions: certification ledger"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-10
-status: Accepted
+updated_date: 2026-12-26
+status: Deprecated
 feature: certification-ledger
 type: design
 doc_role: decisions
@@ -134,7 +134,7 @@ A row stops holding when a reader-checked rule that binds its file was added or 
 ### Context
 
 The approved design named the ledger's directory by a new `[adopt] certified` key. The
-[format](../../format.md) lets only a later format add a key, so the key needed format 3 or a
+[format](../../../format.md) lets only a later format add a key, so the key needed format 3 or a
 broken promise, and no adopter has asked for another name.
 
 ### Decision

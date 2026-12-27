@@ -558,7 +558,6 @@ fn no_command_prints_the_line_a_malformed_declaration_breaks_on() {
             &["fetch"],
             &["check"],
             &["resolve"],
-            &["due"],
             &["status", "."],
             &["gap", "--rule", "new", "--text", "x"],
             &["inbox", "list", "."],

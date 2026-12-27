@@ -2,12 +2,12 @@
 title: "Design: check script"
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-19
+updated_date: 2026-12-26
 status: Accepted
 feature: check-script
 type: design
 doc_role: design
-summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, the per-rule count (built as `canon audit`, now `canon check --by-rule`), the `canon baseline` writer and the `canon check --base` ratchet are built; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger."
+summary: "Approved; the cleared environment, Python check scripts and baseline count comparison, the per-rule count (built as `canon audit`, now `canon check --by-rule`), the `canon baseline` writer and the `canon check --base` ratchet are built; this design covers the script contract, trust and containment, portability, lint gates, migration and the certification ledger, since removed."
 ---
 
 # Design: check script
@@ -287,8 +287,8 @@ service stays `local`, and `[adopt.gates]` stays the place to declare it.
 
 ## 10. The certification ledger
 
-The [certification ledger](../certification-ledger/1_overview.md) is a separate design: a
-record of the files a reader has checked against the rules no machine checks. This design
+The [certification ledger](../_archived/certification-ledger/1_overview.md) was a separate
+design, since removed: a record of the files a reader has checked against the rules no machine checks. This design
 changes it in one way. Each rule that gains a script leaves the set a reader must cover, so
 the ledger's subject shrinks toward rules that are judgement and nothing else. The baseline
 gives a mechanical rule what the ledger was to give a reader-checked one: a figure per

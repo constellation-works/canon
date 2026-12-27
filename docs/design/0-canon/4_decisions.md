@@ -2,7 +2,7 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-24
+updated_date: 2026-12-26
 status: Accepted
 feature: 0-canon
 type: design
@@ -622,7 +622,6 @@ moved read as `current`.
 
 **Code anchors:** `crates/canon-core/src/app/check/run.rs` (`check`),
 `crates/canon-core/src/app/sync/vendor.rs` (`vendor`, `generation`),
-`crates/canon-core/src/app/certify/write.rs` (`certify`, `unchanged`),
 `crates/canon-core/src/worktree/stamp.rs` (`Worktree::stamp`)
 
 ### Context
@@ -650,12 +649,6 @@ lock's job is to keep a check or a second sync from seeing half of a sync's writ
   stamps differ, or a writer holds the lock then, the run is refused with `concurrent_edit`
   (exit 1) and no payload, so no result describes two vendor generations. A sync that writes
   nothing leaves the stamp, and the check's result, as they were.
-- `certify` follows `sync`: it stamps `canon.toml`, the vendored directory, each named file
-  and the ledger, then reads them, loads the rule sets and runs `git ls-files` and one
-  `git hash-object` per file without the lock. It takes the exclusive lock only to compare the
-  stamps again and to write the ledger, which `replace_unchanged` or `create` still writes only
-  while it holds what was read; a changed stamp or a lock held then is refused with
-  `concurrent_edit`. It once held the lock across all of those reads.
 - Rejected: keeping the lock across `check.sh` with a recorded §R1 deviation. Rejected: a stamp
   of the files' bytes, which would read the vendored tree twice under the lock and miss a
   generation replaced and restored during one run.
@@ -971,11 +964,11 @@ transactions (`Store::write` / `store.db`).
      that no other operation ever acquires: `amend` on another canon directory resolves a
      different FNV-1a key; `store.db` operations (`Store::read`, `Store::read_before_write`,
      `Store::write` for `inbox` / `gap` / receipts) use SQLite's own locking on `<root>/store.db`;
-     the kit's `audit.jsonl` uses `cw_app`'s log lock; and `adopt`, `sync`, `check`, `certify` and
+     the kit's `audit.jsonl` uses `cw_app`'s log lock; and `adopt`, `sync`, `check` and
      `baseline` use `Worktree::hold_root` / `hold_root_shared` on the target repository directory
      inode. Unrelated commands never inspect or wait on `setup.lock` or `amend-<key>.lock`.
 - **Rejected alternative:** Splitting `setup` or `amend` into lock-free pre-reads plus a final
-  stamp-and-write critical section (like `check` / `sync` / `certify` in
+  stamp-and-write critical section (like `check` / `sync` in
   [Check and sync hold the worktree lock only around reads and writes, never slow work](#check-and-sync-hold-the-worktree-lock-only-around-reads-and-writes-never-slow-work)),
   or replacing `Duration::ZERO` with a blocking wait. Rejecting early on a single-flight gate
   prevents wasted provider staging/recovery or canon Git/lint work that a concurrent writer

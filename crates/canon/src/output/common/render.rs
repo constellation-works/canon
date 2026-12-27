@@ -13,9 +13,7 @@ use crate::error;
 use crate::output::adopt;
 use crate::output::amend;
 use crate::output::baseline;
-use crate::output::certify;
 use crate::output::check;
-use crate::output::due;
 use crate::output::fetch;
 use crate::output::foresight;
 use crate::output::health;
@@ -88,9 +86,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Check(checked) => sink.emit_text(payload, |_| check::to_text(checked)),
         Payload::CheckByRule(report) => sink.emit(payload, |_| check::by_rule_table(report)),
         Payload::Resolve(resolved) => sink.emit_text(payload, |_| resolve::to_text(resolved)),
-        Payload::Certify(certified) => sink.emit(payload, |_| certify::to_table(certified)),
         Payload::Baseline(written) => sink.emit(payload, |_| baseline::to_table(written)),
-        Payload::Due(listed) => sink.emit_text(payload, |_| due::to_text(listed)),
         Payload::Status(read) => sink.emit(payload, |_| status::to_table(read)),
         Payload::Item(item) => sink.emit_text(payload, |_| inbox::to_text(item)),
         Payload::Inbox(list) => sink.emit(payload, |_| inbox::to_table(list)),

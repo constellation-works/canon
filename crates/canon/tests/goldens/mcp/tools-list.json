@@ -644,54 +644,6 @@
     "annotations": {
       "readOnlyHint": false
     },
-    "description": "Record in the ledger that a reader read files against a standard",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "by": {
-          "description": "Reader's label: a model, crew or person [default: none; required]",
-          "type": "string"
-        },
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml is [default: .]",
-          "type": "string"
-        },
-        "open": {
-          "default": [],
-          "description": "Rules found broken and left, as Rn [default: none; the result is clean]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "paths": {
-          "description": "The files read, from the repository's root; all get a row or none\ndoes",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array"
-        },
-        "standard": {
-          "description": "Standard the files were read against [default: none; required]",
-          "type": "string"
-        }
-      },
-      "required": [
-        "paths",
-        "standard",
-        "by"
-      ],
-      "type": "object"
-    },
-    "name": "certify"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": false
-    },
     "description": "Lower canon.baseline to current findings, or record one rule's counts",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -714,55 +666,6 @@
       "type": "object"
     },
     "name": "baseline"
-  },
-  {
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "description": "List the files a reader still owes, with each standard's totals",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "dir": {
-          "default": ".",
-          "description": "The repository's root, where canon.toml is [default: .]",
-          "type": "string"
-        },
-        "limit": {
-          "default": 6,
-          "description": "The most files the batch holds [default: 6]",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "lines": {
-          "default": 1500,
-          "description": "Most lines in a batch; a longer file comes alone [default: 1500]",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "skip": {
-          "default": [],
-          "description": "Leave matching paths out of the batch, not the totals [default: none]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "standard": {
-          "default": [],
-          "description": "Only these standards [default: every adopted standard]",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "name": "due"
   },
   {
     "annotations": {
