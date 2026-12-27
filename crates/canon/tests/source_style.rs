@@ -236,7 +236,7 @@ fn check_source_style_accepts_mod_blocks_and_the_trailing_test_module() {
 }
 
 /// Run the source-style gate over a scratch repository holding `source` as
-/// `scripts/cleanup-branches.sh`, the one shell source in `SHELL_SOURCES`.
+/// `scripts/cleanup-branches.sh`, one of the shell sources in `SHELL_SOURCES`.
 fn shell_style(source: &str) -> (Option<i32>, String) {
     let temp = cw_testkit::TempRoot::new("CANON").unwrap();
     let root = temp.path();

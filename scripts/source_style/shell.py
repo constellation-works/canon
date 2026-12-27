@@ -4,6 +4,11 @@ Ported from Scribe's `scripts/check-script-style.py` at commit
 1bb484a7eee6fe7de2039a8aef29ee7bf4c7591b (its shell part: `check_shell`,
 `shell_bindings`, `scan_shell` and their helpers, plus the embedded-Python
 heredoc handling). See `scripts/check-source-style.py` for the entry point.
+
+Scribe's shell and Python shebang patterns, and the default arguments and
+`None`-frame fallback on `shell_heredocs`, are left out here because
+`SHELL_SOURCES` in `scripts/check-source-style.py` selects the files and the
+sole caller passes every argument.
 """
 
 import ast
@@ -11,10 +16,6 @@ import re
 
 
 WIDTH = 100
-
-SHELL_SHEBANG = re.compile(r"^#!.*\b(?:ba)?sh\b")
-
-PYTHON_SHEBANG = re.compile(r"^#!.*\bpython")
 
 STRING_LINE = re.compile(
     r"""^[rbfuRBFU]{0,2}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?:[,;)]|\\)?$"""
@@ -615,15 +616,13 @@ def flush_heredoc_pending(frame):
     frame["expect_redir_target"] = False
 
 
-def shell_heredocs(line, code, opens_in_quote=False, frames=None, flush=True):
+def shell_heredocs(line, code, opens_in_quote, frames, flush):
     """Collect heredocs consumed at this line in Bash body order."""
     if opens_in_quote:
         closing = next((index for index, char in enumerate(code) if char in "'\""), len(code))
         mask = " " * min(closing + 1, len(code))
         code = mask + code[closing + 1 :]
         line = mask + line[closing + 1 :]
-    if frames is None:
-        frames = [new_heredoc_frame()]
     index = 0
     while index < len(code):
         index = step_heredoc_frame(line, code, frames, index)

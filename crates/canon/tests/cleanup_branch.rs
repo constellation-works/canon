@@ -2053,8 +2053,10 @@ fn confirm_keeps_dirty_worktree_with_untracked_symlink_to_directory() {
     fs::create_dir(wt.join("sub")).unwrap();
     fs::write(wt.join("sub").join("f.txt"), "in sub\n").unwrap();
     std::os::unix::fs::symlink("sub", wt.join("dir_link")).unwrap();
+    let tip = head_rev(&fixture.temp, wt);
 
     let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("dir_link"), "{stderr}");
@@ -2066,6 +2068,75 @@ fn confirm_keeps_dirty_worktree_with_untracked_symlink_to_directory() {
     assert_eq!(
         fs::read_to_string(wt.join("tracked.txt")).unwrap(),
         "v2 uncommitted\n"
+    );
+
+    // The branch checked out in this late-kept UNSAVABLE worktree is kept and
+    // counted as a failed removal without a second branch-step pin, while the
+    // single heads/orbit/task-1 ref written during the worktree step remains.
+    let kept_branch_tip = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &["rev-parse", "refs/heads/orbit/task-1"],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(kept_branch_tip.trim(), tip, "{stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("keeping branch orbit/task-1: checked out in worktree")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line == "  branch: orbit/task-1"),
+        "{stderr}"
+    );
+    let (pinned_ref, pinned_sha) = reported_tip(&stdout, "branch: orbit/task-1, worktree: ");
+    assert!(
+        pinned_ref.ends_with("/heads/orbit/task-1"),
+        "unexpected backup ref: {pinned_ref}"
+    );
+    assert_eq!(pinned_sha, tip);
+    let tip_lines: Vec<_> = stdout
+        .lines()
+        .filter(|line| {
+            line.starts_with("Preserved unmerged tip: ") && line.contains("/heads/orbit/task-1 ")
+        })
+        .collect();
+    assert_eq!(tip_lines.len(), 1, "expected one pin report:\n{stdout}");
+    let matching_refs: Vec<_> = String::from_utf8(
+        git_in(
+            &fixture.temp,
+            &fixture.primary,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/cleanup-backups/",
+            ],
+        )
+        .stdout,
+    )
+    .unwrap()
+    .lines()
+    .filter(|line| line.contains("/heads/orbit/task-1 "))
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        matching_refs,
+        vec![format!("{pinned_ref} {tip}")],
+        "expected only the worktree-phase pin for orbit/task-1\nstdout:\n{stdout}"
+    );
+
+    let help_out = run_cleanup(&fixture, &fixture.wt_invoking, &["--help"]);
+    assert_eq!(help_out.status.code(), Some(0));
+    let help_stdout = String::from_utf8_lossy(&help_out.stdout);
+    assert!(
+        help_stdout.contains("no backup ref written during the branch")
+            && help_stdout.contains("heads/<branch> ref written")
+            && help_stdout.contains("during the worktree step stays"),
+        "help text omits worktree-phase pin exception:\n{help_stdout}"
     );
 
     // Other selected worktrees are still removed.
@@ -6345,4 +6416,204 @@ fn confirm_keeps_later_holder_when_earlier_worktree_admin_dir_is_unlocatable() {
             .any(|line| line.contains("keeping branch unmerged-local: cannot establish")),
         "{stderr}"
     );
+}
+
+#[test]
+fn confirm_preserves_byte_0x01_in_worktree_paths_during_live_rechecks() {
+    let fixture = setup_repo_fixture();
+    let wt_soh_remove = fixture.temp.elsewhere("wt\x01remove");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "soh-remove",
+            wt_soh_remove.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    // Keep a locked worktree whose path also contains 0x01 so branch_holder
+    // reports the holder path from the live registration recheck.
+    let wt_soh_kept = fixture.temp.elsewhere("wt\x01kept");
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "soh-kept",
+            wt_soh_kept.to_str().unwrap(),
+            "refs/heads/agent-main",
+        ],
+    );
+    git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "lock", wt_soh_kept.to_str().unwrap()],
+    );
+    let wt_soh_kept_canon = wt_soh_kept.canonicalize().unwrap();
+
+    let out = run_cleanup(&fixture, &fixture.wt_invoking, &["--confirm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        !stderr.contains("its registration is gone"),
+        "0x01 path was truncated during registration recheck:\n{stderr}"
+    );
+    assert!(!wt_soh_remove.exists());
+    assert!(
+        !list_branches(&fixture.temp, &fixture.primary).contains(&"soh-remove".to_string()),
+        "branch of eligible 0x01 worktree should be deleted:\n{stderr}"
+    );
+    let expected_holder = format!(
+        "keeping branch soh-kept: checked out in worktree {}",
+        wt_soh_kept_canon.display()
+    );
+    assert!(
+        stderr.lines().any(|line| line.contains(&expected_holder)),
+        "expected untruncated 0x01 holder path `{expected_holder}` in:\n{stderr}"
+    );
+    assert!(wt_soh_kept.exists());
+}
+
+#[test]
+fn confirm_keeps_worktrees_when_registration_recheck_fails_after_output() {
+    let fixture = setup_repo_fixture();
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("a git on the PATH");
+    let shim_dir = fixture.temp.elsewhere("recheck-fail-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    let marker = shim_dir.join("after-discovery");
+    let git_shim = shim_dir.join("git");
+    support::write_executable(
+        &git_shim,
+        format!(
+            "#!/bin/sh\n\
+if [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n\
+  : > '{marker}'\n\
+elif [ -e '{marker}' ] && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
+  '{real}' \"$@\"\n\
+  exit 128\n\
+fi\n\
+exec '{real}' \"$@\"\n",
+            marker = marker.display(),
+            real = real_git.display(),
+        ),
+    );
+    let mut path = shim_dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(&inherited);
+
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("PATH", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot re-read worktree registrations"),
+        "{stderr}"
+    );
+    assert!(fixture.wt_merged.exists());
+    assert!(fixture.wt_detached.exists());
+    assert!(fixture.wt_dirty.exists());
+}
+
+#[test]
+fn confirm_keeps_worktrees_when_registration_listing_lacks_final_record_terminator() {
+    let fixture = setup_repo_fixture();
+    // Git ends each `-z` record with an empty NUL-terminated field. Dropping the
+    // final NUL leaves the last record open while the producer still exits 0.
+    let mut listing = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "list", "--porcelain", "-z"],
+    )
+    .stdout;
+    assert!(listing.ends_with(b"\0\0"), "{listing:?}");
+    listing.truncate(listing.len() - 1);
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("a git on the PATH");
+    let shim_dir = fixture.temp.elsewhere("truncated-listing-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    let marker = shim_dir.join("after-discovery");
+    let listing_file = shim_dir.join("listing.bin");
+    fs::write(&listing_file, &listing).unwrap();
+    let git_shim = shim_dir.join("git");
+    support::write_executable(
+        &git_shim,
+        format!(
+            "#!/bin/sh\n\
+if [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n\
+  : > '{marker}'\n\
+elif [ -e '{marker}' ] && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
+  cat '{listing}'\n\
+  exit 0\n\
+fi\n\
+exec '{real}' \"$@\"\n",
+            marker = marker.display(),
+            listing = listing_file.display(),
+            real = real_git.display(),
+        ),
+    );
+    let mut path = shim_dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(&inherited);
+
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("PATH", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot re-read worktree registrations"),
+        "a listing whose final record lacks its terminator must be unreadable:\n{stderr}"
+    );
+    assert!(fixture.wt_merged.exists());
+    assert!(fixture.wt_detached.exists());
+    assert!(fixture.wt_dirty.exists());
 }

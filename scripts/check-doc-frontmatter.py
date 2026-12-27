@@ -450,59 +450,7 @@ def _git_run(*args, env=None):
 
 def _git(*args, env=None):
     """Run git in the root; the stdout bytes. A nonzero exit raises GitError with git's stderr."""
-    done = _git_run(*args, env=env)
-    if done.returncode != 0:
-        detail = done.stderr.decode("utf-8", "replace").strip() or "no error output"
-        raise GitError(f"`git {' '.join(args)}` exited {done.returncode}: {detail}")
-    return done.stdout
-
-
-# Full ref names, so a tag with the same short name cannot stand in for a branch.
-BASE_REFS = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
-
-
-def _ref_exists(full_ref):
-    """True when the full ref name `full_ref` names a commit, False when it is absent.
-
-    Enumerating the full ref name distinguishes an absent ref from one that
-    exists but has malformed contents. Once present, it must also resolve to
-    a commit; a missing or invalid target is a Git failure, not absence.
-    """
-    if full_ref not in BASE_REFS:
-        raise GitError(f"unsupported base ref `{full_ref}`")
-
-    listed = _git_run("for-each-ref", "--format=%(refname)", full_ref)
-    if listed.returncode != 0:
-        detail = listed.stderr.decode("utf-8", "replace").strip() or "no error output"
-        raise GitError(
-            f"`git for-each-ref {full_ref}` exited {listed.returncode}: {detail}"
-        )
-    if full_ref not in listed.stdout.decode("utf-8", "replace").splitlines():
-        # Also detects malformed exact refs; descendant warnings and trace output
-        # from for-each-ref do not describe the requested ref.
-        symbolic = _git_run("symbolic-ref", "--quiet", "--no-recurse", full_ref)
-        if symbolic.returncode == 1:
-            # Git omits an all-zero or otherwise broken exact ref from the listing
-            # and symbolic-ref reports it as not symbolic; only show-ref's 1 means absent.
-            probe = _git_run("show-ref", "--verify", "--quiet", full_ref)
-            if probe.returncode == 1:
-                return False
-            detail = probe.stderr.decode("utf-8", "replace").strip() or "no error output"
-            raise GitError(f"`git show-ref --verify {full_ref}` exited {probe.returncode}: {detail}")
-        if symbolic.returncode != 0:
-            detail = symbolic.stderr.decode("utf-8", "replace").strip() or "no error output"
-            raise GitError(f"`git symbolic-ref {full_ref}` exited {symbolic.returncode}: {detail}")
-
-    done = _git_run("rev-parse", "--verify", "--quiet", f"{full_ref}^{{commit}}")
-    if done.returncode == 0:
-        return True
-    detail = (
-        done.stderr.decode("utf-8", "replace").strip()
-        or "the ref does not resolve to a commit"
-    )
-    raise GitError(
-        f"`git rev-parse --verify {full_ref}^{{commit}}` exited {done.returncode}: {detail}"
-    )
+    return bounded_run.git_output(_git_run, *args, env=env)
 
 
 def _in_work_tree_root():
@@ -520,7 +468,7 @@ def _in_work_tree_root():
     return Path(os.fsdecode(done.stdout).removesuffix("\n")).resolve() == ROOT
 
 
-def base_commit():
+def _base_commit():
     """The merge base of HEAD with origin/agent-main, else agent-main.
 
     None when the root is not a work tree root or neither ref resolves (the
@@ -528,12 +476,7 @@ def base_commit():
     """
     if not _in_work_tree_root():
         return None
-    for ref in BASE_REFS:
-        if _ref_exists(ref):
-            out = _git("merge-base", "HEAD", ref).decode("ascii", "replace").strip()
-            if out:
-                return out
-    return None
+    return bounded_run.base_commit(_git_run)
 
 
 def base_blob(base, rel):
@@ -679,7 +622,7 @@ def check_content_edits(paths, fail):
     A Git failure fails the check, never passes it: an unreadable base is not a new document.
     """
     try:
-        base = base_commit()
+        base = _base_commit()
         if base is None:
             print("doc-frontmatter: skip content-edit check: no base ref (origin/agent-main or agent-main)")
             return

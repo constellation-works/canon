@@ -1,15 +1,23 @@
-"""Run Git as a bounded child: the one place a gate script creates a process.
+"""Run Git as a bounded child and look up a gate's comparison base.
 
-`git_run` starts `git -C <root> <args>` as the leader of its own session, with
-no stdin and both streams captured in temporary files. It holds the child to a
-wall-clock deadline and a byte limit per stream. Every exit path sweeps the
-process group with SIGKILL while the leader is still unreaped, then reaps it, so
-no helper Git started in its group outlives the call and no signal reaches a
-reused group ID. Darwin gets further sweeps while a process that was being forked
-is left. A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep;
-output past a limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or
+`git_run` is the one place a gate script creates a process. It starts
+`git -C <root> <args>` as the leader of its own session, with no stdin and
+both streams captured in temporary files. It holds the child to a wall-clock
+deadline and a byte limit per stream. Every exit path sweeps the process group
+with SIGKILL while the leader is still unreaped, then reaps it, so no helper
+Git started in its group outlives the call and no signal reaches a reused
+group ID. Darwin gets further sweeps while a process that was being forked is
+left. A timeout sends SIGTERM and waits `GIT_GRACE` before the sweep; output
+past a limit goes straight to the sweep (STD-03 R15). SIGTERM, SIGHUP or
 SIGINT while Git runs stops the group the same way and raises `Cancelled`; the
 calling script exits 128 plus the signal number.
+
+`git_output` and `base_commit` share the fail-closed nonzero-exit check and
+comparison-base lookup across gate scripts: each script passes a `run`
+callable wrapping `git_run` with its own root, timeout, output limits and
+environment, and `base_commit` resolves the merge base of `HEAD` with the
+first ref in `BASE_REFS` that exists (skipping an absent ref, failing closed
+on a broken ref or an empty merge base).
 
 `scripts/check-script-spawns.py` rejects process creation in the other gate
 scripts. A script adds its own directory to `sys.path` before importing this
@@ -239,3 +247,78 @@ def git_run(*args, root, timeout, env=None, stdout_limit=STDOUT_LIMIT, stderr_li
         if isinstance(err, PermissionError) and isinstance(first, GitError):
             raise GitError(f"{first}; the final kill of its process group was refused: {err}")
         raise GitError(f"could not run `{command}`: {err}")
+
+
+# Full ref names, so a tag with the same short name cannot stand in for a branch.
+BASE_REFS = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
+
+
+def _stderr_detail(done, fallback="no error output"):
+    return done.stderr.decode("utf-8", "replace").strip() or fallback
+
+
+def git_output(run, *args, **kwargs):
+    """Run git via `run` and return stdout bytes; a nonzero exit raises GitError."""
+    done = run(*args, **kwargs)
+    if done.returncode != 0:
+        raise GitError(f"`git {' '.join(args)}` exited {done.returncode}: {_stderr_detail(done)}")
+    return done.stdout
+
+
+def _ref_exists(run, full_ref):
+    """True when the full ref name `full_ref` names a commit, False when it is absent.
+
+    Enumerating the full ref name distinguishes an absent ref from one that
+    exists but has malformed contents. Once present, it must also resolve to
+    a commit; a missing or invalid target is a Git failure, not absence.
+    """
+    if full_ref not in BASE_REFS:
+        raise GitError(f"unsupported base ref `{full_ref}`")
+
+    listed = run("for-each-ref", "--format=%(refname)", full_ref)
+    if listed.returncode != 0:
+        raise GitError(
+            f"`git for-each-ref {full_ref}` exited {listed.returncode}: {_stderr_detail(listed)}"
+        )
+    if full_ref not in listed.stdout.decode("utf-8", "replace").splitlines():
+        # Also detects malformed exact refs; descendant warnings and trace output
+        # from for-each-ref do not describe the requested ref.
+        symbolic = run("symbolic-ref", "--quiet", "--no-recurse", full_ref)
+        if symbolic.returncode == 1:
+            # Git omits an all-zero or otherwise broken exact ref from the listing
+            # and symbolic-ref reports it as not symbolic; only show-ref's 1 means absent.
+            probe = run("show-ref", "--verify", "--quiet", full_ref)
+            if probe.returncode == 1:
+                return False
+            raise GitError(
+                f"`git show-ref --verify {full_ref}` exited {probe.returncode}: {_stderr_detail(probe)}"
+            )
+        if symbolic.returncode != 0:
+            raise GitError(
+                f"`git symbolic-ref {full_ref}` exited {symbolic.returncode}: {_stderr_detail(symbolic)}"
+            )
+
+    done = run("rev-parse", "--verify", "--quiet", f"{full_ref}^{{commit}}")
+    if done.returncode == 0:
+        return True
+    detail = _stderr_detail(done, "the ref does not resolve to a commit")
+    raise GitError(
+        f"`git rev-parse --verify {full_ref}^{{commit}}` exited {done.returncode}: {detail}"
+    )
+
+
+def base_commit(run):
+    """The merge base of HEAD with the first ref in `BASE_REFS` that exists, else None.
+
+    `run` runs one git command and returns a `subprocess.CompletedProcess` with
+    bytes streams (typically a wrapper around `git_run` carrying the calling
+    gate's root, deadline, output limits and environment). Raises `GitError`
+    when a ref is broken or `merge-base` fails or produces no commit.
+    """
+    for ref in BASE_REFS:
+        if _ref_exists(run, ref):
+            out = git_output(run, "merge-base", "HEAD", ref).decode("utf-8", "replace").strip()
+            if not out:
+                raise GitError(f"`git merge-base HEAD {ref}` produced no merge base")
+            return out
+    return None
