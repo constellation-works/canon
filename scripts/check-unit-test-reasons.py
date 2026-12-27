@@ -48,6 +48,15 @@ def _git_timeout():
             file=sys.stderr,
         )
         raise SystemExit(1)
+    try:
+        float(value)
+    except OverflowError:
+        print(
+            "error: CHECK_UNIT_TEST_REASONS_GIT_TIMEOUT is too large to use as"
+            f" a Git deadline in seconds (got {raw!r})",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
     return value
 
 
