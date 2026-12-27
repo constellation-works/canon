@@ -6542,3 +6542,78 @@ exec '{real}' \"$@\"\n",
     assert!(fixture.wt_detached.exists());
     assert!(fixture.wt_dirty.exists());
 }
+
+#[test]
+fn confirm_keeps_worktrees_when_registration_listing_lacks_final_record_terminator() {
+    let fixture = setup_repo_fixture();
+    // Git ends each `-z` record with an empty NUL-terminated field. Dropping the
+    // final NUL leaves the last record open while the producer still exits 0.
+    let mut listing = git_in(
+        &fixture.temp,
+        &fixture.primary,
+        &["worktree", "list", "--porcelain", "-z"],
+    )
+    .stdout;
+    assert!(listing.ends_with(b"\0\0"), "{listing:?}");
+    listing.truncate(listing.len() - 1);
+    let inherited = fixture
+        .temp
+        .command("true")
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .unwrap_or_default();
+    let real_git = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("a git on the PATH");
+    let shim_dir = fixture.temp.elsewhere("truncated-listing-shim");
+    fs::create_dir_all(&shim_dir).unwrap();
+    let marker = shim_dir.join("after-discovery");
+    let listing_file = shim_dir.join("listing.bin");
+    fs::write(&listing_file, &listing).unwrap();
+    let git_shim = shim_dir.join("git");
+    support::write_executable(
+        &git_shim,
+        format!(
+            "#!/bin/sh\n\
+if [ \"$1\" = worktree ] && [ \"$2\" = prune ]; then\n\
+  : > '{marker}'\n\
+elif [ -e '{marker}' ] && [ \"$1\" = worktree ] && [ \"$2\" = list ]; then\n\
+  cat '{listing}'\n\
+  exit 0\n\
+fi\n\
+exec '{real}' \"$@\"\n",
+            marker = marker.display(),
+            listing = listing_file.display(),
+            real = real_git.display(),
+        ),
+    );
+    let mut path = shim_dir.as_os_str().to_owned();
+    path.push(":");
+    path.push(&inherited);
+
+    let out = fixture
+        .temp
+        .command(&fixture.script)
+        .arg("--confirm")
+        .current_dir(&fixture.wt_invoking)
+        .env("TMPDIR", &fixture.tmpdir)
+        .env("PATH", &path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output_with_deadline()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot re-read worktree registrations"),
+        "a listing whose final record lacks its terminator must be unreadable:\n{stderr}"
+    );
+    assert!(fixture.wt_merged.exists());
+    assert!(fixture.wt_detached.exists());
+    assert!(fixture.wt_dirty.exists());
+}

@@ -1438,12 +1438,14 @@ can_backup_worktree() {
 # Parses `git worktree list --porcelain -z` records from stdin split on
 # delimiter $1 (empty string for NUL) into `wt_rec_paths`, `wt_rec_heads`,
 # `wt_rec_branches`, `wt_rec_locked` and `wt_rec_prunable`. When $2 is given,
-# parsing fails (clearing the arrays) unless the final record is `<$2> 0`.
+# parsing fails (clearing the arrays) unless `<$2> 0` follows a record's
+# terminating empty field and ends the stream, so a final record missing that
+# field is rejected even when the producer exits 0.
 read_worktree_records() {
   local delim=$1
   local status_prefix=${2-}
   local field rec_path="" rec_head="" rec_branch="" rec_locked=0 rec_prunable=0
-  local saw_status=0 producer_rc=""
+  local saw_status=0 producer_rc="" rec_open=0
   wt_rec_paths=()
   wt_rec_heads=()
   wt_rec_branches=()
@@ -1451,11 +1453,15 @@ read_worktree_records() {
   wt_rec_prunable=()
   while IFS= read -r -d "$delim" field; do
     if [[ -n "$status_prefix" && "$field" == "$status_prefix "* ]]; then
-      saw_status=1
-      producer_rc=${field#"$status_prefix "}
+      # A marker inside an open record means that record lost its terminator.
+      if [[ "$rec_open" -eq 0 ]]; then
+        saw_status=1
+        producer_rc=${field#"$status_prefix "}
+      fi
       continue
     fi
     saw_status=0
+    rec_open=1
     case "$field" in
       "worktree "*)
         rec_path=${field#worktree }
@@ -1472,6 +1478,7 @@ read_worktree_records() {
       "locked" | "locked "*) rec_locked=1 ;;
       "prunable" | "prunable "*) rec_prunable=1 ;;
       "")
+        rec_open=0
         if [[ -n "$rec_path" ]]; then
           wt_rec_paths+=("$rec_path")
           wt_rec_heads+=("$rec_head")
