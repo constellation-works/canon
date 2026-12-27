@@ -3,7 +3,7 @@ title: "Overview: canon, a public tool for the rules agents follow"
 id: DS-00
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 status: Accepted
 feature: 0-canon
 type: design
@@ -59,9 +59,8 @@ and becomes a change to the canon, which only the owner approves.
 
 Six principles shape every part of the design:
 
-1. **A mechanism, not a rulebook.** The tool ships no rules. A new canon starts empty. What one
-   owner can usefully hand another is a list of questions, never the answers (section 9 of the
-   design).
+1. **A mechanism, not a rulebook.** The tool ships no rules. A new canon starts empty. A rule
+   copied from another canon is marked as borrowed.
 2. **A rule states its reason, its origin and its check,** or says plainly that it has none.
 3. **Only the owner changes a rule.** The tool writes a change into the working tree and never
    commits it. It records on whose words the change was made.
@@ -84,8 +83,6 @@ Six principles shape every part of the design:
 | Adopter | A repository that vendors standards at pinned versions and declares that in its own `canon.toml` |
 | Pin | `STD-nn@version` plus the canon commit, written in the adopter's `canon.lock` |
 | Inbox item | A recorded gap, miss or correction, from filing to the canon version that answered it |
-| Upkeep pass | The owner's periodic pass that retires, merges and gates rules, from candidates the tool computes |
-| Foresight question | A question about a failure nobody can afford to learn from, answered once per canon |
 
 ## 4. At a glance
 
@@ -96,9 +93,8 @@ Six principles shape every part of the design:
 | Vendoring into a repository | [5. Adopting](2_design.md#5-adopting) | Carried over, plus the adopter's own declaration and a lock |
 | Finding and applying the rules for a change | [6. Applying](2_design.md#6-applying) | Carried over; binds now travel with the pin |
 | Gaps, misses and corrections | [7. Learning](2_design.md#7-learning-the-inbox) | New as a record of its own; today it is frictions and scribe entries |
-| Retiring and merging rules | [8. Upkeep](2_design.md#8-upkeep-keeping-the-canon-small) | New |
-| Failures nobody can afford | [9. Foresight questions](2_design.md#9-foresight-questions) | New |
-| Who is behind, what is checked, what is used | [10. Status and health](2_design.md#10-status-and-health) | Status carried over; health replaces the hand-run program log |
+| Retiring and merging rules | [8. Keeping the canon small](2_design.md#8-keeping-the-canon-small) | New |
+| Who is behind | [10. Status](2_design.md#10-status) | Carried over |
 | How agents meet it | [11. The agent surface](2_design.md#11-the-agent-surface) | Carried over (skill, managed block, task instructions) |
 | Orbit and scribe | [12. Adapters](2_design.md#12-adapters) | The plugin's Orbit-facing half, moved |
 | The repository and the port | [13. The tool's repository](2_design.md#13-the-tools-repository) | New |
@@ -161,9 +157,8 @@ umbrella's repository-onboarding runbook (RB-20). No build task is filed yet.
    adopter re-syncs once.
 4. `canon status` and `canon resolve`.
 5. The inbox: `canon gap`, `canon inbox`, and the import of scribe `standard` entries.
-6. `canon health`, `canon upkeep` and the foresight questions. `canon foresight` needs only
-   step 1; `canon health` and `canon upkeep` need steps 3 and 5, because they read adopter
-   declarations and the inbox.
+6. `canon health`, `canon upkeep` and the foresight questions, built and later
+   [removed](4_decisions.md#upkeep-health-and-foresight-are-removed).
 7. The skill, the provider packaging and the MCP surface.
 8. The Orbit adapter replaces the umbrella's standards tools.
 9. The constellation canon moves to its own public repository, after the scrub.

@@ -501,7 +501,6 @@ pub(super) fn transfer(
             check: fact.check,
             partial: fact.partial,
             script: fact.script.clone(),
-            kept: None,
         },
     );
     let reach = taken.reach.entry(new).or_default();
@@ -599,7 +598,6 @@ pub(super) fn split(
             check: off.kind.unwrap_or(original.check),
             partial: off.partial.unwrap_or(false),
             script: off.script.clone(),
-            kept: None,
         },
     );
     let reach = facts.reach.entry(new).or_default();

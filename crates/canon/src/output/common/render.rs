@@ -15,8 +15,6 @@ use crate::output::amend;
 use crate::output::baseline;
 use crate::output::check;
 use crate::output::fetch;
-use crate::output::foresight;
-use crate::output::health;
 use crate::output::inbox;
 use crate::output::init;
 use crate::output::lint;
@@ -24,7 +22,6 @@ use crate::output::resolve;
 use crate::output::setup;
 use crate::output::status;
 use crate::output::sync;
-use crate::output::upkeep;
 
 /// Render the outcome of `command` (`None` before a command runs) and
 /// return the process exit code: 0, or the code the failure's kind calls
@@ -82,7 +79,6 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
             sink.emit_text(payload, |_| sync::preview_text(synced))
         }
         Payload::Sync(synced) => sink.emit(payload, |_| sync::to_table(synced)),
-        Payload::Foresight(listed) => sink.emit(payload, |_| foresight::to_table(listed)),
         Payload::Check(checked) => sink.emit_text(payload, |_| check::to_text(checked)),
         Payload::CheckByRule(report) => sink.emit(payload, |_| check::by_rule_table(report)),
         Payload::Resolve(resolved) => sink.emit_text(payload, |_| resolve::to_text(resolved)),
@@ -90,11 +86,7 @@ fn emit<O: Write, E: Write>(sink: &mut Sink<O, E>, output: &Output) -> Result<()
         Payload::Status(read) => sink.emit(payload, |_| status::to_table(read)),
         Payload::Item(item) => sink.emit_text(payload, |_| inbox::to_text(item)),
         Payload::Inbox(list) => sink.emit(payload, |_| inbox::to_table(list)),
-        Payload::Upkeep(pass) => sink.emit_text(payload, |_| upkeep::to_text(pass)),
-        Payload::UpkeepKept(kept) => sink.emit_text(payload, |_| upkeep::kept_text(kept)),
-        Payload::UpkeepClosed(closed) => sink.emit_text(payload, |_| upkeep::closed_text(closed)),
         Payload::Import(imported) => sink.emit(payload, |_| inbox::import_table(imported)),
-        Payload::Health(health) => sink.emit_text(payload, |_| health::to_text(health)),
         Payload::Setup(setup) => sink.emit(payload, |_| setup::to_table(setup)),
     };
 

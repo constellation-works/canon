@@ -20,7 +20,7 @@ For why the code is shaped this way, see the feature design docs on the [feature
 | Crate | Page | Owns |
 |---|---|---|
 | `canon` | [canon.md](canon.md) | The binary, the CLI command tree, payload rendering, and the MCP server |
-| `canon-core` | [canon-core.md](canon-core.md) | The 15 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
+| `canon-core` | [canon-core.md](canon-core.md) | The 12 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
 | `canon-store` | [canon-store.md](canon-store.md) | The data directory, SQLite database, schema migrations, private repositories, and record shapes |
 
 ## Data flow
@@ -32,7 +32,7 @@ One CLI invocation runs through seven stages, from process arguments to bytes on
 3. **Compose.** `canon_core::start` resolves the data directory from `--root` and the environment, prepares a `Store` handle in [canon-store](canon-store.md) without doing I/O yet, and builds the `Runtime` (store, `PATH`, mirror and check settings, captured environment, clock, and audit log).
 4. **Execute.** The command handler maps parsed arguments to its app's `Command` and calls `app::<app>::exec`, forwarding to the kit's chokepoint, `cw_app::exec`. The chokepoint writes the audit start line for a mutating command, runs the app's flow, and returns the outcome with its pending audit record.
 5. **Store work.** `inbox` uses either `canon-store` or a configured command backend; `setup` records installation receipts in `canon-store`. Store-backed flows read through `Store::read` (or `read_before_write`), decide with pure rules, and commit in one `Store::write` transaction using private record repositories, except `setup`: it commits its decision in one `Store::write` before file writes (`Decision::start` → `setup().decide`), then publishes the receipt rows and retires the decision in a second `Store::write` after file writes (`Decision::apply` → `setup().replace`).
-6. **Repository work.** Repository-focused flows read and write working trees, git objects, and scripts; they use `Store` for named locks or host config. `status`, `upkeep`, and `health` also read inbox data through the inbox app.
+6. **Repository work.** Repository-focused flows read and write working trees, git objects, and scripts; they use `Store` for named locks or host config. `status` also reads inbox data through the inbox app.
 7. **Render and settle.** The handler turns the outcome into a payload, renders it through the sink (a table, tab-separated lines, a text view, or JSON), and then settles the audit record (printing any `AuditWarning`). Failures go to stderr through the kit's error report, with the exit code their kind calls for.
 
 ### MCP server invocations

@@ -420,10 +420,6 @@ fn a_stored_filed_whose_utc_year_is_out_of_range_is_a_bad_row_not_a_panic() {
         assert_eq!(listed["items"][0]["id"], "2", "{filed}: {listed}");
         assert_eq!(listed["items"][1]["id"], "3", "{filed}: {listed}");
         assert_eq!(listed["items"].as_array().unwrap().len(), 2, "{filed}");
-
-        let (code, health) = json(&fx, &dir, &["health"]);
-        assert_eq!(code, 0, "{filed}: {health}");
-        assert_eq!(health["inbox_bad"], 1, "{filed}: {health}");
     }
 }
 
@@ -2575,7 +2571,7 @@ fn reading_commands_save_no_diagnostic_and_change_nothing_in_the_data_directory(
         );
         let results = [(0o700, 0o600), (0o500, 0o400)].map(|(dir_mode, config_mode)| {
             data_modes(&fx, dir_mode, config_mode);
-            let commands = [&["inbox", "list"][..], &["inbox", "show", "1"], &["upkeep"]];
+            let commands = [&["inbox", "list"][..], &["inbox", "show", "1"]];
             let errors = commands.map(|args| {
                 let (code, value) = run_json_with_env(&fx, &dir, args, &[]);
                 assert_eq!(code, 1, "{case} {args:?}: {value}");
@@ -2587,11 +2583,9 @@ fn reading_commands_save_no_diagnostic_and_change_nothing_in_the_data_directory(
             let (code, status) = run_json_with_env(&fx, &dir, &["status"], &[]);
             assert_eq!(code, 0, "{case}: {status}");
             assert_eq!(status["inbox"]["error"], "inbox_backend_failed", "{case}");
-            let (code, health) = run_json_with_env(&fx, &dir, &["health"], &[]);
-            assert_eq!(code, 0, "{case}: {health}");
             data_modes(&fx, 0o700, 0o600);
             assert_eq!(snapshot(&fx.root()), before, "{case}, mode {dir_mode:o}");
-            (errors, status, health)
+            (errors, status)
         });
         assert_eq!(results[0], results[1], "{case}: read-only changes a result");
     }

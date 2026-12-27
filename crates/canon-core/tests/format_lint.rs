@@ -152,7 +152,9 @@ fn an_adopter_declaration_alone_lints_clean_and_beside_a_canon_in_one_report() {
 fn a_config_problem_is_config_invalid() {
     let (config, tree) = example();
     for broken in [
-        config.replace("[canon.upkeep]", "[canon.upkeeps]"),
+        config.replace("[canon.budget]", "[canon.budgets]"),
+        // A table Canon once read and no longer does.
+        format!("{config}\n[canon.upkeep]\nevery = 10\n"),
         config.replace("name = \"example\"", "name = \"Example Canon\""),
         config.replace("name = \"example\"\n", ""),
         "not = [toml".to_owned(),
@@ -548,6 +550,18 @@ fn tags_that_are_not_a_list_are_frontmatter_invalid() {
             "{written:?}"
         );
     }
+}
+
+#[test]
+fn a_leftover_kept_key_on_a_rule_is_index_invalid() {
+    let (config, mut tree) = example();
+    edit(
+        &mut tree,
+        &format!("{STD02}/rules.toml"),
+        "[R1]",
+        "[R1]\nkept = { date = \"2026-02-15\", reason = \"still argued\" }",
+    );
+    assert_eq!(error_codes(&config, &tree), vec!["index_invalid"]);
 }
 
 #[test]

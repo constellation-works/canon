@@ -2,7 +2,7 @@
 type: guide
 summary: Subject index of canon's command reference pages, with shared command-line output and error behaviour.
 created_date: 2026-12-10
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # Command reference
@@ -29,9 +29,8 @@ For day-to-day use start with the [guide](../usage.md), or browse all documentat
 ## Writing rules
 
 - [Init](start.md): `canon init`.
-- [Lint](lint.md): `canon lint` for canons, adopter declarations, indexes, baselines and foresight answers.
+- [Lint](lint.md): `canon lint` for canons, adopter declarations, indexes and baselines.
 - [Amend](amend.md): `canon amend` (format 1 and format 2), including repairing a stale `INDEX.md`.
-- [Upkeep, health and foresight](upkeep.md): `canon upkeep`, `canon health` and `canon foresight`.
 - [Inbox](inbox.md): `canon gap`, `canon inbox`, importing from Scribe and the command backend protocol.
 
 ## Command-line behaviour
@@ -49,7 +48,7 @@ constellation CLI. A command that prints a table displays it on a terminal
 and tab-separated lines in a pipe. Commands whose human view is text write
 that text on a terminal and in a pipe alike, with no table or tab-separated
 rows: `check` without `--by-rule`, `sync --dry-run`, `resolve`,
-`health`, `upkeep`, `gap`, and the `inbox` commands that print one item.
+`gap`, and the `inbox` commands that print one item.
 `completions` prints a shell script, and `mcp` speaks the MCP protocol. The
 [output formats](../usage.md#looking-for-yourself) list in the guide says
 which view each command has. Every command writes only its result to stdout;

@@ -4,7 +4,7 @@
 //! payload (STD-02 R2).
 
 use canon_core::app::inbox::{Unresolved, timestamp};
-use canon_core::app::status::{self, Adopter, Outcome, Reading, Upkeep};
+use canon_core::app::status::{self, Adopter, Outcome, Reading};
 use canon_core::format::vendor::integrity::State;
 use canon_core::{AuditWarning, Error, Origin, Runtime};
 use clap::Args;
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use crate::output::{
     LintPayload, Output, PATHS_SHOWN, Payload, StatusAdopter, StatusBaseline, StatusInbox,
     StatusIntegrity, StatusLint, StatusOldest, StatusPayload, StatusPin, StatusScript,
-    StatusStandard, StatusUpkeep,
+    StatusStandard,
 };
 
 pub(super) const STATUS_EXAMPLES: &str = "\
@@ -74,7 +74,7 @@ pub(super) fn run<R>(
 }
 
 /// The app's outcome as the payload every output mode renders, with one
-/// notice: the commit, the lint, the adopters read and the upkeep.
+/// notice: the commit, the lint, the adopters read and the inbox.
 fn output(outcome: Outcome) -> Output {
     match outcome {
         Outcome::Read {
@@ -83,7 +83,6 @@ fn output(outcome: Outcome) -> Output {
             report,
             standards,
             adopters,
-            upkeep,
             inbox,
         } => {
             let dir = dir.display().to_string();
@@ -130,10 +129,9 @@ fn output(outcome: Outcome) -> Output {
                 .ok()
                 .and_then(|unresolved| super::inbox::shadowed_warning(unresolved.shadowed));
             let notice = format!(
-                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}; {}{}",
+                "{dir} at {commit}: {}; {read} adopter(s) read, {} unread; {}{}",
                 linted_phrase(&lint),
                 adopters.len() - read,
-                upkeep_phrase(&upkeep),
                 inbox_phrase(&inbox),
                 if read == 0 {
                     ""
@@ -154,13 +152,6 @@ fn output(outcome: Outcome) -> Output {
                     })
                     .collect(),
                 adopters,
-                upkeep: StatusUpkeep {
-                    every: upkeep.every,
-                    changes: upkeep.changes,
-                    due: upkeep.due(),
-                    since: upkeep.since,
-                    unknown: upkeep.unknown,
-                },
                 inbox: status_inbox(inbox),
             };
             let mut output = Output::new(Payload::Status(payload));
@@ -339,19 +330,6 @@ fn linted_phrase(lint: &StatusLint) -> String {
             "lint {} error(s), {} warning(s)",
             lint.error_count, lint.warning_count
         )
-    }
-}
-
-/// The upkeep as the notice says it.
-fn upkeep_phrase(upkeep: &Upkeep) -> String {
-    let Some(changes) = upkeep.changes else {
-        let why = upkeep.unknown.unwrap_or("not counted");
-        return format!("upkeep unknown ({why})");
-    };
-    match upkeep.every {
-        Some(every) if changes >= every => format!("upkeep due ({changes}/{every})"),
-        Some(every) => format!("upkeep not due ({changes}/{every})"),
-        None => format!("upkeep not configured ({changes} change(s))"),
     }
 }
 

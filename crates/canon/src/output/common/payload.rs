@@ -14,8 +14,6 @@ use crate::output::amend::AmendPayload;
 use crate::output::baseline::BaselinePayload;
 use crate::output::check::{CheckByRulePayload, CheckPayload};
 use crate::output::fetch::FetchPayload;
-use crate::output::foresight::ForesightPayload;
-use crate::output::health::HealthPayload;
 use crate::output::inbox::{InboxImportPayload, InboxListPayload};
 use crate::output::init::InitPayload;
 use crate::output::lint::LintPayload;
@@ -23,7 +21,6 @@ use crate::output::resolve::ResolvePayload;
 use crate::output::setup::SetupPayload;
 use crate::output::status::StatusPayload;
 use crate::output::sync::SyncPayload;
-use crate::output::upkeep::{UpkeepClosedPayload, UpkeepKeptPayload, UpkeepPayload};
 
 /// What a command produced, before rendering: the payload for stdout and
 /// the lines for stderr.
@@ -100,8 +97,6 @@ pub(crate) enum Payload {
     Fetch(FetchPayload),
     /// A sync of the vendored standards.
     Sync(SyncPayload),
-    /// The foresight questions and the canon's answers.
-    Foresight(ForesightPayload),
     /// An adopter's check.
     Check(CheckPayload),
     /// The findings of a repository, counted per rule.
@@ -116,16 +111,8 @@ pub(crate) enum Payload {
     Item(WireItem),
     /// A listing of the inbox.
     Inbox(InboxListPayload),
-    /// An upkeep pass's candidates.
-    Upkeep(UpkeepPayload),
-    /// A kept rule.
-    UpkeepKept(UpkeepKeptPayload),
-    /// A closed upkeep pass.
-    UpkeepClosed(UpkeepClosedPayload),
     /// What an import filed, found filed and skipped.
     Import(InboxImportPayload),
-    /// The health readings of a canon.
-    Health(HealthPayload),
     /// What setup installed, removed or left.
     Setup(SetupPayload),
 }

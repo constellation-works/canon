@@ -20,7 +20,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 - The mapping from parsed arguments to an app's `Command`, and from its `Outcome` to a payload.
 - Each command's human view (a table or detail text) and its JSON representation.
 - Surface-owned failures and the user-facing remedy printed for an error code.
-- The MCP server: 21 tools (every command except `setup`, `completions` and `mcp`), with stdio protocol handled by `cw-mcp`.
+- The MCP server: 16 tools (every command except `setup`, `completions` and `mcp`), with stdio protocol handled by `cw-mcp`.
 - CLI payload and error output through `cw-cli`'s sink, with `cw-cli` initializing logging separately outside the sink.
 
 ## Main modules
@@ -65,13 +65,11 @@ output/              Renders payloads and command views through the kit; imports
     render.rs        finish, emit and audit warnings through the sink
     error.rs         error and usage-error rendering
   completion.rs      `canon completions`: the kit's shell script, written verbatim to stdout
-  adopt.rs amend.rs fetch.rs foresight.rs init.rs lint.rs setup.rs status.rs sync.rs   each command's payload and its table or text
+  adopt.rs amend.rs fetch.rs init.rs lint.rs setup.rs status.rs sync.rs   each command's payload and its table or text
   check.rs           the check payload and its text view, and with --by-rule the counts per rule and bounded findings table
   resolve.rs         the resolve payload and its text view
   baseline.rs        the baseline payload: each entry the file holds and each one removed; its table
   inbox.rs           an inbox item and its detail text; a listing, its bad rows and its table (gap and inbox share them)
-  upkeep.rs          the upkeep payloads: a pass's candidates, a kept rule, a closed pass; their text views
-  health.rs          the health payload: each reading, available with its values or unavailable with its reason; its text view
 error.rs             Defines surface failures and remedies; imports no sibling modules.
 ```
 

@@ -4,7 +4,7 @@ reader: Maintainers, reviewers and agents filing canon feedback, triaging inbox 
 question: How do you file, draft, resolve and import canon inbox items, and how do you configure a command backend?
 summary: Command reference for canon gap, canon inbox, importing corrections from Scribe and configuring a command backend.
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-27
 ---
 
 # Inbox
@@ -222,7 +222,7 @@ Both configured `[inbox]` command backends and local Scribe CLI calls drain stdo
 What `canon` saves depends on the command that made the call:
 
 - **A command that writes** (`gap`, `inbox draft`, `inbox resolve`, `inbox import`, `amend --item`) saves the stderr it shortens, including from the backend reads it makes along the way.
-- **A command that only reads** (`inbox list`, `inbox show`, `status`, `health`, `upkeep` without a subcommand, and their MCP tools) saves no diagnostic. It creates, changes and locks nothing in the data directory, on failure too, and works when that directory is read-only (STD-01 R31). To see the whole output, run the backend command yourself.
+- **A command that only reads** (`inbox list`, `inbox show`, `status`, and their MCP tools) saves no diagnostic. It creates, changes and locks nothing in the data directory, on failure too, and works when that directory is read-only (STD-01 R31). To see the whole output, run the backend command yourself.
 
 When a command exits non-zero or ends by signal:
 

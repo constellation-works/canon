@@ -44,7 +44,7 @@ INBOX_ENV = [
 INBOX_TIMEOUT_SECONDS = 60
 # The canon commands that can start the inbox command, which alone calls Orbit; `amend` does so
 # only with `--item`. A canon command that starts to read or write the inbox belongs here.
-INBOX_COMMANDS = {"gap", "health", "inbox", "status", "upkeep"}
+INBOX_COMMANDS = {"gap", "inbox", "status"}
 # Where Orbit puts the socket to the host that started the backend. Orbit fixes the number and
 # names it in no variable.
 HOST_ROUTE_FD = 4

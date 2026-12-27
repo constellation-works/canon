@@ -211,20 +211,6 @@ impl Repository {
         Ok(tree)
     }
 
-    /// [`Repository::tree`], or an empty [`Tree`] when `path` is absent at
-    /// `commit`: [`Error::NotFound`] and [`Error::NotDirectory`] both mean
-    /// the commit holds no directory there.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] as [`Repository::tree`], except that absence is not one.
-    pub(crate) fn tree_or_empty(&self, commit: &str, path: &str) -> Result<Tree, Error> {
-        match self.tree(commit, path) {
-            Err(Error::NotFound { .. } | Error::NotDirectory { .. }) => Ok(Tree::default()),
-            other => other,
-        }
-    }
-
     /// The bytes of the file `path` at `commit`.
     ///
     /// # Errors
@@ -290,46 +276,6 @@ impl Repository {
             path = beside(base, &target).ok_or(Error::NotFound { path: path.clone() })?;
         }
         Err(Error::NotFound { path })
-    }
-
-    /// The last commit at or before `commit` that changed `path`, `None`
-    /// when none did.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `path` is not plain segments, the commit is unknown,
-    /// or `git` fails.
-    pub(crate) fn last_change(&self, commit: &str, path: &str) -> Result<Option<String>, Error> {
-        const CALL: &str = "log";
-        let git = self.git(CALL)?;
-        let commit = object(&git, commit)?;
-        let path = plain(path)?;
-        let rev = Rev::new(commit.as_str()).map_err(|err| translate(err, &path))?;
-        let reply = git
-            .run(
-                &log_options(Call::new(CALL))
-                    .flag("-1")
-                    .flag("--format=%H")
-                    .rev(&rev)
-                    .path(path.as_str()),
-            )
-            .map_err(|err| translate(err, &path))?;
-        if reply.stdout.iter().all(u8::is_ascii_whitespace) {
-            return Ok(None);
-        }
-        hex_id(&reply.stdout)
-            .map(Some)
-            .ok_or(Error::Unreadable { call: CALL })
-    }
-
-    /// Whether the repository is a shallow clone, whose history stops at
-    /// a graft, so a walk back may miss older commits.
-    ///
-    /// # Errors
-    ///
-    /// [`Error`] when `git` fails or prints neither `true` nor `false`.
-    pub(crate) fn is_shallow(&self) -> Result<bool, Error> {
-        shallow(&self.git("rev-parse")?)
     }
 
     /// A standard's git tree id, omitting the generated INDEX.md in format 2.

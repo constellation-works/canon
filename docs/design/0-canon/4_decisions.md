@@ -2,12 +2,12 @@
 title: "Decisions: canon"
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 status: Accepted
 feature: 0-canon
 type: design
 doc_role: decisions
-summary: "Decisions for canon: the tool ships a mechanism and questions, never a rulebook."
+summary: "Decisions for canon: the tool ships a mechanism, never a rulebook."
 ---
 
 # Decisions: canon
@@ -20,7 +20,8 @@ The five choices made at approval are in
 ## The tool ships a mechanism and questions, never a rulebook
 
 **Recorded:** 2026-11-29 · no task yet · the owner asked for the tool on this condition and
-approved the design the same day
+approved the design the same day · amended 2026-12-27: the question lists are gone
+([Upkeep, health and foresight are removed](#upkeep-health-and-foresight-are-removed))
 
 ### Context
 
@@ -36,15 +37,12 @@ the owner. A public tool could carry them as its defaults.
 ### Decision
 
 The tool carries no rule and proposes none. A new canon starts empty. The constellation canon
-is one owner's canon, published as an example of the format in use. What the tool does carry
-between owners is the foresight question lists
-([2_design.md §9](2_design.md#9-foresight-questions)): each asks what the owner has decided
-about a failure nobody can afford, and never states the answer. A rule copied from another
+is one owner's canon, published as an example of the format in use. A rule copied from another
 canon is allowed, and is marked `seeded` until local use replaces that origin.
 
 This governs later choices the design has not met: a request for default rules, starter
-standards, rule packs or a shared registry is answered by a question list or by `seeded`
-copying, never by rules inside the tool.
+standards, rule packs or a shared registry is answered by `seeded` copying, never by rules
+inside the tool.
 
 ### Consequences
 
@@ -54,8 +52,6 @@ copying, never by rules inside the tool.
   the first day, each from someone else's incident, which is the practice the system was built
   to avoid, and nothing would say when one stops applying.
 - Cost: a new user starts with an empty canon and gets value only after writing rules.
-- Cost: the question lists need writing and upkeep, and a poor question is skipped as easily
-  as a poor rule.
 
 ## A repository's files are read and written in the core
 
@@ -254,8 +250,7 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 
 ### Decision
 
-- One tool per leaf command, and `upkeep`, which runs on its own as well as through `keep`
-  and `close`. `canon mcp` is not a tool.
+- One tool per leaf command. `canon mcp` is not a tool.
 - `canon setup` is not a tool either. It writes the skill a harness loads into that
   harness's own user-scope directories, outside any working tree, so through MCP an agent
   would choose what its own harness loads: an escalation of its own configuration that
@@ -289,7 +284,7 @@ its registration. The kit's annotation is one bit: a tool reads, or it may write
 ### Consequences
 
 - A command added later needs its tool registration at once. Its parity cases are added
-  beside the others, or the coverage test fails. A planned command such as `health`
+  beside the others, or the coverage test fails. A planned command
   stays out of the registry until its command lands, with its cases joining then.
 - A new exception to the parameter rule is recorded here and in the test that derives the
   tool list.
@@ -579,7 +574,7 @@ holds, and `status` stays a reading that changes nothing.
 ### Context
 
 STD-03@3 §R32 says git automation MUST fetch the relevant refs before judging freshness against
-a remote. `status` (and `upkeep` and `health`, which share `locate`) reads each adopter's clone
+a remote. `status` reads each adopter's clone
 `<clones>/<name>` at `origin/<branch>`, or `origin/HEAD` with no branch, and reports each pin
 `current` or `behind` from that commit. Nothing fetched, and nothing said so: a remote that had
 moved read as `current`.
@@ -600,8 +595,7 @@ moved read as `current`.
 - A fetch that found the ref already current writes no reflog entry, so `fetched` is when the ref
   last moved, not when the clone last asked: it can be older than the last fetch, never newer.
 - `status` adds to its notice, when any adopter was read, that adopters are as of their clones'
-  last fetch. `upkeep` and `health` report no per-adopter freshness and read the same clones the
-  same way.
+  last fetch.
 - The deviation is listed in `canon.toml` against `STD-03@3 §R32`, with this entry as its
   decision.
 - Rejected: fetching in each clone before the reading. Rejected: the mtime of `.git/FETCH_HEAD`,
@@ -846,12 +840,10 @@ requiring a live Scribe process on a relay host.
 **Code anchors:** `crates/canon-store/src/store.rs` (`Store::try_hold`, `Hold`),
 `crates/canon-core/src/app/setup/flow.rs` (`LOCK`, `install`, `remove`, `recover`),
 `crates/canon-core/src/app/setup/recovery.rs` (`Decision::start`, `Decision::apply`, `recover`),
-`crates/canon-core/src/app/amend/canon.rs` (`open`, `open_for`, `lock_name`, `Canon`, `Canon::apply`, `Canon::write`),
+`crates/canon-core/src/app/amend/canon.rs` (`open_for`, `lock_name`, `Canon`, `Canon::apply`, `Canon::write`),
 `crates/canon-core/src/app/amend/mod.rs` (`apply`, `lock_name`),
 `crates/canon-core/src/app/amend/draft.rs` (`Draft::open`),
 `crates/canon-core/src/app/inbox/write.rs` (`write`),
-`crates/canon-core/src/app/upkeep/keep.rs` (`keep`),
-`crates/canon-core/src/app/upkeep/close.rs` (`close`),
 `crates/canon-core/src/worktree/lock.rs` (`Worktree::lock_key`)
 
 **Principles:** CP-1 and CP-4 over CP-2: serialize overlapping mutations with zero-wait,
@@ -930,14 +922,11 @@ transactions (`Store::write` / `store.db`).
     canonicalizes the canon root (`self.resolved()?`) and computes a 16-hex-digit 64-bit FNV-1a
     hash of its bytes (`<root>/amend-<16-hex>.lock`). Every spelling or symlink of one canon root
     maps to the same lock, while distinct canon roots map to independent lock keys. All holders
-    and contenders are the callers of `canon::open_for` (`amend/canon.rs:364`) and `canon::open`
-    (`amend/canon.rs:357`, which delegates to `open_for`):
+    and contenders are the callers of `canon::open_for` in `amend/canon.rs`:
     1. `amend::apply` (`amend/mod.rs:301`: `create`, `seed`, `edit`, `own::principle`, and
        format 2 flows via `Draft::open` at `amend/draft.rs:46`);
     2. `inbox::write` (`canon amend --item`, `app/inbox/write.rs:47`, which reads the drafted
-       item first and releases its snapshot before calling `amend::apply`);
-    3. `upkeep::keep` (`app/upkeep/keep.rs:35`, calling `open_canon`);
-    4. `upkeep::close` (`app/upkeep/close.rs:21`, calling `open_canon`).
+       item first and releases its snapshot before calling `amend::apply`).
   - **Stale index repair:** An `editorial` `canon amend` on a format 2 standard regenerates its
     stale `INDEX.md` and takes this gate through `amend::apply` (holder 1). The separate
     `canon reindex` command, also a holder of this gate, has been removed.
@@ -950,12 +939,11 @@ transactions (`Store::write` / `store.db`).
     `Canon._hold` (`canon.rs:61`) and protects re-reading `canon.toml` (`:387`), checking
     `expected` (`:415–422`), reading `HEAD` and its tree via `Repository::commit("HEAD")` and
     `repository.tree` (`:425–441`), scanning the canon working tree via `worktree.tree(&path)`
-    (`:442–446`), caller reads (`seed::source`, `renumber::citing`, `upkeep::close`'s history
-    queries), lint, `check_answers`, and the guarded working-tree writes and rollback
+    (`:442–446`), caller reads (`seed::source`, `renumber::citing`), lint, and the guarded working-tree writes and rollback
     (`Canon::apply` at `:124`, `Canon::write` at `:186`, `write_guarded` at `:221`,
     `Canon::rollback` at `:257`). None of these callers opens a `Store`
     write transaction while holding `Canon._hold`. `_hold` drops on any early `Err` inside
-    `open_for` / `open`, or when the owning `Canon` (or `Draft`, `draft.rs:27`) drops at the end
+    `open_for`, or when the owning `Canon` (or `Draft`, `draft.rs:27`) drops at the end
     of the flow.
 - **Why unrelated operations never wait on these gates.**
   1. Contenders on the same key pass `Duration::ZERO` and fail immediately with `concurrent_edit`
@@ -977,12 +965,11 @@ transactions (`Store::write` / `store.db`).
 
 ### Consequences
 
-- `setup` (`install` and `remove`) and `amend` (plus `upkeep keep`, `upkeep close`,
-  and `inbox amend --item`) satisfy STD-03@3 §R1 under its single-flight exception without
+- `setup` (`install` and `remove`) and `amend` (plus `amend --item`) satisfy STD-03@3 §R1 under its single-flight exception without
   blocking unrelated store or canon operations; `FR-0372` is closed.
 - Cost: a concurrent `canon setup` against another `canon setup` (even targeting a different
-  provider, since both share `<root>/setup.lock`) or a concurrent `amend` /
-  `upkeep keep` / `upkeep close` against the same resolved canon root fails immediately with
+  provider, since both share `<root>/setup.lock`) or a concurrent `amend`
+  against the same resolved canon root fails immediately with
   `concurrent_edit` until the active run completes, and must be retried. Any future caller that
   uses `Store::try_hold` must keep `Duration::ZERO`, separate from `store.db` transactions, and
   name its lock key and holders here.
@@ -1065,3 +1052,34 @@ core for no change in behaviour.
 
 - A new unit, and any unit being restructured, follows R58 to R61. A reviewer holds it to them.
 - A waiver ends for a unit when that unit is restructured.
+
+## Upkeep, health and foresight are removed
+
+**Recorded:** 2026-12-27 · an approved trim of what canon carries; canon is in maintenance mode
+
+**Code anchors:** `crates/canon-core/src/format/config.rs`; `crates/canon-core/src/format/index.rs`
+
+### Context
+
+`canon upkeep` computed candidates for retiring rules, `canon health` measured the canon, and
+`canon foresight` listed questions an owner answers in `foresight.toml`. They brought two format
+keys, two files, four lint codes and five MCP tools. No canon the tool knows of holds an answer,
+a kept rule or a closed pass.
+
+### Decision
+
+- The three commands, their MCP tools, the `foresight_*` lint codes and the upkeep reading of
+  `canon status` are removed. Nothing replaces them.
+- The `[canon.upkeep]` table and the `kept` key of `rules.toml` are no longer part of the format.
+  Both tables refuse unknown keys, so a leftover one is an error (`config_invalid`,
+  `index_invalid`) that names the key: a key the tool ignored would read as still in force.
+- A leftover `foresight.toml` or `UPKEEP.md` is the owner's own file, like any other at the
+  canon's root.
+- `foresight` stays an origin. It says why a rule exists, and rules already state it.
+
+### Consequences
+
+- An owner deletes the `[canon.upkeep]` table and any `kept` key before upgrading.
+- Cost: nothing computes which rules are unused, contested or overlapping. The owner finds them
+  by reading the canon, the inbox and `canon check --by-rule`.
+- The budget (`[canon.budget]`, `over_budget`) stays: it is a warning where a rule is added.

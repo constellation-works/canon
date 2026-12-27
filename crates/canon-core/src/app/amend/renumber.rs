@@ -21,7 +21,6 @@ use super::retire::RETIRED;
 use super::text::{changelog, standard};
 use super::{Amended, Error, Other};
 use crate::composition::Ctx;
-use crate::format::foresight::FILE as FORESIGHT;
 use crate::format::index::{self, Facts};
 use crate::format::{FileKind, cite, config, listing, part, retire, standard_id};
 use crate::git::Repository;
@@ -313,7 +312,7 @@ fn rewrite(
     rewrite_config(draft, &planned.until, &pins, map)
 }
 
-/// Rewrite unversioned citations across eligible Markdown and foresight files.
+/// Rewrite unversioned citations across eligible Markdown files.
 fn rewrite_prose(
     draft: &mut Draft,
     pins: &BTreeMap<String, String>,
@@ -329,7 +328,7 @@ fn rewrite_prose(
                 && !path.ends_with("/CHANGELOG.md")
                 && !path.ends_with(&format!("/{}", index::FILE))
                 && !path.ends_with(&format!("/{}", listing::FILE))
-                && (path.ends_with(".md") || path.as_str() == FORESIGHT)
+                && path.ends_with(".md")
         })
         .map(|(path, _)| path.clone())
         .collect();

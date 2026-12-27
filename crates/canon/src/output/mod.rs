@@ -18,8 +18,6 @@ mod check;
 mod common;
 mod completion;
 mod fetch;
-mod foresight;
-mod health;
 mod inbox;
 mod init;
 mod lint;
@@ -27,7 +25,6 @@ mod resolve;
 mod setup;
 mod status;
 mod sync;
-mod upkeep;
 
 pub(crate) use adopt::{AdoptListPayload, AdoptPayload, OfferedPayload};
 pub(crate) use amend::AmendPayload;
@@ -42,12 +39,6 @@ pub(crate) use common::render::{audit_warning, finish};
 pub(crate) use common::terminal::{decide, sink};
 pub(crate) use completion::completions;
 pub(crate) use fetch::FetchPayload;
-pub(crate) use foresight::ForesightPayload;
-pub(crate) use health::{
-    HealthAdopter, HealthAdopters, HealthAnswered, HealthChecks, HealthCount, HealthFiled,
-    HealthMonth, HealthOrigin, HealthPart, HealthPass, HealthPayload, HealthReading, HealthRepo,
-    HealthValue,
-};
 pub(crate) use inbox::{
     InboxBad, InboxDeferred, InboxImportPayload, InboxImported, InboxLinked, InboxListPayload,
     InboxSkipped, InboxUnnoted,
@@ -61,12 +52,8 @@ pub(crate) use resolve::{
 pub(crate) use setup::{SetupFile, SetupPayload, SetupProvider};
 pub(crate) use status::{
     PATHS_SHOWN, StatusAdopter, StatusBaseline, StatusInbox, StatusIntegrity, StatusLint,
-    StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard, StatusUpkeep,
+    StatusOldest, StatusPayload, StatusPin, StatusScript, StatusStandard,
 };
 pub(crate) use sync::{
     SyncChangelog, SyncDeviation, SyncPayload, SyncRetired, SyncRule, SyncScript, SyncStandard,
-};
-pub(crate) use upkeep::{
-    UpkeepCandidate, UpkeepClosedPayload, UpkeepKeptPayload, UpkeepKind, UpkeepPayload, UpkeepRule,
-    UpkeepUnread,
 };

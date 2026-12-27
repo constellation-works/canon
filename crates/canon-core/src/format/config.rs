@@ -10,7 +10,7 @@ mod one {
     use serde::de::IgnoredAny;
     use std::collections::BTreeMap;
 
-    use super::{Adopter, Budget, Upkeep};
+    use super::{Adopter, Budget};
 
     /// The whole file, both tables format 1.
     #[derive(Deserialize)]
@@ -62,8 +62,6 @@ mod one {
         /// Budget lines.
         #[serde(default)]
         budget: BTreeMap<String, Budget>,
-        /// The upkeep cadence.
-        upkeep: Option<Upkeep>,
         /// The adopters.
         #[serde(default)]
         adopter: Vec<Adopter>,
@@ -164,8 +162,6 @@ pub struct Canon {
     /// Live-rule lines per standard id.
     #[serde(default)]
     pub budget: BTreeMap<String, Budget>,
-    /// When an upkeep pass is due.
-    pub upkeep: Option<Upkeep>,
     /// The repositories that adopt the canon.
     #[serde(default)]
     pub adopter: Vec<Adopter>,
@@ -250,14 +246,6 @@ pub struct Renumbering {
 pub struct Budget {
     /// The number of live rules past which the tool warns.
     pub rules: u32,
-}
-
-/// `[canon.upkeep]`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Upkeep {
-    /// Normative changes between upkeep passes.
-    pub every: u32,
 }
 
 /// One `[[canon.adopter]]`.
@@ -451,10 +439,10 @@ impl Refusal {
     }
 }
 
-/// Parse `canon.toml` for a format 1 command such as `foresight list`. Read each table's format
-/// before its fields are parsed strictly, so a later format's new keys are
-/// reported as the format, not as unknown keys. `[canon]` is read first;
-/// `[adopt]`'s `format` may be absent, which means [`FORMAT`].
+/// Parse `canon.toml` in format 1. Read each table's format before its fields
+/// are parsed strictly, so a later format's new keys are reported as the
+/// format, not as unknown keys. `[canon]` is read first; `[adopt]`'s `format`
+/// may be absent, which means [`FORMAT`].
 ///
 /// # Errors
 ///

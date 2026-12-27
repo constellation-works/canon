@@ -142,7 +142,6 @@ pub(super) fn seed(
         entry.refs = vec![reference.clone()];
         entry.added = Stamp::Known(added.clone());
         entry.changed = None;
-        entry.kept = None;
         if entry.state == State::Retired {
             entry.retired = Some(added.clone());
         }

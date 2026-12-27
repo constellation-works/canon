@@ -416,8 +416,6 @@ amend:
 baseline: check fetch
 check: fetch lint resolve sync
 fetch:
-foresight:
-health: inbox status
 inbox: amend
 init:
 lint:
@@ -425,11 +423,9 @@ resolve: fetch
 setup:
 status: inbox lint sync
 sync: fetch
-upkeep: amend inbox status
 '
 
 FORMAT_SIBLING_IMPORTS='
-foresight: lint
 lint:
 vendor: lint
 '

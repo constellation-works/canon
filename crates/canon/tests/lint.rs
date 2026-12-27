@@ -697,6 +697,29 @@ fn a_format_two_record_is_checked_against_the_files_beside_it_in_both_modes() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
 
+/// Canon no longer reads the answers in `foresight.toml` or the passes in
+/// `UPKEEP.md`: a leftover one is not read, in both modes.
+#[test]
+fn leftover_foresight_and_upkeep_files_are_ignored_in_both_modes() {
+    let fx = Fixture::new();
+    let dir = fx.canon("canon");
+    std::fs::write(dir.join("standards/foresight.toml"), "not toml [\n").unwrap();
+    std::fs::write(dir.join("standards/UPKEEP.md"), "free text\n").unwrap();
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+
+    for args in [&["."][..], &[".", "--rev", "HEAD"]] {
+        let out = lint_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+}
+
 /// Canon once kept a certification ledger in `canon.certified/`. A leftover
 /// one is a directory like any other: neither its rows nor their faults are
 /// read, in both modes.

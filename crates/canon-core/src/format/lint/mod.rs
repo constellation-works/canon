@@ -777,13 +777,6 @@ fn entry_problems(entry: &Entry, version: Option<u32>) -> Vec<String> {
             "script {script:?} is not checks/<name>.sh or checks/<name>.py"
         ));
     }
-    if let Some(kept) = entry
-        .kept
-        .as_ref()
-        .filter(|kept| !date::is_date(&kept.date))
-    {
-        problems.push(format!("kept.date {:?} is not YYYY-MM-DD", kept.date));
-    }
     problems
 }
 

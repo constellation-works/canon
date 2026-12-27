@@ -24,14 +24,6 @@ use crate::format::{Tree, config, frontmatter, listing, principle, rule};
 /// A standard's files, by name, as lines.
 type Files = BTreeMap<String, Vec<String>>;
 
-#[cfg(test)]
-type WriteProbe = std::cell::Cell<Option<Box<dyn FnOnce()>>>;
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static BEFORE_WRITE: WriteProbe = const { std::cell::Cell::new(None) };
-}
-
 /// The standard a change names, as read.
 struct Standard {
     /// `STD-nn`.
@@ -272,12 +264,6 @@ pub(super) fn edit(
     }
     let verbatim = change.text.as_deref().filter(|_| op != Op::Editorial);
     let live = check_lint(&canon, &read, &after, verbatim)?;
-    #[cfg(test)]
-    BEFORE_WRITE.with(|slot| {
-        if let Some(probe) = slot.take() {
-            probe();
-        }
-    });
     let changed: Vec<canon::Write> = after
         .iter()
         .filter(|(name, content)| read.before.get(*name) != Some(*content))
@@ -289,7 +275,6 @@ pub(super) fn edit(
             )
         })
         .collect();
-    canon.check_answers()?;
     canon.write(&changed)?;
     let directory = canon.at(&read.directory);
     let mut follow_up = Vec::new();
@@ -917,7 +902,6 @@ fn record(
                 check: change.kind.ok_or("add needs kind")?,
                 partial: change.partial.unwrap_or(false),
                 script: change.script.clone(),
-                kept: None,
             },
         );
         return Ok(());
@@ -1003,9 +987,6 @@ fn check_lint(
         .filter(|problem| problem.severity == Severity::Error)
         .filter(|problem| problem.standard == read.id || (read.parts && !held.contains(problem)))
         .collect();
-    // A live foresight answer that cites a rule this change retires or
-    // merges away would leave the canon unlintable.
-    problems.extend(canon.broken_answers(&tree, &canon.declaration, &read.id));
     let main = after.get(&read.part.rules).map_or("", String::as_str);
     let defined: Vec<standard::Rule> = part_names(read)
         .iter()

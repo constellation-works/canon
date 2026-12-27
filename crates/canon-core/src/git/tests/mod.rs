@@ -3,10 +3,8 @@
 mod mirror;
 
 use cw_testkit::TempRoot;
-use std::ffi::OsString;
 
-use crate::format::Tree;
-use crate::git::{Error, Repository};
+use crate::git::Repository;
 
 /// The system's program directories, where the test finds `git`.
 const SEARCH_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
@@ -45,34 +43,6 @@ fn commit_all(temp: &TempRoot, dir: &std::path::Path) {
     );
 }
 
-#[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test sets up a repository with files and git; production code may not"
-)]
-fn a_tree_or_empty_is_empty_where_the_path_is_absent_and_reads_the_rest_as_tree_does() {
-    let temp = TempRoot::new("CANON").unwrap();
-    let dir = temp.path().join("repo");
-    std::fs::create_dir_all(dir.join("standards")).unwrap();
-    std::fs::write(dir.join("standards/a.md"), b"a\n").unwrap();
-    std::fs::write(dir.join("file"), b"f\n").unwrap();
-    commit_all(&temp, &dir);
-    let repository = Repository::new(dir, Some(OsString::from(SEARCH_PATH)));
-    let head = repository.commit("HEAD").unwrap();
-
-    let present = repository.tree_or_empty(&head, "standards").unwrap();
-    assert_eq!(present.text("a.md").as_deref(), Some("a\n"));
-    for path in ["missing", "file"] {
-        let tree = repository.tree_or_empty(&head, path).unwrap();
-        assert_eq!(tree, Tree::default(), "{path}");
-    }
-    let unknown = repository.tree_or_empty(&"0".repeat(40), "standards");
-    assert!(
-        matches!(unknown, Err(Error::RevUnknown { .. })),
-        "{unknown:?}"
-    );
-}
-
 #[cfg(unix)]
 #[test]
 #[expect(
@@ -80,7 +50,7 @@ fn a_tree_or_empty_is_empty_where_the_path_is_absent_and_reads_the_rest_as_tree_
     clippy::disallowed_types,
     reason = "a test sets up a repository with files and git; production code may not"
 )]
-fn every_history_read_states_its_output_options() {
+fn the_reflog_read_states_its_output_options() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let temp = TempRoot::new("CANON").unwrap();
@@ -115,21 +85,6 @@ fn every_history_read_states_its_output_options() {
     let repository = Repository::new(dir, Some(bin.into_os_string()));
 
     let head = repository.commit("HEAD").unwrap();
-    let time = repository.commit_time(&head).unwrap();
-    assert_eq!(repository.cited_messages(&head).unwrap().len(), 0);
-    assert_eq!(
-        repository.commits(&head, "file").unwrap(),
-        std::slice::from_ref(&head)
-    );
-    assert_eq!(repository.changed_at(&head, "file").unwrap(), Some(time));
-    assert_eq!(
-        repository.added_at(&head, "file", "R1").unwrap(),
-        Some(time)
-    );
-    assert_eq!(
-        repository.last_change(&head, "file").unwrap(),
-        Some(head.clone())
-    );
     assert!(repository.fetched("origin/main", &head).unwrap().is_some());
 
     let calls = std::fs::read_to_string(calls).unwrap();
@@ -137,7 +92,7 @@ fn every_history_read_states_its_output_options() {
         .lines()
         .filter(|call| call.split(' ').any(|word| matches!(word, "log" | "reflog")))
         .collect();
-    assert_eq!(reads.len(), 7, "one for each read above: {calls}");
+    assert_eq!(reads.len(), 1, "one for the read above: {calls}");
     for read in reads {
         for option in ["--no-show-signature", "--no-ext-diff", "--no-textconv"] {
             assert!(

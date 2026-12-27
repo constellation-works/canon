@@ -22,24 +22,11 @@ use support::CommandDeadline;
 use support::script::{copy_script, isolated_path};
 
 const APPS: &[&str] = &[
-    "adopt",
-    "amend",
-    "baseline",
-    "check",
-    "fetch",
-    "foresight",
-    "health",
-    "inbox",
-    "init",
-    "lint",
-    "resolve",
-    "setup",
-    "status",
-    "sync",
-    "upkeep",
+    "adopt", "amend", "baseline", "check", "fetch", "inbox", "init", "lint", "resolve", "setup",
+    "status", "sync",
 ];
 
-const FORMAT_SUBDOMAINS: &[&str] = &["foresight", "lint", "vendor"];
+const FORMAT_SUBDOMAINS: &[&str] = &["lint", "vendor"];
 
 /// Minimal three-crate workspace with every declared `app/` and `format/` subdomain
 /// and the copied dependency-direction and module-cycle scripts.
@@ -135,8 +122,8 @@ fn check_dependency_direction_passes_on_declared_app_and_format_edges() {
     )
     .unwrap();
     fs::write(
-        root.join("crates/canon-core/src/app/upkeep/mod.rs"),
-        "//! Upkeep.\npub(crate) use crate::app::amend::apply;\nuse super::{inbox, status};\npub fn exec() { cw_app::exec::<Stub>(); }\n",
+        root.join("crates/canon-core/src/app/status/mod.rs"),
+        "//! Status.\npub(crate) use crate::app::inbox::unresolved;\nuse super::{lint, sync};\npub fn exec() { cw_app::exec::<Stub>(); }\n",
     )
     .unwrap();
     fs::write(
@@ -150,7 +137,7 @@ fn check_dependency_direction_passes_on_declared_app_and_format_edges() {
     )
     .unwrap();
     fs::write(
-        root.join("crates/canon-core/src/format/foresight/mod.rs"),
+        root.join("crates/canon-core/src/format/vendor/mod.rs"),
         "use super::lint::Problem;\nuse super::date::is_date;\n",
     )
     .unwrap();
@@ -213,7 +200,7 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
 
     // 4. Aliases (direct alias and parent-module alias)
     fs::write(
-        root.join("crates/canon-core/src/app/foresight/list.rs"),
+        root.join("crates/canon-core/src/app/inbox/list.rs"),
         "use crate::app::fetch as f;\n",
     )
     .unwrap();
@@ -237,7 +224,7 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
     )
     .unwrap();
     fs::write(
-        root.join("crates/canon-core/src/format/foresight/mod.rs"),
+        root.join("crates/canon-core/src/format/lint/report.rs"),
         "pub use crate::format::vendor::Report;\n",
     )
     .unwrap();
@@ -257,11 +244,11 @@ fn check_dependency_direction_refuses_undeclared_imports_in_every_form() {
         "crates/canon-core/src/app/init/create.rs:2: `app/init` imports undeclared sibling `app::lint`",
         "crates/canon-core/src/app/resolve/read.rs:1: `app/resolve` references undeclared sibling `app::sync`",
         "crates/canon-core/src/app/lint/canon.rs:2: `app/lint` references undeclared sibling `app::status`",
-        "crates/canon-core/src/app/foresight/list.rs:1: `app/foresight` imports undeclared sibling `app::fetch`",
+        "crates/canon-core/src/app/inbox/list.rs:1: `app/inbox` imports undeclared sibling `app::fetch`",
         "crates/canon-core/src/app/setup/flow.rs:2: `app/setup` references undeclared sibling `app::sync`",
         "crates/canon-core/src/app/fetch/mod.rs:2: `app/fetch` imports undeclared sibling `app::sync`",
         "crates/canon-core/src/format/lint/mod.rs:1: `format/lint` imports undeclared sibling `format::vendor`",
-        "crates/canon-core/src/format/foresight/mod.rs:1: `format/foresight` imports undeclared sibling `format::vendor`",
+        "crates/canon-core/src/format/lint/report.rs:1: `format/lint` imports undeclared sibling `format::vendor`",
         "crates/canon-core/src/format/date.rs:1: `format/date` imports undeclared sibling `format::lint`",
     ] {
         assert!(
@@ -291,14 +278,14 @@ fn check_dependency_direction_refuses_wildcard_import_unlisted_and_stale_subdoma
     )
     .unwrap();
     // Stale declared app removed from disk.
-    fs::remove_dir_all(root.join("crates/canon-core/src/app/foresight")).unwrap();
+    fs::remove_dir_all(root.join("crates/canon-core/src/app/setup")).unwrap();
 
     let (code, stderr) = run_dependency_direction(&temp, &script);
     assert_eq!(code, Some(1), "{stderr}");
     for expected in [
         "crates/canon-core/src/app/adopt/declare.rs:1: `app/adopt` uses wildcard import of `app`",
         "app/extra: subdomain has no declared sibling-import row (STD-02 R61)",
-        "app/foresight: declared in sibling-import allowlist, but directory does not exist",
+        "app/setup: declared in sibling-import allowlist, but directory does not exist",
     ] {
         assert!(
             stderr.contains(expected),
@@ -343,8 +330,6 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         ("baseline", "sync"),
         ("check", "status"),
         ("fetch", "sync"),
-        ("foresight", "lint"),
-        ("health", "amend"),
         ("inbox", "status"),
         ("init", "fetch"),
         ("lint", "status"),
@@ -352,7 +337,6 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         ("setup", "fetch"),
         ("status", "fetch"),
         ("sync", "resolve"),
-        ("upkeep", "fetch"),
     ];
     assert_eq!(forbidden_apps.len(), APPS.len());
     for (app, forbidden) in forbidden_apps {
@@ -363,13 +347,10 @@ fn check_dependency_direction_refuses_an_undeclared_import_for_every_row() {
         .unwrap();
     }
 
-    // Every format subdomain row gets one undeclared sibling subdomain import.
-    let forbidden_format = [
-        ("foresight", "vendor"),
-        ("lint", "foresight"),
-        ("vendor", "foresight"),
-    ];
-    assert_eq!(forbidden_format.len(), FORMAT_SUBDOMAINS.len());
+    // `vendor` may import `lint`, the only other format subdomain, so `lint`
+    // is the one row with an undeclared sibling.
+    assert_eq!(FORMAT_SUBDOMAINS, ["lint", "vendor"]);
+    let forbidden_format = [("lint", "vendor")];
     for (subdomain, forbidden) in forbidden_format {
         fs::write(
             root.join(format!("crates/canon-core/src/format/{subdomain}/probe.rs")),

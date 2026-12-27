@@ -2,7 +2,7 @@
 title: "Vision: canon"
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-06
+updated_date: 2026-12-27
 status: Draft
 feature: 0-canon
 type: design
@@ -94,8 +94,8 @@ Four things, all on 2026-12-06:
   approval.
 - [2_design.md](2_design.md): [adopting](2_design.md#5-adopting),
   [deviations](2_design.md#62-deviations), [the inbox](2_design.md#7-learning-the-inbox),
-  [upkeep](2_design.md#8-upkeep-keeping-the-canon-small) and
-  [status and health](2_design.md#10-status-and-health).
+  [the budget](2_design.md#8-keeping-the-canon-small) and
+  [status](2_design.md#10-status).
 - [4_decisions.md](4_decisions.md)
 
 ## Task References

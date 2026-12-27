@@ -38,7 +38,7 @@ Run every command from the root of the canon's git checkout, the directory holdi
    | Retire a standard, recording where each rule and principle went | `retire-standard` |
    | Give standards new numbers, once in a canon's life | `renumber` |
 
-3. For `add`, set `origin` to where the rule came from and `kind` to how it is checked: `portable` only with a check script the canon ships, `local` when each adopter's CI enforces it, else `review`. A rule written to answer a foresight question has origin `foresight`.
+3. For `add`, set `origin` to where the rule came from and `kind` to how it is checked: `portable` only with a check script the canon ships, `local` when each adopter's CI enforces it, else `review`. A rule that guards against a failure nobody has had yet has origin `foresight`.
 4. Write `text` as one imperative rule, and `why` as the reason in one or two sentences, in the canon's own words. Never quote the owner or name a person: the approver is "the owner".
 5. Run `canon amend --input change.json` (`-` reads standard input; the MCP tool takes the object as `change`).
 6. Run `canon lint`, show the owner `git diff`, and commit only when they approve. Two normative changes before a commit share one version bump (`pending: true` in the result).

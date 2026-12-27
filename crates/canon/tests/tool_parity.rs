@@ -44,7 +44,7 @@ const NOT_TOOLS: [&str; 2] = ["setup", "completions"];
 const COMMITTED: &str = "2026-11-01T12:00:00Z";
 
 /// One success case per tool: its twin and its inputs.
-const ANSWERS: [(&str, Setup, Args); 22] = [
+const ANSWERS: [(&str, Setup, Args); 17] = [
     (
         "init",
         |fx| Ready::at(fx.elsewhere("new")),
@@ -64,43 +64,6 @@ const ANSWERS: [(&str, Setup, Args); 22] = [
         "status",
         |fx| Ready::at(canon(fx)),
         |ready| (json!({"dir": ready.dir()}), words(&["status", ready.dir()])),
-    ),
-    (
-        "upkeep",
-        |fx| Ready::at(canon(fx)),
-        |ready| (json!({"dir": ready.dir()}), words(&["upkeep", ready.dir()])),
-    ),
-    (
-        "upkeep_keep",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"rule": "STD-01 §R1", "reason": "still argued", "dir": ready.dir()}),
-                words(&[
-                    "upkeep",
-                    "keep",
-                    "STD-01 §R1",
-                    "--reason",
-                    "still argued",
-                    ready.dir(),
-                ]),
-            )
-        },
-    ),
-    (
-        "upkeep_close",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["upkeep", "close", ready.dir()]),
-            )
-        },
-    ),
-    (
-        "health",
-        |fx| Ready::at(canon(fx)),
-        |ready| (json!({"dir": ready.dir()}), words(&["health", ready.dir()])),
     ),
     ("adopt", adopting, |ready| {
         (
@@ -132,16 +95,6 @@ const ANSWERS: [(&str, Setup, Args); 22] = [
             words(&["sync", "--canon", ready.other(), "--dir", ready.dir()]),
         )
     }),
-    (
-        "foresight",
-        |fx| Ready::at(canon(fx)),
-        |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["foresight", ready.dir()]),
-            )
-        },
-    ),
     ("check", synced, |ready| {
         (
             json!({"canon": ready.other(), "dir": ready.dir()}),
@@ -216,7 +169,7 @@ const ANSWERS: [(&str, Setup, Args); 22] = [
 
 /// One refusal per tool: its twin, its inputs and the code it must give,
 /// each from the command's own logic, not from parsing its input.
-const REFUSALS: [(&str, Setup, Args, &str); 21] = [
+const REFUSALS: [(&str, Setup, Args, &str); 16] = [
     (
         "init",
         nothing,
@@ -238,40 +191,6 @@ const REFUSALS: [(&str, Setup, Args, &str); 21] = [
         "status",
         nothing,
         |ready| (json!({"dir": ready.dir()}), words(&["status", ready.dir()])),
-        "git_failed",
-    ),
-    (
-        "upkeep",
-        nothing,
-        |ready| (json!({"dir": ready.dir()}), words(&["upkeep", ready.dir()])),
-        "git_failed",
-    ),
-    (
-        "upkeep_keep",
-        nothing,
-        |ready| {
-            (
-                json!({"rule": "STD-01 §R1", "reason": "r", "dir": ready.dir()}),
-                words(&["upkeep", "keep", "STD-01 §R1", "--reason", "r", ready.dir()]),
-            )
-        },
-        "canon_not_found",
-    ),
-    (
-        "upkeep_close",
-        nothing,
-        |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["upkeep", "close", ready.dir()]),
-            )
-        },
-        "canon_not_found",
-    ),
-    (
-        "health",
-        nothing,
-        |ready| (json!({"dir": ready.dir()}), words(&["health", ready.dir()])),
         "git_failed",
     ),
     (
@@ -317,17 +236,6 @@ const REFUSALS: [(&str, Setup, Args, &str); 21] = [
             )
         },
         "adopt_not_declared",
-    ),
-    (
-        "foresight",
-        nothing,
-        |ready| {
-            (
-                json!({"dir": ready.dir()}),
-                words(&["foresight", ready.dir()]),
-            )
-        },
-        "canon_not_found",
     ),
     (
         "check",
@@ -960,7 +868,7 @@ fn no_scribe(fx: &Fixture) -> Ready {
 }
 
 #[test]
-fn each_tool_answers_group_1_of_4() {
+fn each_tool_answers_group_1_of_3() {
     // STD-01 R6, R10: the payload `--json` prints, and the same files, inbox
     // rows and audit lines afterwards.
     let payloads = answer_cases(&ANSWERS[..6]);
@@ -968,18 +876,13 @@ fn each_tool_answers_group_1_of_4() {
 }
 
 #[test]
-fn each_tool_answers_group_2_of_4() {
+fn each_tool_answers_group_2_of_3() {
     answer_cases(&ANSWERS[6..12]);
 }
 
 #[test]
-fn each_tool_answers_group_3_of_4() {
-    answer_cases(&ANSWERS[12..18]);
-}
-
-#[test]
-fn each_tool_answers_group_4_of_4() {
-    let payloads = answer_cases(&ANSWERS[18..22]);
+fn each_tool_answers_group_3_of_3() {
+    let payloads = answer_cases(&ANSWERS[12..17]);
     assert_eq!(
         payloads["inbox_import"]["filed"].as_array().unwrap().len(),
         1
@@ -1001,36 +904,31 @@ fn every_tool_has_an_answer_and_refusal_case() {
     assert_eq!(listed, covered, "a refusal case per listed tool");
     assert_eq!(
         ANSWERS.len(),
-        22,
+        17,
         "assign every success case to a test group"
     );
     assert_eq!(
         REFUSALS.len(),
-        21,
+        16,
         "assign every refusal case to a test group"
     );
 }
 
 #[test]
-fn each_tool_refuses_group_1_of_4() {
+fn each_tool_refuses_group_1_of_3() {
     // STD-01 R19: the code the command line reports, from the command's own
     // logic, with the same effects.
     refusal_cases(&REFUSALS[..6]);
 }
 
 #[test]
-fn each_tool_refuses_group_2_of_4() {
+fn each_tool_refuses_group_2_of_3() {
     refusal_cases(&REFUSALS[6..12]);
 }
 
 #[test]
-fn each_tool_refuses_group_3_of_4() {
-    refusal_cases(&REFUSALS[12..18]);
-}
-
-#[test]
-fn each_tool_refuses_group_4_of_4() {
-    refusal_cases(&REFUSALS[18..21]);
+fn each_tool_refuses_group_3_of_3() {
+    refusal_cases(&REFUSALS[12..16]);
 }
 
 #[test]

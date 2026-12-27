@@ -6,7 +6,7 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use super::{Tree, rule, standard_id, toml_error, toml_string as quoted, toml_value_error};
+use super::{rule, toml_error, toml_string as quoted, toml_value_error};
 
 /// The file a standard holds its index in.
 pub const FILE: &str = "rules.toml";
@@ -110,8 +110,6 @@ pub struct Entry {
     pub partial: bool,
     /// The script under `checks/` that enforces a portable rule.
     pub script: Option<String>,
-    /// The last upkeep pass kept it.
-    pub kept: Option<Kept>,
 }
 
 /// A rule's state.
@@ -132,7 +130,7 @@ pub enum Origin {
     Incident,
     /// The owner stated it.
     Direction,
-    /// It answers a foresight question.
+    /// It guards against a failure that has not happened here yet.
     Foresight,
     /// Copied from another canon.
     Seeded,
@@ -216,31 +214,6 @@ pub enum Unknown {
     /// `"unknown"`.
     #[serde(rename = "unknown")]
     Unknown,
-}
-
-/// An upkeep pass's decision to keep a rule.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Kept {
-    /// `YYYY-MM-DD`.
-    pub date: String,
-    /// Why it was kept.
-    pub reason: String,
-}
-
-/// Each standard's parsed index in the tree, keyed by `STD-nn`; an
-/// unparsable file counts as none, as lint reports it.
-pub(crate) fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
-    tree.files
-        .keys()
-        .filter_map(|path| {
-            let (directory, file) = path.split_once('/')?;
-            (file == "rules.toml").then_some(())?;
-            let id = standard_id(directory)?;
-            let parsed = parse(&tree.text(path)?).ok()?;
-            Some((id, parsed))
-        })
-        .collect()
 }
 
 /// Whether `name` is a non-hidden check script's file name, `<name>.sh` or
@@ -528,16 +501,6 @@ fn table(number: u32, entry: &Entry) -> String {
     }
     if let Some(script) = &entry.script {
         line("script", quoted(script));
-    }
-    if let Some(kept) = &entry.kept {
-        line(
-            "kept",
-            format!(
-                "{{ date = {}, reason = {} }}",
-                quoted(&kept.date),
-                quoted(&kept.reason)
-            ),
-        );
     }
     out
 }

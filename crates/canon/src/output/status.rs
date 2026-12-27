@@ -22,8 +22,6 @@ pub(crate) struct StatusPayload {
     pub(crate) standards: Vec<StatusStandard>,
     /// Each declared adopter, in declaration order.
     pub(crate) adopters: Vec<StatusAdopter>,
-    /// Whether an upkeep pass is due.
-    pub(crate) upkeep: StatusUpkeep,
     /// The canon's unresolved inbox items.
     pub(crate) inbox: StatusInbox,
 }
@@ -162,23 +160,6 @@ pub(crate) struct StatusIntegrity {
     pub(crate) paths: Vec<String>,
     /// How many more paths fail than are listed.
     pub(crate) paths_omitted: usize,
-}
-
-/// Whether an upkeep pass is due.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct StatusUpkeep {
-    /// The normative changes between passes; `null` when not configured.
-    pub(crate) every: Option<u32>,
-    /// The normative changes since the last pass; `null` when they cannot
-    /// be counted.
-    pub(crate) changes: Option<u32>,
-    /// Whether a pass is due; `null` when not configured or not counted.
-    pub(crate) due: Option<bool>,
-    /// The commit of the last pass; `null` when there was none.
-    pub(crate) since: Option<String>,
-    /// Why the changes cannot be counted: `shallow_clone`; `null` when
-    /// they are.
-    pub(crate) unknown: Option<&'static str>,
 }
 
 /// The canon's unresolved inbox items (open and drafted), by kind.

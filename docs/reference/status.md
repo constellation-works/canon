@@ -1,15 +1,15 @@
 ---
 type: guide
-summary: Command reference for canon status, its offline audit of adopter pins, integrity, upkeep cadence and inbox counts.
-reader: "Someone maintaining a canon who audits adopter pins, integrity, upkeep cadence or inbox backlog"
-question: "How does canon status audit adopter pins, offline integrity, upkeep cadence and inbox counts?"
+summary: Command reference for canon status, its offline audit of adopter pins, integrity and inbox counts.
+reader: "Someone maintaining a canon who audits adopter pins, integrity or inbox backlog"
+question: "How does canon status audit adopter pins, offline integrity and inbox counts?"
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-27
 ---
 
 # Status
 
-Run `canon status` in a canon repository to read the canon at one commit and audit every declared adopter's pins, integrity, upkeep cadence and inbox backlog offline.
+Run `canon status` in a canon repository to read the canon at one commit and audit every declared adopter's pins, integrity and inbox backlog offline.
 
 ## Contents
 
@@ -18,7 +18,7 @@ Run `canon status` in a canon repository to read the canon at one commit and aud
 - [Auditing unpublished pins](#auditing-unpublished-pins)
 - [Check scripts and baselines](#check-scripts-and-baselines)
 - [Offline integrity and managed-block checks](#offline-integrity-and-managed-block-checks)
-- [Upkeep cadence and inbox counts](#upkeep-cadence-and-inbox-counts)
+- [Inbox counts](#inbox-counts)
 - [Output, unread reasons and refusal codes](#output-unread-reasons-and-refusal-codes)
 
 ## Reading canon and adopter status
@@ -105,11 +105,7 @@ Two checks are stricter than `check.sh`: git objects cannot follow links, so a s
 
 `block` reports whether the instruction file (following symlinks inside the repository and reading raw bytes) holds the managed block as the vendored `check.sh` reads it: using that script's markers (current markers, or the umbrella's in older scripts), from the first begin line to the first end line after it. Newer generated scripts also bind those block bytes to the digest embedded in `check.sh`; older scripts check markers only.
 
-## Upkeep cadence and inbox counts
-
-`upkeep` reports `{"every", "changes", "due", "since", "unknown"}`. `since` is the last commit touching `<path>/UPKEEP.md` (deleting it counts as a pass), and `changes` sums each standard's version bumps since then — a standard added since counts its full version, and with no prior commit every version counts.
-
-A pass is `due` once `changes` reaches `[canon.upkeep] every`; without `[canon.upkeep]`, `every` and `due` are `null`. In a shallow clone, history stops at the graft, so `changes` and `due` are `null` and `unknown` is `"shallow_clone"`.
+## Inbox counts
 
 `inbox` reports `{"gap", "miss", "correction", "oldest", "bad", "error"}`: the canon's unresolved items ([Inbox](inbox.md): open and drafted) by kind, the first filed item in `oldest` (`{"id", "kind", "filed"}`, or `null` when none), and isolated bad rows across any canon in `bad`, from the built-in store or configured command.
 
@@ -117,7 +113,7 @@ With the built-in store, a missing store reads as empty and is not created. If t
 
 ## Output, unread reasons and refusal codes
 
-In table and auto modes, `status` prints one row per adopter and pin with columns `ADOPTER`, `STANDARD`, `PINNED`, `CANON`, `DISTANCE`, `INTEGRITY`, `BLOCK` and `PUBLISHED`. The notice on stderr summarizes the commit, lint counts, adopters read and unread, upkeep status and unresolved inbox items.
+In table and auto modes, `status` prints one row per adopter and pin with columns `ADOPTER`, `STANDARD`, `PINNED`, `CANON`, `DISTANCE`, `INTEGRITY`, `BLOCK` and `PUBLISHED`. The notice on stderr summarizes the commit, lint counts, adopters read and unread, and unresolved inbox items.
 
 With `--json`, the top-level object contains:
 
@@ -128,7 +124,6 @@ With `--json`, the top-level object contains:
 | `lint` | `{"ok", "error_count", "warning_count"}`; run `canon lint --rev` to list problems |
 | `standards` | Array of `{"id", "version", "tree"}` |
 | `adopters` | Array of adopter objects (fields below) |
-| `upkeep` | `{"every", "changes", "due", "since", "unknown"}` |
 | `inbox` | `{"gap", "miss", "correction", "oldest", "bad", "error"}` |
 
 Each entry in `adopters` contains:

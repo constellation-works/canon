@@ -4,12 +4,12 @@ summary: How canon is used day to day — what to ask your agents for, the few c
 reader: "Someone using canon day to day with coding agents"
 question: "What do you ask agents to do with canon, which commands do you run yourself, and where do rule decisions come back to you?"
 created_date: 2026-11-22
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # Using canon
 
-Ask your agents to adopt standards, sync new versions, run checks, and file rule gaps; run `status`, `health`, and `inbox list` when you want a direct look, and decide rule changes, upkeep, and deviations when they come back to you.
+Ask your agents to adopt standards, sync new versions, run checks, and file rule gaps; run `status` and `inbox list` when you want a direct look, and decide rule changes and deviations when they come back to you.
 
 Canon keeps your engineering standards in one git repository (a *canon*) and copies pinned versions into each *adopting repository* (or *adopter*). For all documentation by subject, start at [canon documentation](README.md). Every command, flag, refusal code, and output field is in the [command reference](reference/README.md), and `canon <command> --help` prints the same for one command.
 
@@ -35,7 +35,6 @@ Canon keeps your engineering standards in one git repository (a *canon*) and cop
 | How many findings a repository has, per rule | "audit orbit" | `canon check --by-rule` |
 | The baseline lowered to what is left, or one deviated rule's findings recorded | "lower orbit's baseline", "baseline STD-02 §R5 in orbit" | `canon baseline`, or `canon baseline --admit 'STD-02 §R5'` |
 | CI to refuse a baseline raised by a change | "ratchet the baseline in CI" | `canon check --base <rev>` |
-| Whether the canon still earns its keep | "canon health and upkeep" | `canon health`, `canon upkeep` |
 
 ## Where decisions come back to you
 
@@ -57,23 +56,7 @@ A new version is pinned nowhere until an adopting repository syncs to it.
 
 ### Keeping or retiring a rule
 
-`canon upkeep` lists rules due for review. Pass `--clones <dir>` to include checks that read your local adopter clones.
-
-```sh
-canon upkeep
-```
-
-Each candidate falls into one of five kinds:
-
-| Kind | Rules listed |
-| --- | --- |
-| `unused` | `review` rules with no signal since the last upkeep pass |
-| `unproven` | `seeded` or `unrecorded` rules with no signal ever |
-| `contested` | Rules with deviations in two or more adopters, or two or more `open` or `drafted` gaps |
-| `overlapping` | Pairs of live rules that overlap in wording or are cited together in commit messages |
-| `missed` | `review` rules with one or more non-rejected misses filed since the last pass |
-
-Decide each candidate, then have an agent record it with `canon upkeep keep '<rule>' --reason '<why>'` or retire it through `canon amend`. Close the pass with `canon upkeep close`.
+Canon proposes no rule for removal. When a rule no longer helps, or two overlap, ask an agent to `retire` or `merge` it with `canon amend`; `canon inbox list` and `canon check --by-rule` show what has been filed and found per rule.
 
 ### Deviating in one repository
 
@@ -85,7 +68,6 @@ Run these commands directly (none writes to your repository; `check --by-rule` r
 
 ```sh
 canon status --clones ..
-canon health
 canon check --by-rule
 canon inbox list --all
 ```
@@ -93,7 +75,6 @@ canon inbox list --all
 | Command | What it shows |
 | --- | --- |
 | `status` | Each adopter's pinned standards, versions, and drift, the check scripts that differ from the canon's, and the total its `canon.baseline` records per rule. Reads local clones offline without fetching or asking a URL; `--json` gives each adopter's `ref` and `fetched` time (`null` when unknown). |
-| `health` | Each standard's rule count against its budget, how many rules a script checks, inbox readings, and (with `--clones`) adopter gate coverage. |
 | `check --by-rule` | Runs the repository's checks and counts the findings per rule: how many, in how many files, and how many `canon.baseline` tolerates. Findings never make it fail; `--json` lists them. |
 | `inbox list` | Gaps, misses, and corrections waiting to become canon changes. |
 
@@ -108,7 +89,7 @@ Add `--json` to any of these commands for scripting or to paste structured outpu
 The output format comes from `--format`, or from `--json` (the same as `--format json`). When neither is given it comes from `CANON_FORMAT`, and failing that it is `auto`.
 
 - Most commands print a table. `auto` aligns it under a header row when stdout is a terminal, and prints tab-separated lines when stdout is piped. `table` prints the aligned form wherever stdout goes. A table with no records prints nothing, not even the header row.
-- `check` without `--by-rule`, `sync --dry-run`, `resolve`, `health`, `upkeep`, `gap` and the `inbox` commands that print one item write text instead. It is the same under `auto` and `table`, with no header row and no tab-separated rows.
+- `check` without `--by-rule`, `sync --dry-run`, `resolve`, `gap` and the `inbox` commands that print one item write text instead. It is the same under `auto` and `table`, with no header row and no tab-separated rows.
 - `json` prints one JSON document for all of these.
 - `canon completions <shell>` prints its script and `canon mcp` speaks the MCP protocol, whatever the format.
 

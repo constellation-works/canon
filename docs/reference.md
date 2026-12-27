@@ -2,7 +2,7 @@
 type: guide
 summary: Where each section of the split command reference now lives under docs/reference/.
 created_date: 2026-11-22
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # canon command reference
@@ -32,18 +32,6 @@ Moved to [Amend — Amend](reference/amend.md#amend).
 ### In a format 2 canon
 
 Moved to [Amend — In a format 2 canon](reference/amend.md#in-a-format-2-canon).
-
-## Foresight
-
-Moved to [Upkeep, health and foresight — Foresight](reference/upkeep.md#foresight).
-
-## Upkeep
-
-Moved to [Upkeep, health and foresight — Upkeep](reference/upkeep.md#upkeep).
-
-## Health
-
-Moved to [Upkeep, health and foresight — Health](reference/upkeep.md#health).
 
 ## Adopt
 

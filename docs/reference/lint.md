@@ -1,10 +1,10 @@
 ---
 type: guide
-summary: Command reference for canon lint, checking a canon, adopter declaration, generated index, baseline and foresight answers.
+summary: Command reference for canon lint, checking a canon, adopter declaration, generated index and baseline.
 reader: "Someone writing a canon, or keeping an adopter's canon.toml in order"
 question: "How do I check that a canon or an adopter's declaration follows the format, and what does each row of the report mean?"
 created_date: 2026-12-10
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # Lint
@@ -29,7 +29,7 @@ Each row is one problem, with four columns:
 
 | Column | What it holds |
 |---|---|
-| `STANDARD` | The standard the problem is in, `canon` for the declaration, or a file name such as `foresight.toml` |
+| `STANDARD` | The standard the problem is in, `canon` for the declaration, or a file name such as `vocabulary.toml` |
 | `SEVERITY` | `error`, `warning` or `note` |
 | `CODE` | A stable code from [format.md §8](../format.md#8-lint-codes) or [§9.9](../format.md#99-lint-codes-added) |
 | `MESSAGE` | One line naming the file and what is wrong |
@@ -56,7 +56,6 @@ the repository has them:
 | What | When | Reported under |
 |---|---|---|
 | `vocabulary.toml`, `principles/`, each standard's subgroups and `INDEX.md`, and where retired ids are forwarded | The canon is format 2 | The standard or file the problem is in |
-| `foresight.toml`, beside the standards | The canon has one | `foresight.toml` |
 | The `[adopt]` declaration | `canon.toml` has `[adopt]` | `adopt` |
 | The files beside a format 2 `[adopt]` record | The record is format 2 | `adopt` |
 
@@ -78,18 +77,6 @@ A format 2 record is also checked against the files beside it:
   ([format.md §9.7](../format.md#97-adopt));
 - `canon.baseline`, for a malformed line, a repeated key and a rule with no deviation
   ([format.md §7.1](../format.md#71-canonbaseline)).
-
-### `foresight.toml`
-
-A canon's foresight answers live in `foresight.toml`, beside its standards
-([format.md §6.1](../format.md#61-foresighttoml)). `lint` reports its problems under the
-standard `foresight.toml`:
-
-| Code | Cause |
-|---|---|
-| `foresight_invalid` | The file is malformed, is not UTF-8, or is a directory or a link rather than a regular file |
-| `foresight_rule_unknown` | A `rule` answer names a rule the canon lacks |
-| `foresight_rule_retired` | A `rule` answer names a retired rule |
 
 ### A stale `INDEX.md`
 

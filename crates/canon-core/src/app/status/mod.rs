@@ -4,7 +4,7 @@
 //! [`exec`] forwards to the kit's chokepoint, [`cw_app::exec`], like every
 //! app's. The one flow is `read.rs`, which reads the canon and each
 //! adopter's clone from git objects; `rule.rs` decides the pins' distance
-//! and the upkeep count from what it read.
+//! from what it read.
 
 mod read;
 mod rule;
@@ -21,9 +21,6 @@ use crate::format::lint::{Problem, Report};
 use crate::format::vendor::distance::Distance;
 use crate::format::vendor::integrity::Integrity;
 use crate::format::vendor::report::Script;
-
-pub(crate) use read::{Located, UPKEEP, declaration, lint_at, locate, upkeep};
-pub(crate) use rule::changes;
 
 /// What the `status` app can be asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,33 +214,6 @@ pub struct Adopter {
     pub reading: Reading,
 }
 
-/// Whether an upkeep pass is due (design §8.2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Upkeep {
-    /// The normative changes between passes; `None` when no
-    /// `[canon.upkeep]` is declared.
-    pub every: Option<u32>,
-    /// The normative changes since the last pass; `None` when they cannot
-    /// be counted.
-    pub changes: Option<u32>,
-    /// The last commit that changed `UPKEEP.md`, the last pass.
-    pub since: Option<String>,
-    /// Why the changes cannot be counted: `shallow_clone`, a history that
-    /// stops at a graft.
-    pub unknown: Option<&'static str>,
-}
-
-impl Upkeep {
-    /// Whether a pass is due; `None` when none is configured or the
-    /// changes cannot be counted.
-    #[must_use]
-    pub fn due(&self) -> Option<bool> {
-        self.every
-            .zip(self.changes)
-            .map(|(every, changes)| changes >= every)
-    }
-}
-
 /// What a `status` command produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -259,8 +229,6 @@ pub enum Outcome {
         standards: Vec<Standard>,
         /// Each declared adopter, in declaration order.
         adopters: Vec<Adopter>,
-        /// Whether an upkeep pass is due.
-        upkeep: Upkeep,
         /// The canon's unresolved inbox items, or the store's error code
         /// when the inbox could not be read.
         inbox: Result<Unresolved, &'static str>,

@@ -38,7 +38,7 @@ const GROUPS: &[Group<'_>] = &[
     },
     Group {
         heading: "Canon",
-        commands: &["lint", "status", "amend", "foresight", "upkeep", "health"],
+        commands: &["lint", "status", "amend"],
     },
     Group {
         heading: "Vendor",
