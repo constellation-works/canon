@@ -10,7 +10,7 @@ mod one {
     use serde::de::IgnoredAny;
     use std::collections::BTreeMap;
 
-    use super::{Adopter, Budget};
+    use super::{Adopter, Budget, Unused};
 
     /// The whole file, both tables format 1.
     #[derive(Deserialize)]
@@ -62,6 +62,8 @@ mod one {
         /// Budget lines.
         #[serde(default)]
         budget: BTreeMap<String, Budget>,
+        /// No longer used.
+        upkeep: Option<Unused>,
         /// The adopters.
         #[serde(default)]
         adopter: Vec<Adopter>,
@@ -119,7 +121,7 @@ mod one {
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use super::toml_error;
+use super::{Unused, toml_error};
 
 /// The original format, used when an adopter omits its format and when starting a new canon.
 pub const FORMAT: u32 = 1;
@@ -162,6 +164,8 @@ pub struct Canon {
     /// Live-rule lines per standard id.
     #[serde(default)]
     pub budget: BTreeMap<String, Budget>,
+    /// `[canon.upkeep]`, no longer used; the release after 0.2.0 refuses it.
+    pub upkeep: Option<Unused>,
     /// The repositories that adopt the canon.
     #[serde(default)]
     pub adopter: Vec<Adopter>,

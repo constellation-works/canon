@@ -4,7 +4,7 @@ summary: Command reference for canon adopt, canon fetch and canon sync, declarin
 reader: "Someone adding, updating or removing canon standards in an adopting repository"
 question: "How do you declare adopted standards, mirror a canon, and vendor pinned copies into your repository?"
 created_date: 2026-12-10
-updated_date: 2026-12-24
+updated_date: 2026-12-27
 ---
 
 # Adopt, fetch and sync
@@ -251,7 +251,7 @@ It prints text in two groups. **Needs a decision** has one line for each of thes
 
 A rule and a deviation from it are separate decisions, so such a rule can have two lines. A deviation from a rule of a retired standard has no line of its own; the standard's line says where the rule went. **Comes along** gives a count and the lines for the rest: each vendored standard (the version it moves from and to, or that it is newly vendored), each changelog entry between the old and new pins, new and changed rules that a script checks, those that do not apply here, editorial changes, retired rules, check scripts added, changed or removed, and the files written and removed. The files are those under `[adopt] path`; the managed block and, when a retired standard is removed, `canon.toml` are edited besides.
 
-A rule *applies here* as in [`canon resolve`](resolve.md): in format 2, the standard's common part and the rule's own part are active or deprecated, match the profile in effect and are not declined. In format 1 every rule applies. A script *fully checks* a rule whose `check` in `rules.toml` is `portable` when its `script` is a `checks/<name>.sh` or `checks/<name>.py` file the canon holds. In format 1, a portable rule whose script does not meet that needs a decision, as a rule with no script does. In format 2, a live rule of a part that applies here with such a script makes the canon refused as `canon_invalid` before the preview. A `local` rule needs a decision even when it is not `partial`, because the gate is your repository's own.
+A rule *applies here* as in [`canon resolve`](resolve.md): in format 2, the standard's common part and the rule's own part are active or deprecated, match the profile in effect and are not declined. In format 1 every rule applies. A script *fully checks* a rule whose `check` in `rules.toml` is `portable` when its `script` is a `checks/<name>.sh` or `checks/<name>.py` file the canon holds. In format 1, a portable rule whose script does not meet that needs a decision, as a rule with no script does. In format 2, a live rule of a part that applies here with such a script makes the canon refused as `canon_invalid` before the preview. A `local` rule needs a decision even when it is not `partial`, because the gate is your repository's own. In format 1 a script whose name starts with a dot checks nothing, because the generated `check.sh` finds scripts by a glob that skips it; format 2 lists each script by its path.
 
 The rules come from comparing the vendored copy's `rules.toml` and rule text with the new ones, each rule once:
 

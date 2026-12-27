@@ -79,6 +79,8 @@ Because this audit reads local refs as of the canon repository's last fetch and 
 
 Each adopter with `published: false` prints a stderr warning naming the commit and shows `no` in the `PUBLISHED` column. The Orbit plugin's `canon.status` lists these adopters under `unpublished`.
 
+`status --report <DIR>` once wrote pages. 0.2.0 still accepts the flag, ignores it and says so on stderr; the next release refuses it. Build pages from `--json`.
+
 ## Check scripts and baselines
 
 For each adopter it reads, `status` also shows the code the adopter would run and the debt it has recorded, from git objects, without running the adopter's scripts:

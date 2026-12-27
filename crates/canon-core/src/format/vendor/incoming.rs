@@ -342,7 +342,7 @@ fn rules(tree: &Tree, directory: &str, id: &str, applying: &Applying) -> BTreeMa
             let entry = facts
                 .get(&bullet.number)
                 .cloned()
-                .map(|entry| relied_on(entry, tree, directory));
+                .map(|entry| relied_on(entry, tree, directory, applying));
             let live = entry
                 .as_ref()
                 .map_or(!bullet.retired, |entry| entry.state == State::Live);
@@ -359,14 +359,15 @@ fn rules(tree: &Tree, directory: &str, id: &str, applying: &Applying) -> BTreeMa
 }
 
 /// The facts of a rule, with its portable script dropped when `tree` does not
-/// hold that script beneath `directory`: the rule then names no check that can
-/// be relied on, as a rule with no script does.
-fn relied_on(mut entry: Entry, tree: &Tree, directory: &str) -> Entry {
+/// hold that script beneath `directory`, or format 1's `check.sh` skips its
+/// name: the rule then names no check that can be relied on, as a rule with no
+/// script does.
+fn relied_on(mut entry: Entry, tree: &Tree, directory: &str, applying: &Applying) -> Entry {
     let unheld = entry.check == Check::Portable
-        && entry
-            .script
-            .as_deref()
-            .is_some_and(|script| !holds_script(tree, directory, script));
+        && entry.script.as_deref().is_some_and(|script| {
+            !holds_script(tree, directory, script)
+                || (matches!(applying, Applying::Every) && index::is_hidden_script(script))
+        });
     if unheld {
         entry.script = None;
     }

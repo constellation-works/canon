@@ -85,11 +85,12 @@ silently.
 | `path` | string | no, default `"docs/standards"` | The directory holding the standards: relative, with no empty, `.`, `..` or `.git` segment (`.git` in any case) and no control character |
 | `retired` | array of tables | no | Standard ids that are never reused: `{ id = "STD-10", into = "STD-11" }`; `into` is optional |
 
-Two more tables are optional. A live rule is one that is not retired (section 3.2).
+Three more tables are accepted. A live rule is one that is not retired (section 3.2).
 
 | Table | Holds |
 |---|---|
 | `[canon.budget]` | A map from a standard id to `{ rules = <n> }`: the number of live rules past which `amend` and `lint` warn (`over_budget`). It never refuses |
+| `[canon.upkeep]` | Nothing: no longer used. It is accepted and ignored with the warning `key_retired`; the release after 0.2.0 refuses it. The same holds for a `kept` key in `rules.toml` |
 | `[[canon.adopter]]` | The repositories that adopt the canon, each with `name` (required), `url` (required) and `branch` (optional). `status` reads them; nothing else depends on the list |
 
 ### 2.2 `[adopt]`
@@ -279,7 +280,7 @@ check = "review"
 | `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry and holds no control character |
 | `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it (below) |
 | `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
-| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py`, with no control character |
+| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py`, with no control character; in format 1 `<name>` does not start with a dot |
 
 | `check` | What enforces the rule |
 |---|---|
@@ -342,7 +343,7 @@ refused as `invalid_input`, and `op: change` is the versioned route.
 ## 5. `checks/`
 
 A standard MAY hold `checks/`, holding only scripts in one of two languages: POSIX `sh`, named
-`<name>.sh`, and Python 3, named `<name>.py`. Any other name under `checks/` is `layout_extra`.
+`<name>.sh`, and Python 3, named `<name>.py`. In format 1 `<name>` does not start with a dot, because `check.sh` would not find the script. Any other name under `checks/` is `layout_extra`.
 Each script is named by the `script` of at least one rule. A script:
 
 - is one file and loads only its own language's standard library: `sh` and the utilities POSIX
@@ -663,6 +664,7 @@ Section 9.9 lists the codes format 2 adds.
 | `script_missing` | error | A `portable` rule's `script` does not exist under `checks/` |
 | `script_unused` | error | A script under `checks/` is named by no rule |
 | `ref_unstated` | error | A `refs` value does not appear in the rule's `why.md` entry |
+| `key_retired` | warning | `canon.toml` holds `[canon.upkeep]`, or a rule's table in `rules.toml` holds `kept`: Canon no longer uses the key and ignores it (2.1) |
 | `over_budget` | warning | A standard has more live rules than its `[canon.budget]` line |
 | `standard_invalid` | error | An id in `[adopt] standards` or a key of `[adopt.binds]` is not `STD-nn` |
 | `standard_duplicate` | error | `[adopt] standards` lists an id twice |

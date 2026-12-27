@@ -748,6 +748,74 @@ fn sync_refuses_a_canon_file_name_with_a_control_character() {
     assert_eq!(files(&dir), before, "a refused sync wrote");
 }
 
+/// A commit is fixed, so nobody can take a retired key out of it: sync reads
+/// it, names each key and vendors the rest. Format 2's `check.sh` lists its
+/// scripts by path, so a script named with a leading dot stays allowed there.
+#[test]
+fn sync_reads_a_commit_with_retired_keys_and_a_format_two_dot_script() {
+    let fx = Fixture::new();
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    let config = std::fs::read_to_string(canon.join("canon.toml")).unwrap();
+    std::fs::write(
+        canon.join("canon.toml"),
+        format!("{config}\n[canon.upkeep]\nevery = 10\n"),
+    )
+    .unwrap();
+    let standard = canon.join("standards/STD-02-todo-comments");
+    let rules = std::fs::read_to_string(standard.join("rules.toml")).unwrap();
+    let edited = rules.replacen(
+        "script = \"checks/todo-item.sh\"",
+        "script = \"checks/.todo-item.sh\"\nkept = { date = \"2026-02-15\", reason = \"still argued\" }",
+        1,
+    );
+    assert_ne!(edited, rules, "rules.toml lacks the portable rule");
+    std::fs::write(standard.join("rules.toml"), edited).unwrap();
+    std::fs::rename(
+        standard.join("checks/todo-item.sh"),
+        standard.join("checks/.todo-item.sh"),
+    )
+    .unwrap();
+    std::fs::write(
+        standard.join("checks/.todo-item.sh"),
+        "#!/bin/sh\necho dot-script-ran\nexit 1\n",
+    )
+    .unwrap();
+    fx.git(&canon, &["init", "-q"]);
+    commit(&fx, &canon, "keys an older canon could hold");
+    let dir = adopter(&fx, "repo", &canon, &["STD-02"]);
+
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+
+    let warned = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{warned}");
+    assert!(
+        warned.contains("[canon.upkeep] is no longer used"),
+        "{warned}"
+    );
+    assert!(warned.contains("`kept` on R"), "{warned}");
+    let checked = check(&fx, &dir);
+    let said = format!("{}{}", text(&checked.stdout), text(&checked.stderr));
+    // The script ran and failed; it names no finding, so the check cannot vouch.
+    assert_eq!(checked.status.code(), Some(2), "{said}");
+    assert!(said.contains("dot-script-ran"), "{said}");
+
+    // The vendored index holds `kept` as the canon wrote it, and still reads.
+    let resolved = run_in(&fx, &dir, &["resolve", "--paths", "src/lib.rs", "--json"]);
+    assert_eq!(
+        resolved.status.code(),
+        Some(0),
+        "{}",
+        text(&resolved.stderr)
+    );
+    let resolved: serde_json::Value = serde_json::from_slice(&resolved.stdout).unwrap();
+    assert_eq!(resolved["errors"], serde_json::json!([]), "{resolved}");
+}
+
 #[test]
 fn sync_refuses_a_relocated_value_with_a_control_character_before_writing() {
     let fx = Fixture::new();

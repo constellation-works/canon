@@ -6,7 +6,7 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use super::{rule, toml_error, toml_string as quoted, toml_value_error};
+use super::{Unused, rule, toml_error, toml_string as quoted, toml_value_error};
 
 /// The file a standard holds its index in.
 pub const FILE: &str = "rules.toml";
@@ -110,6 +110,9 @@ pub struct Entry {
     pub partial: bool,
     /// The script under `checks/` that enforces a portable rule.
     pub script: Option<String>,
+    /// No longer used, and left out when the file is written; the release
+    /// after 0.2.0 refuses it.
+    pub kept: Option<Unused>,
 }
 
 /// A rule's state.
@@ -216,12 +219,10 @@ pub enum Unknown {
     Unknown,
 }
 
-/// Whether `name` is a non-hidden check script's file name, `<name>.sh` or
-/// `<name>.py`; format 1's shell glob skips names beginning with `.`.
+/// Whether `name` is a check script's file name, `<name>.sh` or `<name>.py`.
 #[must_use]
 pub fn is_script_name(name: &str) -> bool {
     !name.contains('/')
-        && !name.starts_with('.')
         && !name.chars().any(char::is_control)
         && SCRIPT_EXTENSIONS.iter().any(|extension| {
             name.strip_suffix(extension)
@@ -234,6 +235,13 @@ pub fn is_script_name(name: &str) -> bool {
 #[must_use]
 pub fn is_script_path(path: &str) -> bool {
     path.strip_prefix("checks/").is_some_and(is_script_name)
+}
+
+/// Whether the script at `path`, relative to a standard's directory, has a
+/// name that starts with a dot. Format 1's `check.sh` finds scripts by a shell
+/// glob, which skips it; format 2's lists each script by path and runs it.
+pub(crate) fn is_hidden_script(path: &str) -> bool {
+    path.starts_with("checks/.")
 }
 
 /// Parse `rules.toml`.

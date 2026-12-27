@@ -15,7 +15,7 @@ use crate::app::sync::Head;
 use crate::composition::Ctx;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt, Canon, Refusal};
-use crate::format::lint::{self, Report};
+use crate::format::lint::{self, KEY_RETIRED, Report};
 use crate::format::principle::FILE;
 use crate::format::principle::Principles;
 use crate::format::vendor::integrity::{self, Integrity, State};
@@ -76,6 +76,11 @@ pub(super) fn read(
         return Err(Error::NoCanon { dir, commit });
     };
     let (report, tree) = lint_tree(&repository, &commit, &text, &canon.path)?;
+    for problem in &report.problems {
+        if problem.code == KEY_RETIRED {
+            tracing::warn!("{}", problem.message);
+        }
+    }
     let mut standards = Vec::with_capacity(report.standards.len());
     for standard in &report.standards {
         let path = format!("{}/{}", canon.path, standard.directory);

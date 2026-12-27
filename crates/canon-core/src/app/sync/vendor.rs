@@ -572,6 +572,9 @@ fn read(
         canon,
         tree,
     } = head(repository, rev)?;
+    for problem in lint::retired_keys(&canon, &tree) {
+        tracing::warn!("the canon at {commit}: {}", problem.message);
+    }
     let (removed_ids, retained): (Vec<_>, Vec<_>) = ids.iter().cloned().partition(|id| {
         canon.format == 2 && canon.retired_for(id, pins.get(id).copied()).is_some()
     });
