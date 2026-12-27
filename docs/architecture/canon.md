@@ -4,7 +4,7 @@ summary: "The canon binary crate as it is: the command line, each command's view
 reader: "Someone adding or changing a CLI command, output view, error remedy or MCP tool in the canon crate"
 question: "What does the canon binary crate own, how are its modules laid out, and how do CLI and MCP dispatch work?"
 created_date: 2026-11-25
-updated_date: 2026-12-26
+updated_date: 2026-12-27
 ---
 
 # canon
@@ -20,7 +20,7 @@ The [shared rules](../../ARCHITECTURE.md#module-rules) and [dependency table](..
 - The mapping from parsed arguments to an app's `Command`, and from its `Outcome` to a payload.
 - Each command's human view (a table or detail text) and its JSON representation.
 - Surface-owned failures and the user-facing remedy printed for an error code.
-- The MCP server: 23 tools (every command except `setup`, `completions` and `mcp`), with stdio protocol handled by `cw-mcp`.
+- The MCP server: 21 tools (every command except `setup`, `completions` and `mcp`), with stdio protocol handled by `cw-mcp`.
 - CLI payload and error output through `cw-cli`'s sink, with `cw-cli` initializing logging separately outside the sink.
 
 ## Main modules

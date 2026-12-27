@@ -4,7 +4,7 @@ summary: How one canon invocation flows end to end through the three crates, wit
 reader: "Someone tracing a canon CLI or MCP invocation from entry to output"
 question: "How does one canon command flow through the three crates, and where is each crate documented?"
 created_date: 2026-11-25
-updated_date: 2026-12-24
+updated_date: 2026-12-27
 ---
 
 # Architecture overview
@@ -20,7 +20,7 @@ For why the code is shaped this way, see the feature design docs on the [feature
 | Crate | Page | Owns |
 |---|---|---|
 | `canon` | [canon.md](canon.md) | The binary, the CLI command tree, payload rendering, and the MCP server |
-| `canon-core` | [canon-core.md](canon-core.md) | The 17 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
+| `canon-core` | [canon-core.md](canon-core.md) | The 15 domain apps, pure canon format and lint, repository/subprocess adapters, and composition |
 | `canon-store` | [canon-store.md](canon-store.md) | The data directory, SQLite database, schema migrations, private repositories, and record shapes |
 
 ## Data flow
