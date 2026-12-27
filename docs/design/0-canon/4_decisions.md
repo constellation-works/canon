@@ -1070,16 +1070,21 @@ a kept rule or a closed pass.
 
 - The three commands, their MCP tools, the `foresight_*` lint codes and the upkeep reading of
   `canon status` are removed. Nothing replaces them.
-- The `[canon.upkeep]` table and the `kept` key of `rules.toml` are no longer part of the format.
-  Both tables refuse unknown keys, so a leftover one is an error (`config_invalid`,
-  `index_invalid`) that names the key: a key the tool ignored would read as still in force.
+- The `[canon.upkeep]` table and the `kept` key of `rules.toml` have no use any more. 0.2.0 accepts
+  and ignores them, and `lint`, `status`, `amend` and `sync` name each on stderr (`key_retired`);
+  the release after it refuses them (STD-01 §R35). `sync` reads an older canon commit that holds
+  one, which nobody can edit. An `amend` that rewrites a `rules.toml` leaves `kept` out.
+- `resolve` and `check` read a vendored `rules.toml` that holds `kept` and say nothing: only the
+  canon's owner can remove it, and the four commands above tell them.
+- `canon status --report`, removed in the same release, is accepted and ignored the same way.
 - A leftover `foresight.toml` or `UPKEEP.md` is the owner's own file, like any other at the
   canon's root.
 - `foresight` stays an origin. It says why a rule exists, and rules already state it.
 
 ### Consequences
 
-- An owner deletes the `[canon.upkeep]` table and any `kept` key before upgrading.
+- An owner deletes the `[canon.upkeep]` table and any `kept` key before the release after 0.2.0.
+  From then on a canon commit that still holds one can no longer be synced to; sync to a later one.
 - Cost: nothing computes which rules are unused, contested or overlapping. The owner finds them
   by reading the canon, the inbox and `canon check --by-rule`.
 - The budget (`[canon.budget]`, `over_budget`) stays: it is a warning where a rule is added.

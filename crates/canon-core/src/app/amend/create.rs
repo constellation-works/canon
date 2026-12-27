@@ -289,6 +289,7 @@ fn entry(rule: &NewRule, today: &str) -> Entry {
         check: rule.kind.unwrap_or(Check::Review),
         partial: rule.partial.unwrap_or(false),
         script: rule.script.clone(),
+        kept: None,
     }
 }
 

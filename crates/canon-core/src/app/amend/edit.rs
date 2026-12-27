@@ -902,6 +902,7 @@ fn record(
                 check: change.kind.ok_or("add needs kind")?,
                 partial: change.partial.unwrap_or(false),
                 script: change.script.clone(),
+                kept: None,
             },
         );
         return Ok(());

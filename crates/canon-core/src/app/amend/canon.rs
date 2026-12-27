@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use super::Error;
 use crate::composition::Ctx;
 use crate::format::config::{self, Refusal};
-use crate::format::{Tree, standard_id};
+use crate::format::{Tree, lint, standard_id};
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Mode, Worktree};
 
@@ -390,6 +390,9 @@ pub(crate) fn open_for(
         Err(WorktreeError::NotFound { .. }) => Tree::default(),
         Err(other) => return Err(other.into()),
     };
+    for problem in lint::retired_keys(&declaration, &tree) {
+        tracing::warn!("{}", problem.message);
+    }
     Ok(Canon {
         worktree,
         config,

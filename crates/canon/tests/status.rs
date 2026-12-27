@@ -721,25 +721,47 @@ fn status_refuses_a_file_of_a_later_format_by_name_and_writes_nothing() {
     }
 }
 
+/// STD-01 R35: a removed flag and removed keys stay accepted for one release,
+/// each use naming the key on stderr and changing nothing else.
 #[test]
-fn report_flag_is_rejected_as_unknown() {
+fn a_retired_flag_and_retired_keys_are_accepted_ignored_and_named() {
     let fx = Fixture::new();
     let (dir, _) = canon(&fx);
+    let path = dir.to_str().unwrap();
     let destination = fx.elsewhere("report");
-    let out = fx.run(&[
+    let plain = fx.run(&["status", path, "--json"]);
+    let flagged = fx.run(&[
         "status",
-        dir.to_str().unwrap(),
+        path,
         "--report",
         destination.to_str().unwrap(),
+        "--json",
     ]);
-
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert_eq!(flagged.status.code(), Some(0), "{}", text(&flagged.stderr));
+    assert_eq!(text(&flagged.stdout), text(&plain.stdout));
+    let warned = text(&flagged.stderr);
     assert!(
-        text(&out.stderr).contains("--report"),
-        "{}",
-        text(&out.stderr)
+        warned.contains("WARN") && warned.contains("--report is no longer used"),
+        "{warned}"
     );
     assert!(!destination.exists());
+
+    let config = std::fs::read_to_string(dir.join("canon.toml")).unwrap();
+    std::fs::write(
+        dir.join("canon.toml"),
+        format!("{config}\n[canon.upkeep]\nevery = 10\n"),
+    )
+    .unwrap();
+    commit(&fx, &dir, "a table Canon no longer uses");
+    for args in [vec!["status", path], vec!["lint", path]] {
+        let out = fx.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        let warned = text(&out.stderr);
+        assert!(
+            warned.contains("WARN") && warned.contains("[canon.upkeep] is no longer used"),
+            "{args:?}: {warned}"
+        );
+    }
 }
 
 #[test]

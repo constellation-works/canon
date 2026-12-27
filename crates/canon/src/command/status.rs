@@ -52,6 +52,10 @@ pub(crate) struct StatusArgs {
     #[arg(long = "closed-task", value_name = "ID")]
     #[serde(default)]
     pub(crate) closed_tasks: Vec<String>,
+    /// No longer used and ignored; the next release refuses it [default: none]
+    #[arg(long, value_name = "DIR")]
+    #[serde(default)]
+    pub(crate) report: Option<PathBuf>,
 }
 
 /// Run `status` through the `status` app against `runtime` for `origin`,
@@ -62,6 +66,11 @@ pub(super) fn run<R>(
     origin: &Origin,
     finish: impl FnOnce(Result<Output, Error>) -> R,
 ) -> (R, Option<AuditWarning>) {
+    if args.report.is_some() {
+        tracing::warn!(
+            "--report is no longer used and is ignored: status writes no pages, so build them from --json; the next release refuses it"
+        );
+    }
     let command = status::Command::Read {
         dir: args.dir,
         rev: args.rev,

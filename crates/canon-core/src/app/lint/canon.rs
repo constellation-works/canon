@@ -7,7 +7,7 @@ use crate::composition::Ctx;
 use crate::format::Tree;
 use crate::format::baseline;
 use crate::format::config::{self, Adopt};
-use crate::format::lint::{self, Problem, Report, Severity, adopter};
+use crate::format::lint::{self, KEY_RETIRED, Problem, Report, Severity, adopter};
 use crate::format::vocabulary;
 use crate::git::{Error as GitError, Repository};
 use crate::worktree::{Error as WorktreeError, Worktree};
@@ -233,6 +233,11 @@ fn linted(config: &str, read: Read) -> Linted {
             (report, parsed)
         }
     };
+    for problem in &report.problems {
+        if problem.code == KEY_RETIRED {
+            tracing::warn!("{}", problem.message);
+        }
+    }
     let (adopt, adopter) = match parsed {
         Some(parsed) => {
             let adopter = parsed.canon.is_none().then_some(()).and_then(|()| {

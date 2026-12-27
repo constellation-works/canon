@@ -741,7 +741,7 @@ origin: it guards against a failure that has not happened here yet.
   store's bad rows; a store that cannot be read is reported by its code and never fails the
   command.
 
-It reads and files nothing, and takes `--json`.
+It reads git objects and the inbox, writes and files nothing, and takes `--json`.
 
 ## 11. The agent surface
 

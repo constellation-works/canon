@@ -32,6 +32,9 @@ const REQUIRED_FIELDS: [&str; 8] = [
     "last_validated",
 ];
 
+/// The code of a key Canon accepts for one more release and does not use.
+pub(crate) const KEY_RETIRED: &str = "key_retired";
+
 /// Whether a problem fails the lint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -197,8 +200,54 @@ pub(crate) fn adopt_problems(adopt: &Adopt) -> Vec<Problem> {
         .collect()
 }
 
+/// Each key `canon` and the `rules.toml` files in `tree` hold that Canon no
+/// longer uses, as a warning that names it. Such a key is accepted for one
+/// release and otherwise ignored (STD-01 R35).
+#[must_use]
+pub(crate) fn retired_keys(canon: &Canon, tree: &Tree) -> Vec<Problem> {
+    let mut report = Report::default();
+    if canon.upkeep.is_some() {
+        report.findings("canon").warning(
+            KEY_RETIRED,
+            "canon.toml: [canon.upkeep] is no longer used and is ignored; delete it, because the next \
+             release refuses it"
+                .to_owned(),
+        );
+    }
+    for path in tree.files.keys() {
+        let Some((directory, index::FILE)) = path.split_once('/') else {
+            continue;
+        };
+        let (Some(id), Some(text)) = (super::standard_id(directory), tree.text(path)) else {
+            continue;
+        };
+        let parsed = if canon.format >= 2 {
+            index::parse_facts(&text).map(|facts| facts.rules)
+        } else {
+            index::parse(&text)
+        };
+        let kept: Vec<String> = parsed
+            .unwrap_or_default()
+            .iter()
+            .filter(|(_, entry)| entry.kept.is_some())
+            .map(|(number, _)| format!("R{number}"))
+            .collect();
+        if !kept.is_empty() {
+            report.findings(&id).warning(
+                KEY_RETIRED,
+                format!(
+                    "{id}: rules.toml: `kept` on {} is no longer used and is ignored; delete it, because the next release refuses it",
+                    kept.join(", ")
+                ),
+            );
+        }
+    }
+    report.problems
+}
+
 /// Lint the canon `[canon]` declares and the standards in `tree`.
 fn lint_canon(canon: &Canon, tree: &Tree, report: &mut Report) {
+    report.problems.extend(retired_keys(canon, tree));
     let mut format_two = (canon.format >= 2).then(|| structure::Context::new(canon, tree, report));
     let retired: BTreeSet<&str> = canon
         .retired
@@ -384,7 +433,7 @@ fn lint_layout(
         findings.error("layout_missing", format!("{directory} has no {missing}"));
     }
     for (rel, kind) in &entries {
-        let is_script = index::is_script_path(rel);
+        let is_script = index::is_script_path(rel) && !index::is_hidden_script(rel);
         if *kind == FileKind::Other {
             findings.error(
                 "layout_extra",
@@ -607,6 +656,18 @@ fn lint_index(
     let mut named_scripts = BTreeSet::new();
     for (number, entry) in parsed {
         let bullet = by_number.get(number).copied();
+        if let Some(script) = entry
+            .script
+            .as_ref()
+            .filter(|script| index::is_hidden_script(script))
+        {
+            findings.error(
+                "index_invalid",
+                format!(
+                    "{id}: rules.toml [R{number}]: script {script:?} starts with a dot, so format 1's check.sh never runs it"
+                ),
+            );
+        }
         lint_rule_entry(
             findings,
             &RuleEntryContext {

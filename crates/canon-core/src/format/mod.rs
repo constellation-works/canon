@@ -34,7 +34,21 @@ pub mod vendor;
 pub mod vocabulary;
 pub mod wrap;
 
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
+
+/// The value of a key Canon no longer uses, whatever it holds. A removed key
+/// stays accepted for one release (STD-01 R35): `lint::retired_keys` names
+/// each, and nothing reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unused;
+
+impl<'de> Deserialize<'de> for Unused {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}
 
 /// The files of a canon's root directory (the `path` of `[canon]`), by
 /// their path relative to it with `/` separators.
