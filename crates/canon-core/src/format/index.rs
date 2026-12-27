@@ -243,10 +243,12 @@ pub(crate) fn indexes(tree: &Tree) -> BTreeMap<String, Index> {
         .collect()
 }
 
-/// Whether `name` is a check script's file name, `<name>.sh` or `<name>.py`.
+/// Whether `name` is a non-hidden check script's file name, `<name>.sh` or
+/// `<name>.py`; format 1's shell glob skips names beginning with `.`.
 #[must_use]
 pub fn is_script_name(name: &str) -> bool {
     !name.contains('/')
+        && !name.starts_with('.')
         && !name.chars().any(char::is_control)
         && SCRIPT_EXTENSIONS.iter().any(|extension| {
             name.strip_suffix(extension)

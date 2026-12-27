@@ -796,6 +796,9 @@ fn any_other_name_under_checks_is_refused() {
         "checks/spare.py.txt",
         "checks/.py",
         "checks/.sh",
+        "checks/.hidden.sh",
+        "checks/..sh",
+        "checks/.hidden.py",
         "checks/spare",
         "checks/nested/spare.py",
     ] {
@@ -813,4 +816,22 @@ fn any_other_name_under_checks_is_refused() {
         error_codes(&config, &tree).contains(&"index_invalid"),
         "a rule naming checks/todo-item.rb is not refused"
     );
+}
+
+#[test]
+fn a_portable_rule_cannot_name_a_leading_dot_script() {
+    let (config, tree) = python_example();
+    for script in ["checks/.hidden.sh", "checks/..sh", "checks/.hidden.py"] {
+        let mut named = tree.clone();
+        edit(
+            &mut named,
+            &format!("{STD02}/rules.toml"),
+            "checks/todo-item.py",
+            script,
+        );
+        assert!(
+            error_codes(&config, &named).contains(&"index_invalid"),
+            "{script} was accepted as a portable rule script"
+        );
+    }
 }
