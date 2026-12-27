@@ -749,6 +749,37 @@ fn sync_refuses_a_canon_file_name_with_a_control_character() {
 }
 
 #[test]
+fn sync_refuses_a_relocated_value_with_a_control_character_before_writing() {
+    let fx = Fixture::new();
+    let canon = fx.elsewhere("canon-two");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &canon,
+    );
+    let rules = canon.join("standards/STD-01-commit-messages/rules.toml");
+    let source = std::fs::read_to_string(&rules).unwrap();
+    let broken = source.replacen(
+        "merged_into = \"R4\"",
+        "merged_into = \"R4\"\nrelocated = \"runbook\\u001b.md\"",
+        1,
+    );
+    assert_ne!(broken, source, "rules.toml lacks the retired rule");
+    std::fs::write(&rules, broken).unwrap();
+    fx.git(&canon, &["init", "-q"]);
+    commit(&fx, &canon, "a relocated value with an escape");
+    let dir = adopter(&fx, "repo", &canon, &["STD-01"]);
+    let before = files(&dir);
+
+    let at = canon.display().to_string();
+    let out = run_in(&fx, &dir, &["sync", "--canon", &at, "--json"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "canon_invalid", "{error}");
+    assert_eq!(files(&dir), before, "a refused sync wrote");
+}
+
+#[test]
 fn fetch_repeats_without_a_remote_default_and_reports_transport_failure() {
     let fx = Fixture::new();
     let upstream = fx.elsewhere("empty-upstream");

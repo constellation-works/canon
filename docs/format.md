@@ -277,12 +277,12 @@ check = "review"
 | `added` | `{ version, date }` or `"unknown"` | yes | When the rule entered |
 | `changed` | `{ version, date }` | no | The last normative change, when after `added` |
 | `retired` | `{ version, date }` | when retired | When it was retired |
-| `merged_into` | string `"Rn"` | no | The rule of the same standard that absorbed it; only on a retired rule. When that rule is itself retired and merged, the chain is followed, and it ends at a live rule |
+| `merged_into` | string `"Rn"` | no | The rule of the same standard that absorbed it; only on a retired rule. When that rule is itself retired and merged, the chain is followed, and it ends at a live rule. It holds no control character |
 | `origin` | see below | yes | Why the rule exists |
-| `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry |
+| `refs` | array of strings | no | The records behind the origin; each appears in the rule's `why.md` entry and holds no control character |
 | `check` | `"portable"`, `"local"` or `"review"` | yes | What enforces it (below) |
 | `partial` | boolean | no | Only with `check = "local"`: the gate covers part of the rule |
-| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py` |
+| `script` | string | when `portable` | The script under `checks/` that enforces it, as `checks/<name>.sh` or `checks/<name>.py`, with no control character |
 | `kept` | `{ date, reason }` | no | The last upkeep pass kept it |
 
 | `check` | What enforces the rule |
@@ -780,7 +780,7 @@ Section 9.9 lists the codes format 2 adds.
 | `line_wrapped` | error | A paragraph, list item or table row spans more than one source line |
 | `index_missing` | error | A rule bullet has no table in `rules.toml` |
 | `index_extra` | error | A table in `rules.toml` names no rule bullet |
-| `index_invalid` | error | `rules.toml` is not TOML, or a table breaks section 4 |
+| `index_invalid` | error | `rules.toml` is not TOML, a table breaks section 4, or a value that section 4 or 9.4 says holds no control character has one |
 | `index_mismatch` | error | `state` or `cluster` disagrees with the bullet |
 | `merge_invalid` | error | `merged_into` names no rule of the same standard, sits on a live rule, or its chain loops or ends at no live rule |
 | `script_missing` | error | A `portable` rule's `script` does not exist under `checks/` |
@@ -933,6 +933,13 @@ A rule's table MAY hold, beside section 4's keys:
 
 A principle has a table `[Pn]` with `state`, `added`, `changed` and `retired` as a rule has,
 `subgroup`, and `refines`: the live canon principles, as `"CP-n"`, it applies to its concern.
+
+The strings a command prints from `rules.toml` hold no control character: `relocated`, each name
+in `realizes`, `moved_to`, `moved_from` and `split_from`, each `refines` value, and the section 4
+values `merged_into`, `refs` and `script`. A file with one is not read: `lint` reports
+`index_invalid` for it, and `canon sync` refuses it with `canon_invalid` before it writes. `subgroup`
+and `cluster` are not in that list: lint compares each with the directory's part key or the
+Markdown heading, and no command prints either from `rules.toml`.
 
 ### 9.5 `INDEX.md`
 

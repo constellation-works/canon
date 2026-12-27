@@ -355,6 +355,130 @@ fn a_retired_entry_with_a_control_character_is_config_invalid() {
     }
 }
 
+/// A format 2 canon: `canon-core`'s `canon-two` fixture at its own temp
+/// root, committed, so `lint --rev` reads the same files as the working tree.
+fn format_two_canon() -> (Fixture, PathBuf) {
+    let fx = Fixture::new();
+    let dir = fx.elsewhere("canon");
+    support::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../canon-core/tests/fixture/canon-two"),
+        &dir,
+    );
+    fx.git(&dir, &["init", "-q"]);
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "canon"]);
+    (fx, dir)
+}
+
+/// Replace `from` once with `to` in `directory`'s `rules.toml`, then commit.
+fn edit_rules(fx: &Fixture, dir: &Path, directory: &str, from: &str, to: &str) {
+    let path = dir.join("standards").join(directory).join("rules.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{directory} rules.toml lacks {from:?}");
+    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+    fx.git(dir, &["add", "-A"]);
+    fx.git(dir, &["commit", "-q", "-m", "edit"]);
+}
+
+/// The `(standard, code)` pairs a `rules.toml` of `directory` that is not
+/// TOML gives, working tree or commit: the malformed index's refusal today,
+/// which a refused control character must match.
+fn malformed_index_codes(directory: &str, rev: bool) -> Vec<(String, String)> {
+    let (fx, dir) = format_two_canon();
+    edit_rules(&fx, &dir, directory, "[R1]", "this is = [not toml\n[R1]");
+    lint_codes(&fx, &dir, rev)
+}
+
+#[test]
+fn a_rules_toml_value_a_command_prints_with_a_control_character_is_refused_as_malformed() {
+    // Each value is one a command prints: `relocated` in sync's and resolve's
+    // output, `moved_to` and `merged_into` raw in lint's messages, and `refs`,
+    // `realizes` and `refines` in lint's messages with `{:?}`.
+    let cases = [
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "merged_into = \"R4\"",
+            "merged_into = \"R4\"\nrelocated = \"runbook\\u001b.md\"",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "merged_into = \"R4\"",
+            "merged_into = \"R4\"\nmoved_to = [\"CP-1\\u001b\"]",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "merged_into = \"R4\"",
+            "merged_into = \"R\\u001b4\"",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "refs = [\"task-a\"]",
+            "refs = [\"task-a\\u001b\"]",
+        ),
+        (
+            "STD-01-commit-messages",
+            "STD-01",
+            "refines = [\"CP-1\"]",
+            "refines = [\"CP-\\u001b1\"]",
+        ),
+        (
+            "STD-02-todo-comments",
+            "STD-02",
+            "realizes = [\"R1\"]",
+            "realizes = [\"R\\u001b1\"]",
+        ),
+    ];
+    for (directory, standard, from, to) in cases {
+        for rev in [false, true] {
+            let malformed = malformed_index_codes(directory, rev);
+            let (fx, dir) = format_two_canon();
+            edit_rules(&fx, &dir, directory, from, to);
+            let codes = lint_codes(&fx, &dir, rev);
+            assert!(
+                codes.contains(&(standard.to_owned(), "index_invalid".to_owned())),
+                "{to:?} rev={rev}: {codes:?}"
+            );
+            assert_eq!(codes, malformed, "{to:?} rev={rev}");
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_relocated_value_lints_clean_with_its_index_line() {
+    let (fx, dir) = format_two_canon();
+    edit_rules(
+        &fx,
+        &dir,
+        "STD-01-commit-messages",
+        "merged_into = \"R4\"",
+        "merged_into = \"R4\"\nrelocated = \"runbook.md\"",
+    );
+    let index = dir.join("standards/STD-01-commit-messages/INDEX.md");
+    let before = std::fs::read_to_string(&index).unwrap();
+    let after = before.replacen(
+        "- R2 · merged into R4\n",
+        "- R2 · merged into R4; relocated: runbook.md\n",
+        1,
+    );
+    assert_ne!(before, after, "INDEX.md lacks the retired rule's line");
+    std::fs::write(&index, after).unwrap();
+    fx.git(&dir, &["add", "-A"]);
+    fx.git(&dir, &["commit", "-q", "-m", "index"]);
+    for args in [&["--json"][..], &["--rev", "HEAD", "--json"][..]] {
+        let out = lint_in(&fx, &dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
 /// The `(standard, code)` pairs of a `--json` lint, working tree or commit.
 fn lint_codes(fx: &Fixture, dir: &Path, rev: bool) -> Vec<(String, String)> {
     let args: Vec<&str> = if rev {
