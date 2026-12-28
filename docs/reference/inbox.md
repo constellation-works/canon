@@ -213,7 +213,8 @@ There is one backend per deployment: once `[inbox]` is set, items are filed, lis
 - **`ITEM`:** matches `canon inbox show --json`.
 - **`KEY`:** 64 hex digits, the SHA-256 of the sent `ITEM` without `id`, `filed`, or `updated`. Retries of the same filing send the same `KEY`. A backend that may be retried after a lost reply should be idempotent on `key`, returning the existing item instead of creating a duplicate.
 - **`ID`:** a positive decimal up to `2^63 - 1`, or a token of 1 to 64 ASCII letters, digits, `.`, `_`, `:`, or `-`, not starting with `-`. Digits with a leading zero, `0`, or numbers past `2^63 - 1` are tokens.
-- **`closed_item`:** the `ITEM`, `id` included, of a bad row whose own record in the backend is closed. Send it only when the item reads without ambiguity; otherwise leave it out, and the row blocks imports. `canon` uses it only to decide whether an import may pass over the row ([Closed gaps](#closed-gaps)). A `canon` without this field refuses a `list` answer that carries it as `inbox_backend_failed`, so upgrade `canon` before or with the backend.
+- **`closed_item`:** the `ITEM`, `id` included, of a bad row whose own record in the backend is closed. Send it only when the item reads without ambiguity; otherwise leave it out, and the row blocks imports.
+- **`closed_item` use:** `canon` uses it only to decide whether an import may pass over the row ([Closed gaps](#closed-gaps)). A `canon` without this field refuses a `list` answer that carries it as `inbox_backend_failed`, so upgrade `canon` before or with the backend.
 - **`expect_state` and `expect_updated`:** `draft` and `resolve` must replace the item only if its state and `updated` still match; otherwise refuse with `item_changed`. `expect_updated` is opaque—`canon` echoes `show`'s `updated` string byte for byte. Backends should change `updated` on every write (1-second timestamps let two writes in one second collide).
 
 ### Answer validation and backend errors
@@ -280,7 +281,7 @@ A stored row that fails contract checks (such as one edited by hand, or a `draft
 | `item_not_found` | No item has the given id. |
 | `item_bad` | The named item's stored row fails contract validation. |
 | `item_not_drafted` | `--applied` or `amend --item` used on an item with no draft. |
-| `item_closed` | Attempt to draft, resolve, or apply an already resolved item. |
+| `item_closed` | Attempt to draft, resolve, or apply an already resolved item; or a command backend refusing a keyed `add` for an item closed in its own record. |
 | `item_quote_in_draft` | A draft contains the correction's quote (case and spacing ignored). |
 | `item_other_canon` | `amend --item` run in a canon other than the item's canon. |
 | `item_id_exhausted` | Built-in store reached the maximum decimal id (`2^63 - 1`). |
