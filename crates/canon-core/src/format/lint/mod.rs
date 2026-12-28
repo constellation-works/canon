@@ -107,7 +107,7 @@ struct RuleEntryContext<'a> {
     id: &'a str,
     parsed: &'a Index,
     version: Option<u32>,
-    scripts: &'a BTreeSet<String>,
+    script_files: &'a BTreeSet<String>,
 }
 
 /// The problems of one standard, collected under its id.
@@ -370,7 +370,7 @@ fn lint_standard(
 ) -> Standard {
     let rules_file = format!("STD-{}.md", &id[4..]);
     let mut findings = report.findings(id);
-    let (has_index, scripts) = lint_layout(&mut findings, tree, directory, &rules_file);
+    let (has_index, script_files) = lint_layout(&mut findings, tree, directory, &rules_file);
     let text = |name: &str| {
         tree.text(&format!("{directory}/{name}"))
             .unwrap_or_default()
@@ -392,7 +392,7 @@ fn lint_standard(
                 &bullets,
                 version,
                 &why,
-                &scripts,
+                &script_files,
             ),
             Err(reason) => findings.error("index_invalid", format!("{id}: rules.toml: {reason}")),
         }
@@ -433,7 +433,7 @@ fn lint_layout(
         findings.error("layout_missing", format!("{directory} has no {missing}"));
     }
     for (rel, kind) in &entries {
-        let is_script = index::is_script_path(rel) && !index::is_hidden_script(rel);
+        let is_script = index::is_script_path(rel);
         if *kind == FileKind::Other {
             findings.error(
                 "layout_extra",
@@ -441,6 +441,12 @@ fn lint_layout(
             );
         } else if is_script {
             scripts.insert((*rel).to_owned());
+            if index::is_hidden_script(rel) {
+                findings.error(
+                    "layout_extra",
+                    format!("{directory} holds {rel}, which format 1 does not list"),
+                );
+            }
         } else if !required.contains(rel) {
             findings.error(
                 "layout_extra",
@@ -638,7 +644,7 @@ fn lint_index(
     bullets: &[Bullet],
     version: Option<u32>,
     why: &BTreeMap<u32, String>,
-    scripts: &BTreeSet<String>,
+    script_files: &BTreeSet<String>,
 ) {
     let by_number: BTreeMap<u32, &Bullet> = bullets
         .iter()
@@ -674,7 +680,7 @@ fn lint_index(
                 id,
                 parsed,
                 version,
-                scripts,
+                script_files,
             },
             *number,
             entry,
@@ -688,7 +694,10 @@ fn lint_index(
             named_scripts.insert(script.clone());
         }
     }
-    for script in scripts.difference(&named_scripts) {
+    for script in script_files
+        .difference(&named_scripts)
+        .filter(|script| !index::is_hidden_script(script))
+    {
         findings.error(
             "script_unused",
             format!("{id}: {script} is named by no rule"),
@@ -710,7 +719,7 @@ fn lint_rule_entry(
         id,
         parsed,
         version,
-        scripts,
+        script_files,
     } = context;
     let Some(bullet) = bullet else {
         findings.error(
@@ -749,7 +758,7 @@ fn lint_rule_entry(
         );
     }
     if let Some(script) = &entry.script
-        && !scripts.contains(script)
+        && !script_files.contains(script)
     {
         findings.error(
             "script_missing",
