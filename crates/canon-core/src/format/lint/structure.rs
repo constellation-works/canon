@@ -465,7 +465,7 @@ impl<'canon> Context<'canon> {
                     id,
                     parsed: &facts.rules,
                     version,
-                    scripts,
+                    script_files: scripts,
                 },
                 *number,
                 entry,

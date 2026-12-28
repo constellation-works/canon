@@ -856,8 +856,23 @@ fn a_portable_rule_cannot_name_a_leading_dot_script() {
             script,
         );
         assert!(
-            error_codes(&config, &named).contains(&"index_invalid"),
+            error_codes(&config, &named).contains(&"script_missing"),
+            "{script} was reported present without a file"
+        );
+
+        let present = named.with(&format!("{STD02}/{script}"), b"x\n");
+        let codes = error_codes(&config, &present);
+        assert!(
+            codes.contains(&"index_invalid"),
             "{script} was accepted as a portable rule script"
+        );
+        assert!(
+            codes.contains(&"layout_extra"),
+            "{script} did not remain refused by the format 1 layout"
+        );
+        assert!(
+            !codes.contains(&"script_missing"),
+            "{script} exists but was reported missing"
         );
     }
 }
