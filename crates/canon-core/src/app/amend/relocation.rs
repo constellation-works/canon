@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use super::change::{COMMON, Change, Op};
 use super::draft::{Book, Draft};
-use super::edit::{invalid, refused};
+use super::edit::{invalid, next_rule_number, refused};
 use super::text::{self, check, standard, why};
 use super::{Amended, Error};
 use crate::composition::Ctx;
@@ -79,8 +79,9 @@ pub(super) fn find(draft: &Draft, book: &Book, name: &str) -> Result<(u32, Found
 }
 
 /// The next free rule number of `book`: one past every number its parts,
-/// its `rules.toml` and its text at `HEAD` ever held.
-pub(super) fn next_number(draft: &Draft, book: &Book, facts: &Facts) -> u32 {
+/// its `rules.toml` and its text at `HEAD` ever held, or a refusal when no
+/// rule number is left.
+pub(super) fn next_number(draft: &Draft, book: &Book, facts: &Facts) -> Result<u32, Error> {
     let (_, head_dirs) = draft.canon.directories();
     let committed: Vec<Part> = head_dirs
         .get(&book.id)
@@ -93,15 +94,15 @@ pub(super) fn next_number(draft: &Draft, book: &Book, facts: &Facts) -> u32 {
             )
         })
         .unwrap_or_default();
-    draft
+    let highest = draft
         .parts(book)
         .iter()
         .chain(&committed)
         .flat_map(|part| part.rules.iter().map(|bullet| bullet.number))
         .chain(facts.rules.keys().copied())
         .max()
-        .unwrap_or(0)
-        + 1
+        .unwrap_or(0);
+    next_rule_number(&book.id, highest)
 }
 
 /// The part `key` of `book`, which must exist; `None` is the common part.
@@ -398,7 +399,7 @@ pub(super) fn transfer(
     part(&draft, &target, key)?;
     let mut left = draft.facts(&source)?;
     let mut taken = draft.facts(&target)?;
-    let new = next_number(&draft, &target, &taken);
+    let new = next_number(&draft, &target, &taken)?;
     let fact = entry(&mut left, &source, number)?.clone();
     let incomplete = |what: &str, file: &str| {
         refused(
@@ -542,7 +543,7 @@ pub(super) fn split(
     let mut book = draft.book(id, change.expect_version)?;
     let (number, found) = find(&draft, &book, change.rule.as_deref().unwrap_or_default())?;
     let mut facts = draft.facts(&book)?;
-    let new = next_number(&draft, &book, &facts);
+    let new = next_number(&draft, &book, &facts)?;
     let Some(off) = change.rules.as_deref().and_then(<[_]>::first) else {
         return Err(refused(
             "invalid_input",

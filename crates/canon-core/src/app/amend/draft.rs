@@ -177,6 +177,17 @@ impl Draft {
     /// defines and the draft dropped or brought back. Returns each file
     /// written, relative to the root.
     pub(super) fn publish(&self, books: &[&Book], names: &[&str]) -> Result<Vec<String>, Error> {
+        self.publish_over(books, names, |_| false)
+    }
+
+    /// [`Draft::publish`], except that an error the canon already had is not
+    /// held against the change when `standing` accepts it.
+    pub(super) fn publish_over(
+        &self,
+        books: &[&Book],
+        names: &[&str],
+        standing: impl Fn(&Problem) -> bool,
+    ) -> Result<Vec<String>, Error> {
         let before = lint::canon(&self.canon.config, &self.canon.tree).problems;
         let affected: BTreeSet<&str> = books
             .iter()
@@ -188,7 +199,8 @@ impl Draft {
             .into_iter()
             .filter(|problem| problem.severity == Severity::Error)
             .filter(|problem| {
-                affected.contains(problem.standard.as_str()) || !before.contains(problem)
+                !before.contains(problem)
+                    || (affected.contains(problem.standard.as_str()) && !standing(problem))
             })
             .collect();
         for book in books {

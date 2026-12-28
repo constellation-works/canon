@@ -69,16 +69,22 @@ pub(super) fn principle(
             )
         })
         .unwrap_or_default();
-    let next = draft
+    let highest = draft
         .parts(&book)
         .iter()
         .chain(&committed)
         .flat_map(|part| part.principles.iter().map(|bullet| bullet.number))
         .chain(facts.principles.keys().copied())
         .max()
-        .unwrap_or(0)
-        + 1;
+        .unwrap_or(0);
+    // Only `add` takes a new number; a live principle keeps its own.
     let (number, key) = if op == Op::Add {
+        let next = highest.checked_add(1).ok_or_else(|| {
+            refused(
+                "principle_number_exhausted",
+                format!("{id} has no principle number left: P{highest} is used or retired"),
+            )
+        })?;
         if let Some(number) = wanted.filter(|number| *number != next) {
             return Err(refused(
                 "principle_number_used",
@@ -149,6 +155,12 @@ pub(super) fn principle(
     }
     draft.put_lines(&file, &lines);
     draft.seal(&book, &facts);
-    let files = draft.publish(&[&book], &[])?;
+    // A standard that holds the largest principle number cannot be free of
+    // gaps, so the `P` gap it already has does not stop a change or a retire.
+    let limit = op != Op::Add && highest == u32::MAX;
+    let gap = format!("{id}: P");
+    let files = draft.publish_over(&[&book], &[], |problem| {
+        limit && problem.code == "rule_gap" && problem.message.starts_with(&gap)
+    })?;
     Ok(draft.amended(op, &book, vec![format!("P{number}")], files, Vec::new()))
 }

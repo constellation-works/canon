@@ -550,6 +550,17 @@ pub(super) fn pending_version(id: &str, head_version: u32, main_text: &str) -> R
     }
 }
 
+/// The number a new rule of `id` takes after `highest`, or a refusal when
+/// no rule number is left.
+pub(super) fn next_rule_number(id: &str, highest: u32) -> Result<u32, Error> {
+    highest.checked_add(1).ok_or_else(|| {
+        refused(
+            "rule_number_exhausted",
+            format!("{id} has no rule number left: R{highest} is used or retired"),
+        )
+    })
+}
+
 /// The rule a change targets: for `add`, the number to take (the next free
 /// one when none is given); otherwise a live rule of the standard.
 fn target(
@@ -567,32 +578,31 @@ fn target(
     let wanted = change.rule.as_deref().and_then(rule::parse_rule_number);
     if op == Op::Add {
         let Some(number) = wanted else {
-            return Ok(highest + 1);
+            return next_rule_number(change.standard.as_deref().unwrap_or_default(), highest);
         };
+        // At the limit there is no next free number to name.
+        let next = highest.checked_add(1);
+        let next_free = next.map_or_else(String::new, |next| format!(" (next free: R{next})"));
         if retired(number) {
             return Err(refused(
                 "rule_retired",
-                format!(
-                    "R{number} is a retired rule number; a number is never reused (next free: R{})",
-                    highest + 1
-                ),
+                format!("R{number} is a retired rule number; a number is never reused{next_free}"),
             ));
         }
         if all.clone().any(|rule| rule.number == number) {
+            let omit = next.map_or_else(String::new, |next| {
+                format!(", or omit rule to take the next free number (R{next})")
+            });
             return Err(refused(
                 "rule_exists",
-                format!(
-                    "R{number} already exists; use op change, or omit rule to take the next free number (R{})",
-                    highest + 1
-                ),
+                format!("R{number} already exists; use op change{omit}"),
             ));
         }
         if number <= highest {
             return Err(refused(
                 "rule_number_used",
                 format!(
-                    "R{number} is at or below R{highest}, the highest number this standard has used; a number is never reused (next free: R{})",
-                    highest + 1
+                    "R{number} is at or below R{highest}, the highest number this standard has used; a number is never reused{next_free}"
                 ),
             ));
         }

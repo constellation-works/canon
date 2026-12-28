@@ -346,6 +346,7 @@ Each refusal before the first write writes nothing.
 | `rule_exists` | An `add` names a `rule` that exists |
 | `rule_retired` | The rule is retired |
 | `rule_number_used` | An `add` names a `rule` at or below the highest number the standard has used |
+| `rule_number_exhausted` | An `add` without a `rule`, a `split`, or a `transfer` into the standard needs a new number after `R4294967295` is used or retired |
 | `merge_invalid` | A merge's rule or absorbed rules are not live rules of the standard, each named once; it absorbs nothing; or they are in different parts |
 
 #### Standards and their ids
@@ -390,7 +391,9 @@ the file.
 
 Lint findings outside the amended standard are not held against a change in a format 1
 canon. In a format 2 canon, an edit is also refused for an error elsewhere that the canon did
-not have before the change.
+not have before the change. One error inside the amended standard is excepted: once it holds
+`P4294967295`, the `rule_gap` it already has among its principles does not refuse a `change`
+or `retire` of one of them. `lint` still reports it.
 
 Its problems can also come from `amend`'s own checks: `rule_removed` (a rule at `HEAD` is
 missing from the result), `rule_unretired` (a retired rule is live again) and
@@ -469,6 +472,10 @@ standard's own principles. Each takes a version and writes the `[Pn]` table.
 | `retire` | An existing `Pn` | `text`, optional |
 
 `refines` lists the canon principles the standard's principle narrows.
+
+Once a standard has used `P4294967295`, an `add` is refused as `principle_number_exhausted`,
+and writes nothing, even when it names a `principle`. `change` and `retire` take no new number
+and still run.
 
 ### Convert
 
