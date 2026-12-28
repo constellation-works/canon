@@ -89,7 +89,10 @@ SHALLOW_MIRROR = (
     "canon_mirrors names. Then run canon.drift again.")
 # What a reason must not carry: a URL's user information, a credential-looking assignment and
 # the shapes of GitHub tokens.
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@")
+# A header value ends at the first line break without a continuation.
+_AUTHORIZATION = re.compile(
+    r"(?i)\b(authorization[ \t]*[:=][ \t]*)[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*")
 _ASSIGNED = re.compile(
     r"(?i)\b(token|password|passwd|secret|authorization|bearer|access_token|private_token)"
     r"(\s*[:=]\s*|\s+)(?:(?:bearer|basic|token)\s+)?\S+")
@@ -221,6 +224,7 @@ def owner_route(code, mirrors):
 def redact(text):
     """`text` with a URL's user information, credential assignments and tokens replaced."""
     text = _USERINFO.sub(r"\1***@", text)
+    text = _AUTHORIZATION.sub(r"\1***", text)
     text = _ASSIGNED.sub(lambda match: match.group(1) + match.group(2) + "***", text)
     return _TOKEN.sub("***", text)
 
