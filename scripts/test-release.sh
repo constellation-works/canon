@@ -612,6 +612,20 @@ land() {
             commit-tree "$tree" "$@" -m promote)"
 }
 
+first_release_promotes_from_parent() {
+    local dir=$work/first
+    git init -q -b agent-main "$dir" || return 1
+    g() { git -C "$dir" -c user.name=t -c user.email=t@example.com "$@"; }
+    echo base >"$dir/version" && g add version && g commit -qm base &&
+        echo 1.0 >"$dir/version" && g commit -qam release && g tag v1.0.0 &&
+        g update-ref refs/remotes/origin/agent-main HEAD &&
+        g update-ref refs/remotes/origin/main 'v1.0.0^{commit}^1' &&
+        promote "$dir" gate v1.0.0 &&
+        [[ $(g rev-list --count 'refs/remotes/origin/main..v1.0.0^{commit}') -gt 0 ]] &&
+        land "$dir" 'v1.0.0^{tree}' -p refs/remotes/origin/main -p v1.0.0 &&
+        promote "$dir" verify v1.0.0
+}
+
 verify_passes_for_a_merge_commit_of_the_tag() {
     history "$work/v1"
     land "$work/v1" v1.1.0^{tree} -p refs/remotes/origin/main -p v1.1.0
@@ -672,7 +686,8 @@ for case in fresh_tag_publishes_every_asset_with_its_notes \
     gate_times_out_before_merge_tree \
     gate_refuses_a_tag_off_agent_main \
     gate_refuses_main_content_the_tag_lacks gate_refuses_a_conflict gate_refuses_without_main \
-    verify_passes_for_a_merge_commit_of_the_tag verify_refuses_a_squash \
+    first_release_promotes_from_parent verify_passes_for_a_merge_commit_of_the_tag \
+    verify_refuses_a_squash \
     verify_refuses_a_tree_other_than_the_tag; do
     check "$case" "$case"
 done
