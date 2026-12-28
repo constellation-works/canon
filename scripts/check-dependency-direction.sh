@@ -18,7 +18,8 @@
 #      non-test sources, plus per-subdomain direct sibling allowlists for
 #      units split into subdomains (`canon-core`'s `app/` and `format/`,
 #      STD-02 R61), which refuse any undeclared use, grouped use, alias,
-#      qualified path, re-export or declared cycle. Needs python3.
+#      qualified path, re-export or declared cycle. Needs python3, and reads
+#      Rust through scripts/source_style/lexer.py.
 #   3. No import cycle between units (STD-02 R6, R39):
 #      `scripts/check-module-cycles.sh` checks each crate's top-level modules
 #      and the modules of each top-level directory. Cargo refuses a cyclic
@@ -444,98 +445,17 @@ import os
 import re
 import sys
 
+# The script runs from the repository root, and `python3 -I` leaves scripts/ off
+# sys.path, so add it for the package, and write no bytecode cache into the repository.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.abspath("scripts"))
+
+from source_style.lexer import lex  # noqa: E402
+
 src_dir, parent, table = sys.argv[1], sys.argv[2], sys.argv[3]
 parent_dir = os.path.join(src_dir, parent)
 parent_prefix = (parent,)
 fails = []
-
-
-def strip_comments_and_strings(text):
-    """Strip Rust comments and literals while preserving newline counts."""
-    out = []
-    index = 0
-    length = len(text)
-    while index < length:
-        ch = text[index]
-        nxt = text[index + 1] if index + 1 < length else ""
-        if ch == "/" and nxt == "/":
-            index += 2
-            while index < length and text[index] != "\n":
-                index += 1
-            continue
-        if ch == "/" and nxt == "*":
-            depth = 1
-            index += 2
-            while index < length and depth > 0:
-                if index + 1 < length and text[index] == "/" and text[index + 1] == "*":
-                    depth += 1
-                    index += 2
-                elif index + 1 < length and text[index] == "*" and text[index + 1] == "/":
-                    depth -= 1
-                    index += 2
-                else:
-                    if text[index] == "\n":
-                        out.append("\n")
-                    index += 1
-            out.append(" ")
-            continue
-        # Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#
-        if ch in ("r", "b", "c") and index + 1 < length:
-            start = index
-            scan_index = index + 1
-            if ch in ("b", "c") and scan_index < length and text[scan_index] == "r":
-                scan_index += 1
-            if (ch == "r" or scan_index == index + 2) and (
-                start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
-            ):
-                hashes = 0
-                while scan_index < length and text[scan_index] == "#":
-                    hashes += 1
-                    scan_index += 1
-                if scan_index < length and text[scan_index] == "\"":
-                    scan_index += 1
-                    end_marker = "\"" + ("#" * hashes)
-                    pos = text.find(end_marker, scan_index)
-                    if pos == -1:
-                        out.append(" " + "\n" * text[scan_index:].count("\n"))
-                        index = length
-                    else:
-                        out.append(" " + "\n" * text[scan_index:pos].count("\n"))
-                        index = pos + len(end_marker)
-                    continue
-        if ch == "\"":
-            index += 1
-            newlines = 0
-            while index < length:
-                if text[index] == "\\":
-                    if index + 1 < length and text[index + 1] == "\n":
-                        newlines += 1
-                    index += 2
-                    continue
-                if text[index] == "\"":
-                    index += 1
-                    break
-                if text[index] == "\n":
-                    newlines += 1
-                index += 1
-            out.append(" " + "\n" * newlines)
-            continue
-        if ch == "'" and index + 1 < length:
-            if text[index + 1] == "\\" and index + 3 < length and text[index + 3] == "'":
-                out.append(" ")
-                index += 4
-                continue
-            if (
-                text[index + 1] not in ("\\", "\n")
-                and index + 2 < length
-                and text[index + 2] == "'"
-            ):
-                out.append(" ")
-                index += 3
-                continue
-        out.append(ch)
-        index += 1
-    return "".join(out)
 
 
 TOKEN = re.compile(r"::|(?:r#)?[A-Za-z_][A-Za-z0-9_]*|[{}()\[\],;*<>.:=]")
@@ -572,8 +492,10 @@ def file_mod_path(path):
 
 
 def extract_refs(path):
-    text = strip_comments_and_strings(open(path, encoding="utf-8").read())
-    tokens = tokenize(text)
+    with open(path, encoding="utf-8") as handle:
+        lines, _literals = lex(handle.read())
+    # One entry per source line, comments and literal contents blanked.
+    tokens = tokenize("\n".join(line.code_text for line in lines))
     base_mod = file_mod_path(path)
     length = len(tokens)
     mod_stack = []
