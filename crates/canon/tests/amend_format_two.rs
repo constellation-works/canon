@@ -2227,6 +2227,21 @@ fn renumber_by_hand(dir: &Path, from: &str, number: u32) {
     );
 }
 
+/// Reserve `number` in `rules.toml` while removing its prose bullet.
+fn reserve_index_number_without_bullet(dir: &Path, from: &str, number: u32) {
+    let standard = dir.join("standards/STD-01-commit-messages");
+    edit(
+        &standard.join("STD-01.md"),
+        "- **R4.** The subject line MUST be in the imperative mood and MUST NOT end with a period.\n",
+        "",
+    );
+    edit(
+        &standard.join("rules.toml"),
+        &format!("[{from}]"),
+        &format!("[R{number}]"),
+    );
+}
+
 #[test]
 fn a_new_rule_is_refused_when_the_largest_number_is_used() {
     let canon = Canon::new(|dir| renumber_by_hand(dir, "R4", u32::MAX));
@@ -2260,6 +2275,42 @@ fn a_new_rule_is_refused_when_the_largest_number_is_used() {
         let message = error["error"].as_str().unwrap();
         assert!(!message.contains("R0"), "{error}");
         assert!(!message.contains("next free"), "{error}");
+    }
+}
+
+#[test]
+fn an_index_only_maximum_rule_number_exhausts_add_split_and_transfer() {
+    let canon = Canon::new(|dir| reserve_index_number_without_bullet(dir, "R4", u32::MAX));
+    let lint = canon.run(&["lint", "--json"]);
+    let report: Value = serde_json::from_slice(&lint.stdout).unwrap();
+    let missing_bullet: Vec<&Value> = report["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|problem| {
+            problem["code"] == "index_extra"
+                && problem["message"].as_str().unwrap().contains("R4294967295")
+        })
+        .collect();
+    assert_eq!(missing_bullet.len(), 1, "{missing_bullet:?}");
+
+    let add = json!({"op": "add", "standard": "STD-01", "expect_version": 3,
+        "cluster": "Body", "text": "A body MUST wrap.", "why": "It is read in a terminal.",
+        "check": "review-only", "kind": "review", "origin": "direction",
+        "changelog": "adds a rule."});
+    let split = json!({"op": "split", "standard": "STD-01", "expect_version": 3,
+        "rule": "R1", "text": "A subject MUST be short.",
+        "rules": [{"text": "A subject MUST be one line.", "why": "Logs show one line.",
+            "check": "review-only", "kind": "review", "origin": "direction"}],
+        "changelog": "R1 split."});
+    let transfer = json!({"op": "transfer", "standard": "STD-02", "expect_version": 2,
+        "rule": "R2", "to": "STD-01", "cluster": "Body", "changelog": "R2 moved."});
+    for change in [&add, &split, &transfer] {
+        let error = canon.refused("rule_number_exhausted", change);
+        assert!(
+            error["error"].as_str().unwrap().contains("R4294967295"),
+            "{error}"
+        );
     }
 }
 
