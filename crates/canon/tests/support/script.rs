@@ -20,8 +20,9 @@ pub(crate) fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Copy a gate script into the fixture and make it executable. A Python script
-/// is copied with the packages beside it, which `python3 -I` imports from there.
+/// Copy a gate script into the fixture and make it executable. A Python script,
+/// and the dependency-direction script for its embedded Python, is copied with
+/// the packages beside it, which `python3 -I` imports from there.
 pub(crate) fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
     let source = repo_root().join("scripts").join(name);
     let destination = dest_root.join("scripts").join(name);
@@ -31,7 +32,7 @@ pub(crate) fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
         &destination,
         fs::read(&source).expect("read fixture script"),
     );
-    if name.ends_with(".py") {
+    if name.ends_with(".py") || name == "check-dependency-direction.sh" {
         copy_packages(&repo_root().join("scripts"), &dest_root.join("scripts"));
     }
     destination
